@@ -379,9 +379,9 @@ type RenderOptions struct {
 type DatasetPayload struct {
 	Name     string
 	JSONRows []byte
-	// Columns are the keys of the first row, in row order.
-	Columns []string
-	// RowCount is the number of rows.
+	// Columns are the keys of the first row, in row order, and RowCount the
+	// number of rows. Both are set only by a build render.
+	Columns  []string
 	RowCount int
 	// Cached is true when the rows came from the dataset cache.
 	Cached bool
@@ -468,7 +468,11 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 
 		// Dispatch post-dataset hook if set.
 		if opts.PostDatasetHook != nil {
-			if hookErr := opts.PostDatasetHook(ctx, datasetPayloads(datasetResults)); hookErr != nil {
+			payloads := make([]DatasetPayload, len(datasetResults))
+			for i, r := range datasetResults {
+				payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data}
+			}
+			if hookErr := opts.PostDatasetHook(ctx, payloads); hookErr != nil {
 				logx.FromContext(ctx).Warnf("post-dataset hook error: %v", hookErr)
 			}
 		}
@@ -507,19 +511,23 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 		Diagnostics: renderDiags,
 		EmittedData: result.EmittedData,
 		Warnings:    result.Warnings,
-		Datasets:    datasetPayloads(datasetResults),
+		Datasets:    datasetPayloads(datasetResults, opts.Mode == RenderModeBuild),
 		Facts:       result.Facts,
 	}, nil
 }
 
-func datasetPayloads(results []dataset.Result) []DatasetPayload {
+// datasetPayloads returns the executed datasets. withShape also counts the
+// rows and reads the columns, for the build fact sheet.
+func datasetPayloads(results []dataset.Result, withShape bool) []DatasetPayload {
 	if len(results) == 0 {
 		return nil
 	}
 	payloads := make([]DatasetPayload, len(results))
 	for i, r := range results {
-		rows, cols := rowShape(r.Data)
-		payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data, Columns: cols, RowCount: rows, Cached: r.Cached, Duration: r.Duration}
+		payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data, Cached: r.Cached, Duration: r.Duration}
+		if withShape {
+			payloads[i].RowCount, payloads[i].Columns = rowShape(r.Data)
+		}
 	}
 	return payloads
 }
@@ -1155,7 +1163,11 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 
 		// Dispatch post-dataset hook if set.
 		if opts.PostDatasetHook != nil {
-			if hookErr := opts.PostDatasetHook(ctx, datasetPayloads(datasetResults)); hookErr != nil {
+			payloads := make([]DatasetPayload, len(datasetResults))
+			for i, r := range datasetResults {
+				payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data}
+			}
+			if hookErr := opts.PostDatasetHook(ctx, payloads); hookErr != nil {
 				logx.FromContext(ctx).Warnf("post-dataset hook error: %v", hookErr)
 			}
 		}

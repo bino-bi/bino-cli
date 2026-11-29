@@ -47,6 +47,8 @@ func factSheetProject(t *testing.T) map[string]string {
 kind: DataSource
 metadata:
   name: sales_csv
+  labels:
+    owner: ${FS_DATA_DIR}
 spec:
   type: csv
   path: ../${FS_DATA_DIR}/sales.csv

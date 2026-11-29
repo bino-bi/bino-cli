@@ -511,10 +511,12 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				},
 				Manifests: manifests,
 				Documents: logDocuments,
-				SpecDocs:  overlay.projectDocuments(loadSpecDocuments(ctx, manifestRoot, env.PluginRegistry)),
-				Results:   buildResults,
-				Lint:      overlay.projectFindings(lintFindings),
-				Warnings:  buildWarnings,
+				SpecDocs: func() []config.Document {
+					return overlay.projectDocuments(loadSpecDocuments(ctx, manifestRoot, env.PluginRegistry))
+				},
+				Results:  buildResults,
+				Lint:     overlay.projectFindings(lintFindings),
+				Warnings: buildWarnings,
 			})
 
 			// Run post-build hooks

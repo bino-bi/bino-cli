@@ -1108,7 +1108,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		}
 	}
 	rc.recordDataRefs(effectiveSpec)
-	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, false)
+	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeChild)
 	rc.noteAnnotationSpec(child, effectiveSpec)
 	rc = rc.withRefSourceDoc(child)
 
@@ -1476,7 +1476,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 		return "", fmt.Errorf("apply dataset defaults to %s node: %w", node.Kind, err)
 	}
 	rc.recordDataRefs(effectiveSpec)
-	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, true)
+	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, placeTree)
 	rc.noteTreeAnnotationSpec(node, effectiveSpec)
 
 	switch node.Kind {
@@ -1610,6 +1610,8 @@ func renderGridComponent(s gridSpec, rc *renderCtx) (string, error) {
 	// its span must not hide another child.
 	rendered := make([]gridChild, 0, len(s.Children))
 	contents := make([]string, 0, len(s.Children))
+	// factSpans are the recorded components of each rendered child.
+	factSpans := make([][2]int, 0, len(s.Children))
 	for _, child := range s.Children {
 		match, err := childPassesConstraints(child.Kind, child.Metadata, rc)
 		if err != nil {
@@ -1618,6 +1620,7 @@ func renderGridComponent(s gridSpec, rc *renderCtx) (string, error) {
 		if !match {
 			continue
 		}
+		mark := rc.factMark()
 		childContent, err := renderGridChild(child, childRC)
 		if err != nil {
 			return "", fmt.Errorf("render grid child %s-%s: %w", child.Row, child.Column, err)
@@ -1627,10 +1630,16 @@ func renderGridComponent(s gridSpec, rc *renderCtx) (string, error) {
 		}
 		rendered = append(rendered, child)
 		contents = append(contents, childContent)
+		factSpans = append(factSpans, [2]int{mark, rc.factMark()})
 	}
 	placed := s
 	placed.Children = rendered
 	covered, _ := gridSpanLayout(placed)
+	for i := len(rendered) - 1; i >= 0; i-- {
+		if _, ok := covered[i]; ok {
+			rc.dropComponents(factSpans[i][0], factSpans[i][1])
+		}
+	}
 
 	var cells strings.Builder
 	shown := make([]gridChild, 0, len(rendered))
@@ -1708,7 +1717,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 		return "", fmt.Errorf("apply dataset defaults to %s grid child: %w", child.Kind, err)
 	}
 	rc.recordDataRefs(effectiveSpec)
-	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, false)
+	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeGrid)
 	rc.noteGridAnnotationSpec(child, effectiveSpec)
 
 	switch child.Kind {

@@ -107,8 +107,8 @@ It is meant to be read by programs and to be kept: to ask "which reports have mo
 
 ### When It's Written
 
-- After every **successful** `bino build`. A failed build writes none.
-- **Before** the `post-build` hook runs, so a hook can read it from `$BINO_OUTPUT_DIR`.
+- After every **successful** `bino build`. A build that fails before its `post-build` hook writes none.
+- **Before** the `post-build` hook runs, so a hook can read it from `$BINO_OUTPUT_DIR`. If that hook fails, the build fails and the fact sheet stays in the out dir.
 - Not for `bino build --stateless`, and not for `bino preview` or `bino serve`.
 - With `--overlay` it is written with `"overlay": true`.
 - Turn it off with `--no-fact-sheet`, or in `bino.toml`:
@@ -163,11 +163,15 @@ Things to know:
 - `columns` on a component is best effort: the columns the spec reads, by the CLI's rules.
 - `drawn` is `null` when the engine's layout could not be matched to the component: Grid cells, Tree nodes, SmallMultiple panels, or an engine without layout state.
 - The sheet holds **no data values**: datasets have only row counts and column names.
+- `documents[].digest` is the content digest of the dependency graph. It is empty with `--no-graph` and in a build of only `--screenshot` images.
+- Images from `--screenshot` are not listed; images of a `ScreenshotArtefact` are.
+- Labels, annotations, description, constraints and `spec` of a document come from the source form. A document that cannot be read with its `${VAR}` placeholders left in (for example a placeholder inside a YAML flow list) is listed with these fields empty.
 
 ### Secrets
 
 - `documents[].spec` is the spec **as written**: a `${VAR}` stays `${VAR}`, its value is never written.
 - `ConnectionSecret` and `SigningProfile` documents are listed with `spec: null`.
+- A LayoutPage param whose name looks like a secret has its value replaced by `"[REDACTED]"` in `params` and in the page name.
 - In every other spec, a value under a key that looks like a secret (it contains `password`, `passwd`, `secret`, `token`, `key`, `credential` or `private`) is replaced by `"[REDACTED]"`. This also hits harmless keys such as `keywords`.
 
 ### Size

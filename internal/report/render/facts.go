@@ -2,6 +2,7 @@ package render
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"bino.bi/bino/internal/report/spec"
@@ -64,9 +65,17 @@ type ComponentFact struct {
 	// Containers are the specs of the page and the cards around the
 	// component, outermost first, for title inheritance.
 	Containers []json.RawMessage
-	// TreeNode is true for a node inside a Tree.
-	TreeNode bool
+	// Nested is true for a Grid cell or a Tree node: the layout capture
+	// reports those under their container.
+	Nested bool
 }
+
+// Where a component is rendered.
+const (
+	placeChild = iota // a page or card child
+	placeGrid         // a Grid cell
+	placeTree         // a Tree node
+)
 
 // ResourceFact is one use of a style, rule set, namespace, asset or scaling
 // group.
@@ -139,16 +148,18 @@ func (rc *renderCtx) recordSkippedPage(name, reason string) {
 		return
 	}
 	rc.facts.pageParams = nil
-	rc.facts.facts.SkippedPages = append(rc.facts.facts.SkippedPages, SkippedPageFact{Name: name, Reason: reason})
+	// The name without the #KEY=value suffix: a param value can be a secret.
+	page, _, _ := strings.Cut(name, "#")
+	rc.facts.facts.SkippedPages = append(rc.facts.facts.SkippedPages, SkippedPageFact{Name: page, Reason: reason})
 }
 
 // recordComponent notes a component that is about to be drawn.
-func (rc *renderCtx) recordComponent(kind, ref, name string, specRaw json.RawMessage, treeNode bool) {
+func (rc *renderCtx) recordComponent(kind, ref, name string, specRaw json.RawMessage, place int) {
 	if rc.facts == nil {
 		return
 	}
 	id := ""
-	if label := firstNonEmpty(ref, name); label != "" && !treeNode {
+	if label := firstNonEmpty(ref, name); label != "" && place != placeTree {
 		id = "bino-" + strings.ToLower(kind) + "-" + label
 	}
 	var p struct {
@@ -165,9 +176,26 @@ func (rc *renderCtx) recordComponent(kind, ref, name string, specRaw json.RawMes
 		Datasets:   p.Dataset.Strings(),
 		Spec:       specRaw,
 		Containers: rc.factScope.containers,
-		TreeNode:   treeNode,
+		Nested:     place != placeChild,
 	})
 	rc.recordResources(kind+"/"+firstNonEmpty(ref, name), specRaw)
+}
+
+// factMark is the number of components recorded so far.
+func (rc *renderCtx) factMark() int {
+	if rc.facts == nil {
+		return 0
+	}
+	return len(rc.facts.facts.Components)
+}
+
+// dropComponents removes the components recorded in [from, to): a Grid cell
+// that another cell's span covers is not drawn.
+func (rc *renderCtx) dropComponents(from, to int) {
+	if rc.facts == nil || from >= to {
+		return
+	}
+	rc.facts.facts.Components = slices.Delete(rc.facts.facts.Components, from, to)
 }
 
 // withFactContainer returns a context whose children are rendered inside the

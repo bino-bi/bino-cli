@@ -111,3 +111,29 @@ func TestRenderFacts_PageParams(t *testing.T) {
 		t.Errorf("page = %+v", p)
 	}
 }
+
+func TestRenderFacts_GridCellCoveredBySpan(t *testing.T) {
+	cell := func(name string, row, col, span int) map[string]any {
+		return map[string]any{"row": row, "column": col, "columnSpan": span, "kind": "Text",
+			"metadata": map[string]any{"name": name}, "spec": map[string]any{"value": name}}
+	}
+	docs := []config.Document{factsDoc(t, "LayoutPage", "main", map[string]any{
+		"children": []any{map[string]any{"kind": "Grid", "metadata": map[string]any{"name": "grid"}, "spec": map[string]any{
+			"rowHeaders": []any{"a"}, "columnHeaders": []any{"x", "y"},
+			"children": []any{cell("wide", 0, 0, 2), cell("covered", 0, 1, 1)},
+		}}},
+	})}
+
+	facts := renderFacts(t, docs, nil)
+
+	got := make([]string, 0, len(facts.Components))
+	for _, c := range facts.Components {
+		got = append(got, c.Name)
+		if c.Name == "wide" && !c.Nested {
+			t.Error("grid cell not marked nested")
+		}
+	}
+	if !slices.Equal(got, []string{"grid", "wide"}) {
+		t.Errorf("components = %v, want the covered cell left out", got)
+	}
+}

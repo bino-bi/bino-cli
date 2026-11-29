@@ -788,7 +788,8 @@
           },
           "constraints": {},
           "digest": {
-            "type": "string"
+            "type": "string",
+            "description": "Content digest from the dependency graph; empty with --no-graph."
           },
           "spec": {
             "description": "The spec as written, with ${VAR} kept and values under secret-looking keys replaced by [REDACTED]. null for ConnectionSecret and SigningProfile, and when specs_truncated is true."

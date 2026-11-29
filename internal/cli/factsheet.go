@@ -299,10 +299,11 @@ type factSheetInput struct {
 	ProjectCfg      *pathutil.ProjectConfig
 	Build           fsBuild
 	Manifests       *buildManifestData
-	// Documents are the loaded documents with project paths; SpecDocs the
-	// same files loaded with ${VAR} kept, for the spec column.
+	// Documents are the loaded documents with project paths; SpecDocs loads
+	// the same files with ${VAR} kept, for the spec column. It runs only when
+	// the sheet is written.
 	Documents []config.Document
-	SpecDocs  []config.Document
+	SpecDocs  func() []config.Document
 	Results   *buildAllResults
 	Lint      []lint.Finding
 	Warnings  []string
@@ -412,11 +413,13 @@ func assembleFactSheet(in factSheetInput) *FactSheet {
 	}
 
 	specs := map[docKey]json.RawMessage{}
-	for _, d := range in.SpecDocs {
-		specs[docKey{d.File, d.Position}] = d.Raw
+	if in.SpecDocs != nil {
+		for _, d := range in.SpecDocs() {
+			specs[keyOf(d)] = d.Raw
+		}
 	}
 	for _, doc := range in.Documents {
-		raw := specs[docKey{doc.File, doc.Position}]
+		raw := specs[keyOf(doc)]
 		sheet.Documents = append(sheet.Documents, documentRow(in, doc, raw, used[doc.Kind+"/"+doc.Name]))
 		if doc.Kind == "DataSource" {
 			sheet.Datasources = append(sheet.Datasources, datasourceRow(in.ProjectRoot, doc, raw))
@@ -442,9 +445,18 @@ func factLintSeverity(s string) string {
 	return s
 }
 
+// docKey matches a document of the placeholder load to the loaded one.
+// Generated inline documents share their parent's file and position, so kind
+// and name are part of the key. A document whose name holds a ${VAR} does not
+// match and gets no spec.
 type docKey struct {
-	file string
-	pos  int
+	file       string
+	pos        int
+	kind, name string
+}
+
+func keyOf(d config.Document) docKey {
+	return docKey{d.File, d.Position, d.Kind, d.Name}
 }
 
 func factSheetTool(in factSheetInput) fsTool {
@@ -545,14 +557,13 @@ func addRenderFacts(sheet *FactSheet, artefact string, r artefactResult, use fun
 	if f == nil {
 		return
 	}
+	pageNames := map[string]string{}
 	for _, p := range f.Pages {
 		use("LayoutPage", p.Page, artefact)
-		params := p.Params
-		if params == nil {
-			params = map[string]string{}
-		}
+		params, page := redactParams(p.Params, p.Name)
+		pageNames[p.Name] = page
 		sheet.LayoutPages = append(sheet.LayoutPages, fsLayoutPage{
-			Artefact: artefact, Index: p.Index, Name: p.Page, Page: p.Name, Params: params,
+			Artefact: artefact, Index: p.Index, Name: p.Page, Page: page, Params: params,
 			Format: p.Format, Orientation: p.Orientation, RuleSet: p.RuleSet, SelectedStyle: p.SelectedStyle,
 		})
 	}
@@ -571,7 +582,7 @@ func addRenderFacts(sheet *FactSheet, artefact string, r artefactResult, use fun
 		}
 		d := reportgraph.DeclaredReads(c.Kind, c.Spec, c.Datasets, c.Containers)
 		row := fsComponent{
-			Artefact: artefact, LayoutPage: c.Page, LayoutPageIndex: c.PageIndex, ID: c.ID,
+			Artefact: artefact, LayoutPage: pageNames[c.Page], LayoutPageIndex: c.PageIndex, ID: c.ID,
 			Kind: c.Kind, Name: c.Name, Ref: c.Ref, Dataset: nonNil(c.Datasets),
 			Scenarios: nonNil(d.Scenarios), Variances: []fsVariance{}, Columns: []fsColumn{},
 		}
@@ -585,7 +596,7 @@ func addRenderFacts(sheet *FactSheet, artefact string, r artefactResult, use fun
 		for _, col := range d.Columns {
 			row.Columns = append(row.Columns, fsColumn{Dataset: col.Dataset, Column: col.Column, Role: col.Role})
 		}
-		if !c.TreeNode {
+		if !c.Nested {
 			row.Drawn = drawn.take(c)
 		}
 		sheet.Components = append(sheet.Components, row)
@@ -659,32 +670,33 @@ func (d *drawnIndex) take(c render.ComponentFact) *fsDrawn {
 }
 
 func documentRow(in factSheetInput, doc config.Document, raw json.RawMessage, artefacts map[string]bool) fsDocument {
+	// Labels, annotations, description, constraints and spec come only from
+	// the load that keeps ${VAR}: the loaded document holds substituted
+	// values. Without a match they stay empty.
 	var meta struct {
 		Metadata struct {
+			Labels      map[string]string `json:"labels"`
 			Annotations map[string]string `json:"annotations"`
 			Description string            `json:"description"`
 			Constraints json.RawMessage   `json:"constraints"`
 		} `json:"metadata"`
 		Spec json.RawMessage `json:"spec"`
 	}
-	source := raw
-	if source == nil {
-		source = doc.Raw
+	if raw != nil {
+		_ = json.Unmarshal(raw, &meta) //nolint:errcheck // a document that does not decode gets empty metadata
 	}
-	_ = json.Unmarshal(source, &meta) //nolint:errcheck // a document that does not decode gets empty metadata
 
 	row := fsDocument{
 		Kind: doc.Kind, Name: doc.Name, File: pathutil.RelPath(in.ProjectRoot, doc.File), Position: doc.Position,
 		Origin: documentOrigin(in.ProjectRoot, doc), Artefacts: sortedKeys(artefacts),
-		Labels: nonNilMap(doc.Labels), Annotations: nonNilMap(meta.Metadata.Annotations),
+		Labels: nonNilMap(meta.Metadata.Labels), Annotations: nonNilMap(meta.Metadata.Annotations),
 		Description: meta.Metadata.Description, Constraints: meta.Metadata.Constraints,
 	}
 	if node := in.Manifests.Graph.NodeByManifest(doc.Kind, doc.Name); node != nil {
 		row.Digest = node.Hash
 	}
-	// The spec comes only from the load that keeps ${VAR}: the loaded one
-	// holds substituted values. Credential kinds never carry a spec.
-	if raw != nil && !slices.Contains(credentialKinds, doc.Kind) && len(meta.Spec) > 0 {
+	// Credential kinds never carry a spec.
+	if !slices.Contains(credentialKinds, doc.Kind) && len(meta.Spec) > 0 {
 		row.Spec = redactSecrets(meta.Spec)
 	}
 	return row
@@ -705,22 +717,16 @@ func datasourceRow(root string, doc config.Document, raw json.RawMessage) fsData
 	row := fsDatasource{Name: doc.Name, Ephemeral: filehash.IsEphemeralSource(doc, root)}
 	var p struct {
 		Spec struct {
-			Type string `json:"type"`
-			Path string `json:"path"`
-			Host string `json:"host"`
+			Type       string `json:"type"`
+			Path       string `json:"path"`
+			Connection struct {
+				Host string `json:"host"`
+			} `json:"connection"`
 		} `json:"spec"`
 	}
-	source := raw
-	if source == nil {
-		source = doc.Raw
-	}
-	if json.Unmarshal(source, &p) == nil {
-		row.Type = p.Spec.Type
-		// path and host only in their source form: the loaded one may hold
-		// a substituted value.
-		if raw != nil {
-			row.Path, row.Host = p.Spec.Path, p.Spec.Host
-		}
+	// Only the source form: the loaded one may hold a substituted value.
+	if raw != nil && json.Unmarshal(raw, &p) == nil {
+		row.Type, row.Path, row.Host = p.Spec.Type, p.Spec.Path, p.Spec.Connection.Host
 	}
 	return row
 }
@@ -750,6 +756,21 @@ func addDatasetSources(sheet *FactSheet, docs []config.Document) {
 	for i := range sheet.Datasets {
 		sheet.Datasets[i].Datasources = nonNil(sources[sheet.Datasets[i].Name])
 	}
+}
+
+// redactParams returns the page params and the page name with the values of
+// secret-looking params redacted. A param without a value or default reads
+// the environment, so its value can be a secret.
+func redactParams(params map[string]string, page string) (out map[string]string, redactedPage string) {
+	out = make(map[string]string, len(params))
+	for k, v := range params {
+		if lsp.SecretName(k) {
+			page = strings.Replace(page, k+"="+v, k+"="+redacted, 1)
+			v = redacted
+		}
+		out[k] = v
+	}
+	return out, page
 }
 
 // redactSecrets replaces every value under a secret-looking key.
