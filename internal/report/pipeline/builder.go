@@ -35,7 +35,7 @@ import (
 //	b := &pipeline.Builder{Workdir: absDir, EngineVersion: ver, ...}
 //	html, assets, diags := ... // render via pipeline functions or Builder helpers
 //	err := b.RenderPDF(ctx, html, assets, pdfOpts)
-//	err = b.SignPDF(ctx, pdfPath, profile)
+//	sig, err := b.SignPDF(ctx, pdfPath, profile)
 type Builder struct {
 	// Workdir is the absolute path to the report project directory.
 	Workdir string
@@ -70,6 +70,9 @@ type Builder struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DatasetShape counts the rows and reads the columns of every executed
+	// dataset of a report artefact, for the build fact sheet.
+	DatasetShape bool
 	// KindProvider supplies plugin kinds for document data scoping. May be nil.
 	KindProvider config.KindProvider
 }
@@ -99,6 +102,7 @@ func (b *Builder) RenderArtefactHTML(ctx context.Context, docs []config.Document
 		PluginOptions:            b.PluginOptions,
 		PostRenderHTMLHook:       b.PostRenderHTMLHook,
 		PostDatasetHook:          b.PostDatasetHook,
+		DatasetShape:             b.DatasetShape,
 	})
 }
 
@@ -462,7 +466,7 @@ func (b *Builder) CaptureScreenshotsWithData(ctx context.Context, html []byte, a
 // ---------------------------------------------------------------------------
 
 // SignPDF applies a digital signature to a PDF file using the given signing profile.
-func (b *Builder) SignPDF(ctx context.Context, pdfPath string, profile config.SigningProfile) error {
+func (b *Builder) SignPDF(ctx context.Context, pdfPath string, profile config.SigningProfile) (signing.Signature, error) {
 	return signing.Apply(ctx, profile, pdfPath)
 }
 

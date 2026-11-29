@@ -9,12 +9,13 @@ Build logs capture detailed information about each `bino build` run, including t
 
 ## Output Files
 
-Every build produces at least a human-readable text log. When JSON features are enabled, a machine-readable JSON log is also generated:
+Every build produces at least a human-readable text log. When JSON features are enabled, a machine-readable JSON log is also generated. A successful build also writes a [fact sheet](#fact-sheet):
 
-| File                        | Format | When Generated                                               |
-| --------------------------- | ------ | ------------------------------------------------------------ |
-| `dist/bino-build-<id>.log`  | Text   | Always                                                       |
-| `dist/bino-build-<id>.json` | JSON   | When `--build-log-format=json` or `--embed-data-csv` is used |
+| File                            | Format | When Generated                                               |
+| ------------------------------- | ------ | ------------------------------------------------------------ |
+| `dist/bino-build-<id>.log`      | Text   | Always                                                       |
+| `dist/bino-build-<id>.json`     | JSON   | When `--build-log-format=json` or `--embed-data-csv` is used |
+| `dist/bino-factsheet-<id>.json` | JSON   | After every successful build, unless `--no-fact-sheet`       |
 
 The `<id>` is a unique identifier (hash) for each build run.
 
@@ -97,6 +98,85 @@ The JSON log is written when you use:
 `screenshots` lists every PNG the build wrote (from `--screenshot` or a `ScreenshotArtefact`), with `ref`, `path`, `width` and `height`. It is left out when there are none. See [Screenshots](/cli/build/#screenshots) for all fields.
 
 `graph` is the PDF path with `.bngraph` appended. The file is a plain text table of the artefact's dependency graph (columns `KIND`, `NAME`, `HASH`, `DEPENDS ON`, `DETAILS`), the flat view of [`bino graph`](/cli/graph/), not a Graphviz file.
+
+## Fact Sheet
+
+The fact sheet (`bino-factsheet-<id>.json`) says what a build built and from what: tool versions and build settings, the artefacts with page counts, sizes, timings and signature, the layout pages that were rendered or skipped, every component that was drawn with its scenarios and variances, the datasets with row counts and column names, the documents with their labels and source spec, and the lint and layout findings.
+
+It is meant to be read by programs and to be kept: to ask "which reports have more than 10 pages" or "which components show `dac1_pp1`" over many builds or projects.
+
+### When It's Written
+
+- After every **successful** `bino build`. A build that fails before its `post-build` hook writes none.
+- **Before** the `post-build` hook runs, so a hook can read it from `$BINO_OUTPUT_DIR`. If that hook fails, the build fails and the fact sheet stays in the out dir.
+- Not for `bino build --stateless`, and not for `bino preview` or `bino serve`.
+- With `--overlay` it is written with `"overlay": true`.
+- Turn it off with `--no-fact-sheet`, or in `bino.toml`:
+
+```toml
+[build.args]
+no-fact-sheet = true
+```
+
+### Contract
+
+- The file has a `schema_version`, now `1`. Version 1 only grows: new fields can appear, but a field is never renamed and never changes its meaning. That needs a new version. Ignore fields you do not know.
+- Keys are `snake_case`. Every table is a flat array, and each row names its artefact, so each table is one `unnest` away, for example in DuckDB:
+
+```sql
+-- reports with more than 10 pages
+SELECT a.name, a.pages
+FROM (SELECT unnest(artefacts) AS a FROM read_json('dist/bino-factsheet-*.json'))
+WHERE a.pages > 10;
+
+-- component kinds that draw ac1
+SELECT DISTINCT c.kind
+FROM (SELECT unnest(components) AS c FROM read_json('dist/bino-factsheet-*.json'))
+WHERE list_contains(c.scenarios, 'ac1');
+```
+
+- The JSON Schema is published at [`/schemas/factsheet.schema.json`](/schemas/factsheet.schema.json).
+
+### Tables
+
+| Key               | One row per                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `tool`            | (one object) CLI version and commit, engine version and whether it is pinned, plugins, packages from `bino.lock` |
+| `build`           | (one object) the effective build settings: out dir, selected artefacts, data mode, the `[lint]` and `[trust]` settings |
+| `artefacts`       | built artefact: kind, name, file, `pages`, `bytes`, `duration_ms`, report or document metadata, `signing` (certificate subject, issuer, expiry, signing time), `numbers` with `--verify-numbers` |
+| `layout_pages`    | rendered LayoutPage: `index`, `name`, `page` (the name with a `#KEY=value,...` suffix of the effective params, sorted by name, for a page with params), the effective `params`, format, orientation, rule set, style |
+| `skipped_pages`   | LayoutPage the artefact lists that was not rendered: `reason` is `format_mismatch` or `constraint`    |
+| `components`      | component that was **drawn**: after constraints and `ref:` resolution. See below                       |
+| `resources`       | use of a ComponentStyle, RuleSet, Internationalization namespace, Asset or ScalingGroup, with `used_by` |
+| `datasources`     | DataSource: name, type, whether it is ephemeral, path or host as written                              |
+| `datasets`        | executed DataSet per artefact: the DataSources it reads, `row_count`, column names, `cached`, `duration_ms` |
+| `documents`       | document of the project: kind, name, file, `origin` (`project`, `registry` or `inline`), the artefacts that use it, labels, annotations, description, constraints, digest, `spec` |
+| `lint`            | lint finding                                                                                          |
+| `layout_findings` | finding from the rendered layout                                                                      |
+| `warnings`        | build warning (a string)                                                                              |
+
+A `components` row has the scenarios and variances the spec **declares**, after `inherited-closest` and `inherited-page` are resolved, with each variance split into `type`, `base`, `delta` and `sentiment`. Its `drawn` object is what the engine **reported** after render: the scenarios and variances it drew, title, counts, font size and scale. They differ, for example, for `scenarios: auto`.
+
+Things to know:
+
+- `layout_page_index` is the position of the LayoutPage among the rendered pages, **not** the physical PDF page.
+- `columns` on a component is best effort: the columns the spec reads, by the CLI's rules.
+- `drawn` is `null` when the engine's layout could not be matched to the component: Grid cells, Tree nodes, SmallMultiple panels, or an engine without layout state.
+- The sheet holds **no data values**: datasets have only row counts and column names.
+- `documents[].digest` is the content digest of the dependency graph. It is empty with `--no-graph` and in a build of only `--screenshot` images.
+- Images from `--screenshot` are not listed; images of a `ScreenshotArtefact` are.
+- Labels, annotations, description, constraints and `spec` of a document come from the source form. A document that cannot be read with its `${VAR}` placeholders left in (for example a placeholder inside a YAML flow list) is listed with these fields empty.
+
+### Secrets
+
+- `documents[].spec` is the spec **as written**: a `${VAR}` stays `${VAR}`, its value is never written.
+- `ConnectionSecret` and `SigningProfile` documents are listed with `spec: null`.
+- A LayoutPage param whose name looks like a secret has its value replaced by `"[REDACTED]"` in `params` and in the page name.
+- In every other spec, a value under a key that looks like a secret (it contains `password`, `passwd`, `secret`, `token`, `key`, `credential` or `private`) is replaced by `"[REDACTED]"`. This also hits harmless keys such as `keywords`.
+
+### Size
+
+The file is capped at 8 MiB. Over the cap, every `documents[].spec` is dropped and `"specs_truncated": true` is set. The other tables always stay.
 
 ## CSV Data Embedding
 
@@ -235,6 +315,8 @@ This adds an `execution_plan` array to the JSON log.
 ## CLI Reference
 
 ### Log Format Flags
+
+`--no-fact-sheet` skips the [fact sheet](#fact-sheet).
 
 | Flag                        | Type   | Default  | Description                             |
 | --------------------------- | ------ | -------- | --------------------------------------- |

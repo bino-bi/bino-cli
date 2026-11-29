@@ -182,21 +182,38 @@ func (u *uses) add(role, field string, cols ...string) {
 var (
 	slotToken     = regexp.MustCompile(`^(?:ac|pp|fc|pl)[1-4]$`)
 	varianceToken = regexp.MustCompile(`^(?:dr|d)((?:ac|pp|fc|pl)\d)_((?:ac|pp|fc|pl)\d)_(?:pos|neg|neu|opinv|op)$`)
-	measureToken  = regexp.MustCompile(`^(?:dr|d)((?:ac|pp|fc|pl)[1-4])_((?:ac|pp|fc|pl)[1-4])(?:_(?:pos|neg|neu|opinv|op))?$`)
+	// measureToken groups: type, base slot, delta slot, sentiment.
+	measureToken = regexp.MustCompile(`^(dr|d)((?:ac|pp|fc|pl)[1-4])_((?:ac|pp|fc|pl)[1-4])(?:_(pos|neg|neu|opinv|op))?$`)
 )
+
+// Variance is a variance token split into its parts: "dac1_pp1_pos" is type
+// "d", base "ac1", delta "pp1", sentiment "pos".
+type Variance struct {
+	Token, Type, Base, Delta, Sentiment string
+}
+
+// ParseVariance splits a variance token; the sentiment may be absent. ok is
+// false for any other token.
+func ParseVariance(tok string) (Variance, bool) {
+	tok = strings.TrimSpace(tok)
+	m := measureToken.FindStringSubmatch(strings.ToLower(tok))
+	if m == nil {
+		return Variance{}, false
+	}
+	return Variance{Token: tok, Type: m[1], Base: m[2], Delta: m[3], Sentiment: m[4]}, true
+}
 
 // VarianceSlots returns the two scenario slots a variance token reads
 // ("dac1_pl1_pos" reads ac1 and pl1); ok is false for any other token.
 func VarianceSlots(tok string) (a, b string, ok bool) {
 	tok = strings.TrimSpace(tok)
-	m := varianceToken.FindStringSubmatch(tok)
-	if m == nil {
-		m = measureToken.FindStringSubmatch(strings.ToLower(tok))
+	if m := varianceToken.FindStringSubmatch(tok); m != nil {
+		return m[1], m[2], true
 	}
-	if m == nil {
-		return "", "", false
+	if v, ok := ParseVariance(tok); ok {
+		return v.Base, v.Delta, true
 	}
-	return m[1], m[2], true
+	return "", "", false
 }
 
 // addTokens adds a scenario or variance list. A variance reads both slots;
@@ -242,7 +259,7 @@ func (u *uses) addOrder(order string, blankIsAuto bool) {
 				tok = strings.TrimSpace(tok[:at])
 			}
 			if m := measureToken.FindStringSubmatch(strings.ToLower(tok)); m != nil {
-				u.add(RoleVariance, "order", m[1], m[2])
+				u.add(RoleVariance, "order", m[2], m[3])
 				continue
 			}
 			u.add(RoleOrder, "order", dimColumn(tok))
@@ -286,7 +303,7 @@ func measure(f fields, name string) string {
 
 func (u *uses) addMeasure(field, tok string) {
 	if m := measureToken.FindStringSubmatch(tok); m != nil {
-		u.add(RoleVariance, field, m[1], m[2])
+		u.add(RoleVariance, field, m[2], m[3])
 		return
 	}
 	u.add(RoleMeasure, field, tok)
@@ -488,6 +505,42 @@ func chartBulletUses(f fields) uses {
 	u.add(RoleFilter, "filter", filterColumns(f.str("filter"))...)
 	u.add(RoleImplicit, "", "operation")
 	return u
+}
+
+// Declared is what a component spec asks for: its scenarios and variances
+// after title inheritance, and the dataset columns it reads.
+type Declared struct {
+	Scenarios []string
+	Variances []string
+	Columns   []ColumnRef
+}
+
+// DeclaredReads returns what a rendered component asks for. spec is its
+// effective spec, datasets its bindings as written, containers the specs of
+// the LayoutPage and the LayoutCards around it, outermost first.
+func DeclaredReads(kind string, spec json.RawMessage, datasets []string, containers []json.RawMessage) Declared {
+	var anc ancestors
+	for i, c := range containers {
+		t := anc.resolve(parseTitles(c))
+		if i == 0 {
+			anc = ancestors{closest: &t, page: &t}
+			continue
+		}
+		anc = ancestors{closest: &t, page: anc.page}
+	}
+	f := specFields(spec)
+	scenarios, variances := f.joined("scenarios"), f.joined("variances")
+	switch kind {
+	case "Table", "ChartStructure", "ChartTime":
+		scenarios = anc.inherit(scenarios, func(t *titles) string { return t.scenarios })
+		variances = anc.inherit(variances, func(t *titles) string { return t.variances })
+	}
+	d := Declared{Scenarios: split(scenarios), Variances: split(variances)}
+	// A Tree's inline nodes are components of their own.
+	if kind != "Tree" {
+		d.Columns = columnRefs(kind, spec, datasets, anc)
+	}
+	return d
 }
 
 // columnRefs returns the dataset columns a component reads. datasets are

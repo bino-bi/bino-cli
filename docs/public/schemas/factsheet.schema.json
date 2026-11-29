@@ -1,0 +1,923 @@
+{
+  "$id": "https://cli.bino.bi/schemas/factsheet.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bino build fact sheet",
+  "description": "What one successful `bino build` built and from what: <out-dir>/bino-factsheet-<run-id>.json. Version 1 only grows: new fields can appear, a rename or a change of meaning is a new schema_version. Readers must ignore fields they do not know.",
+  "type": "object",
+  "$defs": {
+    "version": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "drawn": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "What the engine reported for the component after render; null when the layout state could not be joined to it (Grid cells, Tree nodes, SmallMultiple panels, or an engine without layout state).",
+      "properties": {
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "variances": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "title": {
+          "type": "string"
+        },
+        "has_no_data": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "chart_mode": {
+          "type": "string"
+        },
+        "rows": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "columns": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cells": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bars": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "points": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nodes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "edges": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "font_size_px": {
+          "type": "number"
+        },
+        "scale_factor": {
+          "type": "number"
+        },
+        "scale_mode": {
+          "type": "string"
+        },
+        "unit_mode": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scenarios",
+        "variances"
+      ]
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "report_id": {
+      "type": "string"
+    },
+    "started": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "completed": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "duration_ms": {
+      "type": "integer"
+    },
+    "overlay": {
+      "type": "boolean",
+      "description": "True for a build with --overlay (a draft on top of the project)."
+    },
+    "specs_truncated": {
+      "type": "boolean",
+      "description": "True when the file was over the size cap and documents[].spec was dropped."
+    },
+    "tool": {
+      "type": "object",
+      "properties": {
+        "cli_version": {
+          "type": "string"
+        },
+        "cli_commit": {
+          "type": "string"
+        },
+        "engine_version": {
+          "type": "string"
+        },
+        "engine_pinned": {
+          "type": "boolean"
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/version"
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/version"
+          }
+        }
+      },
+      "required": [
+        "cli_version",
+        "cli_commit",
+        "engine_version",
+        "engine_pinned",
+        "plugins",
+        "packages"
+      ]
+    },
+    "build": {
+      "type": "object",
+      "properties": {
+        "out_dir": {
+          "type": "string"
+        },
+        "artefacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude_artefacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "data_mode": {
+          "type": "string"
+        },
+        "data_validation": {
+          "type": "string"
+        },
+        "no_lint": {
+          "type": "boolean"
+        },
+        "no_graph": {
+          "type": "boolean"
+        },
+        "layout_state": {
+          "type": "boolean"
+        },
+        "number_values": {
+          "type": "boolean"
+        },
+        "verify_numbers": {
+          "type": "boolean"
+        },
+        "warn_on_query_errors": {
+          "type": "boolean"
+        },
+        "embed_data_csv": {
+          "type": "boolean"
+        },
+        "detailed_execution_plan": {
+          "type": "boolean"
+        },
+        "build_log_format": {
+          "type": "string"
+        },
+        "lint_disabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lint_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "trust_require": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "out_dir",
+        "artefacts",
+        "exclude_artefacts",
+        "data_mode",
+        "data_validation",
+        "no_lint",
+        "no_graph",
+        "layout_state",
+        "number_values",
+        "verify_numbers",
+        "warn_on_query_errors",
+        "embed_data_csv",
+        "detailed_execution_plan",
+        "build_log_format",
+        "lint_disabled",
+        "lint_overrides",
+        "trust_require"
+      ],
+      "description": "Effective build settings. Never holds [build.env] values or the registry token."
+    },
+    "artefacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "ReportArtefact",
+              "DocumentArtefact",
+              "ScreenshotArtefact"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "integer",
+            "description": "PDF pages; for a ScreenshotArtefact the number of images."
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "format": {
+            "type": "string"
+          },
+          "orientation": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "selected_style": {
+            "type": "string"
+          },
+          "i18n_namespace": {
+            "type": "string"
+          },
+          "defaulted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image_format": {
+            "type": "string"
+          },
+          "scale": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer"
+                },
+                "height": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "path",
+                "width",
+                "height"
+              ]
+            }
+          },
+          "signing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "profile": {
+                    "type": "string"
+                  },
+                  "cert_subject": {
+                    "type": "string"
+                  },
+                  "cert_issuer": {
+                    "type": "string"
+                  },
+                  "cert_not_after": {
+                    "type": "string"
+                  },
+                  "signed_at": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "profile",
+                  "cert_subject",
+                  "cert_issuer",
+                  "cert_not_after",
+                  "signed_at"
+                ]
+              }
+            ]
+          },
+          "numbers": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "type": "integer"
+                  },
+                  "matched": {
+                    "type": "integer"
+                  },
+                  "unmatched": {
+                    "type": "integer"
+                  },
+                  "differences": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "values",
+                  "matched",
+                  "unmatched",
+                  "differences"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "file",
+          "pages",
+          "bytes",
+          "duration_ms",
+          "signing",
+          "numbers"
+        ]
+      }
+    },
+    "layout_pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "description": "1-based position among the rendered LayoutPages, not the physical PDF page."
+          },
+          "name": {
+            "type": "string",
+            "description": "metadata.name of the LayoutPage."
+          },
+          "page": {
+            "type": "string",
+            "description": "The rendered page: name, with a #KEY=value suffix for a page with params."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "type": "string"
+          },
+          "orientation": {
+            "type": "string"
+          },
+          "ruleset": {
+            "type": "string"
+          },
+          "selected_style": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "artefact",
+          "index",
+          "name",
+          "page",
+          "params",
+          "format",
+          "orientation",
+          "ruleset",
+          "selected_style"
+        ]
+      }
+    },
+    "skipped_pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "format_mismatch",
+              "constraint"
+            ]
+          }
+        },
+        "required": [
+          "artefact",
+          "name",
+          "reason"
+        ]
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "layout_page": {
+            "type": "string"
+          },
+          "layout_page_index": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string",
+            "description": "bino-<kind>-<name>, the id the renderer writes; empty for a Tree node."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "dataset": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Declared scenarios after inherited-closest / inherited-page."
+          },
+          "variances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                },
+                "delta": {
+                  "type": "string"
+                },
+                "sentiment": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token",
+                "type",
+                "base",
+                "delta",
+                "sentiment"
+              ]
+            }
+          },
+          "columns": {
+            "type": "array",
+            "description": "Best effort: the dataset columns the spec reads.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dataset": {
+                  "type": "string"
+                },
+                "column": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "dataset",
+                "column",
+                "role"
+              ]
+            }
+          },
+          "drawn": {
+            "$ref": "#/$defs/drawn"
+          }
+        },
+        "required": [
+          "artefact",
+          "layout_page",
+          "layout_page_index",
+          "id",
+          "kind",
+          "name",
+          "ref",
+          "dataset",
+          "scenarios",
+          "variances",
+          "columns",
+          "drawn"
+        ]
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "ComponentStyle",
+              "RuleSet",
+              "Internationalization",
+              "Asset",
+              "ScalingGroup"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "used_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "artefact",
+          "kind",
+          "name",
+          "used_by"
+        ]
+      }
+    },
+    "datasources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "ephemeral": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "ephemeral"
+        ]
+      }
+    },
+    "datasets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "datasources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "row_count": {
+            "type": "integer"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artefact",
+          "name",
+          "datasources",
+          "row_count",
+          "columns",
+          "cached",
+          "duration_ms"
+        ]
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "project",
+              "registry",
+              "inline"
+            ]
+          },
+          "artefacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "annotations": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "constraints": {},
+          "digest": {
+            "type": "string",
+            "description": "Content digest from the dependency graph; empty with --no-graph."
+          },
+          "spec": {
+            "description": "The spec as written, with ${VAR} kept and values under secret-looking keys replaced by [REDACTED]. null for ConnectionSecret and SigningProfile, and when specs_truncated is true."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "file",
+          "position",
+          "origin",
+          "artefacts",
+          "labels",
+          "annotations",
+          "description",
+          "constraints",
+          "digest",
+          "spec"
+        ]
+      }
+    },
+    "lint": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "column": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "severity",
+          "message",
+          "file",
+          "line",
+          "column",
+          "path"
+        ]
+      }
+    },
+    "layout_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "artefact": {
+            "type": "string"
+          },
+          "component_id": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "artefact",
+          "component_id",
+          "rule",
+          "severity",
+          "kind",
+          "name",
+          "message",
+          "hint"
+        ]
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "started",
+    "completed",
+    "duration_ms",
+    "overlay",
+    "specs_truncated",
+    "tool",
+    "build",
+    "artefacts",
+    "layout_pages",
+    "skipped_pages",
+    "components",
+    "resources",
+    "datasources",
+    "datasets",
+    "documents",
+    "lint",
+    "layout_findings",
+    "warnings"
+  ]
+}
