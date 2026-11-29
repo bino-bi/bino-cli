@@ -28,6 +28,8 @@ type layoutStateCapture struct {
 
 	// Findings are the analyzed results, filled by Handle.
 	Findings []layoutstate.Finding
+	// Snapshot is the decoded capture, nil until one is read.
+	Snapshot *layoutstate.Snapshot
 	analyzed bool
 	// written is set once the snapshot file is on disk.
 	written bool
@@ -71,6 +73,7 @@ func (c *layoutStateCapture) analyze(snapshot []byte, quiet bool) {
 		return
 	}
 	c.Findings = layoutstate.Analyze(snap)
+	c.Snapshot = &snap
 	c.analyzed = true
 }
 

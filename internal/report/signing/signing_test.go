@@ -120,8 +120,12 @@ func TestApply(t *testing.T) {
 			config.PEMSource{Inline: keyPEM},
 			filepath.Join(tmp, "manifest.yaml"),
 		)
-		if err := Apply(context.Background(), profile, pdfPath); err != nil {
+		sig, err := Apply(context.Background(), profile, pdfPath)
+		if err != nil {
 			t.Fatalf("Apply() error = %v", err)
+		}
+		if !strings.Contains(sig.Subject, "CN=") || sig.Issuer == "" || sig.NotAfter.IsZero() || sig.SignedAt.IsZero() {
+			t.Errorf("signature facts incomplete: %+v", sig)
 		}
 
 		signed, err := os.ReadFile(pdfPath)
@@ -167,7 +171,7 @@ func TestApply(t *testing.T) {
 			config.PEMSource{Path: "key.pem"},
 			filepath.Join(tmp, "manifest.yaml"),
 		)
-		if err := Apply(context.Background(), profile, pdfPath); err != nil {
+		if _, err := Apply(context.Background(), profile, pdfPath); err != nil {
 			t.Fatalf("Apply() error = %v", err)
 		}
 
@@ -193,7 +197,7 @@ func TestApply(t *testing.T) {
 			config.PEMSource{Inline: keyPEM},
 			filepath.Join(tmp, "manifest.yaml"),
 		)
-		if err := Apply(ctx, profile, pdfPath); err == nil || !strings.Contains(err.Error(), "context canceled") {
+		if _, err := Apply(ctx, profile, pdfPath); err == nil || !strings.Contains(err.Error(), "context canceled") {
 			t.Errorf("Apply() error = %v, want context canceled", err)
 		}
 	})
@@ -252,7 +256,7 @@ func TestApplyErrors(t *testing.T) {
 			}
 
 			profile := testProfile(tt.cert, tt.key, filepath.Join(tmp, "manifest.yaml"))
-			err = Apply(context.Background(), profile, pdfPath)
+			_, err = Apply(context.Background(), profile, pdfPath)
 			if err == nil {
 				t.Fatal("Apply() should error")
 			}
@@ -283,7 +287,7 @@ func TestApplyErrors(t *testing.T) {
 			config.PEMSource{Inline: keyPEM},
 			filepath.Join(tmp, "manifest.yaml"),
 		)
-		err := Apply(context.Background(), profile, pdfPath)
+		_, err := Apply(context.Background(), profile, pdfPath)
 		if err == nil {
 			t.Fatal("Apply() should error on invalid pdf")
 		}

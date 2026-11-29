@@ -134,6 +134,10 @@ type renderCtx struct {
 	srcLines *sourceLines
 	// srcDoc is the document whose YAML holds the children being rendered.
 	srcDoc *config.Document
+	// facts collects what is drawn, for the build fact sheet; nil means no
+	// collection. factScope is the page and cards being rendered.
+	facts     *factSink
+	factScope factScope
 }
 
 // newRenderCtx creates a render context with a doc index for ref resolution.
@@ -895,6 +899,7 @@ func renderLayoutPage(raw json.RawMessage, docName string, targetFormat string, 
 	}
 
 	if !layoutPageMatchesFormat(payload.Spec.PageFormat, targetFormat) {
+		rc.recordSkippedPage(docName, SkipFormatMismatch)
 		return "", false, nil
 	}
 
@@ -918,6 +923,11 @@ func renderLayoutPage(raw json.RawMessage, docName string, targetFormat string, 
 	// Inherit the artefact-level style when the page doesn't set its own.
 	if payload.Spec.SelectedStyle == "" {
 		payload.Spec.SelectedStyle = rc.inheritedStyle
+	}
+	if rc.facts != nil {
+		c := *rc
+		c.factScope = rc.recordPage(docName, raw, payload.Spec)
+		rc = &c
 	}
 
 	htmlOut, err = renderLayoutContainer("bn-layout-page", payload.Spec, docName, rc)
@@ -1098,6 +1108,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		}
 	}
 	rc.recordDataRefs(effectiveSpec)
+	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, false)
 	rc.noteAnnotationSpec(child, effectiveSpec)
 	rc = rc.withRefSourceDoc(child)
 
@@ -1167,7 +1178,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", false, fmt.Errorf("render layout card child: %w", err)
 		}
-		htmlOut, err := renderLayoutCardContainer(s, rc)
+		htmlOut, err := renderLayoutCardContainer(s, rc.withFactContainer(effectiveSpec))
 		if err != nil {
 			return "", false, err
 		}
@@ -1191,7 +1202,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		if name == "" {
 			name = child.Metadata.Name
 		}
-		htmlOut, err := renderSmallMultipleComponent(s, name, rc.forSmallMultiple())
+		htmlOut, err := renderSmallMultipleComponent(s, name, rc.forSmallMultiple().withoutFacts())
 		if err != nil {
 			return "", false, fmt.Errorf("render small multiple child: %w", err)
 		}
@@ -1465,6 +1476,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 		return "", fmt.Errorf("apply dataset defaults to %s node: %w", node.Kind, err)
 	}
 	rc.recordDataRefs(effectiveSpec)
+	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, true)
 	rc.noteTreeAnnotationSpec(node, effectiveSpec)
 
 	switch node.Kind {
@@ -1522,7 +1534,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", fmt.Errorf("unmarshal layout card spec: %w", err)
 		}
-		return renderLayoutCardContainer(s, rc.withoutAnnotationPage())
+		return renderLayoutCardContainer(s, rc.withoutAnnotationPage().withFactContainer(effectiveSpec))
 	default:
 		// Tree nodes have no metadata; the id is a slot id, not a name.
 		return rc.renderPluginComponent(node.Kind, node.Ref, effectiveSpec, "tree node")
@@ -1696,6 +1708,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 		return "", fmt.Errorf("apply dataset defaults to %s grid child: %w", child.Kind, err)
 	}
 	rc.recordDataRefs(effectiveSpec)
+	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, false)
 	rc.noteGridAnnotationSpec(child, effectiveSpec)
 
 	switch child.Kind {

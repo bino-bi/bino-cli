@@ -55,7 +55,7 @@ func (s *Server) InlayHint(_ context.Context, params *protocol.InlayHintParams) 
 		switch {
 		case source == envSource:
 			label = "from environment"
-		case secretName(name):
+		case SecretName(name):
 			label = "= ****"
 		}
 		hints = append(hints, protocol.InlayHint{
@@ -136,8 +136,8 @@ func paramsAtLine(nodes []*yaml.Node, params [][]config.LayoutPageParamSpec, lin
 	return params[at]
 }
 
-// secretName reports whether a variable name looks like it holds a secret.
-func secretName(name string) bool {
+// SecretName reports whether a variable name looks like it holds a secret.
+func SecretName(name string) bool {
 	u := strings.ToUpper(name)
 	for _, w := range []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "KEY", "CREDENTIAL", "PRIVATE"} {
 		if strings.Contains(u, w) {

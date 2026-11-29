@@ -35,7 +35,7 @@ import (
 //	b := &pipeline.Builder{Workdir: absDir, EngineVersion: ver, ...}
 //	html, assets, diags := ... // render via pipeline functions or Builder helpers
 //	err := b.RenderPDF(ctx, html, assets, pdfOpts)
-//	err = b.SignPDF(ctx, pdfPath, profile)
+//	sig, err := b.SignPDF(ctx, pdfPath, profile)
 type Builder struct {
 	// Workdir is the absolute path to the report project directory.
 	Workdir string
@@ -462,7 +462,7 @@ func (b *Builder) CaptureScreenshotsWithData(ctx context.Context, html []byte, a
 // ---------------------------------------------------------------------------
 
 // SignPDF applies a digital signature to a PDF file using the given signing profile.
-func (b *Builder) SignPDF(ctx context.Context, pdfPath string, profile config.SigningProfile) error {
+func (b *Builder) SignPDF(ctx context.Context, pdfPath string, profile config.SigningProfile) (signing.Signature, error) {
 	return signing.Apply(ctx, profile, pdfPath)
 }
 

@@ -23,10 +23,12 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
 	reportgraph "bino.bi/bino/internal/report/graph"
+	"bino.bi/bino/internal/report/layoutstate"
 	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/numbervalues"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
+	"bino.bi/bino/internal/report/signing"
 	"bino.bi/bino/internal/version"
 	"bino.bi/bino/pkg/duckdb"
 )
@@ -73,6 +75,8 @@ func newBuildCommand() *cobra.Command { //nolint:gocognit,funlen // grandfathere
 		noGraph    bool
 		logSQL     bool
 		noLint     bool
+		// Skip the fact sheet.
+		noFactSheet bool
 
 		// CSV embedding options
 		embedDataCSV      bool
@@ -223,6 +227,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				}
 			}
 			noGraph = env.Resolver.ResolveBool("no-graph", "no-graph", noGraph)
+			noFactSheet = env.Resolver.ResolveBool("no-fact-sheet", "no-fact-sheet", noFactSheet)
 			noLint = env.Resolver.ResolveBool("no-lint", "no-lint", noLint)
 			logSQL = env.Resolver.ResolveBool("log-sql", "log-sql", logSQL)
 			warnOnQueryErrors = env.Resolver.ResolveBool("warn-on-query-errors", "warn-on-query-errors", warnOnQueryErrors)
@@ -474,6 +479,44 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				buildWarnings = append(buildWarnings, shotWarnings...)
 			}
 
+			// The fact sheet is written before the post-build hook, so the
+			// hook can read it.
+			writeFactSheetUnless(noFactSheet, factSheetPath(outputDir, shortRunID), logger, factSheetInput{
+				RunID:         runID,
+				ReportID:      env.ProjectCfg.ReportID,
+				Started:       startTime,
+				Overlay:       overlay != nil,
+				ProjectRoot:   env.ProjectRoot,
+				EngineVersion: env.EngineVersion,
+				EnginePinned:  env.EngineVersionPinned,
+				Plugins:       env.PluginRegistry,
+				Build: fsBuild{
+					OutDir:                relOut(env.ProjectRoot, outputDir),
+					Artefacts:             include,
+					ExcludeArtefacts:      exclude,
+					DataMode:              resolvedDataMode,
+					DataValidation:        dataValidation,
+					NoLint:                noLint,
+					NoGraph:               noGraph,
+					LayoutState:           layoutState,
+					NumberValues:          execCfg.NumberValues,
+					VerifyNumbers:         verifyNumbers,
+					WarnOnQueryErrors:     warnOnQueryErrors,
+					EmbedDataCSV:          embedDataCSV,
+					DetailedExecutionPlan: detailedExecutionPlan,
+					BuildLogFormat:        buildLogFormat,
+					LintDisabled:          env.ProjectCfg.Lint.Disable,
+					LintOverrides:         env.ProjectCfg.Lint.Severity,
+					TrustRequire:          env.ProjectCfg.Trust.Require,
+				},
+				Manifests: manifests,
+				Documents: logDocuments,
+				SpecDocs:  overlay.projectDocuments(loadSpecDocuments(ctx, manifestRoot, env.PluginRegistry)),
+				Results:   buildResults,
+				Lint:      overlay.projectFindings(lintFindings),
+				Warnings:  buildWarnings,
+			})
+
 			// Run post-build hooks
 			if err := env.HookRunner.Run(ctx, "post-build", buildHookEnv); err != nil {
 				return RuntimeError(err)
@@ -531,6 +574,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 	cmd.Flags().StringVar(&chromePath, "chrome-path", "", "Path to chrome-headless-shell binary (default: auto-detected or CHROME_PATH env)")
 	cmd.Flags().BoolVar(&noGraph, "no-graph", false, "Skip writing .bngraph dependency summaries next to PDFs")
 	cmd.Flags().BoolVar(&noLint, "no-lint", false, "Skip running lint rules")
+	cmd.Flags().BoolVar(&noFactSheet, "no-fact-sheet", false, "Skip writing <out-dir>/bino-factsheet-<run-id>.json, the versioned summary of the build")
 	cmd.Flags().BoolVar(&logSQL, "log-sql", false, "Log all executed SQL queries to terminal and build log")
 	cmd.Flags().BoolVar(&layoutState, "layout-state", false,
 		"Write <artefact>.layout.json describing the rendered report, and report render issues (empty components, overflow, diverging scales) as build warnings")
@@ -617,6 +661,36 @@ type artefactResult struct {
 	NumbersWarning string
 	// RenderWarnings are the HTML renderer's findings (dataset defaults).
 	RenderWarnings []string
+	// Facts is what the render drew; Datasets the executed datasets without
+	// their rows; Layout the decoded layout snapshot (nil without one) and
+	// LayoutFindings the findings reported for it. All for the fact sheet.
+	Facts          *render.Facts
+	Datasets       []pipeline.DatasetPayload
+	Layout         *layoutstate.Snapshot
+	LayoutFindings []layoutstate.Finding
+	// Output describes the written PDF.
+	Output outputFacts
+}
+
+// outputFacts describes a written artefact file for the fact sheet.
+type outputFacts struct {
+	Pages     int
+	Bytes     int64
+	Duration  time.Duration
+	Signature *signing.Signature
+}
+
+// pdfOutputFacts reads the page count and size of a written PDF. A failure
+// leaves the value zero: the facts must never fail a build.
+func pdfOutputFacts(path string, start time.Time, sig *signing.Signature) outputFacts {
+	out := outputFacts{Duration: time.Since(start), Signature: sig}
+	if n, err := pdf.PageCount(path); err == nil {
+		out.Pages = n
+	}
+	if info, err := os.Stat(path); err == nil {
+		out.Bytes = info.Size()
+	}
+	return out
 }
 
 type buildArtefactConfig struct {
@@ -669,6 +743,7 @@ func buildArtefact(ctx context.Context, cfg buildArtefactConfig) (artefactResult
 	if err := ctx.Err(); err != nil {
 		return artefactResult{}, err
 	}
+	start := time.Now()
 	logger := cfg.Logger
 	if logger == nil {
 		logger = logx.Nop()
@@ -781,6 +856,7 @@ func buildArtefact(ctx context.Context, cfg buildArtefactConfig) (artefactResult
 		return artefactResult{}, err
 	}
 
+	var sig *signing.Signature
 	if ref := strings.TrimSpace(cfg.Artifact.Spec.SigningProfile); ref != "" {
 		if spinner != nil {
 			spinner.Update(fmt.Sprintf("Signing %s", artefactName))
@@ -793,12 +869,14 @@ func buildArtefact(ctx context.Context, cfg buildArtefactConfig) (artefactResult
 			return artefactResult{}, fmt.Errorf("artefact %s: signing profile %s missing", artefactName, ref)
 		}
 		logger.Debugf("Signing PDF %s with profile %s", pdfPath, ref)
-		if err := cfg.Builder.SignPDF(ctx, pdfPath, profile); err != nil {
+		s, err := cfg.Builder.SignPDF(ctx, pdfPath, profile)
+		if err != nil {
 			if spinner != nil {
 				spinner.StopWithError(fmt.Sprintf("Failed to sign %s", artefactName))
 			}
 			return artefactResult{}, fmt.Errorf("artefact %s: %w", artefactName, err)
 		}
+		sig = &s
 	}
 
 	// Run post-render hook
@@ -821,6 +899,11 @@ func buildArtefact(ctx context.Context, cfg buildArtefactConfig) (artefactResult
 	result.LayoutStatePath = capture.WrittenPath()
 	result.LayoutWarnings = capture.Warnings(artefactName)
 	numbers.apply(&result, renderResult.Datasets)
+	result.Facts = renderResult.Facts
+	result.Datasets = withoutRows(renderResult.Datasets)
+	result.Layout = capture.Snapshot
+	result.LayoutFindings = capture.Findings
+	result.Output = pdfOutputFacts(pdfPath, start, sig)
 	for _, f := range capture.Findings {
 		logger.Warnf("%s", f)
 	}
@@ -870,6 +953,7 @@ func writeGraphReport(g *reportgraph.Graph, root *reportgraph.Node, pdfPath, bas
 type documentArtefactResult struct {
 	Name    string
 	PDFPath string
+	Output  outputFacts
 }
 
 type buildDocumentArtefactConfig struct {
@@ -895,6 +979,7 @@ func buildDocumentArtefact(ctx context.Context, cfg buildDocumentArtefactConfig)
 		return documentArtefactResult{}, err
 	}
 
+	start := time.Now()
 	logger := cfg.Logger
 	artifact := cfg.Artifact
 	artefactName := artifact.Document.Name
@@ -963,6 +1048,7 @@ func buildDocumentArtefact(ctx context.Context, cfg buildDocumentArtefactConfig)
 	}
 
 	// Apply digital signature if configured
+	var sig *signing.Signature
 	ref := strings.TrimSpace(spec.SigningProfile)
 	if ref != "" {
 		if spinner != nil {
@@ -976,19 +1062,21 @@ func buildDocumentArtefact(ctx context.Context, cfg buildDocumentArtefactConfig)
 			return documentArtefactResult{}, fmt.Errorf("document artefact %s: signing profile %s missing", artefactName, ref)
 		}
 		logger.Debugf("Signing PDF %s with profile %s", pdfPath, ref)
-		if err := cfg.Builder.SignPDF(ctx, pdfPath, profile); err != nil {
+		s, err := cfg.Builder.SignPDF(ctx, pdfPath, profile)
+		if err != nil {
 			if spinner != nil {
 				spinner.StopWithError(fmt.Sprintf("Failed to sign %s", artefactName))
 			}
 			return documentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artefactName, err)
 		}
+		sig = &s
 	}
 
 	// Success
 	if spinner != nil {
 		spinner.Stop()
 	}
-	return documentArtefactResult{Name: artefactName, PDFPath: pdfPath}, nil
+	return documentArtefactResult{Name: artefactName, PDFPath: pdfPath, Output: pdfOutputFacts(pdfPath, start, sig)}, nil
 }
 
 // renderDocumentWithCovers prints the cover pages and the body (TOC +
@@ -1169,6 +1257,8 @@ type screenshotArtefactResult struct {
 	Width        int
 	Height       int
 	Error        error
+	// Duration is the time of the whole screenshot artefact.
+	Duration time.Duration
 }
 
 type buildScreenshotArtefactConfig struct {
@@ -1196,6 +1286,7 @@ func buildScreenshotArtefact(ctx context.Context, cfg buildScreenshotArtefactCon
 		logger = logx.Nop()
 	}
 
+	start := time.Now()
 	spinner := cfg.Spinner
 	artefactName := cfg.Artifact.Document.Name
 
@@ -1264,6 +1355,7 @@ func buildScreenshotArtefact(ctx context.Context, cfg buildScreenshotArtefactCon
 	}
 
 	// Convert Builder results to CLI result type
+	duration := time.Since(start)
 	results := make([]screenshotArtefactResult, len(captureResults))
 	for i, r := range captureResults {
 		results[i] = screenshotArtefactResult{
@@ -1274,6 +1366,7 @@ func buildScreenshotArtefact(ctx context.Context, cfg buildScreenshotArtefactCon
 			Width:        r.Width,
 			Height:       r.Height,
 			Error:        r.Error,
+			Duration:     duration,
 		}
 	}
 

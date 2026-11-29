@@ -4,6 +4,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/buildlog"
@@ -377,7 +379,14 @@ type RenderOptions struct {
 type DatasetPayload struct {
 	Name     string
 	JSONRows []byte
-	Columns  []string
+	// Columns are the keys of the first row, in row order.
+	Columns []string
+	// RowCount is the number of rows.
+	RowCount int
+	// Cached is true when the rows came from the dataset cache.
+	Cached bool
+	// Duration is the time the dataset took, see dataset.Result.
+	Duration time.Duration
 }
 
 // RenderResult captures the outcome of rendering HTML from documents.
@@ -392,6 +401,9 @@ type RenderResult struct {
 	Warnings []string
 	// Datasets are the rows of every executed dataset, by name.
 	Datasets []DatasetPayload
+	// Facts is what a build render drew, for the fact sheet; nil outside
+	// build mode.
+	Facts *render.Facts
 }
 
 // FrameRenderResult captures the outcome of a two-phase (frame + context) render.
@@ -456,11 +468,7 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 
 		// Dispatch post-dataset hook if set.
 		if opts.PostDatasetHook != nil {
-			payloads := make([]DatasetPayload, len(datasetResults))
-			for i, r := range datasetResults {
-				payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data}
-			}
-			if hookErr := opts.PostDatasetHook(ctx, payloads); hookErr != nil {
+			if hookErr := opts.PostDatasetHook(ctx, datasetPayloads(datasetResults)); hookErr != nil {
 				logx.FromContext(ctx).Warnf("post-dataset hook error: %v", hookErr)
 			}
 		}
@@ -500,6 +508,7 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 		EmittedData: result.EmittedData,
 		Warnings:    result.Warnings,
 		Datasets:    datasetPayloads(datasetResults),
+		Facts:       result.Facts,
 	}, nil
 }
 
@@ -509,9 +518,49 @@ func datasetPayloads(results []dataset.Result) []DatasetPayload {
 	}
 	payloads := make([]DatasetPayload, len(results))
 	for i, r := range results {
-		payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data}
+		rows, cols := rowShape(r.Data)
+		payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data, Columns: cols, RowCount: rows, Cached: r.Cached, Duration: r.Duration}
 	}
 	return payloads
+}
+
+// rowShape counts the rows of a JSON array of objects and returns the keys
+// of the first row in their order. Malformed input gives what was read so far.
+func rowShape(data []byte) (rows int, columns []string) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return 0, nil
+	}
+	for dec.More() {
+		if rows == 0 {
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+				return rows, columns
+			}
+			for dec.More() {
+				key, err := dec.Token()
+				if err != nil {
+					return rows, columns
+				}
+				if k, ok := key.(string); ok {
+					columns = append(columns, k)
+				}
+				var skip json.RawMessage
+				if err := dec.Decode(&skip); err != nil {
+					return rows, columns
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return rows, columns
+			}
+		} else {
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return rows, columns
+			}
+		}
+		rows++
+	}
+	return rows, columns
 }
 
 // RenderArtefactOptions configures HTML rendering for a specific artifact.
@@ -563,13 +612,15 @@ func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Docum
 		return RenderResult{}, err
 	}
 
+	skipped := constraintSkippedPages(docs, filtered, artifact.Spec.LayoutPages)
+
 	// Select LayoutPages by refs
 	filtered, err = selectLayoutPagesByRefs(filtered, artifact.Spec.LayoutPages)
 	if err != nil {
 		return RenderResult{}, fmt.Errorf("artefact %s: %w", artifact.Document.Name, err)
 	}
 
-	return RenderHTML(ctx, filtered, RenderOptions{
+	result, err := RenderHTML(ctx, filtered, RenderOptions{
 		Workdir:                  workdir,
 		Language:                 artifact.Spec.Language,
 		Orientation:              artifact.Spec.Orientation,
@@ -591,6 +642,28 @@ func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Docum
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
 	})
+	if result.Facts != nil {
+		result.Facts.SkippedPages = append(skipped, result.Facts.SkippedPages...)
+	}
+	return result, err
+}
+
+// constraintSkippedPages lists the LayoutPages the artefact selects that its
+// constraints removed.
+func constraintSkippedPages(all, kept []config.Document, refs config.LayoutPagesOrRefs) []render.SkippedPageFact {
+	keptPages := map[string]bool{}
+	for _, doc := range kept {
+		if doc.Kind == "LayoutPage" {
+			keptPages[doc.Name] = true
+		}
+	}
+	var out []render.SkippedPageFact
+	for _, doc := range all {
+		if doc.Kind == "LayoutPage" && !keptPages[doc.Name] && layoutPageListed(refs, doc.Name) {
+			out = append(out, render.SkippedPageFact{Name: doc.Name, Reason: render.SkipConstraint})
+		}
+	}
+	return out
 }
 
 // RenderScreenshotArtefactOptions configures screenshot artifact HTML rendering.
@@ -859,9 +932,11 @@ func expandLayoutPageWithParams(doc config.Document, params map[string]string) c
 
 	// Generate unique name suffix based on effective param values
 	keys := make([]string, 0, len(doc.Params))
+	pageParams := make(map[string]string, len(doc.Params))
 	for _, def := range doc.Params {
 		if v, ok := effectiveParams[def.Name]; ok {
 			keys = append(keys, def.Name+"="+v)
+			pageParams[def.Name] = v
 		}
 	}
 	var nameSuffix string
@@ -880,6 +955,7 @@ func expandLayoutPageWithParams(doc config.Document, params map[string]string) c
 		Params:         doc.Params,
 		Raw:            []byte(expandedContent),
 		MissingEnvVars: nil, // Params should have resolved any missing vars
+		PageParams:     pageParams,
 	}
 }
 
@@ -1079,11 +1155,7 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 
 		// Dispatch post-dataset hook if set.
 		if opts.PostDatasetHook != nil {
-			payloads := make([]DatasetPayload, len(datasetResults))
-			for i, r := range datasetResults {
-				payloads[i] = DatasetPayload{Name: r.Name, JSONRows: r.Data}
-			}
-			if hookErr := opts.PostDatasetHook(ctx, payloads); hookErr != nil {
+			if hookErr := opts.PostDatasetHook(ctx, datasetPayloads(datasetResults)); hookErr != nil {
 				logx.FromContext(ctx).Warnf("post-dataset hook error: %v", hookErr)
 			}
 		}

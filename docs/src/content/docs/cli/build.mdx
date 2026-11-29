@@ -20,6 +20,7 @@ Common flags:
 - `--exclude-artefact` - skip specified artefact names (can be repeated).
 - `--chrome-path` - path to a Chrome or Chromium binary (default: auto-detected from cache or `CHROME_PATH` env).
 - `--no-graph` - skip writing dependency graph files.
+- `--no-fact-sheet` - skip writing `<out-dir>/bino-factsheet-<id>.json`, the versioned summary of the build. See [Fact Sheet](/cli/build-logs/#fact-sheet).
 - `--no-lint` - skip running lint rules (lint runs by default).
 - `--log-sql` - log executed SQL queries.
 - `--layout-state` - write `<artefact>.layout.json` describing the rendered report and report render issues (empty components, overflow, diverging scales) as build warnings. Without it a build reports only content that is lost: cut off (`layout-overflow`) or not drawn because of an error (`layout-component-error`), one line per component. See [Layout State](/cli/layout-state/).

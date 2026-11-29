@@ -44,6 +44,11 @@ type Result struct {
 	// Defaults are the dataset defaults folded from the rows' `_spec_` columns
 	// (see FoldDefaults); nil when the rows carry none.
 	Defaults Defaults
+	// Cached is true when the rows came from the dataset cache.
+	Cached bool
+	// Duration is the time spent on this dataset: the cache read and checks
+	// for a cached one, the query for an executed one.
+	Duration time.Duration
 }
 
 // Warning represents a non-fatal issue encountered during dataset execution.
@@ -174,6 +179,7 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 		data      json.RawMessage
 		cachePath string
 		warnings  []Warning
+		duration  time.Duration
 	}
 
 	// Check cache for each dataset in parallel
@@ -182,12 +188,17 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 
 	for _, doc := range dataSetDocs {
 		wg.Go(func() {
+			start := time.Now()
 			result := cacheCheckResult{doc: doc}
+			send := func() {
+				result.duration = time.Since(start)
+				resultCh <- result
+			}
 
 			spec, err := parseDataSetSpec(doc.Raw)
 			if err != nil {
 				result.warnings = append(result.warnings, Warning{DataSet: doc.Name, Message: fmt.Sprintf("parse spec: %v", err)})
-				resultCh <- result
+				send()
 				return
 			}
 			result.spec = spec
@@ -208,7 +219,7 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 			if hasEphemeralDep {
 				// Skip cache for datasets with ephemeral dependencies
 				result.cachePath = "" // No caching for ephemeral sources
-				resultCh <- result
+				send()
 				return
 			}
 
@@ -218,7 +229,7 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 
 			result.cachePath, result.data, result.cached = readCache(cacheDir, doc.Name, digest)
 
-			resultCh <- result
+			send()
 		})
 	}
 
@@ -270,7 +281,7 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 			warnings = append(warnings, allNullDerivedSlots(result.doc.Name, result.data, result.spec.Derive)...)
 			defaults, defaultWarnings := FoldDefaults(result.doc.Name, result.data)
 			warnings = append(warnings, defaultWarnings...)
-			results = append(results, Result{Name: result.doc.Name, Data: result.data, Defaults: defaults})
+			results = append(results, Result{Name: result.doc.Name, Data: result.data, Defaults: defaults, Cached: true, Duration: result.duration})
 			continue
 		}
 
@@ -536,6 +547,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 			return results, warnings, err
 		}
 
+		start := time.Now()
 		data, execWarnings, err := executeDataSet(ctx, session, job, opts)
 		if err != nil {
 			if opts != nil && opts.ContinueOnQueryError {
@@ -580,7 +592,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 			}
 		}
 
-		results = append(results, Result{Name: job.doc.Name, Data: data, Defaults: defaults})
+		results = append(results, Result{Name: job.doc.Name, Data: data, Defaults: defaults, Duration: time.Since(start)})
 	}
 
 	return results, warnings, nil

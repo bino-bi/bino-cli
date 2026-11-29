@@ -634,3 +634,19 @@ spec:
 		t.Fatalf("key without macros changed: %s != %s", again, keyWithoutMacros)
 	}
 }
+
+func TestExecute_ReportsCacheHit(t *testing.T) {
+	t.Parallel()
+	workdir, docs := writeProject(t, datasetYAML(`
+  query: SELECT category, "date", "ac1"::DOUBLE AS ac1 FROM sales_csv
+`))
+	for i, wantCached := range []bool{false, true} {
+		results, _, err := Execute(context.Background(), workdir, docs, warnOpts(false))
+		if err != nil {
+			t.Fatalf("run %d: Execute: %v", i, err)
+		}
+		if len(results) != 1 || results[0].Cached != wantCached {
+			t.Fatalf("run %d: results = %+v, want cached %v", i, results, wantCached)
+		}
+	}
+}

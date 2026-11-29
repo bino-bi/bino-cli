@@ -161,6 +161,8 @@ type Result struct {
 	// Warnings are render-time findings for the build log, e.g. a dataset
 	// that carries defaults but is not a component's primary dataset.
 	Warnings []string
+	// Facts is what a build render drew; nil in the other modes.
+	Facts *Facts
 }
 
 // FrameResult captures a two-phase render output: a lightweight frame HTML
@@ -354,6 +356,9 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 	rc.withDatasetResults(datasetResults)
 	var renderWarnings []string
 	rc.warnings = &renderWarnings
+	if mode == ModeBuild {
+		rc.facts = newFactSink(scalingGroups)
+	}
 	if err := rc.withAnnotations(docs, datasetResults, sources, mode, engineVersion); err != nil {
 		return Result{}, diags, err
 	}
@@ -381,6 +386,9 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 	for _, doc := range docs {
 		switch doc.Kind {
 		case "LayoutPage":
+			if rc.facts != nil {
+				rc.facts.pageParams = doc.PageParams
+			}
 			htmlContent, include, err := renderLayoutPage(doc.Raw, doc.Name, targetFormat, targetOrientation, rc.withSourceDoc(doc))
 			if err != nil {
 				return Result{}, diags, fmt.Errorf("render: layout page %s: %w", doc.Name, err)
@@ -428,7 +436,11 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 	}
 	headMarkup := fontMarkup + extraHeadMarkup
 	markup := fmt.Sprintf(baseTemplate, html.EscapeString(locale), engineVersion, engineVersion, headMarkup, contextAttrs, html.EscapeString(locale), body.String())
-	return Result{HTML: []byte(markup), LocalAssets: localAssets, EmittedData: emitted, Warnings: renderWarnings}, diags, nil
+	result := Result{HTML: []byte(markup), LocalAssets: localAssets, EmittedData: emitted, Warnings: renderWarnings}
+	if rc.facts != nil {
+		result.Facts = &rc.facts.facts
+	}
+	return result, diags, nil
 }
 
 // GenerateFrameAndContext produces a two-phase render output for preview mode.

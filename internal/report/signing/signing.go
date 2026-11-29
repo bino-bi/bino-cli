@@ -16,42 +16,51 @@ import (
 	"bino.bi/bino/internal/report/config"
 )
 
+// Signature describes the certificate a PDF was signed with.
+type Signature struct {
+	Subject  string
+	Issuer   string
+	NotAfter time.Time
+	SignedAt time.Time
+}
+
 // Apply signs the provided PDF using the supplied SigningProfile definition.
-func Apply(ctx context.Context, profile config.SigningProfile, pdfPath string) error {
+func Apply(ctx context.Context, profile config.SigningProfile, pdfPath string) (Signature, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return Signature{}, err
 	}
 
 	certPEM, err := resolvePEM(profile.Spec.Certificate, profile.Document.File)
 	if err != nil {
-		return fmt.Errorf("load certificate for SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("load certificate for SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
 	keyPEM, err := resolvePEM(profile.Spec.PrivateKey, profile.Document.File)
 	if err != nil {
-		return fmt.Errorf("load private key for SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("load private key for SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
 	keyPair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return fmt.Errorf("parse key pair for SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("parse key pair for SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
 	cert, err := loadCertificate(keyPair)
 	if err != nil {
-		return fmt.Errorf("parse certificate for SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("parse certificate for SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
 	signer, err := extractSigner(keyPair)
 	if err != nil {
-		return fmt.Errorf("SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
 	chains, err := buildCertificateChains(keyPair)
 	if err != nil {
-		return fmt.Errorf("SigningProfile %s: %w", profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("SigningProfile %s: %w", profile.Document.Name, err)
 	}
 
+	signedAt := time.Now().Local()
 	signData := sign.SignData{
 		Signature: sign.SignDataSignature{
 			CertType:   mapCertType(profile.Spec.CertType),
@@ -61,7 +70,7 @@ func Apply(ctx context.Context, profile config.SigningProfile, pdfPath string) e
 				Location:    profile.Spec.Signer.Location,
 				Reason:      profile.Spec.Signer.Reason,
 				ContactInfo: profile.Spec.Signer.Contact,
-				Date:        time.Now().Local(),
+				Date:        signedAt,
 			},
 		},
 		Signer:            signer,
@@ -73,29 +82,34 @@ func Apply(ctx context.Context, profile config.SigningProfile, pdfPath string) e
 
 	tmpFile, err := os.CreateTemp(filepath.Dir(pdfPath), ".bnr-signed-*.pdf")
 	if err != nil {
-		return fmt.Errorf("create temp signed PDF: %w", err)
+		return Signature{}, fmt.Errorf("create temp signed PDF: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	if err := tmpFile.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("close temp signed PDF: %w", err)
+		return Signature{}, fmt.Errorf("close temp signed PDF: %w", err)
 	}
 
 	if err := sign.SignFile(pdfPath, tmpPath, signData); err != nil { //nolint:staticcheck // new builder API is still a release candidate
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("sign %s using profile %s: %w", pdfPath, profile.Document.Name, err)
+		return Signature{}, fmt.Errorf("sign %s using profile %s: %w", pdfPath, profile.Document.Name, err)
 	}
 
 	if err := ctx.Err(); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return Signature{}, err
 	}
 
 	if err := os.Rename(tmpPath, pdfPath); err != nil {
 		_ = os.Remove(tmpPath)
-		return fmt.Errorf("replace %s with signed output: %w", pdfPath, err)
+		return Signature{}, fmt.Errorf("replace %s with signed output: %w", pdfPath, err)
 	}
-	return nil
+	return Signature{
+		Subject:  cert.Subject.String(),
+		Issuer:   cert.Issuer.String(),
+		NotAfter: cert.NotAfter,
+		SignedAt: signedAt,
+	}, nil
 }
 
 func resolvePEM(src config.PEMSource, manifestPath string) ([]byte, error) {

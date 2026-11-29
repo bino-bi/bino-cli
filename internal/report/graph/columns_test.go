@@ -459,13 +459,11 @@ func TestBuildColumnsRefGridTree(t *testing.T) {
 
 func TestVarianceTokens_OperationSentiment(t *testing.T) {
 	for _, token := range []string{"dac1_pl1_op", "drac1_pl1_opinv"} {
-		for name, re := range map[string]interface{ FindStringSubmatch(string) []string }{
-			"varianceToken": varianceToken,
-			"measureToken":  measureToken,
-		} {
-			if m := re.FindStringSubmatch(token); m == nil || m[0] != token || m[1] != "ac1" || m[2] != "pl1" {
-				t.Errorf("%s %s: match = %q", name, token, m)
-			}
+		if m := varianceToken.FindStringSubmatch(token); m == nil || m[0] != token || m[1] != "ac1" || m[2] != "pl1" {
+			t.Errorf("varianceToken %s: match = %q", token, m)
+		}
+		if v, ok := ParseVariance(token); !ok || v.Base != "ac1" || v.Delta != "pl1" {
+			t.Errorf("ParseVariance %s = %+v, %v", token, v, ok)
 		}
 	}
 	for _, token := range []string{"dac1_pl1_opx", "dac1_pl1_opinvx"} {
@@ -493,5 +491,47 @@ func TestColumnRefsTableOrderMeasure(t *testing.T) {
 		if strings.Contains(ref, "@") || strings.Contains(ref, "dac1") {
 			t.Errorf("order token leaked as a column: %s", ref)
 		}
+	}
+}
+
+func TestParseVariance(t *testing.T) {
+	t.Parallel()
+	cases := map[string]Variance{
+		"dac1_pp1_pos":   {Token: "dac1_pp1_pos", Type: "d", Base: "ac1", Delta: "pp1", Sentiment: "pos"},
+		"drfc1_pl2":      {Token: "drfc1_pl2", Type: "dr", Base: "fc1", Delta: "pl2"},
+		" DAC2_PP1_neg ": {Token: "DAC2_PP1_neg", Type: "d", Base: "ac2", Delta: "pp1", Sentiment: "neg"},
+	}
+	for tok, want := range cases {
+		if got, ok := ParseVariance(tok); !ok || got != want {
+			t.Errorf("ParseVariance(%q) = %+v, %v; want %+v", tok, got, ok, want)
+		}
+	}
+	for _, tok := range []string{"ac1", "dac5_pp1_pos", "dac1_pp1_up", ""} {
+		if _, ok := ParseVariance(tok); ok {
+			t.Errorf("ParseVariance(%q) matched", tok)
+		}
+	}
+}
+
+func TestDeclaredReadsInheritance(t *testing.T) {
+	t.Parallel()
+	page := json.RawMessage(`{"spec":{"titleScenarios":["ac1","pp1"],"titleVariances":"dac1_pp1_pos"},"metadata":{"name":"p"}}`)
+	card := json.RawMessage(`{"titleScenarios":"ac1, fc1","titleVariances":"inherited-page"}`)
+	spec := json.RawMessage(`{"dataset":"sales","scenarios":"inherited-closest","variances":"inherited-page"}`)
+
+	got := DeclaredReads("Table", spec, []string{"sales"}, []json.RawMessage{page, card})
+	if !slices.Equal(got.Scenarios, []string{"ac1", "fc1"}) {
+		t.Errorf("scenarios = %v, want the card's", got.Scenarios)
+	}
+	if !slices.Equal(got.Variances, []string{"dac1_pp1_pos"}) {
+		t.Errorf("variances = %v, want the page's", got.Variances)
+	}
+	if len(got.Columns) == 0 {
+		t.Error("no columns")
+	}
+
+	own := DeclaredReads("ChartTime", json.RawMessage(`{"scenarios":["ac1"]}`), nil, []json.RawMessage{page})
+	if !slices.Equal(own.Scenarios, []string{"ac1"}) || own.Variances != nil {
+		t.Errorf("own lists = %+v", own)
 	}
 }
