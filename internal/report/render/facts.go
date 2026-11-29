@@ -94,10 +94,8 @@ type factScope struct {
 
 // within returns the scope of the children of a container with spec raw.
 func (s factScope) within(raw json.RawMessage) factScope {
-	c := make([]json.RawMessage, len(s.containers), len(s.containers)+1)
-	copy(c, s.containers)
-	c = append(c, raw)
-	s.containers = c
+	// Clip makes append copy, so sibling scopes never share a backing array.
+	s.containers = append(slices.Clip(s.containers), raw)
 	return s
 }
 
