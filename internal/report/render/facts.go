@@ -137,7 +137,8 @@ func (rc *renderCtx) recordPage(docName string, raw json.RawMessage, s layoutPag
 		RuleSet:       s.Ruleset,
 		SelectedStyle: s.SelectedStyle,
 	})
-	rc.recordResources("LayoutPage/"+docName, raw)
+	// The page without the #KEY=value suffix: a param value can be a secret.
+	rc.recordResources("LayoutPage/"+page, raw)
 	rc.facts.pageParams = nil
 	return factScope{pageIndex: idx, page: docName}.within(raw)
 }

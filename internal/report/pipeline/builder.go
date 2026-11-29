@@ -70,6 +70,9 @@ type Builder struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DatasetShape counts the rows and reads the columns of every executed
+	// dataset of a report artefact, for the build fact sheet.
+	DatasetShape bool
 	// KindProvider supplies plugin kinds for document data scoping. May be nil.
 	KindProvider config.KindProvider
 }
@@ -99,6 +102,7 @@ func (b *Builder) RenderArtefactHTML(ctx context.Context, docs []config.Document
 		PluginOptions:            b.PluginOptions,
 		PostRenderHTMLHook:       b.PostRenderHTMLHook,
 		PostDatasetHook:          b.PostDatasetHook,
+		DatasetShape:             b.DatasetShape,
 	})
 }
 

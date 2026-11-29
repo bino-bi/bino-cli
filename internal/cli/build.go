@@ -429,6 +429,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				PostRenderHTMLHook:       postRenderHTMLHook,
 				PostDatasetHook:          postDatasetHook,
 				KindProvider:             env.PluginRegistry,
+				DatasetShape:             !noFactSheet,
 			}
 
 			execCfg := buildExecutionConfig{

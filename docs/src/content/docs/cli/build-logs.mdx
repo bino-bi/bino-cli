@@ -144,7 +144,7 @@ WHERE list_contains(c.scenarios, 'ac1');
 | `tool`            | (one object) CLI version and commit, engine version and whether it is pinned, plugins, packages from `bino.lock` |
 | `build`           | (one object) the effective build settings: out dir, selected artefacts, data mode, the `[lint]` and `[trust]` settings |
 | `artefacts`       | built artefact: kind, name, file, `pages`, `bytes`, `duration_ms`, report or document metadata, `signing` (certificate subject, issuer, expiry, signing time), `numbers` with `--verify-numbers` |
-| `layout_pages`    | rendered LayoutPage: `index`, `name`, `page` (with the `#KEY=value` suffix of a page with params), the effective `params`, format, orientation, rule set, style |
+| `layout_pages`    | rendered LayoutPage: `index`, `name`, `page` (the name with a `#KEY=value,...` suffix of the effective params, sorted by name, for a page with params), the effective `params`, format, orientation, rule set, style |
 | `skipped_pages`   | LayoutPage the artefact lists that was not rendered: `reason` is `format_mismatch` or `constraint`    |
 | `components`      | component that was **drawn**: after constraints and `ref:` resolution. See below                       |
 | `resources`       | use of a ComponentStyle, RuleSet, Internationalization namespace, Asset or ScalingGroup, with `used_by` |

@@ -560,7 +560,7 @@ func addRenderFacts(sheet *FactSheet, artefact string, r artefactResult, use fun
 	pageNames := map[string]string{}
 	for _, p := range f.Pages {
 		use("LayoutPage", p.Page, artefact)
-		params, page := redactParams(p.Params, p.Name)
+		params, page := redactParams(p.Params, p.Page)
 		pageNames[p.Name] = page
 		sheet.LayoutPages = append(sheet.LayoutPages, fsLayoutPage{
 			Artefact: artefact, Index: p.Index, Name: p.Page, Page: page, Params: params,
@@ -758,19 +758,25 @@ func addDatasetSources(sheet *FactSheet, docs []config.Document) {
 	}
 }
 
-// redactParams returns the page params and the page name with the values of
-// secret-looking params redacted. A param without a value or default reads
-// the environment, so its value can be a secret.
-func redactParams(params map[string]string, page string) (out map[string]string, redactedPage string) {
+// redactParams returns the page params with the values of secret-looking
+// params redacted, and the page name made from base and those params, sorted
+// by name. A param without a value or default reads the environment, so its
+// value can be a secret.
+func redactParams(params map[string]string, base string) (out map[string]string, page string) {
 	out = make(map[string]string, len(params))
+	pairs := make([]string, 0, len(params))
 	for k, v := range params {
 		if lsp.SecretName(k) {
-			page = strings.Replace(page, k+"="+v, k+"="+redacted, 1)
 			v = redacted
 		}
 		out[k] = v
+		pairs = append(pairs, k+"="+v)
 	}
-	return out, page
+	if len(pairs) == 0 {
+		return out, base
+	}
+	sort.Strings(pairs)
+	return out, base + "#" + strings.Join(pairs, ",")
 }
 
 // redactSecrets replaces every value under a secret-looking key.

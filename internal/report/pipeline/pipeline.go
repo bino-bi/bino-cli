@@ -359,6 +359,9 @@ type RenderOptions struct {
 	// PostDatasetHook is called after dataset execution with the dataset results.
 	// Receives dataset name/JSONRows/columns tuples. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DatasetShape counts the rows and reads the columns of the executed
+	// datasets (RenderResult.Datasets), for the build fact sheet.
+	DatasetShape bool
 
 	// RootComponent, when set, renders the named standalone component directly
 	// inside <bn-context> with no wrapping LayoutPage. Only leaf component kinds
@@ -380,7 +383,7 @@ type DatasetPayload struct {
 	Name     string
 	JSONRows []byte
 	// Columns are the keys of the first row, in row order, and RowCount the
-	// number of rows. Both are set only by a build render.
+	// number of rows. Both are set only with DatasetShape.
 	Columns  []string
 	RowCount int
 	// Cached is true when the rows came from the dataset cache.
@@ -511,7 +514,7 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 		Diagnostics: renderDiags,
 		EmittedData: result.EmittedData,
 		Warnings:    result.Warnings,
-		Datasets:    datasetPayloads(datasetResults, opts.Mode == RenderModeBuild),
+		Datasets:    datasetPayloads(datasetResults, opts.DatasetShape),
 		Facts:       result.Facts,
 	}, nil
 }
@@ -596,6 +599,9 @@ type RenderArtefactOptions struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DatasetShape counts the rows and reads the columns of the executed
+	// datasets (RenderResult.Datasets), for the build fact sheet.
+	DatasetShape bool
 }
 
 // RenderArtefactHTML generates HTML for a specific artifact using its spec settings.
@@ -649,6 +655,7 @@ func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Docum
 		PostDatasetHook:          opts.PostDatasetHook,
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
+		DatasetShape:             opts.DatasetShape,
 	})
 	if result.Facts != nil {
 		result.Facts.SkippedPages = append(skipped, result.Facts.SkippedPages...)
