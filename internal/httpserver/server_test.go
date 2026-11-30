@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1885,5 +1886,53 @@ func TestAddLocalAssetsKeepsWhatIsThere(t *testing.T) {
 	}
 	if _, ok := srv.lookupLocalAsset(""); ok {
 		t.Error("an asset without a path was registered")
+	}
+}
+
+func TestHandleAssetNameWithSlash(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	srv, err := New(Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// URLPaths as the renderer builds them: the name goes through url.PathEscape.
+	srv.SetLocalAssets([]LocalAsset{
+		{URLPath: "/assets/files/" + url.PathEscape("@a/b/x"), FilePath: write("x.svg", "<svg/>"), MediaType: "image/svg+xml"},
+		{URLPath: "/assets/fonts/" + url.PathEscape("@a/b/font"), FilePath: write("f.woff2", "font"), MediaType: "font/woff2"},
+		{URLPath: "/assets/files/" + url.PathEscape("plain"), FilePath: write("p.txt", "plain"), MediaType: "text/plain"},
+	})
+	srv.AddLocalAssets([]LocalAsset{
+		{URLPath: "/assets/files/" + url.PathEscape("@a/b/added"), FilePath: write("a.txt", "added"), MediaType: "text/plain"},
+	})
+
+	tests := []struct {
+		path string
+		want string
+	}{
+		{"/assets/files/@a%2Fb%2Fx", "<svg/>"},
+		{"/assets/fonts/@a%2Fb%2Ffont", "font"},
+		{"/assets/files/plain", "plain"},
+		{"/assets/files/@a%2Fb%2Fadded", "added"},
+	}
+	for _, tt := range tests {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tt.path, nil)
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", tt.path, w.Code)
+			continue
+		}
+		if got := w.Body.String(); got != tt.want {
+			t.Errorf("%s: body = %q, want %q", tt.path, got, tt.want)
+		}
 	}
 }

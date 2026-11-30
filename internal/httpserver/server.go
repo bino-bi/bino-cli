@@ -615,7 +615,7 @@ func (s *Server) SetLocalAssets(assets []LocalAsset) {
 		if asset.URLPath == "" || asset.FilePath == "" {
 			continue
 		}
-		table[asset.URLPath] = asset
+		table[assetKey(asset.URLPath)] = asset
 	}
 	s.assetMu.Lock()
 	s.localAssets = table
@@ -633,7 +633,7 @@ func (s *Server) AddLocalAssets(assets []LocalAsset) {
 		if asset.URLPath == "" || asset.FilePath == "" {
 			continue
 		}
-		s.localAssets[asset.URLPath] = asset
+		s.localAssets[assetKey(asset.URLPath)] = asset
 	}
 }
 
@@ -1095,6 +1095,15 @@ func (s *Server) lookupContentFunc(reqPath string) (ContentFunc, bool) {
 		return s.contentFn, true
 	}
 	return s.contentFn, reqPath == "/"
+}
+
+// assetKey decodes a URLPath so it matches r.URL.Path, which the server
+// receives already decoded (an asset named "@a/b/x" is requested as "@a%2Fb%2Fx").
+func assetKey(urlPath string) string {
+	if decoded, err := url.PathUnescape(urlPath); err == nil {
+		return decoded
+	}
+	return urlPath
 }
 
 func (s *Server) lookupLocalAsset(reqPath string) (LocalAsset, bool) {
