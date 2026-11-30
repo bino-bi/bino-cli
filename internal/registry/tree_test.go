@@ -256,12 +256,12 @@ func TestFileTypeForPath(t *testing.T) {
 }
 
 func TestResourceExtAllowed(t *testing.T) {
-	for _, p := range []string{"a.png", "a.JPG", "d/a.parquet", "a.xlsx", "a.csv"} {
+	for _, p := range []string{"a.png", "a.JPG", "d/a.parquet", "a.xlsx", "a.csv", "a.svg"} {
 		if !ResourceExtAllowed(p) {
 			t.Errorf("ResourceExtAllowed(%q) = false", p)
 		}
 	}
-	for _, p := range []string{"a.svg", "a.xls", "a.pdf", "a", "a.exe"} {
+	for _, p := range []string{"a.xls", "a.pdf", "a", "a.exe"} {
 		if ResourceExtAllowed(p) {
 			t.Errorf("ResourceExtAllowed(%q) = true", p)
 		}

@@ -42,8 +42,11 @@ See [Signing a release](/guides/publishing-packages/#signing-a-release).
 The files `[package].include` selects - by default every canonical manifest
 folder plus `resources/`, minus `mocks/`, `reports/` and `.bino/`. Manifests
 (`.yaml`/`.yml`, each possibly a `---` stream) ship as documents; the rest ship
-as resources, limited to `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.csv`,
-`.xlsx` and `.parquet`.
+as resources, limited to `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`,
+`.csv`, `.xlsx` and `.parquet`. An `.svg` may be at most 5 MB. It is rejected if it has script,
+`on*` event handlers, `foreignObject`, XHTML or MathML elements, a DOCTYPE with
+an internal subset, `@import`, `image-set()`, backslash (CSS escape) in CSS, or
+any link other than `#fragment` and `data:image/(png|jpeg|gif|webp)`.
 
 Files may sit at most one directory deep, and a package may hold at most 50
 files (1 MB per manifest, 50 MB per resource).

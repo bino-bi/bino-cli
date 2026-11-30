@@ -47,8 +47,10 @@ preview     = "components/waterfall.yaml#@acme/finance-kit/waterfall"
   `DocumentArtefact`, `ConnectionSecret` or `SigningProfile`. Nothing under `secrets/` or `signing/`.
   No symlinks.
 - **Layout.** At most one directory level (`components/x.yaml`, not `components/a/x.yaml`). Max 50
-  files, 1 MB per manifest, 50 MB per resource. Resources: png, jpg, jpeg, webp, gif, csv, xlsx,
-  parquet.
+  files, 1 MB per manifest, 50 MB per resource. Resources: png, jpg, jpeg, webp, gif, svg, csv,
+  xlsx, parquet. An SVG (max 5 MB) may not contain script, `on*` handlers, `foreignObject`, XHTML or
+  MathML elements, a DOCTYPE internal subset, `@import`, `image-set()`, CSS backslash escapes, or
+  links other than `#fragment` and `data:image/(png|jpeg|gif|webp)`.
 - **Refs.** A ref must point into the package or into a package declared in `[dependencies]`.
 - **Assets.** No absolute `localPath`.
 

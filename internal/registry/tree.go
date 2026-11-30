@@ -79,7 +79,7 @@ var documentExts = []string{".yaml", ".yml"}
 // resourceExts is the server's closed binary allow-list
 // (internal/resources/validate.go allowedTypes). Anything else is refused at
 // publish rather than uploaded and rejected.
-var resourceExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".csv", ".xlsx", ".parquet"}
+var resourceExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".csv", ".xlsx", ".parquet"}
 
 // FileTypeForPath derives a file's type the way the server does: from the
 // extension alone. A .yaml file that does not parse as a bino manifest is

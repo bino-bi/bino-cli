@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -151,6 +152,11 @@ func collectOneFile(abs, slashRel string) (collectedFile, error) {
 		if !registry.ResourceExtAllowed(slashRel) {
 			return collectedFile{}, fmt.Errorf("%w: %s - the registry accepts %s",
 				registry.ErrUnsupportedType, slashRel, strings.Join(registry.ResourceExtensions(), ", "))
+		}
+		if strings.EqualFold(filepath.Ext(slashRel), ".svg") {
+			if err := registry.ValidateSVG(bytes.NewReader(body)); err != nil {
+				return collectedFile{}, fmt.Errorf("%s: %w", slashRel, err)
+			}
 		}
 		f.Digest = registry.ResourceDigest(body)
 		return f, nil

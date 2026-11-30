@@ -296,8 +296,13 @@ func TestPublishRefusesCredentialsAndUnpublishableFiles(t *testing.T) {
 		},
 		{
 			name:  "a resource type the registry does not accept",
-			files: map[string]string{"resources/diagram.svg": "<svg/>"},
+			files: map[string]string{"resources/diagram.bmp": "BM"},
 			want:  "unsupported resource type",
+		},
+		{
+			name:  "an SVG with a script",
+			files: map[string]string{"resources/diagram.svg": `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`},
+			want:  "resources/diagram.svg: unsupported resource type: svg: element <script> not allowed",
 		},
 		{
 			name:  "a file more than one directory deep",
