@@ -59,17 +59,16 @@ var svgCSSForbidden = []string{"@import", "image-set(", "image(", "src(", "eleme
 // The returned error wraps ErrUnsupportedType and names the reason.
 func ValidateSVG(r io.Reader) error {
 	if err := validateSVG(r); err != nil {
-		return fmt.Errorf("%w: svg: %s", ErrUnsupportedType, err)
+		return fmt.Errorf("%w: svg: %w", ErrUnsupportedType, err)
 	}
 	return nil
 }
 
 func validateSVG(r io.Reader) error {
 	cr := &countingReader{r: io.LimitReader(r, MaxSVGSize+1)}
-	br := bufio.NewReader(cr)
-	// encoding/xml reports a UTF-8 BOM as text before the root.
-	if bom, _ := br.Peek(3); string(bom) == "\xef\xbb\xbf" {
-		br.Discard(3)
+	br, err := skipBOM(cr)
+	if err != nil {
+		return err
 	}
 	dec := xml.NewDecoder(br)
 	dec.Strict = true
@@ -87,7 +86,7 @@ func validateSVG(r io.Reader) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("not well-formed XML: %v", err)
+			return fmt.Errorf("not well-formed XML: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.ProcInst:
@@ -210,6 +209,18 @@ func truncate(s string) string {
 		return s[:60] + "..."
 	}
 	return s
+}
+
+// skipBOM drops a leading UTF-8 BOM, which encoding/xml would report as
+// text before the root.
+func skipBOM(r io.Reader) (*bufio.Reader, error) {
+	br := bufio.NewReader(r)
+	if bom, err := br.Peek(3); err == nil && string(bom) == "\xef\xbb\xbf" {
+		if _, err := br.Discard(3); err != nil {
+			return nil, err
+		}
+	}
+	return br, nil
 }
 
 // countingReader counts raw input bytes, before any charset decoding.
