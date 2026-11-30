@@ -243,6 +243,21 @@ export BINO_REGISTRY_TOKEN="bino_pat_..."
 bino registry install
 ```
 
+### Team read tokens
+
+For CI and hosting services, a team read token is usually the better choice.
+A team maintainer creates it on the team's page in the registry web UI
+(section "Read tokens"). It belongs to the team, not to a person, so it keeps
+working when people leave the team. It is read-only: it can resolve, download
+and search the team's private packages and all public packages, and nothing
+else. It cannot publish, tag, deprecate or yank. It also starts with
+`bino_pat_`, so bino uses it exactly like a personal token:
+
+```bash
+export BINO_REGISTRY_TOKEN="bino_pat_..."   # a team read token
+bino registry install
+```
+
 Tokens are listed and revoked in the web UI; `bino registry logout` removes
 and revokes the stored credential.
 
