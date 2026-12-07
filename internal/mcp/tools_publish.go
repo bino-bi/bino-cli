@@ -99,7 +99,8 @@ func (h *handlers) runPublish(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	for _, f := range []string{in.SignKey, in.SignCertChain} {
 		// The human allowed publishing, not signing with any key on disk.
 		if f != "" && !filepath.IsLocal(f) {
-			return errorResult(fmt.Errorf("sign_key and sign_cert_chain must be paths inside the project, got %q", f)), registryPublishOutput{ExitCode: 1}, nil
+			out := registryPublishOutput{ExitCode: 1}
+			return errorResultWith(fmt.Errorf("sign_key and sign_cert_chain must be paths inside the project, got %q", f), out), out, nil
 		}
 	}
 	if in.SignKeyless || in.SignKey != "" || in.SignCertChain != "" {
@@ -139,11 +140,11 @@ func (h *handlers) runPublish(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 		if msg == "" {
 			msg = fmt.Sprintf("bino publish exited with code %d", exitCode)
 		}
-		return errorResult(errors.New(msg)), out, nil
+		return errorResultWith(errors.New(msg), out), out, nil
 	}
 	var res publishOutcome
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
-		return errorResult(fmt.Errorf("parse `bino publish --json` output: %w", err)), out, nil
+		return errorResultWith(fmt.Errorf("parse `bino publish --json` output: %w", err), out), out, nil
 	}
 	out.Result = &res
 	return nil, out, nil

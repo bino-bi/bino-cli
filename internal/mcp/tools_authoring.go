@@ -124,3 +124,12 @@ func errorResult(err error) *mcpsdk.CallToolResult {
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: err.Error()}},
 	}
 }
+
+// errorResultWith is errorResult plus structured output. go-sdk >= 1.9 drops a
+// typed handler's output on error results, so set it here when the agent
+// needs it, e.g. an exit code.
+func errorResultWith(err error, out any) *mcpsdk.CallToolResult {
+	res := errorResult(err)
+	res.StructuredContent = out
+	return res
+}

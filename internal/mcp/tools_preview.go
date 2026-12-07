@@ -69,7 +69,7 @@ func (h *handlers) registerPreviewTools(srv *mcpsdk.Server) {
 			if tail := strings.TrimSpace(p.Output()); tail != "" && out.Status == "stopped" {
 				msg += "\npreview output:\n" + tail
 			}
-			return errorResult(errors.New(msg)), out, nil
+			return errorResultWith(errors.New(msg), out), out, nil
 		}
 		out.Ready = ready
 		return nil, out, nil
