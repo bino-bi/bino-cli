@@ -100,7 +100,10 @@ func newRootCommand() *cobra.Command {
 			skipSetupCheck := cmdName == "setup" || cmdName == "version" || cmdName == "update" ||
 				cmdName == "help" || cmdName == "completion" || cmdName == "about" ||
 				cmdName == "publish"
-			if !skipSetupCheck {
+			// Stateless builds promise that stderr holds only one JSON error,
+			// so neither the banner nor the update notice may print there.
+			stateless := isStatelessBuild(cmd)
+			if !skipSetupCheck && !stateless {
 				state, err := updater.LoadState()
 				if err == nil && !state.SetupCompleted {
 					fmt.Fprintln(os.Stderr, "")
@@ -114,7 +117,7 @@ func newRootCommand() *cobra.Command {
 
 			// Run non-blocking update check in background
 			// Skip if CI=1 or BINO_DISABLE_UPDATE_CHECK=1 (for CI/air-gapped/IDE usage)
-			if os.Getenv("CI") == "" && os.Getenv("BINO_DISABLE_UPDATE_CHECK") == "" {
+			if !stateless && os.Getenv("CI") == "" && os.Getenv("BINO_DISABLE_UPDATE_CHECK") == "" {
 				go func() {
 					if result, _ := updater.CheckForUpdate(ctx); result != nil { //nolint:errcheck // best-effort check; failure just means no update notice
 						// Print to stderr to avoid polluting stdout (e.g. json output)
@@ -199,4 +202,13 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newRegistryCommand())
 	cmd.AddCommand(newPublishCommand())
 	return cmd
+}
+
+// isStatelessBuild reports whether cmd is `bino build --stateless`.
+func isStatelessBuild(cmd *cobra.Command) bool {
+	if cmd.Name() != "build" {
+		return false
+	}
+	v, err := cmd.Flags().GetBool("stateless")
+	return err == nil && v
 }

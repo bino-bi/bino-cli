@@ -30,9 +30,10 @@ package cli
 //     exceeded during rendering.
 //
 // The bytes stream on stdout, so callers should keep stdout as a binary pipe.
-// To keep stderr clean for the JSON error, run with BINO_DISABLE_UPDATE_CHECK=1
-// (or CI=1): the root command's background update check otherwise prints to
-// stderr. Datasource secrets resolve from the process environment via the
+// The root command skips its setup banner and update check in this mode, so
+// stderr holds nothing but the JSON error. The input is limited to
+// BNR_MAX_MANIFEST_BYTES while it is read; larger input fails with
+// invalid_input. Datasource secrets resolve from the process environment via the
 // existing <Field>FromEnv mechanism, which passes through unchanged here.
 
 import (
@@ -53,6 +54,7 @@ import (
 	"bino.bi/bino/internal/pdf"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/pipeline"
+	"bino.bi/bino/internal/runtimecfg"
 )
 
 // statelessErrorCode is a stable, machine-readable error code emitted on stderr
@@ -262,18 +264,35 @@ func streamStatelessFile(cmd *cobra.Command, path string) *statelessError {
 }
 
 // readStatelessInput returns the YAML bytes from inputArg, or from stdin when
-// inputArg is empty or "-".
+// inputArg is empty or "-". It stops reading once the input exceeds
+// MaxManifestBytes, so an oversized input is never held in memory.
 func readStatelessInput(cmd *cobra.Command, inputArg string) ([]byte, *statelessError) {
+	var (
+		r    io.Reader
+		name string
+	)
 	if inputArg == "" || inputArg == "-" {
-		data, err := io.ReadAll(cmd.InOrStdin())
+		r, name = cmd.InOrStdin(), "stdin"
+	} else {
+		f, err := os.Open(inputArg)
 		if err != nil {
-			return nil, newStatelessError(statelessErrInvalidInput, fmt.Errorf("read stdin: %w", err))
+			return nil, newStatelessError(statelessErrInvalidInput, fmt.Errorf("read %s: %w", inputArg, err))
 		}
-		return data, nil
+		defer f.Close() //nolint:errcheck // read-only handle
+		r, name = f, inputArg
 	}
-	data, err := os.ReadFile(inputArg)
+
+	limit := runtimecfg.Current().MaxManifestBytes
+	if limit > 0 {
+		r = io.LimitReader(r, limit+1)
+	}
+	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, newStatelessError(statelessErrInvalidInput, fmt.Errorf("read %s: %w", inputArg, err))
+		return nil, newStatelessError(statelessErrInvalidInput, fmt.Errorf("read %s: %w", name, err))
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return nil, newStatelessError(statelessErrInvalidInput,
+			fmt.Errorf("%s exceeds max manifest bytes (%d, set BNR_MAX_MANIFEST_BYTES)", name, limit))
 	}
 	return data, nil
 }
