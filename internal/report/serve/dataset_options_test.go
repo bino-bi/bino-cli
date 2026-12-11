@@ -1,0 +1,69 @@
+package serve
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"bino.bi/bino/internal/report/config"
+)
+
+func loadOptionDocs(t *testing.T, query string) (string, []config.Document) {
+	t.Helper()
+	workdir := t.TempDir()
+	yaml := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: cities\nspec:\n  query: " + query + "\n"
+	if err := os.WriteFile(filepath.Join(workdir, "cities.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDir(context.Background(), workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	return workdir, docs
+}
+
+// Two params on one DataSet each get their own option list.
+func TestResolveDatasetOptions_SharedDataset(t *testing.T) {
+	workdir, docs := loadOptionDocs(t, "SELECT 'Berlin' AS id, 'Berlin (DE)' AS name")
+	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{
+		{Name: "from", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}},
+		{Name: "to", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id", LabelColumn: "name"}},
+	}}
+
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+
+	if len(got.Failed) != 0 {
+		t.Errorf("failed = %v, want none", got.Failed)
+	}
+	want := map[string]QueryParamOptionItem{
+		"from": {Value: "Berlin", Label: "Berlin"},
+		"to":   {Value: "Berlin", Label: "Berlin (DE)"},
+	}
+	for name, item := range want {
+		if items := got.Items[name]; len(items) != 1 || items[0] != item {
+			t.Errorf("%s options = %v, want [%v]", name, items, item)
+		}
+	}
+}
+
+// A failing options query is reported, not shown as an empty list.
+func TestResolveDatasetOptions_QueryFails(t *testing.T) {
+	workdir, docs := loadOptionDocs(t, "SELECT * FROM no_such_table")
+	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{
+		{Name: "from", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}},
+		{Name: "to", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}},
+		{Name: "region", Type: "select", Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "EU"}}}},
+	}}
+
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+
+	if !got.Failed["from"] || !got.Failed["to"] || got.Failed["region"] {
+		t.Errorf("failed = %v, want from and to", got.Failed)
+	}
+	js := string(buildQueryParamsJSON(route, got))
+	if want := `"name":"from","type":"select","required":true,"options":{},"optionsFailed":true`; !strings.Contains(js, want) {
+		t.Errorf("query params JSON %s does not contain %s", js, want)
+	}
+}

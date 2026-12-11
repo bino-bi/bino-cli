@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 
+	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/pkg/duckdb"
@@ -156,6 +157,8 @@ type queryParamInfo struct {
 	Description string             `json:"description,omitempty"`
 	Required    bool               `json:"required"`
 	Options     *queryParamOptions `json:"options,omitempty"`
+	// OptionsFailed is set when the options of a dataset-backed select could not be loaded.
+	OptionsFailed bool `json:"optionsFailed,omitempty"`
 }
 
 // queryParamOptions holds options for select, number, and number_range type parameters.
@@ -172,20 +175,28 @@ type QueryParamOptionItem struct {
 	Label string `json:"label"`
 }
 
+// DatasetOptions holds the select options loaded from DataSets.
+type DatasetOptions struct {
+	Items  map[string][]QueryParamOptionItem // options per parameter name
+	Failed map[string]bool                   // parameters whose options could not be loaded
+}
+
 // ResolveDatasetOptions resolves select options from datasets for a route's query parameters.
-// Returns a map from parameter name to resolved options.
-func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, routeSpec config.LiveRouteSpec, session *duckdb.Session) map[string][]QueryParamOptionItem {
-	result := make(map[string][]QueryParamOptionItem)
+// Each DataSet runs once, even when several parameters read it. A failed run is
+// logged and its parameters are marked in Failed, so the panel can tell it apart
+// from a query that returned no rows.
+func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
+	result := DatasetOptions{Items: make(map[string][]QueryParamOptionItem), Failed: make(map[string]bool)}
 
 	// Find parameters that need dataset resolution
-	datasetsNeeded := make(map[string]config.LiveQueryParamSpec)
+	var params []config.LiveQueryParamSpec
 	for _, p := range routeSpec.QueryParams {
 		if p.Options != nil && p.Options.Dataset != "" {
-			datasetsNeeded[p.Options.Dataset] = p
+			params = append(params, p)
 		}
 	}
 
-	if len(datasetsNeeded) == 0 {
+	if len(params) == 0 {
 		return result
 	}
 
@@ -196,7 +207,10 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 	}
 	datasetResults, _, err := dataset.Execute(ctx, workdir, docs, execOpts)
 	if err != nil {
-		// Log error but continue - options will be empty
+		logx.FromContext(ctx).Warnf("serve: loading select options failed: %v", err)
+		for _, p := range params {
+			result.Failed[p.Name] = true
+		}
 		return result
 	}
 
@@ -207,8 +221,8 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 	}
 
 	// Resolve options for each parameter
-	for datasetName, paramSpec := range datasetsNeeded {
-		data, ok := datasetResultMap[datasetName]
+	for _, paramSpec := range params {
+		data, ok := datasetResultMap[paramSpec.Options.Dataset]
 		if !ok {
 			continue
 		}
@@ -244,7 +258,7 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 			})
 		}
 
-		result[paramSpec.Name] = items
+		result.Items[paramSpec.Name] = items
 	}
 
 	return result

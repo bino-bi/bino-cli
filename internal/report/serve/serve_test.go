@@ -561,13 +561,13 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 	tests := []struct {
 		name           string
 		routeSpec      config.LiveRouteSpec
-		datasetOptions map[string][]QueryParamOptionItem
+		datasetOptions DatasetOptions
 		wantCount      int
 	}{
 		{
 			name:           "no params",
 			routeSpec:      config.LiveRouteSpec{},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      0,
 		},
 		{
@@ -577,7 +577,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "date", Type: "date"},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      1,
 		},
 		{
@@ -587,7 +587,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "limit", Type: "number", Default: ptr("10")},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      1,
 		},
 		{
@@ -599,7 +599,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "limit", Type: "number", Default: ptr("100")},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      3,
 		},
 	}
@@ -632,7 +632,7 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		},
 	}
 
-	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", nil, map[string]struct{}{"region": {}})
+	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}})
 
 	if !strings.Contains(script, `window.__binoServeConfig = `) {
 		t.Fatalf("script missing config assignment: %s", script)
@@ -726,7 +726,7 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil, "v1.2.3"))
+	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, DatasetOptions{}, "v1.2.3"))
 
 	if !strings.Contains(got, "window.__binoServeConfig") {
 		t.Errorf("missing serve config script: %s", got)

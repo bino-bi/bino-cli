@@ -130,6 +130,9 @@ class BinoControlPanel extends LitElement {
       color: var(--bino-text-secondary);
       margin: 0;
     }
+    .param-options-failed {
+      color: var(--bino-error);
+    }
     .param-input {
       padding: var(--bino-space-sm) 0.75rem;
       border: 1px solid var(--bino-border-light);
@@ -385,6 +388,7 @@ class BinoControlPanel extends LitElement {
           ${param.name}${param.required ? html`<span class="required">*</span>` : ''}
         </label>
         ${param.description ? html`<p class="param-desc">${param.description}</p>` : ''}
+        ${param.optionsFailed ? html`<p class="param-desc param-options-failed">Options could not be loaded.</p>` : ''}
         ${this._buildInput(param, value, value2, isMissing)}
       </div>
     `;

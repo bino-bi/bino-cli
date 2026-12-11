@@ -119,6 +119,9 @@ var Ge=Object.defineProperty;var we=(n,e)=>()=>(n&&(e=n(n=0)),e);var Ye=(n,e)=>{
       color: var(--bino-text-secondary);
       margin: 0;
     }
+    .param-options-failed {
+      color: var(--bino-error);
+    }
     .param-input {
       padding: var(--bino-space-sm) 0.75rem;
       border: 1px solid var(--bino-border-light);
@@ -306,6 +309,7 @@ var Ge=Object.defineProperty;var we=(n,e)=>()=>(n&&(e=n(n=0)),e);var Ye=(n,e)=>{
           ${e.name}${e.required?P`<span class="required">*</span>`:""}
         </label>
         ${e.description?P`<p class="param-desc">${e.description}</p>`:""}
+        ${e.optionsFailed?P`<p class="param-desc param-options-failed">Options could not be loaded.</p>`:""}
         ${this._buildInput(e,r,i,a)}
       </div>
     `}_buildInput(e,t,r,i){var a=e.type||"string",d=e.options||{},m=i?" invalid":"";switch(a){case"number":return P`<input type="number"

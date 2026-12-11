@@ -262,7 +262,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	routeSpec := config.LiveRouteSpec{}
 
 	t.Run("tags present when PWA set", func(t *testing.T) {
-		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", DatasetOptions{}, nil))
 		for _, want := range []string{
 			`<link rel="manifest" href="manifest.webmanifest">`,
 			`<meta name="theme-color" content="#0B5FFF">`,
@@ -283,7 +283,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("absent when PWA nil", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA = nil
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		for _, forbidden := range []string{"manifest.webmanifest", "theme-color", "apple-touch-icon", "serviceWorker"} {
 			if strings.Contains(got, forbidden) {
 				t.Errorf("unexpected %s in output without spec.pwa", forbidden)
@@ -294,7 +294,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("theme-color omitted when empty", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA.ThemeColor = ""
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if strings.Contains(got, "theme-color") {
 			t.Errorf("theme-color emitted despite empty ThemeColor:\n%s", got)
 		}
@@ -307,7 +307,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 			{Asset: "masked", Sizes: "1024x1024", Purpose: "maskable"},
 			{Asset: "large", Sizes: "512x512", Purpose: "any"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if !strings.Contains(got, `<link rel="apple-touch-icon" href="assets/files/large">`) {
 			t.Errorf("apple-touch-icon did not pick the largest any icon:\n%s", got)
 		}
@@ -318,7 +318,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 		live.Spec.PWA.Icons = []config.PWAIcon{
 			{Asset: "masked", Sizes: "512x512", Purpose: "maskable"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if strings.Contains(got, "apple-touch-icon") {
 			t.Errorf("apple-touch-icon emitted without a purpose any icon:\n%s", got)
 		}
@@ -331,7 +331,7 @@ func TestBuildMissingParamsHTMLIncludesPWATags(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, nil, "v1.2.3"))
+	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, DatasetOptions{}, "v1.2.3"))
 	if !strings.Contains(got, `<link rel="manifest" href="manifest.webmanifest">`) {
 		t.Errorf("missing-params page lacks manifest link:\n%s", got)
 	}
