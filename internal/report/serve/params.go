@@ -66,9 +66,9 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 			// The range slider sends its upper end as NAME_max.
 			maxValue, maxSent, valid = requestValue(requestQuery, p.Name+"_max", spec)
 			if valid && sent && maxSent {
-				lo, _ := strconv.ParseFloat(value, 64)
-				hi, _ := strconv.ParseFloat(maxValue, 64)
-				valid = lo <= hi
+				lo, errLo := strconv.ParseFloat(value, 64)
+				hi, errHi := strconv.ParseFloat(maxValue, 64)
+				valid = errLo == nil && errHi == nil && lo <= hi
 			}
 		}
 		if !valid {
@@ -204,9 +204,10 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 
 	// Execute datasets
 	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true}
-	datasetResults, warnings, err := dataset.Execute(ctx, workdir, docs, execOpts)
+	datasetResults, _, err := dataset.Execute(ctx, workdir, docs, execOpts)
+	// The errors are not logged: they can carry DataSource connection details.
 	if err != nil {
-		logx.FromContext(ctx).Warnf("serve: loading select options failed: %v", err)
+		logx.FromContext(ctx).Warnf("serve: loading select options failed")
 		for _, p := range params {
 			result.Failed[p.Name] = true
 		}
@@ -226,11 +227,7 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		data, ok := datasetResultMap[paramSpec.Options.Dataset]
 		if !ok || json.Unmarshal(data, &rows) != nil {
 			result.Failed[paramSpec.Name] = true
-			for _, w := range warnings {
-				if w.DataSet == paramSpec.Options.Dataset {
-					logx.FromContext(ctx).Warnf("serve: loading select options for %s failed: %s", paramSpec.Name, w)
-				}
-			}
+			logx.FromContext(ctx).Warnf("serve: options of %s could not be loaded from DataSet %s", paramSpec.Name, paramSpec.Options.Dataset)
 			continue
 		}
 

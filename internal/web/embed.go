@@ -21,7 +21,7 @@ var assets embed.FS
 // whenever a bino build ships different web files, so caches keyed by it roll.
 var AssetsVersion = sync.OnceValue(func() string {
 	h := sha256.New()
-	_ = fs.WalkDir(assets, ".", func(name string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(assets, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -33,6 +33,9 @@ var AssetsVersion = sync.OnceValue(func() string {
 		_, _ = h.Write(data)
 		return nil
 	})
+	if err != nil {
+		panic("web: hash embedded assets: " + err.Error()) // the embedded FS cannot fail to read
+	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 })
 
