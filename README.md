@@ -98,13 +98,13 @@ Each `bino` release declares the range of `bn-template-engine` versions it suppo
 
 Range syntax follows npm conventions (comparators, hyphen ranges, x-ranges, tilde, caret, AND within an entry, OR across entries) with npm pre-release inclusion semantics: a pre-release version satisfies a range only when at least one comparator in that range explicitly mentions a pre-release of the same `MAJOR.MINOR.PATCH`.
 
-Current supported ranges: `>=1.0.0-alpha, <2.0.0-0` - any 1.x release or pre-release is accepted; 0.x and 2.0.0+ are rejected. To use a specific engine version, pin it in `bino.toml`:
+Current supported ranges: `>=1.0.0-alpha.19, <2.0.0-0` or `>=0.50.0, <1.0.0-0`. The engine left the 1.0.0 pre-releases after `v1.0.0-next.88` and continues as the plain release line from `v0.50.0` on, so new engine releases are `v0.50.x` and later. To use a specific engine version, pin it in `bino.toml`:
 
 ```toml
-engine-version = "v1.0.0-alpha.15"
+engine-version = "v0.50.1"
 ```
 
-If the version is not yet cached locally, run `bino setup --template-engine --engine-version v1.0.0-alpha.15`.
+If the version is not yet cached locally, run `bino setup --template-engine --engine-version v0.50.1`.
 
 <details>
 <summary>Directory structure</summary>
@@ -130,7 +130,7 @@ docs/                    Documentation website (cli.bino.bi)
 
 ### Prerequisites
 
-- Go 1.25 or later
+- Go 1.27 or later
 - CGO enabled (required for DuckDB)
 - Chrome headless shell (for PDF rendering - `bino setup` downloads it automatically)
 

@@ -215,27 +215,6 @@ sys.exit(1)"
   fi
 }
 
-get_checksums_url() {
-  API_URL="https://api.github.com/repos/${REPO}/releases"
-  if [ "$TAG" = "latest" ]; then
-    API_URL="${API_URL}/latest"
-  else
-    API_URL="${API_URL}/tags/${TAG}"
-  fi
-  if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-    curl -sSL "$API_URL" | python3 -c "import sys,json
-j=json.load(sys.stdin)
-assets=j.get('assets',[])
-for a in assets:
-  if a.get('name')=='$CHECKSUM_NAME':
-    print(a.get('browser_download_url'))
-    sys.exit(0)
-sys.exit(1)"
-  else
-    return 1
-  fi
-}
-
 ASSET_URL="$(get_asset_url_via_gh || true)"
 if [ -z "$ASSET_URL" ]; then
   ASSET_URL="$(get_asset_url_via_api || true)"
@@ -246,60 +225,69 @@ if [ -z "$ASSET_URL" ]; then
   exit 2
 fi
 
-CHECKSUMS_URL="$(get_checksums_url || true)"
+# checksums.txt sits next to the archive in the same release.
+CHECKSUMS_URL="${ASSET_URL%/*}/${CHECKSUM_NAME}"
 
 TMPDIR="$(mktemp -d)"
 cleanup() { rm -rf "$TMPDIR"; }
 trap cleanup EXIT
 
 ARCHIVE_PATH="$TMPDIR/$ASSET_NAME"
+CHECKSUMS_PATH="$TMPDIR/$CHECKSUM_NAME"
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  printf "[dry-run] curl -sL -o '%s' '%s'\n" "$ARCHIVE_PATH" "$ASSET_URL"
-else
-  echo "Downloading $ASSET_NAME ..."
-  curl -sL -o "$ARCHIVE_PATH" "$ASSET_URL"
+  printf "[dry-run] curl -fsSL -o '%s' '%s'\n" "$ARCHIVE_PATH" "$ASSET_URL"
+  printf "[dry-run] curl -fsSL -o '%s' '%s'\n" "$CHECKSUMS_PATH" "$CHECKSUMS_URL"
+  printf "[dry-run] verify SHA-256 of '%s' against '%s', stop on any failure\n" "$ASSET_NAME" "$CHECKSUM_NAME"
+  printf "[dry-run] extract '%s' and copy bino to '%s'\n" "$ASSET_NAME" "$INSTALL_DIR"
+  exit 0
 fi
 
-if [ -n "$CHECKSUMS_URL" ]; then
-  CHECKSUMS_PATH="$TMPDIR/$CHECKSUM_NAME"
-  if [ "$DRY_RUN" -eq 1 ]; then
-    printf "[dry-run] curl -sL -o '%s' '%s'\n" "$CHECKSUMS_PATH" "$CHECKSUMS_URL"
-  else
-    echo "Downloading $CHECKSUM_NAME ..."
-    curl -sL -o "$CHECKSUMS_PATH" "$CHECKSUMS_URL"
-  fi
-
-  EXPECTED_SHA="$(grep "${ASSET_NAME}" "$CHECKSUMS_PATH" 2>/dev/null | awk '{print $1}' || true)"
-  if [ -z "$EXPECTED_SHA" ]; then
-    EXPECTED_SHA="$(grep "${ASSET_NAME}" "$CHECKSUMS_PATH" 2>/dev/null | cut -d' ' -f1 || true)"
-  fi
-
-  if [ -n "$EXPECTED_SHA" ]; then
-    if [ "$DRY_RUN" -eq 1 ]; then
-      printf "[dry-run] verify checksum for '%s'\n" "$ASSET_NAME"
-    else
-      echo "Verifying checksum..."
-      if command -v sha256sum >/dev/null 2>&1; then
-        ACTUAL_SHA="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
-      else
-        ACTUAL_SHA="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
-      fi
-      if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
-        echo "ERROR: checksum mismatch for $ASSET_NAME" >&2
-        echo "expected: $EXPECTED_SHA" >&2
-        echo "actual:   $ACTUAL_SHA" >&2
-        exit 3
-      else
-        echo "Checksum OK."
-      fi
-    fi
-  else
-    echo "Warning: checksum for $ASSET_NAME not found in $CHECKSUM_NAME; skipping verification."
-  fi
-else
-  echo "Warning: $CHECKSUM_NAME not found in release; skipping checksum verification."
+echo "Downloading $ASSET_NAME ..."
+if ! curl -fsSL -o "$ARCHIVE_PATH" "$ASSET_URL"; then
+  echo "ERROR: could not download $ASSET_URL" >&2
+  exit 3
 fi
+
+echo "Downloading $CHECKSUM_NAME ..."
+if ! curl -fsSL -o "$CHECKSUMS_PATH" "$CHECKSUMS_URL"; then
+  echo "ERROR: could not download $CHECKSUMS_URL; refusing to install without a checksum." >&2
+  exit 3
+fi
+
+# Exactly one line whose file name (optionally with the '*' binary marker) is the asset name.
+MATCHES="$(awk -v name="$ASSET_NAME" '{ sub(/\r$/, "") } NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "$CHECKSUMS_PATH")"
+if [ -z "$MATCHES" ]; then
+  echo "ERROR: no checksum for $ASSET_NAME in $CHECKSUM_NAME; refusing to install." >&2
+  exit 3
+fi
+if [ "$(printf '%s\n' "$MATCHES" | wc -l | tr -d ' ')" -ne 1 ]; then
+  echo "ERROR: more than one checksum for $ASSET_NAME in $CHECKSUM_NAME; refusing to install." >&2
+  exit 3
+fi
+EXPECTED_SHA="$(printf '%s' "$MATCHES" | tr 'A-F' 'a-f')"
+case "$EXPECTED_SHA" in
+  *[!0-9a-f]*) VALID_SHA=0 ;;
+  *) VALID_SHA=1 ;;
+esac
+if [ "$VALID_SHA" -ne 1 ] || [ "${#EXPECTED_SHA}" -ne 64 ]; then
+  echo "ERROR: checksum for $ASSET_NAME in $CHECKSUM_NAME is not a SHA-256; refusing to install." >&2
+  exit 3
+fi
+
+echo "Verifying checksum..."
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL_SHA="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+else
+  ACTUAL_SHA="$(shasum -a 256 "$ARCHIVE_PATH" | awk '{print $1}')"
+fi
+if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+  echo "ERROR: checksum mismatch for $ASSET_NAME" >&2
+  echo "expected: $EXPECTED_SHA" >&2
+  echo "actual:   $ACTUAL_SHA" >&2
+  exit 3
+fi
+echo "Checksum OK."
 
 WORKDIR="$TMPDIR/work"
 mkdir -p "$WORKDIR"
@@ -318,11 +306,6 @@ fi
 
 echo "Found binary: $BIN_PATH"
 echo "Installing to $INSTALL_DIR"
-if [ "$DRY_RUN" -eq 1 ]; then
-  printf "[dry-run] mkdir -p '%s' && cp '%s' '%s/' && chmod +x '%s/%s'\n" "$INSTALL_DIR" "$BIN_PATH" "$INSTALL_DIR" "$INSTALL_DIR" "$BIN_NAME"
-  exit 0
-fi
-
 mkdir -p "$INSTALL_DIR"
 DLL_PATH="$(find "$WORKDIR" -type f -name duckdb.dll | head -n 1 || true)"
 
