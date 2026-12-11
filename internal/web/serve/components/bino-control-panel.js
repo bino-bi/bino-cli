@@ -1,4 +1,6 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, nothing } from 'lit';
+
+var errorText = 'Enter a valid value.';
 
 class BinoControlPanel extends LitElement {
   static properties = {
@@ -9,6 +11,11 @@ class BinoControlPanel extends LitElement {
     mode: { type: String, reflect: true },
     open: { type: Boolean, reflect: true },
     _loading: { state: true },
+    // Names of params shown in the error state: the server's missing params
+    // until the user edits them, plus required params left empty on Apply.
+    _errors: { state: true },
+    // Server missing params the user has not edited yet; they keep the group highlight.
+    _serverMissing: { state: true },
   };
 
   static styles = css`
@@ -130,7 +137,8 @@ class BinoControlPanel extends LitElement {
       color: var(--bino-text-secondary);
       margin: 0;
     }
-    .param-options-failed {
+    .param-options-failed,
+    .param-error {
       color: var(--bino-error);
     }
     .param-input {
@@ -303,11 +311,26 @@ class BinoControlPanel extends LitElement {
     this.mode = 'pinned';
     this.open = true;
     this._loading = false;
+    this._errors = new Set();
+    this._serverMissing = new Set();
   }
 
+  // inert must be gone before focusFirst moves focus in.
   focusFirst() {
-    var el = this.renderRoot.querySelector('.route-list a, .param-input, .apply-btn');
-    if (el) el.focus();
+    var self = this;
+    this.updateComplete.then(function() {
+      var el = self.renderRoot.querySelector('.route-list a, .param-input, .apply-btn');
+      if (el) el.focus();
+    });
+  }
+
+  willUpdate(changed) {
+    // A closed panel is only moved or shrunk by CSS; inert takes it out of the tab order.
+    if (changed.has('open')) this.inert = !this.open;
+    if (changed.has('missingParams')) {
+      this._errors = new Set(this.missingParams);
+      this._serverMissing = new Set(this.missingParams);
+    }
   }
 
   // Public methods for JS updates (used by serve-app.js)
@@ -380,31 +403,44 @@ class BinoControlPanel extends LitElement {
     }
     value = value || '';
     value2 = value2 || '';
-    var isMissing = this.missingParams.indexOf(param.name) !== -1;
+    var isMissing = this._errors.has(param.name);
+    var fromServer = isMissing && this._serverMissing.has(param.name);
+    var id = 'param-' + param.name;
+    var describedBy = [
+      param.description ? id + '-desc' : '',
+      param.optionsFailed ? id + '-options' : '',
+      isMissing ? id + '-error' : '',
+    ].filter(Boolean).join(' ');
 
     return html`
-      <div class="param-group ${isMissing ? 'missing' : ''}">
-        <label class="param-label" for="param-${param.name}">
-          ${param.name}${param.required ? html`<span class="required">*</span>` : ''}
+      <div class="param-group ${fromServer ? 'missing' : ''}">
+        <label class="param-label" for=${id}>
+          ${param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
         </label>
-        ${param.description ? html`<p class="param-desc">${param.description}</p>` : ''}
-        ${param.optionsFailed ? html`<p class="param-desc param-options-failed">Options could not be loaded.</p>` : ''}
-        ${this._buildInput(param, value, value2, isMissing)}
+        ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
+        ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
+        ${this._buildInput(param, value, value2, isMissing, describedBy)}
+        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${errorText}</p>
       </div>
     `;
   }
 
-  _buildInput(param, value, value2, isMissing) {
+  _buildInput(param, value, value2, isMissing, describedBy) {
     var type = param.type || 'string';
     var opts = param.options || {};
     var invalidClass = isMissing ? ' invalid' : '';
+    var id = 'param-' + param.name;
+    var invalid = isMissing ? 'true' : 'false';
+    var desc = describedBy || nothing;
+    var required = param.required ? 'true' : nothing;
 
     switch (type) {
       case 'number':
         return html`<input type="number"
-          class="param-input${invalidClass}" id="param-${param.name}"
+          class="param-input${invalidClass}" id=${id}
           name=${param.name} .value=${value}
-          data-required=${param.required}
+          data-required=${param.required} data-param=${param.name}
+          aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
           placeholder=${param.default != null ? String(param.default) : ''}
           min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
@@ -424,14 +460,18 @@ class BinoControlPanel extends LitElement {
             </div>
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
+                id=${id} aria-label="${param.name} minimum"
                 name=${param.name} .value=${String(curMin)}
                 min=${minVal} max=${maxVal} step=${stepVal}
-                data-required=${param.required}
+                data-required=${param.required} data-param=${param.name}
+                aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
+                id="${id}-max" aria-label="${param.name} maximum"
                 name="${param.name}_max" .value=${String(curMax)}
                 min=${minVal} max=${maxVal} step=${stepVal}
-                data-required="false"
+                data-required="false" data-param=${param.name}
+                aria-describedby=${desc}
                 @input=${this._onRangeInput}>
             </div>
           </div>`;
@@ -439,8 +479,9 @@ class BinoControlPanel extends LitElement {
 
       case 'select':
         return html`
-          <select class="param-input param-select${invalidClass}"
-            name=${param.name} data-required=${param.required}
+          <select class="param-input param-select${invalidClass}" id=${id}
+            name=${param.name} data-required=${param.required} data-param=${param.name}
+            aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
             ${!param.required ? html`<option value="">-- Select --</option>` : ''}
             ${(opts.items || []).map(item => html`
@@ -451,24 +492,27 @@ class BinoControlPanel extends LitElement {
           </select>`;
 
       case 'date':
-        return html`<input type="date" class="param-input${invalidClass}"
+        return html`<input type="date" class="param-input${invalidClass}" id=${id}
           name=${param.name} .value=${value}
-          data-required=${param.required}
+          data-required=${param.required} data-param=${param.name}
+          aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
           placeholder=${param.default != null ? String(param.default) : ''}
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
 
       case 'date_time':
-        return html`<input type="datetime-local" class="param-input${invalidClass}"
+        return html`<input type="datetime-local" class="param-input${invalidClass}" id=${id}
           name=${param.name} .value=${value}
-          data-required=${param.required}
+          data-required=${param.required} data-param=${param.name}
+          aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
           placeholder=${param.default != null ? String(param.default) : ''}
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
 
       case 'string':
       default:
-        return html`<input type="text" class="param-input${invalidClass}"
+        return html`<input type="text" class="param-input${invalidClass}" id=${id}
           name=${param.name} .value=${value}
-          data-required=${param.required}
+          data-required=${param.required} data-param=${param.name}
+          aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
           placeholder=${param.default != null ? String(param.default) : ''}
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
     }
@@ -521,10 +565,17 @@ class BinoControlPanel extends LitElement {
   }
 
   _onInputChange(e) {
-    var input = e.target;
-    input.classList.remove('invalid');
-    var group = input.closest('.param-group');
-    if (group) group.classList.remove('missing');
+    var name = e.target.dataset.param;
+    if (this._serverMissing.has(name)) {
+      var server = new Set(this._serverMissing);
+      server.delete(name);
+      this._serverMissing = server;
+    }
+    if (this._errors.has(name)) {
+      var errors = new Set(this._errors);
+      errors.delete(name);
+      this._errors = errors;
+    }
   }
 
   _onRangeInput(e) {
@@ -535,19 +586,20 @@ class BinoControlPanel extends LitElement {
     var inputs = this.renderRoot.querySelectorAll('.param-input');
     var params = new URLSearchParams();
     var valid = true;
+    var errors = new Set();
 
     inputs.forEach(function(input) {
       var name = input.name;
       var value = input.value.trim();
       var required = input.dataset.required === 'true';
       if (required && !value) {
-        input.classList.add('invalid');
+        errors.add(input.dataset.param);
         valid = false;
-      } else {
-        input.classList.remove('invalid');
-        if (value) params.set(name, value);
+      } else if (value) {
+        params.set(name, value);
       }
     });
+    this._errors = errors;
 
     if (!valid) return;
 
