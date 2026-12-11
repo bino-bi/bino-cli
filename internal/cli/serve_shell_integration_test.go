@@ -1,0 +1,189 @@
+//go:build integration
+
+package cli
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+
+	"bino.bi/bino/internal/chrome"
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
+)
+
+const shellText = "München – 42 €"
+
+// shellFrame is a report page with a stand-in for the engine's bn-context.
+func shellFrame(title string) []byte {
+	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>` + title + `</title>
+<script>customElements.define('bn-context', class extends HTMLElement {});</script>
+</head><body><bn-context></bn-context></body></html>`)
+}
+
+// serveShell serves /a, /b and /c through the real serve shell. Delays and
+// failures per path are set through the returned controls.
+func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, done func()) {
+	t.Helper()
+	mgr, err := chrome.NewManager()
+	if err != nil {
+		t.Fatalf("chrome manager: %v", err)
+	}
+	chromePath, err := mgr.ResolveExecPath()
+	if err != nil {
+		t.Fatalf("chrome-headless-shell not installed: %v", err)
+	}
+
+	slow, fail = &atomic.Value{}, &atomic.Value{}
+	slow.Store("")
+	fail.Store("")
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: map[string]config.LiveRouteSpec{
+		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"},
+	}}}
+
+	mux := http.NewServeMux()
+	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	for _, p := range []string{"/a", "/b", "/c"} {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Requested-With") != "" {
+				if slow.Load() == p {
+					time.Sleep(time.Second)
+				}
+				if fail.Load() == p {
+					http.Error(w, "boom", http.StatusInternalServerError)
+					return
+				}
+			}
+			name := p[1:]
+			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
+			page := serve.BuildHTML(r.Context(), serve.WithStyles(shellFrame("Title "+name)), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", "", nil, nil)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(page)
+		})
+	}
+	srv := httptest.NewServer(mux)
+
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(chromePath), chromedp.Flag("no-sandbox", true))
+	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	ctx, cancel := chromedp.NewContext(allocCtx)
+	ctx, timeout := context.WithTimeout(ctx, 2*time.Minute)
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a")); err != nil {
+		t.Fatalf("navigate: %v", err)
+	}
+	// alert() would block the page; record it instead.
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.alert = m => { window.lastAlert = m; }`)); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, slow, fail, func() { timeout(); cancel(); allocCancel(); srv.Close() }
+}
+
+type shellState struct {
+	Path, Title, Report, Error string
+}
+
+func readShell(ctx context.Context, t *testing.T) shellState {
+	t.Helper()
+	s, err := chromedp.Run(ctx, chromedp.Evaluate[shellState](`({
+		Path: location.pathname,
+		Title: document.title,
+		Report: document.querySelector('#r')?.textContent || '',
+		Error: document.querySelector('.bino-missing-params-banner')?.textContent || '',
+	})`))
+	if err != nil {
+		t.Fatalf("read shell: %v", err)
+	}
+	return s
+}
+
+func waitShell(ctx context.Context, t *testing.T, ok func(shellState) bool) shellState {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		s := readShell(ctx, t)
+		if ok(s) {
+			return s
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout, shell state %+v", s)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func navigate(ctx context.Context, t *testing.T, path string) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('bino-serve-shell')._navigateTo('`+path+`')`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntegration_ServeShellNonASCII(t *testing.T) {
+	ctx, _, _, done := serveShell(t)
+	defer done()
+
+	waitShell(ctx, t, func(s shellState) bool { return s.Report == "a "+shellText })
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
+}
+
+func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
+	ctx, slow, _, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
+
+	// /b answers after /c, although it was asked first.
+	slow.Store("/b")
+	navigate(ctx, t, "/b")
+	navigate(ctx, t, "/c")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/c" })
+	time.Sleep(1500 * time.Millisecond)
+	s := readShell(ctx, t)
+	if s.Path != "/c" || s.Title != "Title c" || s.Report != "c "+shellText {
+		t.Errorf("after a late older response: %+v, want path, title and report of /c", s)
+	}
+}
+
+func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
+
+	fail.Store("/b")
+	navigate(ctx, t, "/b")
+	var alerted string
+	deadline := time.Now().Add(15 * time.Second)
+	for alerted == "" && time.Now().Before(deadline) {
+		alerted, _ = chromedp.Run(ctx, chromedp.Evaluate[string](`window.lastAlert || ''`))
+		time.Sleep(50 * time.Millisecond)
+	}
+	if alerted == "" {
+		t.Fatal("no failure shown")
+	}
+	if s := readShell(ctx, t); s.Path != "/a" || s.Report != "a "+shellText {
+		t.Errorf("after a failed navigation: %+v, want /a still showing report a", s)
+	}
+}
+
+func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
+
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
+	fail.Store("/a")
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
+		t.Fatal(err)
+	}
+	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	if s.Path != "/a" || s.Report != "" {
+		t.Errorf("after a failed back: %+v, want /a with an error and no report", s)
+	}
+}

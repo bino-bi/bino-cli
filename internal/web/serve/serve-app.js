@@ -256,12 +256,16 @@ class BinoServeShell extends LitElement {
   }
 
   _navigateTo(url) {
-    history.pushState({ url: url }, '', url);
-    this._loadContent(url);
+    this._loadContent(url, true);
   }
 
-  _loadContent(url) {
+  // push: add a history entry once the content is shown. Back/forward loads
+  // pass false, since the browser has already moved the URL.
+  _loadContent(url, push) {
     var self = this;
+    // Only the latest load may touch the page, so a slow older response
+    // cannot show its report under a newer URL.
+    var seq = this._loadSeq = (this._loadSeq || 0) + 1;
     var context = document.querySelector('bn-context');
     if (context) {
       context.style.opacity = '0.5';
@@ -283,14 +287,13 @@ class BinoServeShell extends LitElement {
       return response.text();
     })
     .then(function(responseHtml) {
+      if (seq !== self._loadSeq) return;
       var doc = parser.parseFromString(responseHtml, 'text/html');
 
       // Extract the config script data from the new page
       var configEl = doc.getElementById('bino-serve-config');
       if (!configEl) {
-        console.error('bino: no config script found in response');
-        if (self._controlPanel) self._controlPanel.setLoading(false);
-        return;
+        throw new Error('no config script in response');
       }
 
       var configText = configEl.textContent;
@@ -356,15 +359,41 @@ class BinoServeShell extends LitElement {
         self._controlPanel.setLoading(false);
       }
       self._syncChrome();
+      if (push) {
+        history.pushState({ url: url }, '', url);
+      }
     })
     .catch(function(err) {
+      if (seq !== self._loadSeq) return;
       console.error('bino: navigation failed', err);
       if (self._controlPanel) self._controlPanel.setLoading(false);
-      if (context) {
-        context.style.opacity = '1';
+      if (push) {
+        // The URL was not changed, so the old report still matches it.
+        if (context) {
+          context.style.opacity = '1';
+        }
+        alert('Failed to load: ' + err.message);
+        return;
       }
-      alert('Failed to load: ' + err.message);
+      // Back/forward already changed the URL: do not leave the old report under it.
+      self._showLoadError(err.message);
     });
+  }
+
+  _showLoadError(message) {
+    var bnContext = document.querySelector('bn-context');
+    if (bnContext) bnContext.remove();
+    var existingBanner = this.querySelector('.bino-missing-params-banner');
+    if (existingBanner) existingBanner.remove();
+
+    var banner = document.createElement('div');
+    banner.className = 'bino-missing-params-banner';
+    banner.innerHTML =
+      '<div class="bino-missing-icon">⚠</div>' +
+      '<div class="bino-missing-text"><strong>Failed to load this page</strong><p></p></div>';
+    banner.querySelector('p').textContent = message;
+    this.appendChild(banner);
+    this._outlet.scrollTop = 0;
   }
 }
 
@@ -395,7 +424,7 @@ window.addEventListener('popstate', function(e) {
   if (e.state && e.state.url) {
     var shell = document.querySelector('bino-serve-shell');
     if (shell) {
-      shell._loadContent(e.state.url);
+      shell._loadContent(e.state.url, false);
     }
   }
 });
