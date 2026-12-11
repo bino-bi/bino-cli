@@ -32,25 +32,25 @@ class BinoPdfModal extends LitElement {
 
   static styles = css`
     :host { font-family: var(--bino-font-sans); }
-    .backdrop {
-      position: fixed;
-      inset: 0;
+    .modal::backdrop {
       background: var(--bino-scrim);
-      z-index: var(--bino-z-modal);
-      display: flex;
-      align-items: center;
-      justify-content: center;
     }
     .modal {
+      padding: 0;
+      border: 0;
+      max-width: 1200px;
+      max-height: none;
+      color: inherit;
       background: var(--bino-surface);
       border-radius: var(--bino-radius-lg);
       box-shadow: var(--bino-shadow-page);
       width: 90vw;
-      max-width: 1200px;
       height: 85vh;
-      display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+    .modal[open] {
+      display: flex;
     }
     .modal-header {
       display: flex;
@@ -150,45 +150,48 @@ class BinoPdfModal extends LitElement {
     this._name = '';
     this._controller = null;
     this._boundOnOpen = this._onOpen.bind(this);
-    this._boundOnKeydown = this._onKeydown.bind(this);
   }
 
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener('bino-open-pdf', this._boundOnOpen);
-    document.addEventListener('keydown', this._boundOnKeydown);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener('bino-open-pdf', this._boundOnOpen);
-    document.removeEventListener('keydown', this._boundOnKeydown);
     this._reset();
+  }
+
+  // A modal <dialog> moves focus in, makes the page behind it inert and gives
+  // focus back to the trigger on close.
+  updated() {
+    var dialog = this.renderRoot.querySelector('dialog');
+    if (dialog && !dialog.open) dialog.showModal();
   }
 
   render() {
     if (!this._open) return nothing;
 
     return html`
-      <div class='backdrop' @click=${this._close}>
-        <div class='modal' @click=${this._stop}>
-          <div class='modal-header'>
-            <h2>PDF preview: ${this._name}</h2>
-            ${this._state === 'ready' ? html`
-              <a class='download-btn' href=${this._url}
-                download=${this._name.replace(/[@/]/g, '_') + '-preview.pdf'}>Download</a>
-            ` : ''}
-            <button class='close-btn' title='Close' @click=${this._close}>&times;</button>
-          </div>
-          ${this._renderWarnings()}
-          ${this._renderBody()}
+      <dialog class='modal' aria-labelledby='pdf-title'
+        @click=${this._onDialogClick} @cancel=${this._onCancel} @close=${this._close}>
+        <div class='modal-header'>
+          <h2 id='pdf-title'>PDF preview: ${this._name}</h2>
           ${this._state === 'ready' ? html`
-            <div class='footer'>
-              Every page is marked PREVIEW. For the final PDF run: bino build --artefact ${this._name}
-            </div>
+            <a class='download-btn' href=${this._url}
+              download=${this._name.replace(/[@/]/g, '_') + '-preview.pdf'}>Download</a>
           ` : ''}
+          <button class='close-btn' title='Close' aria-label='Close' autofocus @click=${this._close}>&times;</button>
         </div>
-      </div>
+        ${this._renderWarnings()}
+        ${this._renderBody()}
+        ${this._state === 'ready' ? html`
+          <div class='footer'>
+            Every page is marked PREVIEW. For the final PDF run: bino build --artefact ${this._name}
+          </div>
+        ` : ''}
+      </dialog>
     `;
   }
 
@@ -284,19 +287,24 @@ class BinoPdfModal extends LitElement {
     this._warnings = [];
   }
 
-  _onKeydown(e) {
-    if (this._open && e.key === 'Escape') {
-      this._close();
-    }
+  // The dialog box is filled by its content, so a click on the dialog itself
+  // is a click on the backdrop.
+  _onDialogClick(e) {
+    if (e.target === e.currentTarget) this._close();
+  }
+
+  _onCancel(e) {
+    e.preventDefault();
+    this._close();
   }
 
   _close() {
+    if (!this._open) return;
+    // close() before the dialog leaves the DOM, so focus goes back to the trigger.
+    var dialog = this.renderRoot.querySelector('dialog');
+    if (dialog && dialog.open) dialog.close();
     this._reset();
     this._open = false;
-  }
-
-  _stop(e) {
-    e.stopPropagation();
   }
 }
 
