@@ -4,14 +4,15 @@
 import { Idiomorph } from 'idiomorph';
 
 /**
- * Decode a base64-encoded string. Returns empty string on failure.
+ * Decode base64-encoded UTF-8 text. Returns empty string on failure.
  * @param {string} input
  * @returns {string}
  */
 export function decodeBase64(input) {
   if (!input) return '';
   try {
-    return atob(input);
+    // atob yields one char per byte; the server encodes UTF-8 bytes.
+    return new TextDecoder('utf-8').decode(Uint8Array.from(atob(input), function (c) { return c.charCodeAt(0); }));
   } catch (err) {
     console.error('bino: decode failed', err);
     return '';
