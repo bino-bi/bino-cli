@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
@@ -58,13 +59,23 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 	for _, p := range routeSpec.QueryParams {
 		spec := valueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
+		var maxValue string
+		var maxSent bool
 		if valid && p.Type == "number_range" {
 			// The range slider sends its upper end as NAME_max.
-			_, _, valid = requestValue(requestQuery, p.Name+"_max", spec)
+			maxValue, maxSent, valid = requestValue(requestQuery, p.Name+"_max", spec)
+			if valid && sent && maxSent {
+				lo, _ := strconv.ParseFloat(value, 64)
+				hi, _ := strconv.ParseFloat(maxValue, 64)
+				valid = lo <= hi
+			}
 		}
 		if !valid {
 			result.MissingNames = append(result.MissingNames, p.Name)
 			continue
+		}
+		if maxSent {
+			result.Params[p.Name+"_max"] = maxValue
 		}
 		if sent {
 			result.Params[p.Name] = value

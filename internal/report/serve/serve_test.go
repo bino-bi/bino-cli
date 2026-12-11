@@ -266,7 +266,6 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 				"PRICE":     {"10"},
 				"PRICE_max": {"500"},
 			},
-			// PRICE_max is checked but not merged: the documents never got it.
 			wantParams: map[string]string{
 				"YEAR":         "2025",
 				"REGION":       "US",
@@ -274,17 +273,33 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 				"DAY":          "2024-02-29",
 				"AT":           "2024-01-31T10:30",
 				"PRICE":        "10",
+				"PRICE_max":    "500",
 			},
+		},
+		{
+			name:         "number_range: lower end above upper end",
+			requestQuery: map[string][]string{"PRICE": {"500"}, "PRICE_max": {"10"}},
+			wantRejected: "PRICE",
+		},
+		{
+			name:         "number_range: equal ends pass",
+			requestQuery: map[string][]string{"PRICE": {"10"}, "PRICE_max": {"10"}},
+			wantParams:   map[string]string{"YEAR": "2024", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "10", "PRICE_max": "10"},
+		},
+		{
+			name:         "number_range: upper end alone is merged",
+			requestQuery: map[string][]string{"PRICE_max": {"50"}},
+			wantParams:   map[string]string{"YEAR": "2024", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE_max": "50"},
 		},
 		{
 			name:         "values at options.min pass",
 			requestQuery: map[string][]string{"YEAR": {"2000"}, "PRICE": {"0"}, "PRICE_max": {"0"}},
-			wantParams:   map[string]string{"YEAR": "2000", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "0"},
+			wantParams:   map[string]string{"YEAR": "2000", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "0", "PRICE_max": "0"},
 		},
 		{
 			name:         "values at options.max pass",
 			requestQuery: map[string][]string{"YEAR": {"2030"}, "PRICE": {"1000"}, "PRICE_max": {"1000"}},
-			wantParams:   map[string]string{"YEAR": "2030", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "1000"},
+			wantParams:   map[string]string{"YEAR": "2030", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "1000", "PRICE_max": "1000"},
 		},
 		{
 			name:         "first of repeated values is checked and merged",

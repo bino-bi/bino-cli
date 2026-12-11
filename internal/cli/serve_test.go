@@ -125,6 +125,23 @@ func TestServeCacheKeys_ValueCannotImitateAnotherParam(t *testing.T) {
 	}
 }
 
+// The upper end of a number_range must reach the cache key, or two ranges
+// with the same lower end would share one rendered page.
+func TestServeCacheKeys_RangeUpperEndCounts(t *testing.T) {
+	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{{Name: "PRICE", Type: "number_range", Optional: true}}}
+	a := serve.ValidateAndMergeQueryParams(route, map[string][]string{"PRICE": {"10"}, "PRICE_max": {"50"}})
+	b := serve.ValidateAndMergeQueryParams(route, map[string][]string{"PRICE": {"10"}, "PRICE_max": {"90"}})
+	if !a.IsValid() || !b.IsValid() {
+		t.Fatalf("valid ranges rejected: %v, %v", a.MissingNames, b.MissingNames)
+	}
+	if a.Params["PRICE_max"] != "50" || b.Params["PRICE_max"] != "90" {
+		t.Fatalf("PRICE_max not merged: %v, %v", a.Params, b.Params)
+	}
+	if buildCacheKey("report", a.Params) == buildCacheKey("report", b.Params) {
+		t.Errorf("PRICE_max=50 and PRICE_max=90 share the cache key %q", buildCacheKey("report", a.Params))
+	}
+}
+
 func TestServeRenderCache_LRUBound(t *testing.T) {
 	cache := newServeRenderCache()
 
