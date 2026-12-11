@@ -96,6 +96,9 @@ type ExecuteOptions struct {
 // of declaring datasets; a variable so tests can bump it.
 var shiftMacroRevision = duckdb.ShiftMacroRevision
 
+// cacheKeyVersion is the layout version of the dataset cache key.
+const cacheKeyVersion = 2
+
 // dataSetSpec mirrors the new minimal DataSet spec structure.
 type dataSetSpec struct {
 	Query        reportspec.QueryField `json:"query"`
@@ -342,7 +345,30 @@ func readCache(cacheDir, name, digest string) (path string, data json.RawMessage
 	}
 	path = filepath.Join(cacheDir, fmt.Sprintf("%s-%s.json", name, digest[:16]))
 	data, err := os.ReadFile(path)
-	return path, data, err == nil
+	// A torn or corrupt file is a miss; the fresh result overwrites it.
+	return path, data, err == nil && json.Valid(data)
+}
+
+// writeCache writes a cache file through a temp file and a rename, so a
+// reader never sees a partly written file.
+func writeCache(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	err = errors.Join(err, f.Close())
+	if err == nil {
+		err = os.Chmod(tmp, 0o644) //nolint:gosec // G302: cache files need standard read perms
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 type dataSetJob struct {
@@ -376,6 +402,8 @@ func computeDigestWithDeps(doc config.Document, spec dataSetSpec, dataSourceInde
 	var warnings []Warning
 
 	h := sha256.New()
+	// Bump when the key layout changes, so keys from older binaries never match.
+	fmt.Fprintf(h, "cachekey:%d\x00", cacheKeyVersion)
 	// Include dataset definition in hash
 	h.Write(doc.Raw)
 
@@ -454,8 +482,10 @@ func computeDigestWithDeps(doc config.Document, spec dataSetSpec, dataSourceInde
 			})
 			continue
 		}
+		// The name is part of the entry: two sources that swap contents
+		// must change the key.
 		if fileHash != "" {
-			depHashes = append(depHashes, fileHash)
+			depHashes = append(depHashes, depName+"\x00"+fileHash+"\x00")
 		}
 	}
 
@@ -587,7 +617,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 
 		// Write to cache (skip for ephemeral sources where cachePath is empty)
 		if job.cachePath != "" {
-			if err := os.WriteFile(job.cachePath, data, 0o644); err != nil { //nolint:gosec // G306: cache files need standard read perms
+			if err := writeCache(job.cachePath, data); err != nil {
 				warnings = append(warnings, Warning{DataSet: job.doc.Name, Message: fmt.Sprintf("cache write: %v", err)})
 			}
 		}
