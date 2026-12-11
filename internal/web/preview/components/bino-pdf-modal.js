@@ -175,7 +175,7 @@ class BinoPdfModal extends LitElement {
 
     return html`
       <dialog class='modal' aria-labelledby='pdf-title'
-        @click=${this._onDialogClick} @cancel=${this._onCancel} @close=${this._close}>
+        @click=${this._onDialogClick} @cancel=${this._onCancel} @close=${this._onClose}>
         <div class='modal-header'>
           <h2 id='pdf-title'>PDF preview: ${this._name}</h2>
           ${this._state === 'ready' ? html`
@@ -296,6 +296,12 @@ class BinoPdfModal extends LitElement {
   _onCancel(e) {
     e.preventDefault();
     this._close();
+  }
+
+  // The close event is queued, so it can arrive after the dialog was removed
+  // and a new one opened. Only the dialog still on the page counts.
+  _onClose(e) {
+    if (e.currentTarget.isConnected) this._close();
   }
 
   _close() {

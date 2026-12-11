@@ -72,7 +72,7 @@ func evalJS[T any](ctx context.Context, t *testing.T, expr string) T {
 
 func evalVoid(ctx context.Context, t *testing.T, expr string) {
 	t.Helper()
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](expr)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](expr, chromedp.EvalAwaitPromise)); err != nil {
 		t.Fatalf("evaluate %s: %v", expr, err)
 	}
 }
@@ -105,6 +105,11 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	mux.HandleFunc("/p", func(w http.ResponseWriter, r *http.Request) {
 		page := serve.BuildHTML(r.Context(), serve.WithStyles(shellFrame("P")), []byte(`<bn-context><p id="r">p</p></bn-context>`), artefact, "/p", route, "", "", nil, nil)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	})
+	mux.HandleFunc("/m", func(w http.ResponseWriter, r *http.Request) {
+		page := serve.BuildMissingParamsHTML(artefact, "/m", route, "", []string{"s"}, serve.DatasetOptions{}, "")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})
@@ -144,31 +149,81 @@ func TestIntegration_ControlPanelLabels(t *testing.T) {
 	}
 
 	// Apply with the required field empty: the input is marked invalid and
-	// points at a visible error text; typing clears it again.
+	// points at a visible error text; typing clears it again. A re-render in
+	// between (setLoading) must keep border, ARIA and text in step.
 	evalVoid(ctx, t, panelJS+`.shadowRoot.querySelector('.apply-btn').click()`)
-	state := evalJS[map[string]string](ctx, t, `(() => {
+	checkParamError(ctx, t, "after apply with empty required param", true, false)
+	rerenderPanel(ctx, t)
+	checkParamError(ctx, t, "after apply and a re-render", true, false)
+	typeParam(ctx, t)
+	checkParamError(ctx, t, "after typing a value", false, false)
+	rerenderPanel(ctx, t)
+	checkParamError(ctx, t, "after typing and a re-render", false, false)
+}
+
+// A param the server reports as missing starts in the error state, with the
+// group highlighted, and leaves it once the user types.
+func TestIntegration_ControlPanelServerMissing(t *testing.T) {
+	srv := serveParamsPage(t)
+	defer srv.Close()
+	ctx, done := a11yBrowser(t, srv.URL+"/m", 1200)
+	defer done()
+	waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+
+	checkParamError(ctx, t, "server missing", true, true)
+	rerenderPanel(ctx, t)
+	checkParamError(ctx, t, "server missing after a re-render", true, true)
+	typeParam(ctx, t)
+	checkParamError(ctx, t, "server missing after typing", false, false)
+	rerenderPanel(ctx, t)
+	checkParamError(ctx, t, "server missing after typing and a re-render", false, false)
+}
+
+func rerenderPanel(ctx context.Context, t *testing.T) {
+	t.Helper()
+	evalVoid(ctx, t, `(async () => {
+		const p = `+panelJS+`;
+		p.setLoading(true); await p.updateComplete;
+		p.setLoading(false); await p.updateComplete;
+	})()`)
+}
+
+func typeParam(ctx context.Context, t *testing.T) {
+	t.Helper()
+	evalVoid(ctx, t, `(async () => {
+		const p = `+panelJS+`;
+		const s = p.shadowRoot.getElementById('param-s');
+		s.value = 'v';
+		s.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
+		await p.updateComplete;
+	})()`)
+}
+
+// checkParamError asserts the error state of the required param s in every
+// place it shows: border, group highlight, ARIA and error text.
+func checkParamError(ctx context.Context, t *testing.T, step string, invalid, group bool) {
+	t.Helper()
+	evalVoid(ctx, t, panelJS+`.updateComplete`)
+	got := evalJS[map[string]string](ctx, t, `(() => {
 		const root = `+panelJS+`.shadowRoot;
 		const s = root.getElementById('param-s');
 		const err = root.getElementById('param-s-error');
-		return {invalid: s.getAttribute('aria-invalid'), desc: s.getAttribute('aria-describedby'),
-			hidden: String(err.hidden), text: err.textContent.trim()};
+		return {border: String(s.classList.contains('invalid')),
+			group: String(s.closest('.param-group').classList.contains('missing')),
+			invalid: s.getAttribute('aria-invalid'), desc: s.getAttribute('aria-describedby'),
+			shown: String(!err.hidden && err.textContent.trim() !== '')};
 	})()`)
-	if state["invalid"] != "true" || state["desc"] != "param-s-desc param-s-error" || state["hidden"] != "false" || state["text"] == "" {
-		t.Errorf("after apply with empty required param: %v", state)
+	want := map[string]string{"border": "false", "group": "false", "invalid": "false", "desc": "param-s-desc", "shown": "false"}
+	if invalid {
+		want = map[string]string{"border": "true", "group": "false", "invalid": "true", "desc": "param-s-desc param-s-error", "shown": "true"}
 	}
-	evalVoid(ctx, t, `(() => {
-		const s = `+panelJS+`.shadowRoot.getElementById('param-s');
-		s.value = 'v';
-		s.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
-	})()`)
-	state = evalJS[map[string]string](ctx, t, `(() => {
-		const root = `+panelJS+`.shadowRoot;
-		const s = root.getElementById('param-s');
-		return {invalid: s.getAttribute('aria-invalid'), desc: s.getAttribute('aria-describedby'),
-			hidden: String(root.getElementById('param-s-error').hidden)};
-	})()`)
-	if state["invalid"] != "false" || state["desc"] != "param-s-desc" || state["hidden"] != "true" {
-		t.Errorf("after typing a value: %v", state)
+	if group {
+		want["group"] = "true"
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %s = %q, want %q", step, k, got[k], v)
+		}
 	}
 }
 
@@ -244,7 +299,7 @@ func TestIntegration_PDFDialogFocus(t *testing.T) {
 	const trigger = `document.querySelector('test-trigger').shadowRoot.getElementById('pdf')`
 	inDialog := `(() => { const el = ` + deepActive + `; return !!el && !!` + modal + `.querySelector('dialog')?.contains(el); })()`
 
-	for _, closeBy := range []string{"escape", "button"} {
+	for _, closeBy := range []string{"escape", "button", "backdrop"} {
 		evalVoid(ctx, t, trigger+`.focus()`)
 		pressKey(ctx, t, kb.Enter)
 		waitTrue(ctx, t, `!!`+modal+`.querySelector('dialog[open]')`)
@@ -267,10 +322,22 @@ func TestIntegration_PDFDialogFocus(t *testing.T) {
 			}
 		}
 
-		if closeBy == "escape" {
+		switch closeBy {
+		case "escape":
 			pressKey(ctx, t, kb.Escape)
-		} else {
+		case "button":
 			evalVoid(ctx, t, modal+`.querySelector('.close-btn').click()`)
+		case "backdrop":
+			// A click inside the dialog must not close it; one on the backdrop must.
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(600, 400)); err != nil {
+				t.Fatal(err)
+			}
+			if !evalJS[bool](ctx, t, `!!`+modal+`.querySelector('dialog[open]')`) {
+				t.Fatal("click inside the dialog closed it")
+			}
+			if err := chromedp.Do(ctx, chromedp.MouseClickXY(10, 790)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		waitTrue(ctx, t, `!`+modal+`.querySelector('dialog')`)
 		waitTrue(ctx, t, `(() => { const el = `+deepActive+`; return el === `+trigger+`; })()`)

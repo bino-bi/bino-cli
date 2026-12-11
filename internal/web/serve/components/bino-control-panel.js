@@ -1,5 +1,4 @@
 import { LitElement, html, css, nothing } from 'lit';
-import { live } from 'lit/directives/live.js';
 
 var errorText = 'Enter a valid value.';
 
@@ -12,6 +11,9 @@ class BinoControlPanel extends LitElement {
     mode: { type: String, reflect: true },
     open: { type: Boolean, reflect: true },
     _loading: { state: true },
+    // Names of params shown in the error state: the server's missing params
+    // until the user edits them, plus required params left empty on Apply.
+    _errors: { state: true },
   };
 
   static styles = css`
@@ -307,6 +309,7 @@ class BinoControlPanel extends LitElement {
     this.mode = 'pinned';
     this.open = true;
     this._loading = false;
+    this._errors = new Set();
   }
 
   // inert must be gone before focusFirst moves focus in.
@@ -321,6 +324,7 @@ class BinoControlPanel extends LitElement {
   willUpdate(changed) {
     // A closed panel is only moved or shrunk by CSS; inert takes it out of the tab order.
     if (changed.has('open')) this.inert = !this.open;
+    if (changed.has('missingParams')) this._errors = new Set(this.missingParams);
   }
 
   // Public methods for JS updates (used by serve-app.js)
@@ -393,7 +397,8 @@ class BinoControlPanel extends LitElement {
     }
     value = value || '';
     value2 = value2 || '';
-    var isMissing = this.missingParams.indexOf(param.name) !== -1;
+    var isMissing = this._errors.has(param.name);
+    var fromServer = isMissing && this.missingParams.indexOf(param.name) !== -1;
     var id = 'param-' + param.name;
     var describedBy = [
       param.description ? id + '-desc' : '',
@@ -402,14 +407,14 @@ class BinoControlPanel extends LitElement {
     ].filter(Boolean).join(' ');
 
     return html`
-      <div class="param-group ${isMissing ? 'missing' : ''}">
+      <div class="param-group ${fromServer ? 'missing' : ''}">
         <label class="param-label" for=${id}>
           ${param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
         </label>
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
         ${this._buildInput(param, value, value2, isMissing, describedBy)}
-        <p class="param-desc param-error" id="${id}-error" ?hidden=${live(!isMissing)}>${errorText}</p>
+        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${errorText}</p>
       </div>
     `;
   }
@@ -419,9 +424,8 @@ class BinoControlPanel extends LitElement {
     var opts = param.options || {};
     var invalidClass = isMissing ? ' invalid' : '';
     var id = 'param-' + param.name;
-    // live(): _setInvalid changes these outside the template.
-    var invalid = live(isMissing ? 'true' : 'false');
-    var desc = live(describedBy);
+    var invalid = isMissing ? 'true' : 'false';
+    var desc = describedBy || nothing;
     var required = param.required ? 'true' : nothing;
 
     switch (type) {
@@ -555,32 +559,11 @@ class BinoControlPanel extends LitElement {
   }
 
   _onInputChange(e) {
-    this._setInvalid(e.target.dataset.param, false);
-  }
-
-  // The error state of a param is toggled here, outside the template, so its
-  // ARIA attributes and error text must follow by hand.
-  _setInvalid(name, invalid) {
-    var errorId = 'param-' + name + '-error';
-    var error = this.renderRoot.getElementById(errorId);
-    if (!error) return;
-    var group = error.closest('.param-group');
-    if (!invalid) group.classList.remove('missing');
-    error.hidden = !invalid;
-    group.querySelectorAll('.param-input').forEach(function(el) {
-      var ids = (el.getAttribute('aria-describedby') || '').split(' ').filter(function(x) {
-        return x && x !== errorId;
-      });
-      if (invalid) ids.push(errorId);
-      el.setAttribute('aria-describedby', ids.join(' '));
-      if (!invalid) {
-        el.classList.remove('invalid');
-        el.setAttribute('aria-invalid', 'false');
-      } else if (el.dataset.required === 'true') {
-        el.classList.add('invalid');
-        el.setAttribute('aria-invalid', 'true');
-      }
-    });
+    var name = e.target.dataset.param;
+    if (!this._errors.has(name)) return;
+    var errors = new Set(this._errors);
+    errors.delete(name);
+    this._errors = errors;
   }
 
   _onRangeInput(e) {
@@ -588,26 +571,23 @@ class BinoControlPanel extends LitElement {
   }
 
   _onApply() {
-    var self = this;
     var inputs = this.renderRoot.querySelectorAll('.param-input');
     var params = new URLSearchParams();
     var valid = true;
-    var invalid = {};
+    var errors = new Set();
 
     inputs.forEach(function(input) {
       var name = input.name;
       var value = input.value.trim();
       var required = input.dataset.required === 'true';
       if (required && !value) {
-        invalid[input.dataset.param] = true;
+        errors.add(input.dataset.param);
         valid = false;
       } else if (value) {
         params.set(name, value);
       }
     });
-    inputs.forEach(function(input) {
-      self._setInvalid(input.dataset.param, !!invalid[input.dataset.param]);
-    });
+    this._errors = errors;
 
     if (!valid) return;
 
