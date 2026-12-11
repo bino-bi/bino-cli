@@ -73,7 +73,7 @@ func TestInstallScriptChecksums(t *testing.T) {
 			if tc.dryRun {
 				args = append(args, "--dry-run")
 			}
-			cmd := exec.Command("bash", args...)
+			cmd := exec.CommandContext(t.Context(), "bash", args...)
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 
