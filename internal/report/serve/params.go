@@ -182,9 +182,11 @@ type DatasetOptions struct {
 }
 
 // ResolveDatasetOptions resolves select options from datasets for a route's query parameters.
-// Each DataSet runs once, even when several parameters read it. A failed run is
-// logged and its parameters are marked in Failed, so the panel can tell it apart
-// from a query that returned no rows.
+// Each DataSet runs once, even when several parameters read it. A DataSet that
+// fails is logged and its parameters are marked in Failed, so the panel can tell
+// it apart from a query that returned no rows. Other DataSets of the project may
+// fail too (on the missing-params page a report query often lacks its params);
+// that does not affect the options.
 func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
 	result := DatasetOptions{Items: make(map[string][]QueryParamOptionItem), Failed: make(map[string]bool)}
 
@@ -201,11 +203,8 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 	}
 
 	// Execute datasets
-	var execOpts *dataset.ExecuteOptions
-	if session != nil {
-		execOpts = &dataset.ExecuteOptions{Session: session}
-	}
-	datasetResults, _, err := dataset.Execute(ctx, workdir, docs, execOpts)
+	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true}
+	datasetResults, warnings, err := dataset.Execute(ctx, workdir, docs, execOpts)
 	if err != nil {
 		logx.FromContext(ctx).Warnf("serve: loading select options failed: %v", err)
 		for _, p := range params {
@@ -222,14 +221,16 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 
 	// Resolve options for each parameter
 	for _, paramSpec := range params {
-		data, ok := datasetResultMap[paramSpec.Options.Dataset]
-		if !ok {
-			continue
-		}
-
 		// Parse dataset result as array of objects
 		var rows []map[string]any
-		if err := json.Unmarshal(data, &rows); err != nil {
+		data, ok := datasetResultMap[paramSpec.Options.Dataset]
+		if !ok || json.Unmarshal(data, &rows) != nil {
+			result.Failed[paramSpec.Name] = true
+			for _, w := range warnings {
+				if w.DataSet == paramSpec.Options.Dataset {
+					logx.FromContext(ctx).Warnf("serve: loading select options for %s failed: %s", paramSpec.Name, w)
+				}
+			}
 			continue
 		}
 

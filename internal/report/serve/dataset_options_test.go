@@ -12,10 +12,17 @@ import (
 
 func loadOptionDocs(t *testing.T, query string) (string, []config.Document) {
 	t.Helper()
+	return loadDataSets(t, map[string]string{"cities": query})
+}
+
+func loadDataSets(t *testing.T, queries map[string]string) (string, []config.Document) {
+	t.Helper()
 	workdir := t.TempDir()
-	yaml := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: cities\nspec:\n  query: " + query + "\n"
-	if err := os.WriteFile(filepath.Join(workdir, "cities.yaml"), []byte(yaml), 0o644); err != nil {
-		t.Fatal(err)
+	for name, query := range queries {
+		yaml := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: " + name + "\nspec:\n  query: " + query + "\n"
+		if err := os.WriteFile(filepath.Join(workdir, name+".yaml"), []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	docs, err := config.LoadDir(context.Background(), workdir)
 	if err != nil {
@@ -65,5 +72,25 @@ func TestResolveDatasetOptions_QueryFails(t *testing.T) {
 	js := string(buildQueryParamsJSON(route, got))
 	if want := `"name":"from","type":"select","required":true,"options":{},"optionsFailed":true`; !strings.Contains(js, want) {
 		t.Errorf("query params JSON %s does not contain %s", js, want)
+	}
+}
+
+// A broken DataSet that no option reads does not mark the options as failed.
+func TestResolveDatasetOptions_OtherDatasetFails(t *testing.T) {
+	workdir, docs := loadDataSets(t, map[string]string{
+		"cities": "SELECT 'Berlin' AS id",
+		"sales":  "SELECT * FROM no_such_table",
+	})
+	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{
+		{Name: "from", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}},
+	}}
+
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+
+	if got.Failed["from"] {
+		t.Errorf("from marked failed, failed = %v", got.Failed)
+	}
+	if items := got.Items["from"]; len(items) != 1 || items[0].Value != "Berlin" {
+		t.Errorf("from options = %v, want [Berlin]", items)
 	}
 }
