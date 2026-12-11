@@ -95,16 +95,24 @@ function Get-ReleaseAssetUrl {
 function Get-ChecksumForAsset {
     param([string]$ChecksumContent, [string]$AssetName)
 
+    # Exactly one line whose file name (optionally with the '*' binary marker) is the asset name.
+    $found = @()
     foreach ($line in $ChecksumContent -split "`n") {
-        $line = $line.Trim()
-        if ($line -match "^([a-fA-F0-9]{64})\s+.*$AssetName") {
-            return $matches[1].ToLower()
-        }
-        if ($line -match "$AssetName\s+([a-fA-F0-9]{64})") {
-            return $matches[1].ToLower()
+        $fields = $line.Trim() -split '\s+'
+        if ($fields.Count -eq 2 -and ($fields[1] -ceq $AssetName -or $fields[1] -ceq "*$AssetName")) {
+            $found += $fields[0]
         }
     }
-    return $null
+    if ($found.Count -eq 0) {
+        throw "No checksum for $AssetName in $ChecksumName; refusing to install."
+    }
+    if ($found.Count -gt 1) {
+        throw "More than one checksum for $AssetName in $ChecksumName; refusing to install."
+    }
+    if ($found[0] -notmatch '^[a-fA-F0-9]{64}$') {
+        throw "Checksum for $AssetName in $ChecksumName is not a SHA-256; refusing to install."
+    }
+    return $found[0].ToLower()
 }
 
 function Get-FileHashSHA256 {
@@ -223,7 +231,8 @@ if (-not $assetUrl) {
     Write-Error "Could not find release asset $AssetName in $Repo (tag: $Tag)."
 }
 
-$checksumUrl = Get-ReleaseAssetUrl -Repo $Repo -Tag $Tag -AssetName $ChecksumName
+# checksums.txt sits next to the archive in the same release.
+$checksumUrl = $assetUrl.Substring(0, $assetUrl.LastIndexOf('/') + 1) + $ChecksumName
 
 # Create temp directory
 $tempDir = Join-Path $env:TEMP "bino-install-$(Get-Random)"
@@ -240,28 +249,28 @@ try {
         Invoke-WebRequest -Uri $assetUrl -OutFile $archivePath -UseBasicParsing
     }
 
-    # Download and verify checksum
-    if ($checksumUrl -and -not $DryRun) {
+    # Download and verify checksum. Any failure throws, so nothing is extracted or installed.
+    $checksumPath = Join-Path $tempDir $ChecksumName
+    if ($DryRun) {
+        Write-Host "[dry-run] Would download: $checksumUrl -> $checksumPath"
+        Write-Host "[dry-run] Would verify the SHA-256 of $AssetName against $ChecksumName and stop on any failure"
+    } else {
         Write-Step "Downloading checksums..."
-        $checksumPath = Join-Path $tempDir $ChecksumName
-        Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumPath -UseBasicParsing
+        try {
+            Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumPath -UseBasicParsing
+        } catch {
+            throw "Could not download $checksumUrl; refusing to install without a checksum. $_"
+        }
 
         $checksumContent = Get-Content -Path $checksumPath -Raw
         $expectedHash = Get-ChecksumForAsset -ChecksumContent $checksumContent -AssetName $AssetName
 
-        if ($expectedHash) {
-            Write-Step "Verifying checksum..."
-            $actualHash = Get-FileHashSHA256 -FilePath $archivePath
-
-            if ($expectedHash -ne $actualHash) {
-                Write-Error "Checksum mismatch for $AssetName`nExpected: $expectedHash`nActual:   $actualHash"
-            }
-            Write-Success "Checksum OK."
-        } else {
-            Write-Warning "Checksum for $AssetName not found in $ChecksumName; skipping verification."
+        Write-Step "Verifying checksum..."
+        $actualHash = Get-FileHashSHA256 -FilePath $archivePath
+        if ($expectedHash -ne $actualHash) {
+            throw "Checksum mismatch for $AssetName`nExpected: $expectedHash`nActual:   $actualHash"
         }
-    } elseif (-not $checksumUrl) {
-        Write-Warning "$ChecksumName not found in release; skipping checksum verification."
+        Write-Success "Checksum OK."
     }
 
     # Extract archive
@@ -274,9 +283,11 @@ try {
     }
 
     # Find binary
-    $binPath = Get-ChildItem -Path $extractDir -Filter $BinaryName -Recurse | Select-Object -First 1
-    if (-not $binPath -and -not $DryRun) {
-        Write-Error "Could not find $BinaryName inside the archive."
+    if (-not $DryRun) {
+        $binPath = Get-ChildItem -Path $extractDir -Filter $BinaryName -Recurse | Select-Object -First 1
+        if (-not $binPath) {
+            Write-Error "Could not find $BinaryName inside the archive."
+        }
     }
 
     # Install
