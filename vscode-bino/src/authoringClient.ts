@@ -15,7 +15,7 @@ export type EditApplied = 'workspaceEdit' | 'write';
 /** Outcome of an authoring mutation. */
 export type EditResult =
     | { ok: true; applied: EditApplied }
-    | { ok: false; diagnostics: LSPEditDiagnostic[]; error?: string };
+    | { ok: false; diagnostics: LSPEditDiagnostic[]; error?: string; conflict?: true };
 
 /** Outcome of a manifest creation: the written file path, or a rejection. */
 export type CreateResult =
@@ -171,26 +171,42 @@ export class AuthoringClient {
             // Open buffer: compute the rewritten file from the LIVE buffer text
             // (honoring unsaved/dirty edits, not stale disk), then merge via
             // WorkspaceEdit so undo is one step and the editor's dirty-state is
-            // preserved. Capture the text once so the replace range is sized
-            // against the exact text the engine computed from.
-            const text = open.getText();
-            const result = await this.computeOrFail({ ...base, content: text, mode: 'compute' });
-            if (!result.ok) { return result; }
-            const full = result.value.full;
-            if (full === undefined) {
-                return { ok: false, diagnostics: [], error: 'compute returned no content' };
+            // preserved. The result replaces the whole buffer, so it is applied
+            // only if the buffer is still the text the engine computed from;
+            // otherwise typing done during the compute would be lost.
+            // A field set gives the same result on any text, so it is recomputed
+            // once on the new text. Index-based ops (remove, append, reorder)
+            // could hit a different element after a change, so they stop.
+            const attempts = opPayload.op === 'edit' ? 2 : 1;
+            for (let i = 0; i < attempts && !open.isClosed; i++) {
+                const version = open.version;
+                const text = open.getText();
+                const result = await this.computeOrFail({ ...base, content: text, mode: 'compute' });
+                if (!result.ok) { return result; }
+                const full = result.value.full;
+                if (full === undefined) {
+                    return { ok: false, diagnostics: [], error: 'compute returned no content' };
+                }
+                if (open.isClosed || open.version !== version) { continue; }
+                const fullRange = new vscode.Range(
+                    open.positionAt(0),
+                    open.positionAt(text.length)
+                );
+                const edit = new vscode.WorkspaceEdit();
+                edit.replace(open.uri, fullRange, full);
+                const applied = await vscode.workspace.applyEdit(edit);
+                if (applied) { return { ok: true, applied: 'workspaceEdit' }; }
+                // VS Code refuses the edit when the buffer changed after the check.
+                if (open.version === version) {
+                    return { ok: false, diagnostics: [], error: 'workspace edit was not applied' };
+                }
             }
-            const fullRange = new vscode.Range(
-                open.positionAt(0),
-                open.positionAt(text.length)
-            );
-            const edit = new vscode.WorkspaceEdit();
-            edit.replace(open.uri, fullRange, full);
-            const applied = await vscode.workspace.applyEdit(edit);
-            if (!applied) {
-                return { ok: false, diagnostics: [], error: 'workspace edit was not applied' };
-            }
-            return { ok: true, applied: 'workspaceEdit' };
+            return {
+                ok: false,
+                diagnostics: [],
+                error: 'the document changed while the edit was computed, nothing was written; try again',
+                conflict: true,
+            };
         }
 
         // Closed file: the helper validates and writes atomically only if valid;
