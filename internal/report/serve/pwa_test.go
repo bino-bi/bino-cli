@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/web"
 )
 
 // localIconAssetDoc writes an icon file into a temp dir and returns an Asset
@@ -238,8 +239,15 @@ func TestBuildPWAContentUnknownIconAsset(t *testing.T) {
 func TestBuildServiceWorker(t *testing.T) {
 	sw := string(buildServiceWorker("1.0.0-alpha.19"))
 
-	if !strings.Contains(sw, "bino-serve-1.0.0-alpha.19") {
-		t.Errorf("cache name does not embed the engine version:\n%s", sw)
+	if !strings.Contains(sw, "const CACHE_NAME = CACHE_PREFIX + '1.0.0-alpha.19+"+web.AssetsVersion()+"';") {
+		t.Errorf("cache name does not embed the engine version and the web assets version:\n%s", sw)
+	}
+	// Other reports on the same origin keep their caches: only names of this scope are removed.
+	if !strings.Contains(sw, "const CACHE_PREFIX = 'bino-serve:' + encodeURIComponent(self.registration.scope) + ':';") {
+		t.Errorf("cache name does not carry the worker scope:\n%s", sw)
+	}
+	if !strings.Contains(sw, "name.startsWith(CACHE_PREFIX) || name.startsWith(LEGACY_PREFIX)") || strings.Contains(sw, "name !== CACHE_NAME).map") {
+		t.Errorf("activate does not limit deletion to its own caches:\n%s", sw)
 	}
 	// The worker must not contain absolute-path literals; everything is
 	// computed relative to self.registration.scope.

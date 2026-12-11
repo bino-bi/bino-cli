@@ -2,17 +2,39 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 )
 
 //go:generate go run bundle.go
 
 //go:embed shared/tokens.css shared/fonts.css preview/preview.css preview/loading.html serve/serve.css static/preview.js static/serve.js static/layout-capture.js static/annotate.js static/fonts static/katex assets/bino-mark.png assets/favicon.png
 var assets embed.FS
+
+// AssetsVersion returns a short hash over all embedded assets. It changes
+// whenever a bino build ships different web files, so caches keyed by it roll.
+var AssetsVersion = sync.OnceValue(func() string {
+	h := sha256.New()
+	_ = fs.WalkDir(assets, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(assets, name)
+		if err != nil {
+			return err
+		}
+		_, _ = h.Write([]byte(name + "\x00"))
+		_, _ = h.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+})
 
 // LoadingPageHTML returns the embedded boot/loading page served while the
 // preview server is initializing DuckDB and rendering the first refresh.
