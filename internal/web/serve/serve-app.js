@@ -266,6 +266,10 @@ class BinoServeShell extends LitElement {
     // Only the latest load may touch the page, so a slow older response
     // cannot show its report under a newer URL.
     var seq = this._loadSeq = (this._loadSeq || 0) + 1;
+    if (!push) {
+      // The URL now names a page that is not shown yet.
+      this._urlAhead = true;
+    }
     var context = document.querySelector('bn-context');
     if (context) {
       context.style.opacity = '0.5';
@@ -362,12 +366,13 @@ class BinoServeShell extends LitElement {
       if (push) {
         history.pushState({ url: url }, '', url);
       }
+      self._urlAhead = false;
     })
     .catch(function(err) {
       if (seq !== self._loadSeq) return;
       console.error('bino: navigation failed', err);
       if (self._controlPanel) self._controlPanel.setLoading(false);
-      if (push) {
+      if (push && !self._urlAhead) {
         // The URL was not changed, so the old report still matches it.
         if (context) {
           context.style.opacity = '1';
@@ -377,6 +382,7 @@ class BinoServeShell extends LitElement {
       }
       // Back/forward already changed the URL: do not leave the old report under it.
       self._showLoadError(err.message);
+      self._urlAhead = false;
     });
   }
 

@@ -187,3 +187,26 @@ func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
 		t.Errorf("after a failed back: %+v, want /a with an error and no report", s)
 	}
 }
+
+// A failed click that replaced a pending back/forward load must not leave
+// the old report under the URL the browser already moved to.
+func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
+	ctx, slow, fail, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
+
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
+	slow.Store("/a")
+	fail.Store("/c")
+	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
+		t.Fatal(err)
+	}
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" })
+	navigate(ctx, t, "/c")
+	time.Sleep(1500 * time.Millisecond)
+	s := readShell(ctx, t)
+	if s.Path != "/a" || s.Report != "" || s.Error == "" {
+		t.Errorf("after a failed click during back: %+v, want /a with an error and no report", s)
+	}
+}
