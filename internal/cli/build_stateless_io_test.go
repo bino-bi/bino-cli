@@ -42,7 +42,7 @@ func TestStatelessBuild_StderrIsOneJSONObject(t *testing.T) {
 	home := t.TempDir()
 	missing := filepath.Join(home, "missing.yaml")
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestStatelessChildProcess$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStatelessChildProcess$")
 	env := []string{}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "CI=") || strings.HasPrefix(kv, "BINO_DISABLE_UPDATE_CHECK=") ||
