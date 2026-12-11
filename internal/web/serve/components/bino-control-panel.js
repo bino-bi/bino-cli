@@ -14,6 +14,8 @@ class BinoControlPanel extends LitElement {
     // Names of params shown in the error state: the server's missing params
     // until the user edits them, plus required params left empty on Apply.
     _errors: { state: true },
+    // Server missing params the user has not edited yet; they keep the group highlight.
+    _serverMissing: { state: true },
   };
 
   static styles = css`
@@ -310,6 +312,7 @@ class BinoControlPanel extends LitElement {
     this.open = true;
     this._loading = false;
     this._errors = new Set();
+    this._serverMissing = new Set();
   }
 
   // inert must be gone before focusFirst moves focus in.
@@ -324,7 +327,10 @@ class BinoControlPanel extends LitElement {
   willUpdate(changed) {
     // A closed panel is only moved or shrunk by CSS; inert takes it out of the tab order.
     if (changed.has('open')) this.inert = !this.open;
-    if (changed.has('missingParams')) this._errors = new Set(this.missingParams);
+    if (changed.has('missingParams')) {
+      this._errors = new Set(this.missingParams);
+      this._serverMissing = new Set(this.missingParams);
+    }
   }
 
   // Public methods for JS updates (used by serve-app.js)
@@ -398,7 +404,7 @@ class BinoControlPanel extends LitElement {
     value = value || '';
     value2 = value2 || '';
     var isMissing = this._errors.has(param.name);
-    var fromServer = isMissing && this.missingParams.indexOf(param.name) !== -1;
+    var fromServer = isMissing && this._serverMissing.has(param.name);
     var id = 'param-' + param.name;
     var describedBy = [
       param.description ? id + '-desc' : '',
@@ -560,10 +566,16 @@ class BinoControlPanel extends LitElement {
 
   _onInputChange(e) {
     var name = e.target.dataset.param;
-    if (!this._errors.has(name)) return;
-    var errors = new Set(this._errors);
-    errors.delete(name);
-    this._errors = errors;
+    if (this._serverMissing.has(name)) {
+      var server = new Set(this._serverMissing);
+      server.delete(name);
+      this._serverMissing = server;
+    }
+    if (this._errors.has(name)) {
+      var errors = new Set(this._errors);
+      errors.delete(name);
+      this._errors = errors;
+    }
   }
 
   _onRangeInput(e) {

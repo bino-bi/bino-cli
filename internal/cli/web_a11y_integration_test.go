@@ -40,10 +40,12 @@ func a11yBrowser(t *testing.T, url string, width int64) (context.Context, func()
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	ctx, timeout := context.WithTimeout(ctx, 2*time.Minute)
+	done := func() { timeout(); cancel(); allocCancel() }
+	t.Cleanup(done)
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 800), chromedp.Navigate(url)); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	return ctx, func() { timeout(); cancel(); allocCancel() }
+	return ctx, done
 }
 
 func waitTrue(ctx context.Context, t *testing.T, expr string) {
@@ -240,12 +242,19 @@ func TestIntegration_ClosedPanelNotFocusable(t *testing.T) {
 		}
 		waitTrue(ctx, t, panelJS+`.inert === true`)
 
+		reachedToggle := false
 		for i := 0; i < 15; i++ {
 			pressKey(ctx, t, kb.Tab)
 			inPanel := evalJS[bool](ctx, t, `(() => { const el = `+deepActive+`; return !!el && `+panelJS+`.shadowRoot.contains(el); })()`)
 			if inPanel {
 				t.Fatalf("width %d: Tab %d focused an element in the closed panel", width, i+1)
 			}
+			if evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id : ''; })()`) == "sidebar-toggle" {
+				reachedToggle = true
+			}
+		}
+		if !reachedToggle {
+			t.Fatalf("width %d: Tab never reached the sidebar toggle, so focus did not move", width)
 		}
 
 		// Opening by the toggle removes inert and moves focus into the panel.
@@ -316,8 +325,10 @@ func TestIntegration_PDFDialogFocus(t *testing.T) {
 		}
 		for i := 0; i < 6; i++ {
 			pressKey(ctx, t, kb.Tab)
-			el := evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id || el.tagName : ''; })()`)
-			if el == "behind" || el == "pdf" {
+			// Past the last control a modal dialog hands focus to the browser
+			// (activeElement is body), never to the page behind it.
+			if !evalJS[bool](ctx, t, `(() => { const el = `+deepActive+`; return !el || el === document.body; })()`) && !evalJS[bool](ctx, t, inDialog) {
+				el := evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id || el.tagName : ''; })()`)
 				t.Fatalf("Tab %d left the dialog for %s", i+1, el)
 			}
 		}
@@ -341,5 +352,21 @@ func TestIntegration_PDFDialogFocus(t *testing.T) {
 		}
 		waitTrue(ctx, t, `!`+modal+`.querySelector('dialog')`)
 		waitTrue(ctx, t, `(() => { const el = `+deepActive+`; return el === `+trigger+`; })()`)
+	}
+
+	// Reopen before the queued close event of the old dialog fires: the new
+	// dialog must stay open.
+	evalVoid(ctx, t, `(async () => {
+		const m = document.querySelector('bino-pdf-modal');
+		document.dispatchEvent(new CustomEvent('bino-open-pdf', {detail: {name: 'r', kind: 'ReportArtefact'}}));
+		await m.updateComplete;
+		m.shadowRoot.querySelector('.close-btn').click();
+		await m.updateComplete;
+		document.dispatchEvent(new CustomEvent('bino-open-pdf', {detail: {name: 'r', kind: 'ReportArtefact'}}));
+		await m.updateComplete;
+		await new Promise(r => setTimeout(r, 100));
+	})()`)
+	if !evalJS[bool](ctx, t, `!!`+modal+`.querySelector('dialog[open]')`) {
+		t.Error("a late close event closed the reopened dialog")
 	}
 }
