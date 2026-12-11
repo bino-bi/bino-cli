@@ -331,7 +331,7 @@ func TestBuildMissingParamsHTMLIncludesPWATags(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, nil))
+	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, nil, "v1.2.3"))
 	if !strings.Contains(got, `<link rel="manifest" href="manifest.webmanifest">`) {
 		t.Errorf("missing-params page lacks manifest link:\n%s", got)
 	}

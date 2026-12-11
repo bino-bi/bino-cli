@@ -726,7 +726,7 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil))
+	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil, "v1.2.3"))
 
 	if !strings.Contains(got, "window.__binoServeConfig") {
 		t.Errorf("missing serve config script: %s", got)
@@ -736,5 +736,9 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 	}
 	if !strings.Contains(got, "bn-serve-style") {
 		t.Errorf("serve styles not applied: %s", got)
+	}
+	// The shell keeps this head after the form is filled, so it must load the project's engine.
+	if !strings.Contains(got, `src="/cdn/bn-template-engine/v1.2.3/bn-template-engine.esm.js"`) || strings.Contains(got, "SNAPSHOT") {
+		t.Errorf("missing params page does not load engine v1.2.3: %s", got)
 	}
 }

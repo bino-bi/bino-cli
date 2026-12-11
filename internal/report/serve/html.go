@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -30,7 +31,8 @@ func BuildHTML(ctx context.Context, frameHTML, contextHTML []byte, liveArtefact 
 
 // BuildMissingParamsHTML generates a full HTML page with sidebar showing error indicators
 // for missing required parameters and a message instead of the report content.
-func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, missingParams []string, datasetOptions map[string][]QueryParamOptionItem) []byte {
+// engineVersion is the project's template engine version, the same one the report page loads.
+func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, missingParams []string, datasetOptions map[string][]QueryParamOptionItem, engineVersion string) []byte {
 	// Build a minimal HTML frame with the serve styles and the control panel
 	// Context is empty since we don't render the report
 	contextBase64 := ""
@@ -42,25 +44,27 @@ func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string
 	}
 
 	// Apply serve styles to the frame HTML first, then inject script
-	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML()))
+	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
 	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet)
 }
 
 // buildMissingParamsFrameHTML generates a minimal HTML frame for the missing params page.
 // It includes the template engine so that navigation to other routes works properly.
-func buildMissingParamsFrameHTML() string {
-	return `<!DOCTYPE html>
+// After the form is filled the shell swaps only the content, so the head must
+// load the same engine version as the report page.
+func buildMissingParamsFrameHTML(engineVersion string) string {
+	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Parameters Required</title>
-<script type="module" src="/cdn/bn-template-engine/SNAPSHOT/bn-template-engine.esm.js"></script>
-<script nomodule src="/cdn/bn-template-engine/SNAPSHOT/bn-template-engine.esm.js"></script>
+<script type="module" src="/cdn/bn-template-engine/%[1]s/bn-template-engine.esm.js"></script>
+<script nomodule src="/cdn/bn-template-engine/%[1]s/bn-template-engine.esm.js"></script>
 </head>
 <body>
 </body>
-</html>`
+</html>`, engineVersion)
 }
 
 // injectScript adds the navigation script and embedded context before </head>.
