@@ -86,6 +86,9 @@ func TestInstallScriptChecksums(t *testing.T) {
 			if (err == nil) != wantOK {
 				t.Fatalf("exit error = %v, want success %v\n%s", err, wantOK, out)
 			}
+			if tc.dryRun && !strings.Contains(string(out), "[dry-run] verify SHA-256") {
+				t.Fatalf("dry run did not print the verify step\n%s", out)
+			}
 		})
 	}
 }
