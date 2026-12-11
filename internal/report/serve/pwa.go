@@ -11,6 +11,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/render"
+	"bino.bi/bino/internal/web"
 )
 
 // PWA serving emits only RELATIVE URLs into the manifest JSON, the service
@@ -171,13 +172,21 @@ func buildManifestShortcuts(routes map[string]config.LiveRouteSpec) []manifestSh
 	return shortcuts
 }
 
-// serviceWorkerTemplate is the service worker source. The __BINO_ENGINE_VERSION__
+// serviceWorkerTemplate is the service worker source. The __BINO_ASSET_VERSION__
 // placeholder is replaced at generation time. It must not contain absolute
 // paths: everything is computed relative to self.registration.scope so the
 // worker behaves identically behind a reverse-proxy path prefix.
-const serviceWorkerTemplate = `// bino serve service worker. Generated at startup; the cache name embeds the
-// engine version so engine upgrades roll the cache.
-const CACHE_NAME = 'bino-serve-__BINO_ENGINE_VERSION__';
+const serviceWorkerTemplate = `// bino serve service worker. Generated at startup.
+// Cache Storage is shared by every report on this origin, so the cache name
+// carries this worker's scope, and only caches of the same scope are removed.
+// The version covers the engine and bino's own web files, so either upgrade
+// rolls the cache. encodeURIComponent leaves no ':' in the scope part.
+const CACHE_PREFIX = 'bino-serve:' + encodeURIComponent(self.registration.scope) + ':';
+const CACHE_NAME = CACHE_PREFIX + '__BINO_ASSET_VERSION__';
+// Caches of the old scheme were named 'bino-serve-<engine>' and shared by
+// all scopes. Removing them can make another report re-fetch its assets
+// once, which is cheaper than keeping them on disk forever.
+const LEGACY_PREFIX = 'bino-serve-';
 
 const OFFLINE_HTML = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline</title>' +
@@ -194,7 +203,9 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name)));
+    const stale = names.filter((name) => name !== CACHE_NAME &&
+      (name.startsWith(CACHE_PREFIX) || name.startsWith(LEGACY_PREFIX)));
+    await Promise.all(stale.map((name) => caches.delete(name)));
     await self.clients.claim();
   })());
 });
@@ -243,7 +254,13 @@ self.addEventListener('fetch', (event) => {
 // buildServiceWorker generates the service worker source for the given engine
 // version.
 func buildServiceWorker(engineVersion string) []byte {
-	return []byte(strings.ReplaceAll(serviceWorkerTemplate, "__BINO_ENGINE_VERSION__", engineVersion))
+	return []byte(strings.ReplaceAll(serviceWorkerTemplate, "__BINO_ASSET_VERSION__", serviceWorkerVersion(engineVersion)))
+}
+
+// serviceWorkerVersion names the cached asset set: the engine version and the
+// hash of bino's embedded web files.
+func serviceWorkerVersion(engineVersion string) string {
+	return engineVersion + "+" + web.AssetsVersion()
 }
 
 // buildPWAHeadTags renders the head tags that make the served page an

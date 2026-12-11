@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/web"
 )
 
 // localIconAssetDoc writes an icon file into a temp dir and returns an Asset
@@ -238,8 +239,15 @@ func TestBuildPWAContentUnknownIconAsset(t *testing.T) {
 func TestBuildServiceWorker(t *testing.T) {
 	sw := string(buildServiceWorker("1.0.0-alpha.19"))
 
-	if !strings.Contains(sw, "bino-serve-1.0.0-alpha.19") {
-		t.Errorf("cache name does not embed the engine version:\n%s", sw)
+	if !strings.Contains(sw, "const CACHE_NAME = CACHE_PREFIX + '1.0.0-alpha.19+"+web.AssetsVersion()+"';") {
+		t.Errorf("cache name does not embed the engine version and the web assets version:\n%s", sw)
+	}
+	// Other reports on the same origin keep their caches: only names of this scope are removed.
+	if !strings.Contains(sw, "const CACHE_PREFIX = 'bino-serve:' + encodeURIComponent(self.registration.scope) + ':';") {
+		t.Errorf("cache name does not carry the worker scope:\n%s", sw)
+	}
+	if !strings.Contains(sw, "name.startsWith(CACHE_PREFIX) || name.startsWith(LEGACY_PREFIX)") || strings.Contains(sw, "name !== CACHE_NAME).map") {
+		t.Errorf("activate does not limit deletion to its own caches:\n%s", sw)
 	}
 	// The worker must not contain absolute-path literals; everything is
 	// computed relative to self.registration.scope.
@@ -262,7 +270,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	routeSpec := config.LiveRouteSpec{}
 
 	t.Run("tags present when PWA set", func(t *testing.T) {
-		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", DatasetOptions{}, nil))
 		for _, want := range []string{
 			`<link rel="manifest" href="manifest.webmanifest">`,
 			`<meta name="theme-color" content="#0B5FFF">`,
@@ -283,7 +291,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("absent when PWA nil", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA = nil
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		for _, forbidden := range []string{"manifest.webmanifest", "theme-color", "apple-touch-icon", "serviceWorker"} {
 			if strings.Contains(got, forbidden) {
 				t.Errorf("unexpected %s in output without spec.pwa", forbidden)
@@ -294,7 +302,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("theme-color omitted when empty", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA.ThemeColor = ""
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if strings.Contains(got, "theme-color") {
 			t.Errorf("theme-color emitted despite empty ThemeColor:\n%s", got)
 		}
@@ -307,7 +315,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 			{Asset: "masked", Sizes: "1024x1024", Purpose: "maskable"},
 			{Asset: "large", Sizes: "512x512", Purpose: "any"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if !strings.Contains(got, `<link rel="apple-touch-icon" href="assets/files/large">`) {
 			t.Errorf("apple-touch-icon did not pick the largest any icon:\n%s", got)
 		}
@@ -318,7 +326,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 		live.Spec.PWA.Icons = []config.PWAIcon{
 			{Asset: "masked", Sizes: "512x512", Purpose: "maskable"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", nil, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
 		if strings.Contains(got, "apple-touch-icon") {
 			t.Errorf("apple-touch-icon emitted without a purpose any icon:\n%s", got)
 		}
@@ -331,7 +339,7 @@ func TestBuildMissingParamsHTMLIncludesPWATags(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, nil))
+	got := string(BuildMissingParamsHTML(live, "/", routeSpec, "", []string{"region"}, DatasetOptions{}, "v1.2.3"))
 	if !strings.Contains(got, `<link rel="manifest" href="manifest.webmanifest">`) {
 		t.Errorf("missing-params page lacks manifest link:\n%s", got)
 	}

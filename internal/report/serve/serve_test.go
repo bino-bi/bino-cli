@@ -266,7 +266,6 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 				"PRICE":     {"10"},
 				"PRICE_max": {"500"},
 			},
-			// PRICE_max is checked but not merged: the documents never got it.
 			wantParams: map[string]string{
 				"YEAR":         "2025",
 				"REGION":       "US",
@@ -274,17 +273,33 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 				"DAY":          "2024-02-29",
 				"AT":           "2024-01-31T10:30",
 				"PRICE":        "10",
+				"PRICE_max":    "500",
 			},
+		},
+		{
+			name:         "number_range: lower end above upper end",
+			requestQuery: map[string][]string{"PRICE": {"500"}, "PRICE_max": {"10"}},
+			wantRejected: "PRICE",
+		},
+		{
+			name:         "number_range: equal ends pass",
+			requestQuery: map[string][]string{"PRICE": {"10"}, "PRICE_max": {"10"}},
+			wantParams:   map[string]string{"YEAR": "2024", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "10", "PRICE_max": "10"},
+		},
+		{
+			name:         "number_range: upper end alone is merged",
+			requestQuery: map[string][]string{"PRICE_max": {"50"}},
+			wantParams:   map[string]string{"YEAR": "2024", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE_max": "50"},
 		},
 		{
 			name:         "values at options.min pass",
 			requestQuery: map[string][]string{"YEAR": {"2000"}, "PRICE": {"0"}, "PRICE_max": {"0"}},
-			wantParams:   map[string]string{"YEAR": "2000", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "0"},
+			wantParams:   map[string]string{"YEAR": "2000", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "0", "PRICE_max": "0"},
 		},
 		{
 			name:         "values at options.max pass",
 			requestQuery: map[string][]string{"YEAR": {"2030"}, "PRICE": {"1000"}, "PRICE_max": {"1000"}},
-			wantParams:   map[string]string{"YEAR": "2030", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "1000"},
+			wantParams:   map[string]string{"YEAR": "2030", "REGION": "EU", "REGION_LABEL": "Europe", "PRICE": "1000", "PRICE_max": "1000"},
 		},
 		{
 			name:         "first of repeated values is checked and merged",
@@ -546,13 +561,13 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 	tests := []struct {
 		name           string
 		routeSpec      config.LiveRouteSpec
-		datasetOptions map[string][]QueryParamOptionItem
+		datasetOptions DatasetOptions
 		wantCount      int
 	}{
 		{
 			name:           "no params",
 			routeSpec:      config.LiveRouteSpec{},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      0,
 		},
 		{
@@ -562,7 +577,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "date", Type: "date"},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      1,
 		},
 		{
@@ -572,7 +587,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "limit", Type: "number", Default: ptr("10")},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      1,
 		},
 		{
@@ -584,7 +599,7 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 					{Name: "limit", Type: "number", Default: ptr("100")},
 				},
 			},
-			datasetOptions: nil,
+			datasetOptions: DatasetOptions{},
 			wantCount:      3,
 		},
 	}
@@ -617,7 +632,7 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		},
 	}
 
-	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", nil, map[string]struct{}{"region": {}})
+	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}})
 
 	if !strings.Contains(script, `window.__binoServeConfig = `) {
 		t.Fatalf("script missing config assignment: %s", script)
@@ -711,7 +726,7 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil))
+	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, DatasetOptions{}, "v1.2.3"))
 
 	if !strings.Contains(got, "window.__binoServeConfig") {
 		t.Errorf("missing serve config script: %s", got)
@@ -721,5 +736,9 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 	}
 	if !strings.Contains(got, "bn-serve-style") {
 		t.Errorf("serve styles not applied: %s", got)
+	}
+	// The shell keeps this head after the form is filled, so it must load the project's engine.
+	if !strings.Contains(got, `src="/cdn/bn-template-engine/v1.2.3/bn-template-engine.esm.js"`) || strings.Contains(got, "SNAPSHOT") {
+		t.Errorf("missing params page does not load engine v1.2.3: %s", got)
 	}
 }

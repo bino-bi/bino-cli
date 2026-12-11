@@ -346,6 +346,7 @@ func prepareServeRequest(
 	routePath string,
 	session *duckdb.Session,
 	kindProvider config.KindProvider,
+	engineVersion string,
 ) (*serveRequestContext, []byte, error) {
 	reqInfo := httpserver.GetRequestInfo(ctx)
 
@@ -361,7 +362,7 @@ func prepareServeRequest(
 			return nil, nil, err
 		}
 		datasetOptions := serve.ResolveDatasetOptions(ctx, workdir, optionDocs, routeSpec, session)
-		html := serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions)
+		html := serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions, engineVersion)
 		return nil, html, nil
 	}
 
@@ -771,7 +772,7 @@ func serveRenderHandler(
 			return nil, "", err
 		}
 		datasetOptions := serve.ResolveDatasetOptions(ctx, workdir, optionDocs, routeSpec, session)
-		return serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions), "text/html; charset=utf-8", nil
+		return serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions, engineVersion), "text/html; charset=utf-8", nil
 	}
 
 	// Build cache key from artifact name + sorted query params
@@ -873,7 +874,7 @@ func serveLayoutPagesHandler(
 	hostService *plugin.BinoHostServer,
 ) (body []byte, contentType string, err error) {
 	// Process query parameters and reload documents if needed
-	reqCtx, missingParamsHTML, err := prepareServeRequest(ctx, logger, workdir, baseDocs, routeSpec, liveArtefact, routePath, session, kindProvider)
+	reqCtx, missingParamsHTML, err := prepareServeRequest(ctx, logger, workdir, baseDocs, routeSpec, liveArtefact, routePath, session, kindProvider, engineVersion)
 	if err != nil {
 		return nil, "", err
 	}
