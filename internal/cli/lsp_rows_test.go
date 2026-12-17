@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -184,5 +186,44 @@ spec:
 		if r["_unit"] != "kEUR" {
 			t.Errorf("row not stamped: %v", r)
 		}
+	}
+}
+
+func TestLSPRowsInfiniteDatesAndTimestamps(t *testing.T) {
+	dir := writeLSPFixtureBundle(t, map[string]string{"dataset.yaml": `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: bounds
+spec:
+  query: |
+    SELECT * FROM (VALUES
+      (1, 'infinity'::DATE, 'infinity'::TIMESTAMP, 'infinity'::TIMESTAMPTZ),
+      (2, '-infinity'::DATE, '-infinity'::TIMESTAMP, '-infinity'::TIMESTAMPTZ),
+      (3, '2024-01-15'::DATE, '2024-01-15 08:30:00'::TIMESTAMP, '2024-01-15 08:30:00+00'::TIMESTAMPTZ),
+      (4, NULL, NULL, NULL)
+    ) AS t(id, d, ts, tstz) ORDER BY id
+`})
+	var out bytes.Buffer
+	if err := runLSPRows(context.Background(), dir, "bounds", 10, &out); err != nil {
+		t.Fatalf("runLSPRows: %v", err)
+	}
+	var result LSPRowsResult
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode output: %v\n%s", err, out.String())
+	}
+	if result.Error != "" {
+		t.Fatalf("error: %s", result.Error)
+	}
+	got, err := json.Marshal(result.Rows)
+	if err != nil {
+		t.Fatalf("marshal rows: %v", err)
+	}
+	want := `[` +
+		`{"d":"infinity","id":1,"ts":"infinity","tstz":"infinity"},` +
+		`{"d":"-infinity","id":2,"ts":"-infinity","tstz":"-infinity"},` +
+		`{"d":"2024-01-15T00:00:00Z","id":3,"ts":"2024-01-15T08:30:00Z","tstz":"2024-01-15T08:30:00Z"},` +
+		`{"d":null,"id":4,"ts":null,"tstz":null}]`
+	if string(got) != want {
+		t.Errorf("rows =\n%s\nwant\n%s", got, want)
 	}
 }
