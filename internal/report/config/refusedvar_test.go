@@ -72,19 +72,17 @@ func TestRefusedEnvKey(t *testing.T) {
 	}
 }
 
-// The variable [data] token names is a token like BINO_DATA_TOKEN.
-func TestCustomTokenVarIsProtected(t *testing.T) {
-	const name = "BINO_TEST_GW_TOKEN_CUSTOM"
-	t.Setenv(name, "tok-custom-5e1")
-	ProtectVar(name)
-	if _, ok := os.LookupEnv(name); ok {
-		t.Error("the variable is still in the environment")
+// Every BINO_DATA_TOKEN_<NAME> is a token like BINO_DATA_TOKEN; other names
+// are not.
+func TestPrefixedTokenVarIsRefused(t *testing.T) {
+	const name = "BINO_DATA_TOKEN_FINANCE"
+	t.Setenv(name, "tok-prefixed-5e1")
+	for n, want := range map[string]bool{name: true, RefusedVar: true, "BINO_DATA_TOKEN_": false, "BINO_DATA_TOKENX": false, "HOME": false, "BINO_REGISTRY_TOKEN": false} {
+		if IsRefusedVar(n) != want {
+			t.Errorf("IsRefusedVar(%q) = %v", n, !want)
+		}
 	}
-	if v, ok := ProtectedVar(name); !ok || v != "tok-custom-5e1" {
-		t.Errorf("ProtectedVar = %q, %v", v, ok)
-	}
-	t.Setenv(name, "tok-custom-5e1")
-	if got, _ := ExpandEnvVars("${" + name + "}"); strings.Contains(got, "tok-custom") {
+	if got, _ := ExpandEnvVars("${" + name + "}"); strings.Contains(got, "tok-prefixed") {
 		t.Errorf("ExpandEnvVars leaks the token: %q", got)
 	}
 	if RefusedVarError("x ${"+name+"} y") == nil {
@@ -97,13 +95,6 @@ func TestCustomTokenVarIsProtected(t *testing.T) {
 		if strings.HasPrefix(e, name+"=") {
 			t.Error("WithoutDataToken keeps the variable")
 		}
-	}
-	found := false
-	for _, e := range ChildEnv() {
-		found = found || e == name+"=tok-custom-5e1"
-	}
-	if !found {
-		t.Error("ChildEnv does not pass the variable to bino children")
 	}
 
 	dir := t.TempDir()

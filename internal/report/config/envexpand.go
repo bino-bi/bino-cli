@@ -13,8 +13,8 @@ import (
 var envVarPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}`)
 
 // RefusedVar is never expanded: the data gateway token is read by bino
-// itself and must not reach a manifest, a query or a rendered page. The
-// variable [data] token names is refused the same way (see ProtectVar).
+// itself and must not reach a manifest, a query or a rendered page. Every
+// BINO_DATA_TOKEN_<NAME> is refused the same way (see IsRefusedVar).
 const RefusedVar = "BINO_DATA_TOKEN"
 
 // RefusedVarError reports a ${NAME} reference in s to a data token

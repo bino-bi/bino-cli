@@ -355,8 +355,8 @@ func assertNoToken(t *testing.T, logs []duckdb.QueryExecMeta) {
 func TestGatewayFetchLoggedWithoutToken(t *testing.T) {
 	gw := newFakeGateway(t)
 	gw.answers["SELECT logged"] = `{"query_id":"q-log","columns":["v"],"column_types":["INTEGER"],"rows":[[1]],"row_count":1,"truncated":false}`
-	t.Setenv("GW_TEST_TOKEN", testGatewayToken)
-	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \"${GW_TEST_TOKEN}\"\n")
+	stubDataTokenVar(t, "BINO_DATA_TOKEN_FINANCE", testGatewayToken)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \"${BINO_DATA_TOKEN_FINANCE}\"\n")
 	var logs []duckdb.QueryExecMeta
 	if _, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "logged", "finance", "SELECT logged")}, fetchAll()); err != nil {
 		t.Fatal(err)
@@ -951,5 +951,43 @@ func TestGatewayLookupRecordsResetWithoutGatewaySources(t *testing.T) {
 	var n int
 	if err := editor.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM duckdb_views() WHERE view_name = 'src'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("views named src = %d, %v; want 0", n, err)
+	}
+}
+
+// stubDataTokenVar makes name look as if bino started with it set.
+func stubDataTokenVar(t *testing.T, name, val string) {
+	t.Helper()
+	old := dataTokenVar
+	dataTokenVar = func(n string) (string, bool) {
+		if n == name {
+			return val, true
+		}
+		return old(n)
+	}
+	t.Cleanup(func() { dataTokenVar = old })
+}
+
+// [data] token may only read BINO_DATA_TOKEN or BINO_DATA_TOKEN_<NAME>.
+// Any other variable is a config error, and bino.toml never changes the
+// environment.
+func TestGatewayTokenVarMustBeDataToken(t *testing.T) {
+	old := envDataToken
+	envDataToken = func() string { return "" }
+	t.Cleanup(func() { envDataToken = old })
+	t.Setenv("BINO_REGISTRY_TOKEN", "reg-tok")
+	home := os.Getenv("HOME")
+	for _, name := range []string{"HOME", "BINO_REGISTRY_TOKEN"} {
+		gw := newFakeGateway(t)
+		file := gatewayProject(t, "[data]\ntoken = \"${"+name+"}\"\n[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+		_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT x")}, fetchAll())
+		if err == nil || !strings.Contains(err.Error(), "use BINO_DATA_TOKEN or a variable named BINO_DATA_TOKEN_<NAME>") {
+			t.Errorf("${%s}: err = %v", name, err)
+		}
+		if gw.count("/v1/query") != 0 {
+			t.Errorf("${%s}: a request was sent", name)
+		}
+	}
+	if os.Getenv("HOME") != home || os.Getenv("BINO_REGISTRY_TOKEN") != "reg-tok" {
+		t.Error("bino.toml changed the environment")
 	}
 }

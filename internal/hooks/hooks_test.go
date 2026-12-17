@@ -316,8 +316,7 @@ func TestHookEnvHasNoDataToken(t *testing.T) {
 }
 
 func TestHookEnvHasNoCustomTokenVar(t *testing.T) {
-	const name = "BINO_TEST_GW_TOKEN_HOOK"
-	config.ProtectVar(name)
+	const name = "BINO_DATA_TOKEN_HOOKTEST"
 	t.Setenv(name, "tok-hook-custom")
 	for _, e := range hookEnv(nil) {
 		if strings.HasPrefix(e, name+"=") {

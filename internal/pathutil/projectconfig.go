@@ -13,8 +13,6 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
-
-	"bino.bi/bino/internal/report/config"
 )
 
 var engineVersionLinePattern = regexp.MustCompile(`^[ \t]*engine-version[ \t]*=`)
@@ -430,9 +428,6 @@ func LoadProjectConfig(projectRoot string) (*ProjectConfig, error) {
 		return nil, fmt.Errorf("parse %s: %w", configPath, err)
 	}
 	cfg.Trust.Err = UnknownTrustKeys(data, false)
-	// The variable [data] token names holds a token like BINO_DATA_TOKEN:
-	// take it out of the environment as soon as bino knows its name.
-	config.ProtectVar(config.TokenVarName(cfg.Data.Token))
 	return cfg, nil
 }
 

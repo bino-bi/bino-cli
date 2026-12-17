@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"bino.bi/bino/internal/report/config"
 )
 
 func writeToml(t *testing.T, dir, content string) {
@@ -516,28 +514,5 @@ PORT_LABEL = "x"
 	}
 	if len(cfg.Build.Env.Values) != 1 || cfg.Build.Env.Values["S"] != "s" {
 		t.Errorf("build env = %v, want only S", cfg.Build.Env.Values)
-	}
-}
-
-// Loading bino.toml takes the variable [data] token names out of the
-// environment.
-func TestLoadProjectConfigProtectsTokenVar(t *testing.T) {
-	const name = "BINO_TEST_GW_TOKEN_TOML"
-	t.Setenv(name, "tok-toml-custom")
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "bino.toml"), []byte("[data]\ntoken = \"${"+name+"}\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadProjectConfig(dir); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := os.LookupEnv(name); ok {
-		t.Error("the variable is still in the environment")
-	}
-	if !config.IsRefusedVar(name) {
-		t.Error("the variable is not refused")
-	}
-	if v, ok := config.ProtectedVar(name); !ok || v != "tok-toml-custom" {
-		t.Errorf("ProtectedVar = %q, %v", v, ok)
 	}
 }

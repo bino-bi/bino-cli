@@ -13,7 +13,7 @@ For a gateway you run yourself, add it to `bino.toml`:
 
 ```toml
 [data]
-token = "${FINANCE_GATEWAY_TOKEN}"
+token = "${BINO_DATA_TOKEN_FINANCE}"
 
 [data.gateways]
 finance = "http://localhost:8765"
@@ -25,8 +25,12 @@ gateway named `finance` is then at `<url>/finance`:
 ```toml
 [data]
 url = "https://data.example.com"
-token = "${DATA_TOKEN}"
+token = "${BINO_DATA_TOKEN_DATA}"
 ```
+
+`[data] token` is a literal token, or `${BINO_DATA_TOKEN_<NAME>}` to read it
+from the environment. Other variables are refused, so a typo cannot pick up
+something like `${HOME}`.
 
 A hosting service sets `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment.
 They win over the `[data]` table, each on its own. The token is the same for every
@@ -101,7 +105,7 @@ Gateway sources join like any other source, also across two gateways.
   request id when the answer has no query id), so the gateway's audit log can
   find the request. With no token set at all (`BINO_DATA_TOKEN` or `[data]
   token`), bino fails before it sends anything.
-- **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there,
-  and so is the variable that `[data] token` names (`${FINANCE_GATEWAY_TOKEN}`
-  above). bino does not write the token to logs, the build log or the fact
-  sheet, and plugins, hooks and the browser do not get it.
+- **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` and every
+  `${BINO_DATA_TOKEN_<NAME>}` are refused there. bino does not write the token
+  to logs, the build log or the fact sheet, and plugins, hooks and the browser
+  do not get it.

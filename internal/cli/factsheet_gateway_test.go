@@ -32,13 +32,12 @@ func TestGatewayFactsWithoutToken(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	root := t.TempDir()
-	t.Setenv("FACTS_GW_TOKEN", token)
 	writeFile := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeFile("bino.toml", "[data.gateways]\nfinance = \""+srv.URL+"\"\n[data]\ntoken = \"${FACTS_GW_TOKEN}\"\n")
+	writeFile("bino.toml", "[data.gateways]\nfinance = \""+srv.URL+"\"\n[data]\ntoken = \""+token+"\"\n")
 	writeFile("data.yaml", "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: facts_src\nspec:\n  type: gateway\n  gateway: finance\n  query: SELECT facts\n")
 	docs, err := config.LoadDir(context.Background(), root)
 	if err != nil {

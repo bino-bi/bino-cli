@@ -49,7 +49,7 @@
         },
         "token": {
           "type": "string",
-          "description": "Token for every gateway of the project: a literal value or a single \"${VAR}\" environment reference. BINO_DATA_TOKEN in the environment wins over it."
+          "description": "Token for every gateway of the project: a literal value or \"${BINO_DATA_TOKEN_<NAME>}\". BINO_DATA_TOKEN in the environment wins over it."
         },
         "gateways": {
           "type": "object",

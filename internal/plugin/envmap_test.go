@@ -19,8 +19,7 @@ func TestEnvMapHasNoDataToken(t *testing.T) {
 }
 
 func TestEnvMapHasNoCustomTokenVar(t *testing.T) {
-	const name = "BINO_TEST_GW_TOKEN_PLUGIN"
-	config.ProtectVar(name)
+	const name = "BINO_DATA_TOKEN_PLUGINTEST"
 	t.Setenv(name, "tok-plugin-custom")
 	if _, ok := envMap()[name]; ok {
 		t.Error("plugins get the [data] token variable")

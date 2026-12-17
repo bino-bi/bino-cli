@@ -48,6 +48,10 @@ var gatewayNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 // environment (see config.DataToken). Tests may replace it.
 var envDataToken = config.DataToken
 
+// dataTokenVar reads a BINO_DATA_TOKEN_<NAME> kept at start. Tests may
+// replace it.
+var dataTokenVar = config.DataTokenVar
+
 // gatewayHTTP is the client for gateway requests; tests may replace it.
 var gatewayHTTP = &http.Client{Timeout: gatewayTimeout}
 
@@ -221,7 +225,7 @@ func gatewayBase(project, gateway string) (string, error) {
 }
 
 // gatewayToken returns the token for the project: BINO_DATA_TOKEN, else the
-// [data] token (a literal or a single ${VAR}).
+// [data] token (a literal, or ${BINO_DATA_TOKEN_<NAME>}).
 func gatewayToken(project string) (string, error) {
 	if token := envDataToken(); token != "" {
 		return token, nil
@@ -233,10 +237,10 @@ func gatewayToken(project string) (string, error) {
 		}
 		token := strings.TrimSpace(cfg.Data.Token)
 		if name := config.TokenVarName(token); name != "" {
-			if name == EnvDataToken {
-				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
+			if !config.IsRefusedVar(name) {
+				return "", fmt.Errorf("[data] token cannot read ${%s}: use %s or a variable named %s_<NAME>", name, EnvDataToken, EnvDataToken)
 			}
-			val, ok := config.ProtectedVar(name)
+			val, ok := dataTokenVar(name)
 			if !ok {
 				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
 			}

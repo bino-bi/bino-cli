@@ -21,18 +21,30 @@ func TestDataTokenLeavesTheEnvironment(t *testing.T) {
 		if !slices.Contains(ChildEnv(), RefusedVar+"=tok-child") {
 			t.Fatal("ChildEnv misses the token")
 		}
+		if v, ok := os.LookupEnv("BINO_DATA_TOKEN_X"); ok {
+			t.Fatalf("BINO_DATA_TOKEN_X still in the environment: %q", v)
+		}
+		if v, ok := DataTokenVar("BINO_DATA_TOKEN_X"); !ok || v != "tok-x" {
+			t.Fatalf("DataTokenVar = %q, %v", v, ok)
+		}
+		if !slices.Contains(ChildEnv(), "BINO_DATA_TOKEN_X=tok-x") {
+			t.Fatal("ChildEnv misses BINO_DATA_TOKEN_X")
+		}
+		if os.Getenv("BINO_REGISTRY_TOKEN") != "reg" {
+			t.Fatal("another token variable was removed")
+		}
 		return
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDataTokenLeavesTheEnvironment$") //nolint:gosec // re-runs this test binary
-	cmd.Env = append(os.Environ(), "BINO_TEST_DATA_TOKEN_CHILD=1", RefusedVar+"=tok-child")
+	cmd.Env = append(os.Environ(), "BINO_TEST_DATA_TOKEN_CHILD=1", RefusedVar+"=tok-child", "BINO_DATA_TOKEN_X=tok-x", "BINO_REGISTRY_TOKEN=reg")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("child: %v\n%s", err, out)
 	}
 }
 
 func TestWithoutDataToken(t *testing.T) {
-	got := WithoutDataToken([]string{"A=1", RefusedVar + "=x", "BINO_DATA_TOKEN_X=2"})
-	if strings.Join(got, ",") != "A=1,BINO_DATA_TOKEN_X=2" {
+	got := WithoutDataToken([]string{"A=1", RefusedVar + "=x", "BINO_DATA_TOKEN_X=2", "BINO_DATA_TOKENS=3"})
+	if strings.Join(got, ",") != "A=1,BINO_DATA_TOKENS=3" {
 		t.Errorf("got %v", got)
 	}
 }

@@ -211,7 +211,7 @@ their field here.
 ```toml
 [data]
 url = "https://data.example.com"  # gateway g is at <url>/g
-token = "${DATA_TOKEN}"           # literal or one ${VAR}; BINO_DATA_TOKEN wins
+token = "${BINO_DATA_TOKEN_DATA}" # literal or ${BINO_DATA_TOKEN_<NAME>}; BINO_DATA_TOKEN wins
 
 [data.gateways]
 finance = "http://localhost:8765" # a gateway that runs alone; wins over url
@@ -220,7 +220,7 @@ finance = "http://localhost:8765" # a gateway that runs alone; wins over url
 | Field             | Type   | Description                                                                                    |
 | ----------------- | ------ | ---------------------------------------------------------------------------------------------- |
 | `data.url`        | string | Optional. Base URL of a data service; the gateway named `g` is at `<url>/g`.                    |
-| `data.token`      | string | Optional. Token for every gateway of the project, literal or one `${ENV_VAR}` reference. `BINO_DATA_TOKEN` wins over it. |
+| `data.token`      | string | Optional. Token for every gateway of the project, literal or `${BINO_DATA_TOKEN_<NAME>}`. `BINO_DATA_TOKEN` wins over it. |
 | `data.gateways.*` | string | Optional. Base URL of one gateway by name.                                                     |
 
 See [Data from a gateway](/guides/data-from-a-gateway/).

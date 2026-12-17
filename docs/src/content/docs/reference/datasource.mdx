@@ -244,7 +244,7 @@ Where the gateway is never comes from the manifest:
 ```toml
 [data]
 url = "https://data.example.com"  # gateway g is at <url>/g
-token = "${FINANCE_GATEWAY_TOKEN}"  # literal or one ${VAR}; BINO_DATA_TOKEN wins
+token = "${BINO_DATA_TOKEN_FINANCE}"  # literal or ${BINO_DATA_TOKEN_<NAME>}; BINO_DATA_TOKEN wins
 
 [data.gateways]
 finance = "http://localhost:8765"  # a gateway you run alone; wins over url
@@ -253,10 +253,10 @@ finance = "http://localhost:8765"  # a gateway you run alone; wins over url
 One token is sent to every gateway of the project. `${BINO_DATA_TOKEN}` cannot be
 used in a manifest or in `bino.toml`, and bino never writes the token to a log,
 the build log or the fact sheet. bino reads `BINO_DATA_TOKEN` at start and removes
-it from its environment, so plugins, hooks and the browser never see it. A
-variable that `[data] token` names (`token = "${NAME}"`) is treated the same way:
-bino reads it when it loads `bino.toml`, removes it from the environment, and
-refuses `${NAME}` in manifests and in `bino.toml`.
+it from its environment, so plugins, hooks and the browser never see it. Every
+variable named `BINO_DATA_TOKEN_<NAME>` is treated the same way, and these are
+the only variables `[data] token` can read (`token = "${BINO_DATA_TOKEN_FINANCE}"`).
+Any other `${NAME}` there is a configuration error.
 
 How bino reads it:
 
