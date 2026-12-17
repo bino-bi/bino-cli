@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -280,16 +281,54 @@ type gatewayViewDef struct {
 	file string
 }
 
+// gatewayBinding is what a gateway view on a session reads.
+type gatewayBinding struct {
+	spec sourceSpec
+	g    gatewaySource
+	rows string // rows file name of the answer, "" when the view has none
+}
+
+// gatewayBindings are the gateway views of one session, by view name.
+type gatewayBindings struct {
+	mu    sync.Mutex
+	views map[string]*gatewayBinding
+}
+
+type gatewayBindingsKey struct{}
+
+func bindingsOf(session *duckdb.Session) *gatewayBindings {
+	b, _ := session.Attachment(gatewayBindingsKey{}, func() any { //nolint:errcheck // always this type
+		return &gatewayBindings{views: map[string]*gatewayBinding{}}
+	}).(*gatewayBindings)
+	return b
+}
+
 // createGatewayViews creates a view over the fetched answer of each gateway
 // source. A failed fetch fails the whole registration: a report must not be
 // rendered without, or from part of, a gateway's answer.
 func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gatewayViewDef, fetch bool) ([]string, error) {
+	b := bindingsOf(session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !fetch {
+		// A lookup session registers all its sources at once.
+		b.views = map[string]*gatewayBinding{}
+	}
 	var files []string
 	for _, d := range defs {
 		if err := ctx.Err(); err != nil {
 			return files, err
 		}
-		viewSQL, rowsFile, err := gatewayView(ctx, session, d.spec, d.file, fetch)
+		g := resolveGatewaySource(d.spec, d.file)
+		if !fetch {
+			b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g}
+		}
+		if cur := b.views[d.spec.Name]; fetch && heldOnly(ctx) && cur != nil && cur.rows != "" && cur.g.key == g.key && fileExists(filepath.Join(g.dir, cur.rows)) {
+			// The view already reads this query; only the owner of refetching moves it.
+			files = appendRowsFile(files, filepath.Join(g.dir, cur.rows))
+			continue
+		}
+		viewSQL, meta, err := gatewayView(ctx, session, d.spec, g, fetch)
 		if err != nil {
 			if !fetch {
 				continue
@@ -299,30 +338,71 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 		if viewSQL == "" {
 			continue
 		}
-		files = append(files, filepath.ToSlash(rowsFile))
-		// DuckDB compares the path as written; a symlinked dir (macOS /tmp) can appear either way.
-		if resolved, err := filepath.EvalSymlinks(rowsFile); err == nil && filepath.ToSlash(resolved) != filepath.ToSlash(rowsFile) {
-			files = append(files, filepath.ToSlash(resolved))
+		files = appendRowsFile(files, g.rowsPath(meta))
+		if execErr := execGatewayView(ctx, session, d.spec.Name, viewSQL); execErr != nil {
+			if fetch {
+				return files, fmt.Errorf("DataSource %s: create view: %w", d.spec.Name, execErr)
+			}
+			continue
 		}
-		session.LogQuery(viewSQL)
-		start := time.Now()
-		_, execErr := session.DB().ExecContext(ctx, viewSQL)
-		meta := duckdb.QueryExecMeta{
-			Query:      viewSQL,
-			QueryType:  "create_view",
-			Datasource: d.spec.Name,
-			StartTime:  start,
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-		if execErr != nil {
-			meta.Error = execErr.Error()
-		}
-		session.LogQueryExec(meta)
-		if execErr != nil && fetch {
-			return files, fmt.Errorf("DataSource %s: create view: %w", d.spec.Name, execErr)
-		}
+		b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g, rows: meta.Rows}
 	}
 	return files, nil
+}
+
+func appendRowsFile(files []string, rowsFile string) []string {
+	files = append(files, filepath.ToSlash(rowsFile))
+	// DuckDB compares the path as written; a symlinked dir (macOS /tmp) can appear either way.
+	if resolved, err := filepath.EvalSymlinks(rowsFile); err == nil && filepath.ToSlash(resolved) != filepath.ToSlash(rowsFile) {
+		files = append(files, filepath.ToSlash(resolved))
+	}
+	return files
+}
+
+func execGatewayView(ctx context.Context, session *duckdb.Session, name, viewSQL string) error {
+	session.LogQuery(viewSQL)
+	start := time.Now()
+	_, execErr := session.DB().ExecContext(ctx, viewSQL)
+	meta := duckdb.QueryExecMeta{
+		Query:      viewSQL,
+		QueryType:  "create_view",
+		Datasource: name,
+		StartTime:  start,
+		DurationMs: time.Since(start).Milliseconds(),
+	}
+	if execErr != nil {
+		meta.Error = execErr.Error()
+	}
+	session.LogQueryExec(meta)
+	return execErr
+}
+
+// SyncGatewayViews moves the gateway views of a lookup session to the
+// answer on disk now. Call it before a query on a long-lived session: a
+// fetch elsewhere may have committed a new answer and pruned the old rows.
+// It reads only the small metadata files and never fetches.
+func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
+	b := bindingsOf(session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for name, v := range b.views {
+		meta, ok := readGatewayMeta(v.g)
+		if ok && meta.Rows == v.rows && fileExists(v.g.rowsPath(meta)) {
+			continue
+		}
+		viewSQL, meta, err := gatewayView(ctx, session, v.spec, v.g, false)
+		if err != nil || viewSQL == "" {
+			if v.rows != "" {
+				if _, err := session.DB().ExecContext(ctx, "DROP VIEW IF EXISTS "+quoteIdentifier(name)); err == nil {
+					v.rows = ""
+				}
+			}
+			continue
+		}
+		if execGatewayView(ctx, session, name, viewSQL) == nil {
+			v.rows = meta.Rows
+		}
+	}
 }
 
 // DataSetTexts returns the SQL a DataSet runs, with $file queries and PRQL

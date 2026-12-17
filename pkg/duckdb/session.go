@@ -91,12 +91,30 @@ type Session struct {
 	queryLogger     QueryLogger
 	queryExecLogger QueryExecLogger
 
-	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed and prqlErr
+	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed, prqlErr and attached
 	loadedExts  map[string]struct{} // tracks loaded extensions for idempotent reloading
 	attachedDBs map[string]struct{} // tracks ATTACHed databases for session reuse
 	scratchDir  string              // created on first ScratchDir call, removed by Close
 	closed      bool                // set by Close, so ScratchDir cannot leak a new dir
 	prqlErr     error               // first LoadPRQL failure, returned without another download
+	attached    map[any]any         // per-session state of other packages, see Attachment
+}
+
+// Attachment returns the value stored under key for this session, storing
+// mk() first when there is none. Other packages keep per-session state here
+// so it goes away with the session.
+func (s *Session) Attachment(key any, mk func() any) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attached == nil {
+		s.attached = map[any]any{}
+	}
+	v, ok := s.attached[key]
+	if !ok {
+		v = mk()
+		s.attached[key] = v
+	}
+	return v
 }
 
 // Options capture how a DuckDB session should be created.

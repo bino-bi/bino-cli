@@ -122,10 +122,6 @@ type gatewaySource struct {
 
 func (g gatewaySource) metaPath() string { return filepath.Join(g.dir, g.key+".json") }
 
-// latestPath holds a copy of the newest rows. Editor views read it, so they
-// follow each fetch and never point at a rows file that was pruned.
-func (g gatewaySource) latestPath() string { return filepath.Join(g.dir, g.key+".ndjson") }
-
 // rowsPath is the rows file meta names, or "" when the name is not one this
 // key writes (a hand-edited meta file must not point anywhere else).
 func (g gatewaySource) rowsPath(meta *gatewayMeta) string {
@@ -281,7 +277,18 @@ func fetchGateway(ctx context.Context, session *duckdb.Session, g gatewaySource)
 			}
 		}
 	}
-	meta, err := fetchGatewayOnce(ctx, session, g)
+	var meta *gatewayMeta
+	var err error
+	if heldOnly(ctx) {
+		meta = heldGatewayMeta(g)
+		if meta == nil {
+			err = &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: "no answer fetched yet"}
+		} else {
+			recordGatewayFetch(g, meta)
+		}
+	} else {
+		meta, err = fetchGatewayOnce(ctx, session, g)
+	}
 	if ok && err == nil {
 		scope.metas[g.key] = meta
 	}
@@ -305,6 +312,57 @@ func WithGatewayScope(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, gatewayScopeKey{}, &gatewayScope{metas: map[string]*gatewayMeta{}})
+}
+
+type gatewayHeldOnlyKey struct{}
+
+// WithGatewayHeldOnly returns ctx in which a gateway source never fetches:
+// it gets the answer this process holds, however old, and a view that
+// already reads that query on the session is left as it is. A render that
+// does not own refetching (a preview embed) uses it, so it never moves a
+// shared view to another answer.
+func WithGatewayHeldOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gatewayHeldOnlyKey{}, true)
+}
+
+func heldOnly(ctx context.Context) bool {
+	v, _ := ctx.Value(gatewayHeldOnlyKey{}).(bool) //nolint:errcheck // a missing value is false
+	return v
+}
+
+// heldGatewayMeta is the last good answer of this process for g, or nil.
+func heldGatewayMeta(g gatewaySource) *gatewayMeta {
+	gatewayMu.Lock()
+	e := gatewayEntries[g.key]
+	gatewayMu.Unlock()
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.done || e.err != nil || !fileExists(g.rowsPath(e.meta)) {
+		return nil
+	}
+	return e.meta
+}
+
+// GatewaysHeld reports whether this process holds an answer for every
+// gateway DataSource in docs, so a render with WithGatewayHeldOnly can run.
+func GatewaysHeld(docs []config.Document) bool {
+	for _, doc := range docs {
+		if doc.Kind != "DataSource" {
+			continue
+		}
+		spec, err := parseSpec(doc.Raw)
+		if err != nil || spec.Type != sourceTypeGateway {
+			continue
+		}
+		spec.Name = doc.Name
+		if heldGatewayMeta(resolveGatewaySource(spec, doc.File)) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func fetchGatewayOnce(ctx context.Context, session *duckdb.Session, g gatewaySource) (*gatewayMeta, error) {
@@ -331,8 +389,12 @@ func fetchGatewayOnce(ctx context.Context, session *duckdb.Session, g gatewaySou
 
 	start := time.Now()
 	meta, rowsBytes, err := requestGateway(ctx, g, false)
+	// A failed local write says nothing about the gateway: it is not kept
+	// as the answer, so the next call tries again.
+	writeFailed := false
 	if err == nil {
 		err = writeGatewayFiles(g, meta, rowsBytes)
+		writeFailed = err != nil
 	}
 	if session != nil {
 		m := duckdb.QueryExecMeta{
@@ -354,8 +416,8 @@ func fetchGatewayOnce(ctx context.Context, session *duckdb.Session, g gatewaySou
 		}
 		session.LogQueryExec(m)
 	}
-	if err != nil && ctx.Err() != nil {
-		// A cancelled build says nothing about the gateway.
+	if err != nil && (writeFailed || ctx.Err() != nil) {
+		// A cancelled build says nothing about the gateway either.
 		return nil, err
 	}
 	e.done, e.at, e.meta, e.err = true, time.Now(), meta, err
@@ -560,8 +622,10 @@ func cellText(cell json.RawMessage) []byte {
 	}
 }
 
-// writeGatewayFiles writes the rows and the metadata atomically, so a
-// process reading them never sees half a file.
+// writeGatewayFiles writes a new rows file, then renames the metadata that
+// names it into place. That rename is the one commit point: a reader that
+// reads the metadata once gets columns, types and rows of the same answer.
+// A rows file is never written again.
 func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 	dir := g.dir
 	if hasDotDotElement(dir) {
@@ -578,9 +642,6 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 	if err := writeFileAtomic(g.rowsPath(meta), rows); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(g.latestPath(), rows); err != nil {
-		return err
-	}
 	if err := writeFileAtomic(g.metaPath(), metaBytes); err != nil {
 		return err
 	}
@@ -588,15 +649,21 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 	return nil
 }
 
-// pruneGatewayRows removes rows files of g older than gatewayKeepRows.
+// pruneGatewayRows removes rows files of g older than gatewayKeepRows,
+// except keep and the file the metadata on disk names now (another process
+// may have committed since). A file still open on Windows stays.
 func pruneGatewayRows(g gatewaySource, keep string) {
 	dir := g.dir
 	if hasDotDotElement(dir) {
 		return
 	}
+	current := ""
+	if meta, ok := readGatewayMeta(g); ok {
+		current = meta.Rows
+	}
 	old, _ := filepath.Glob(filepath.Join(dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
 	for _, f := range old {
-		if filepath.Base(f) == keep || hasDotDotElement(f) {
+		if base := filepath.Base(f); base == keep || base == current || hasDotDotElement(f) {
 			continue
 		}
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows {
@@ -734,38 +801,31 @@ func validDuckDBType(t string) bool {
 	return depth == 0 && !quoted
 }
 
-// gatewayView is the CREATE VIEW for a gateway DataSource. With fetch false
-// it only reuses the last answer on disk and never sends the query; with
-// no answer there yet it returns "", so the name has no columns.
-func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, docFile string, fetch bool) (viewSQL, rowsFile string, err error) {
-	g := resolveGatewaySource(spec, docFile)
-	var meta *gatewayMeta
+// gatewayView is the CREATE VIEW for a gateway DataSource and the answer it
+// reads. With fetch false it only reads the metadata on disk, once, and
+// never sends the query; with no answer there yet it returns a nil meta, so
+// the name has no columns.
+func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, g gatewaySource, fetch bool) (viewSQL string, meta *gatewayMeta, err error) {
 	if fetch {
 		if g.cfgErr != nil {
-			return "", "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
+			return "", nil, &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
 		}
-		m, err := fetchGateway(ctx, session, g)
+		meta, err = fetchGateway(ctx, session, g)
 		if err != nil {
-			return "", "", err
+			return "", nil, err
 		}
-		meta = m
-		rowsFile = g.rowsPath(meta)
 	} else {
 		m, ok := readGatewayMeta(g)
-		if !ok {
-			return "", "", nil
+		if !ok || !fileExists(g.rowsPath(m)) {
+			return "", nil, nil
 		}
 		meta = m
-		rowsFile = g.latestPath()
-		if !fileExists(rowsFile) {
-			return "", "", nil
-		}
 	}
 	sampleClause, err := buildSampleClause(spec.Sample)
 	if err != nil {
-		return "", "", fmt.Errorf("datasource %q: %w", spec.Name, err)
+		return "", nil, fmt.Errorf("datasource %q: %w", spec.Name, err)
 	}
-	return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s%s", quoteIdentifier(spec.Name), gatewaySelectSQL(rowsFile, meta), sampleClause), rowsFile, nil
+	return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s%s", quoteIdentifier(spec.Name), gatewaySelectSQL(g.rowsPath(meta), meta), sampleClause), meta, nil
 }
 
 // probeGateway runs the query of a draft DataSource with a LIMIT through

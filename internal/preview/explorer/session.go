@@ -123,6 +123,7 @@ func (s *Session) Refresh(ctx context.Context, docs []config.Document) error {
 func (s *Session) WithDB(fn func(*sql.DB) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	datasource.SyncGatewayViews(context.Background(), s.session)
 	return fn(s.session.DB())
 }
 

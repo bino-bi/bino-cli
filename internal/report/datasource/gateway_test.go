@@ -650,6 +650,12 @@ func TestGatewayProbeKeepsTruncatedFlag(t *testing.T) {
 	}
 }
 
+func setAnswer(gw *fakeGateway, sql, ans string) {
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	gw.answers[sql] = ans
+}
+
 // An editor session made before a refetch keeps working after the rows file
 // it was made on is pruned, and shows the newer answer.
 func TestGatewayLookupSessionSurvivesRefetchAndPrune(t *testing.T) {
@@ -658,7 +664,7 @@ func TestGatewayLookupSessionSurvivesRefetchAndPrune(t *testing.T) {
 	gw := newFakeGateway(t)
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT lk")
-	gw.answers["SELECT lk"] = `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
+	setAnswer(gw, "SELECT lk", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
 	first := fetchAll()
 	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, first); err != nil {
 		t.Fatal(err)
@@ -668,9 +674,7 @@ func TestGatewayLookupSessionSurvivesRefetchAndPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gw.mu.Lock()
-	gw.answers["SELECT lk"] = `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`
-	gw.mu.Unlock()
+	setAnswer(gw, "SELECT lk", `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`)
 	time.Sleep(time.Millisecond)
 	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
@@ -679,9 +683,166 @@ func TestGatewayLookupSessionSurvivesRefetchAndPrune(t *testing.T) {
 		os.Remove(f) //nolint:errcheck // stands in for the prune after an hour
 	}
 
+	SyncGatewayViews(context.Background(), editor)
 	var v int
 	if err := editor.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 2 {
 		t.Fatalf("editor view: v = %d, %v; want 2", v, err)
+	}
+}
+
+// When the next answer has other columns, a lookup view takes columns,
+// types and rows from that one answer.
+func TestGatewayLookupSessionFollowsSchemaChange(t *testing.T) {
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT sc")
+	setAnswer(gw, "SELECT sc", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	editor := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), editor, []config.Document{doc}, &ViewsOptions{GatewayLookupOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	setAnswer(gw, "SELECT sc", `{"query_id":"q2","columns":["name","v"],"column_types":["VARCHAR","DOUBLE"],"rows":[["a","2.5"]],"row_count":1,"truncated":false}`)
+	time.Sleep(time.Millisecond)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+
+	SyncGatewayViews(context.Background(), editor)
+	var name string
+	var v float64
+	if err := editor.DB().QueryRowContext(context.Background(), "SELECT name, v FROM src").Scan(&name, &v); err != nil || name != "a" || v != 2.5 {
+		t.Fatalf("editor view: %q, %v, %v; want a, 2.5", name, v, err)
+	}
+}
+
+// Prune keeps the rows file the metadata names, however old, and removes
+// older files of the same query.
+func TestGatewayPruneKeepsCurrentRows(t *testing.T) {
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT pr")
+	setAnswer(gw, "SELECT pr", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := parseSpec(doc.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Name = doc.Name
+	g := resolveGatewaySource(spec, doc.File)
+	meta, ok := readGatewayMeta(g)
+	if !ok {
+		t.Fatal("no metadata")
+	}
+	current := g.rowsPath(meta)
+	stale := filepath.Join(g.dir, g.key+"-1.ndjson")
+	if err := os.WriteFile(stale, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * gatewayKeepRows)
+	for _, f := range []string{current, stale} {
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneGatewayRows(g, "")
+	if !fileExists(current) {
+		t.Error("prune removed the rows file the metadata names")
+	}
+	if fileExists(stale) {
+		t.Error("prune kept an old rows file")
+	}
+}
+
+// An embed render during a refresh never fetches and never moves a shared
+// view to another answer, even when the reuse time has ended.
+func TestGatewayHeldOnlyNeverFetchesOrMovesViews(t *testing.T) {
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT ho")
+	other := gatewayDoc(t, file, "other", "finance", "SELECT never")
+	docs := []config.Document{doc}
+	if GatewaysHeld(docs) {
+		t.Fatal("held before any fetch")
+	}
+	if _, err := RegisterViews(WithGatewayHeldOnly(context.Background()), openTestSession(t, nil), docs, fetchAll()); err == nil {
+		t.Fatal("held-only render with nothing held: want an error")
+	}
+
+	setAnswer(gw, "SELECT ho", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
+	shared := openTestSession(t, nil)
+	if _, err := RegisterViews(WithGatewayScope(context.Background()), shared, docs, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	if !GatewaysHeld(docs) || GatewaysHeld([]config.Document{doc, other}) {
+		t.Fatal("GatewaysHeld: want true for src only")
+	}
+
+	setAnswer(gw, "SELECT ho", `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`)
+	time.Sleep(time.Millisecond)
+	embed := WithGatewayScope(WithGatewayHeldOnly(context.Background()))
+	if _, err := RegisterViews(embed, shared, docs, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	if n := gw.count("/v1/query"); n != 1 {
+		t.Fatalf("requests = %d, want 1", n)
+	}
+	var v int
+	if err := shared.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 1 {
+		t.Fatalf("shared view: v = %d, %v; want 1", v, err)
+	}
+
+	// The refresh moves on to answer 2; a later embed on a fresh session
+	// reads that held answer without a request.
+	if _, err := RegisterViews(WithGatewayScope(context.Background()), shared, docs, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openTestSession(t, nil)
+	if _, err := RegisterViews(WithGatewayHeldOnly(context.Background()), fresh, docs, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	if n := gw.count("/v1/query"); n != 2 {
+		t.Fatalf("requests = %d, want 2", n)
+	}
+	if err := fresh.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 2 {
+		t.Fatalf("fresh view: v = %d, %v; want 2", v, err)
+	}
+}
+
+// A failed local write is not kept as the answer: the next call fetches.
+func TestGatewayWriteFailureIsNotCached(t *testing.T) {
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT wf")
+	setAnswer(gw, "SELECT wf", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
+	cache := filepath.Join(filepath.Dir(file), ".bino", "cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(cache, "gateway")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err == nil {
+		t.Fatal("want a write error")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	if n := gw.count("/v1/query"); n != 2 {
+		t.Errorf("requests = %d, want 2", n)
 	}
 }
 
