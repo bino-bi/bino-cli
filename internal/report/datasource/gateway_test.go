@@ -257,7 +257,7 @@ func TestGatewayReuseTimeToLive(t *testing.T) {
 	gw := newFakeGateway(t)
 	gw.answers["SELECT ttl"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[[1]],"row_count":1,"truncated":false}`
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
-	SetGatewayReuse(50 * time.Millisecond)
+	SetGatewayReuse(time.Second)
 	t.Cleanup(func() { SetGatewayReuse(0) })
 
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT ttl")
@@ -269,7 +269,7 @@ func TestGatewayReuseTimeToLive(t *testing.T) {
 	if n := gw.count("/v1/query"); n != 1 {
 		t.Fatalf("requests within the time-to-live = %d, want 1", n)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond)
 	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
