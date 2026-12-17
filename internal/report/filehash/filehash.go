@@ -199,8 +199,8 @@ func HashDataSourceFiles(doc config.Document) (string, error) {
 	case "inline":
 		// Hash the inline content for cache invalidation
 		return hashInlineContent(spec)
-	case "postgres_query", "mysql_query", "postgres", "mysql":
-		// Database sources are ephemeral - return time-based hash to invalidate cache
+	case "postgres_query", "mysql_query", "postgres", "mysql", "gateway":
+		// Database and gateway sources are ephemeral - return time-based hash to invalidate cache
 		return EphemeralHash(doc.Name + ":" + sourceType), nil
 	default:
 		return "", nil
@@ -299,9 +299,9 @@ func IsEphemeralSource(doc config.Document, workdir string) bool {
 
 	sourceType := strings.ToLower(strings.TrimSpace(spec.Type))
 
-	// Database sources are always ephemeral by default
+	// Database and gateway sources are always ephemeral by default
 	switch sourceType {
-	case "postgres_query", "mysql_query":
+	case "postgres_query", "mysql_query", "gateway":
 		return true
 	case "inline":
 		return false

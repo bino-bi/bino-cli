@@ -110,6 +110,7 @@ const (
 //   - inline: requires Content or Inline block
 //   - excel, csv, parquet: requires Path (local, http(s)://, s3://)
 //   - postgres_query, mysql_query: requires Connection and Query
+//   - gateway: requires Gateway and Query
 //
 // Each DataSource is registered as a DuckDB view named by metadata.name.
 type sourceSpec struct {
@@ -133,6 +134,10 @@ type sourceSpec struct {
 	// The query result is used to populate the DuckDB view.
 	Query string `json:"query"`
 
+	// Gateway names the data gateway a gateway source sends Query to.
+	// Where the gateway is comes from the environment or bino.toml.
+	Gateway string `json:"gateway"`
+
 	// CSV reader options
 	Delimiter        string            `json:"delimiter,omitempty"`
 	Header           *bool             `json:"header,omitempty"`
@@ -145,7 +150,7 @@ type sourceSpec struct {
 
 	// Ephemeral controls whether the datasource should be refetched on every build.
 	// If nil (not set), ephemeral status is auto-detected based on source type:
-	//   - postgres_query, mysql_query: always ephemeral (data may change)
+	//   - postgres_query, mysql_query, gateway: always ephemeral (data may change)
 	//   - http/https/s3 URLs: always ephemeral (remote content may change)
 	//   - Local files inside workdir: not ephemeral (file watcher detects changes)
 	//   - Local files outside workdir: ephemeral (can't detect changes)
@@ -251,7 +256,7 @@ func normalizeInlineArray(raw json.RawMessage) (json.RawMessage, error) {
 // local files are inside the watchable directory tree.
 //
 // Auto-detection rules when Ephemeral is not explicitly set:
-//   - postgres_query, mysql_query: always ephemeral (database data may change)
+//   - postgres_query, mysql_query, gateway: always ephemeral (database data may change)
 //   - http/https/s3 URLs: always ephemeral (remote content may change)
 //   - Local files inside workdir: not ephemeral (file watcher detects changes)
 //   - Local files outside workdir: ephemeral (changes cannot be detected)
@@ -266,7 +271,7 @@ func (s sourceSpec) IsEphemeral(workdir string) bool {
 
 	// Database sources are always ephemeral by default
 	switch sourceType {
-	case "postgres_query", "mysql_query":
+	case "postgres_query", "mysql_query", sourceTypeGateway:
 		return true
 	case "inline":
 		return false

@@ -223,15 +223,22 @@ function script(): string {
         opts = '<span class="muted">Parquet schema is read directly - no options.</span>';
       }
       el.innerHTML = '<div class="card-title">File: ' + esc(s.fileName) + ' <span class="muted">(' + s.format + ')</span></div><div class="row">' + opts + '</div>';
+    } else if (s.dbType === 'gateway') {
+      el.innerHTML = \`
+        <div class="card-title">Data gateway</div>
+        <div class="row">
+          <label>Type <select id="db-type">\${dbTypeOptions(s.dbType)}</select></label>
+          <label>Gateway <input id="db-gateway" type="text" value="\${esc(s.gateway || '')}" placeholder="finance"></label>
+        </div>
+        <div class="row muted">URL and token come from BINO_DATA_URL / BINO_DATA_TOKEN or [data] in bino.toml.</div>
+        <div class="row"><label style="width:100%">Query <textarea id="db-query" placeholder="SELECT * FROM ...">\${esc(s.query)}</textarea></label></div>
+        <div class="row"><button id="reintrospect" class="primary">Introspect</button></div>\`;
     } else {
       const secretOpts = ['<option value="">(select secret)</option>'].concat(state.secrets.map(x => \`<option value="\${esc(x)}" \${x === s.connection.secret ? 'selected' : ''}>\${esc(x)}</option>\`)).join('');
       el.innerHTML = \`
         <div class="card-title">Database connection</div>
         <div class="row">
-          <label>Type <select id="db-type">
-            <option value="postgres_query" \${s.dbType==='postgres_query'?'selected':''}>PostgreSQL</option>
-            <option value="mysql_query" \${s.dbType==='mysql_query'?'selected':''}>MySQL</option>
-          </select></label>
+          <label>Type <select id="db-type">\${dbTypeOptions(s.dbType)}</select></label>
           <label>Host <input id="db-host" type="text" value="\${esc(s.connection.host)}"></label>
           <label>Port <input id="db-port" type="number" value="\${s.connection.port}"></label>
           <label>Database <input id="db-database" type="text" value="\${esc(s.connection.database)}"></label>
@@ -243,6 +250,13 @@ function script(): string {
     }
     const btn = $('reintrospect');
     if (btn) { btn.addEventListener('click', () => { readSourceOptions(); introspect(); }); }
+    const typeSel = $('db-type');
+    if (typeSel) { typeSel.addEventListener('change', () => { readSourceOptions(); renderSourceOptions(); }); }
+  }
+
+  function dbTypeOptions(current) {
+    return [['postgres_query', 'PostgreSQL'], ['mysql_query', 'MySQL'], ['gateway', 'Data gateway']]
+      .map(([v, l]) => \`<option value="\${v}" \${current === v ? 'selected' : ''}>\${l}</option>\`).join('');
   }
 
   function readSourceOptions() {
@@ -255,6 +269,10 @@ function script(): string {
       } else if (s.format === 'excel' && $('o-sheet')) {
         s.sheet = $('o-sheet').value;
       }
+    } else if ($('db-gateway')) {
+      s.dbType = $('db-type').value;
+      s.gateway = $('db-gateway').value.trim();
+      s.query = $('db-query').value;
     } else {
       s.dbType = $('db-type').value;
       s.connection.host = $('db-host').value.trim();

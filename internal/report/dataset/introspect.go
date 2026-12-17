@@ -83,7 +83,8 @@ func extractColumns(ctx context.Context, doc *config.Document, allDocs []config.
 
 	// Register all DataSources as views
 	_, err = datasource.RegisterViews(ctx, session, allDocs, &datasource.ViewsOptions{
-		TempDir: tempDir,
+		TempDir:           tempDir,
+		GatewayLookupOnly: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("register views: %w", err)

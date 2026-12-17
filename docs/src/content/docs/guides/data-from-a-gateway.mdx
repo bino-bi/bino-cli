@@ -1,0 +1,96 @@
+---
+title: Data from a gateway
+description: Read data through a sluice data gateway instead of connecting to the database.
+---
+
+A report can read a database without holding its password. A sluice data gateway
+(v0.1.0 or newer) keeps the connection and the access rules and answers SQL over
+REST. The report names the gateway and a query, and gets a table.
+
+## 1. Point bino at the gateway
+
+For a gateway you run yourself, add it to `bino.toml`:
+
+```toml
+[data]
+token = "${FINANCE_GATEWAY_TOKEN}"
+
+[data.gateways]
+finance = "http://localhost:8765"
+```
+
+When several gateways sit behind one service, set its base URL instead. The
+gateway named `finance` is then at `<url>/finance`:
+
+```toml
+[data]
+url = "https://data.example.com"
+token = "${DATA_TOKEN}"
+```
+
+A hosting service sets `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment.
+They win over the `[data]` table. The token is the same for every gateway of the
+project.
+
+## 2. Add the DataSource
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: revenue
+spec:
+  type: gateway
+  gateway: finance
+  query: |
+    SELECT region, month, sum(amount) AS amount
+    FROM erp.public.revenue
+    GROUP BY 1, 2
+```
+
+Or from the command line:
+
+```bash
+bino add datasource revenue --type gateway --gateway finance \
+  --db-query "SELECT region, month, sum(amount) AS amount FROM erp.public.revenue GROUP BY 1, 2" \
+  --output datasources.yaml --no-prompt
+```
+
+The gateway checks the query against its policy and may filter rows or mask
+columns. The table bino gets has the column types the gateway reports, so a
+`DECIMAL(18,2)` stays a decimal and a `BIGINT` keeps every digit.
+
+## 3. Use it in a DataSet
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: revenue_by_region
+spec:
+  query: |
+    SELECT region AS category, sum(amount)::DOUBLE AS ac1
+    FROM revenue
+    GROUP BY region
+```
+
+Gateway sources join like any other source, also across two gateways.
+
+## What to expect
+
+- **One request per build.** bino fetches each gateway query once and keeps the
+  answer in `.bino/cache/gateway/`. Every DataSet and component reads that copy.
+- **Preview.** `bino preview` reuses the answer for one minute and fetches again
+  as soon as you change the DataSource.
+- **Editor.** Column completion and the data explorer never send the query. They
+  use the last fetched answer.
+- **Row limit.** A gateway caps how many rows it returns. When it cuts an answer
+  off, the build fails instead of rendering part of the data. Aggregate in the
+  query (`GROUP BY`, filters) so the result fits.
+- **Errors.** A rejected token, a denied query or a timeout fails the build. The
+  message names the DataSource, the gateway and the gateway's query id, so the
+  gateway's audit log can find the request.
+- **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there.
+  bino does not write the token to logs, the build log or the fact sheet.

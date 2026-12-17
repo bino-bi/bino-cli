@@ -688,6 +688,12 @@
           },
           "host": {
             "type": "string"
+          },
+          "gateway": {
+            "type": "string"
+          },
+          "query_id": {
+            "type": "string"
           }
         },
         "required": [

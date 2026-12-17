@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -11,6 +12,20 @@ import (
 // It does NOT match escaped sequences like \${VAR}.
 var envVarPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}`)
 
+// RefusedVar is never expanded: the data gateway token is read by bino
+// itself and must not reach a manifest, a query or a rendered page.
+const RefusedVar = "BINO_DATA_TOKEN"
+
+// RefusedVarError reports a ${BINO_DATA_TOKEN} reference in s, or nil.
+func RefusedVarError(s string) error {
+	for _, m := range VarRefs(s) {
+		if s[m[2]:m[3]] == RefusedVar {
+			return fmt.Errorf("${%s} cannot be used in a manifest: bino sends the data gateway token itself", RefusedVar)
+		}
+	}
+	return nil
+}
+
 // escapePlaceholder is used to temporarily replace \${ during expansion.
 const escapePlaceholder = "\x00BINO_ESC_DOLLAR_BRACE\x00"
 
@@ -18,9 +33,15 @@ const escapePlaceholder = "\x00BINO_ESC_DOLLAR_BRACE\x00"
 // It returns the value and true if found, or empty string and false if not found.
 type LookupFunc func(name string) (string, bool)
 
-// EnvLookup returns a LookupFunc that uses os.LookupEnv.
+// EnvLookup returns a LookupFunc that uses os.LookupEnv. It never returns
+// RefusedVar, so a param of that name cannot pick up the token.
 func EnvLookup() LookupFunc {
-	return os.LookupEnv
+	return func(name string) (string, bool) {
+		if name == RefusedVar {
+			return "", false
+		}
+		return os.LookupEnv(name)
+	}
 }
 
 // MapLookup returns a LookupFunc that uses a map for lookups.
@@ -97,6 +118,9 @@ func ExpandVars(s string, lookup LookupFunc) (expanded string, missingVars []str
 		}
 
 		varName := parts[1]
+		if varName == RefusedVar {
+			return match
+		}
 		// hasDefault is true if the colon syntax was used (even with empty default)
 		// The regex captures the colon group only if ":" is present.
 		// We detect this by checking if the match contains ":" after the var name.

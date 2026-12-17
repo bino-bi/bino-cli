@@ -1,0 +1,523 @@
+package datasource
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/filehash"
+	"bino.bi/bino/pkg/duckdb"
+)
+
+const testGatewayToken = "tok-3f9a-not-for-logs"
+
+// fakeGateway speaks the sluice REST wire: POST /v1/query and /v1/sample
+// with typed values. answers maps the SQL to the raw JSON answer.
+type fakeGateway struct {
+	t       *testing.T
+	srv     *httptest.Server
+	mu      sync.Mutex
+	answers map[string]string
+	status  int
+	errBody string
+	calls   map[string]int // path -> count
+	auth    []string
+	bodies  []map[string]any
+}
+
+func newFakeGateway(t *testing.T) *fakeGateway { return newFakeGatewayAt(t, "") }
+
+// newFakeGatewayAt serves the gateway below prefix.
+func newFakeGatewayAt(t *testing.T, prefix string) *fakeGateway {
+	t.Helper()
+	f := &fakeGateway{t: t, answers: map[string]string{}, calls: map[string]int{}}
+	f.srv = httptest.NewServer(http.StripPrefix(prefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.calls[r.URL.Path]++
+		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.bodies = append(f.bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Query-Id", "q-header")
+		if f.status != 0 {
+			w.WriteHeader(f.status)
+			_, _ = w.Write([]byte(f.errBody))
+			return
+		}
+		ans, ok := f.answers[body["sql"].(string)]
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"ERR_PARSE","message":"unknown query"}`))
+			return
+		}
+		_, _ = w.Write([]byte(ans))
+	})))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeGateway) count(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[path]
+}
+
+// gatewayProject writes bino.toml pointing gateway names at the fake and
+// returns the manifest path to use as doc.File.
+func gatewayProject(t *testing.T, toml string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "bino.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(root, "data.yaml")
+}
+
+func gatewayDoc(t *testing.T, file, name, gateway, query string) config.Document {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"apiVersion": "bino.bi/v1alpha1",
+		"kind":       "DataSource",
+		"metadata":   map[string]any{"name": name},
+		"spec":       map[string]any{"type": "gateway", "gateway": gateway, "query": query},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config.Document{Kind: "DataSource", Name: name, File: file, Raw: raw}
+}
+
+func openTestSession(t *testing.T, logs *[]duckdb.QueryExecMeta) *duckdb.Session {
+	t.Helper()
+	opts, err := duckdb.DefaultOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs != nil {
+		var mu sync.Mutex
+		opts.QueryExecLogger = func(m duckdb.QueryExecMeta) {
+			mu.Lock()
+			defer mu.Unlock()
+			*logs = append(*logs, m)
+		}
+	}
+	s, err := duckdb.OpenSession(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+const typedAnswer = `{"query_id":"q-types","columns":["amount","day","at","big","name","ok","nothing"],` +
+	`"column_types":["DECIMAL(18,2)","DATE","TIMESTAMP WITH TIME ZONE","BIGINT","VARCHAR","BOOLEAN","\"NULL\""],` +
+	`"rows":[["12.50","2024-01-02","2024-01-02T03:04:05.123456Z","9007199254740993","",  "true",null],` +
+	`[null,null,null,null,null,null,null]],"row_count":2,"truncated":false}`
+
+func TestGatewayTypesRoundTrip(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT typed"] = typedAnswer
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \""+testGatewayToken+"\"\n")
+	s := openTestSession(t, nil)
+
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "typed", "finance", "SELECT typed")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := gw.auth[0]; got != "Bearer "+testGatewayToken {
+		t.Errorf("Authorization = %q", got)
+	}
+	if gw.bodies[0]["typed_values"] != true || gw.bodies[0]["format"] != "json" {
+		t.Errorf("request body = %v", gw.bodies[0])
+	}
+
+	row := s.DB().QueryRowContext(context.Background(), `SELECT typeof(amount), typeof(day), typeof("at"), typeof(big), typeof(name), typeof(ok), typeof(nothing),
+		amount::VARCHAR, day::VARCHAR, epoch_us("at"), big::VARCHAR, name = '', ok
+		FROM typed WHERE amount IS NOT NULL`)
+	var types [7]string
+	var amount, day, big string
+	var atUS int64
+	var emptyName, ok bool
+	if err := row.Scan(&types[0], &types[1], &types[2], &types[3], &types[4], &types[5], &types[6], &amount, &day, &atUS, &big, &emptyName, &ok); err != nil {
+		t.Fatal(err)
+	}
+	want := [7]string{"DECIMAL(18,2)", "DATE", "TIMESTAMP WITH TIME ZONE", "BIGINT", "VARCHAR", "BOOLEAN", `"NULL"`}
+	if types != want {
+		t.Errorf("types = %v, want %v", types, want)
+	}
+	if amount != "12.50" || day != "2024-01-02" || big != "9007199254740993" || !emptyName || !ok {
+		t.Errorf("values = %s %s %s empty=%v ok=%v", amount, day, big, emptyName, ok)
+	}
+	if want := time.Date(2024, 1, 2, 3, 4, 5, 123456000, time.UTC).UnixMicro(); atUS != want {
+		t.Errorf("at = %d, want %d", atUS, want)
+	}
+
+	var nulls int
+	if err := s.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM typed WHERE amount IS NULL AND day IS NULL AND "at" IS NULL AND big IS NULL AND name IS NULL AND ok IS NULL`).Scan(&nulls); err != nil {
+		t.Fatal(err)
+	}
+	if nulls != 1 {
+		t.Errorf("all-NULL rows = %d, want 1", nulls)
+	}
+}
+
+func TestGatewayFetchOncePerQuery(t *testing.T) {
+	gw := newFakeGatewayAt(t, "/base/finance")
+	gw.answers["SELECT a"] = `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[[1]],"row_count":1,"truncated":false}`
+	gw.answers["SELECT b"] = `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[[2]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data]\nurl = \""+gw.srv.URL+"/base\"\n")
+
+	for range 3 {
+		s := openTestSession(t, nil)
+		if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT a")}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := gw.count("/v1/query"); n != 1 {
+		t.Fatalf("requests for an unchanged query = %d, want 1", n)
+	}
+
+	s := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT b")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := gw.count("/v1/query"); n != 2 {
+		t.Fatalf("requests after the query changed = %d, want 2", n)
+	}
+	var v int
+	if err := s.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 2 {
+		t.Fatalf("v = %d, %v; want 2", v, err)
+	}
+	if f, ok := LastGatewayFetch("src"); !ok || f.Gateway != "finance" || f.QueryID != "q2" {
+		t.Errorf("LastGatewayFetch = %+v, %v", f, ok)
+	}
+}
+
+func TestGatewayReuseTimeToLive(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT ttl"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[[1]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	SetGatewayReuse(50 * time.Millisecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT ttl")
+	for range 2 {
+		if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := gw.count("/v1/query"); n != 1 {
+		t.Fatalf("requests within the time-to-live = %d, want 1", n)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := gw.count("/v1/query"); n != 2 {
+		t.Fatalf("requests after the time-to-live = %d, want 2", n)
+	}
+}
+
+func TestGatewayTruncatedFails(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT big"] = `{"query_id":"q-cut","columns":["v"],"column_types":["INTEGER"],"rows":[[1],[2]],"row_count":2,"truncated":true,` +
+		`"warning":{"code":"ERR_RESULT_TRUNCATED","message":"row limit"}}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	s := openTestSession(t, nil)
+	_, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT big")}, nil)
+	if err == nil {
+		t.Fatal("a truncated answer must fail")
+	}
+	for _, want := range []string{"DataSource revenue", "gateway finance", "Aggregate in the query", "q-cut"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q misses %q", err, want)
+		}
+	}
+	if _, qerr := s.DB().ExecContext(context.Background(), "SELECT * FROM revenue"); qerr == nil {
+		t.Error("no view may exist for a truncated answer")
+	}
+}
+
+func TestGatewayErrors(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+		want   []string
+	}{
+		{401, `{"code":"ERR_UNAUTHORIZED","message":"bad token"}`, []string{"token was not accepted", "ERR_UNAUTHORIZED", "q-header"}},
+		{403, `{"code":"ACL_DENIED","message":"no access to erp.public.revenue","query_id":"q-denied"}`, []string{"policy denied", "ACL_DENIED", "q-denied"}},
+		{504, `not json`, []string{"ran out of time", "504"}},
+	}
+	for _, tc := range cases {
+		gw := newFakeGateway(t)
+		gw.status, gw.errBody = tc.status, tc.body
+		file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \""+testGatewayToken+"\"\n")
+		var logs []duckdb.QueryExecMeta
+		_, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT 1")}, nil)
+		if err == nil {
+			t.Fatalf("%d: want an error", tc.status)
+		}
+		for _, want := range append(tc.want, "DataSource revenue", "gateway finance") {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%d: error %q misses %q", tc.status, err, want)
+			}
+		}
+		if strings.Contains(err.Error(), testGatewayToken) {
+			t.Errorf("%d: error leaks the token", tc.status)
+		}
+		assertNoToken(t, logs)
+	}
+
+	// A gateway that does not answer in time.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(200 * time.Millisecond) }))
+	t.Cleanup(slow.Close)
+	old := gatewayHTTP
+	gatewayHTTP = &http.Client{Timeout: 20 * time.Millisecond}
+	t.Cleanup(func() { gatewayHTTP = old })
+	file := gatewayProject(t, "[data.gateways]\nslow = \""+slow.URL+"\"\n")
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "revenue", "slow", "SELECT 1")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no answer within the time limit") || !strings.Contains(err.Error(), "gateway slow") {
+		t.Errorf("timeout error = %v", err)
+	}
+}
+
+func assertNoToken(t *testing.T, logs []duckdb.QueryExecMeta) {
+	t.Helper()
+	data, err := json.Marshal(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), testGatewayToken) {
+		t.Errorf("query log leaks the token: %s", data)
+	}
+}
+
+func TestGatewayFetchLoggedWithoutToken(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT logged"] = `{"query_id":"q-log","columns":["v"],"column_types":["INTEGER"],"rows":[[1]],"row_count":1,"truncated":false}`
+	t.Setenv("GW_TEST_TOKEN", testGatewayToken)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \"${GW_TEST_TOKEN}\"\n")
+	var logs []duckdb.QueryExecMeta
+	if _, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "logged", "finance", "SELECT logged")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if gw.auth[0] != "Bearer "+testGatewayToken {
+		t.Errorf("Authorization = %q", gw.auth[0])
+	}
+	var fetch *duckdb.QueryExecMeta
+	for i := range logs {
+		if logs[i].QueryType == "gateway_fetch" {
+			fetch = &logs[i]
+		}
+	}
+	if fetch == nil || fetch.Gateway != "finance" || fetch.GatewayQueryID != "q-log" || fetch.Datasource != "logged" || fetch.RowCount != 1 {
+		t.Fatalf("gateway_fetch entry = %+v", fetch)
+	}
+	assertNoToken(t, logs)
+}
+
+func TestGatewayEnvironmentWins(t *testing.T) {
+	gw := newFakeGatewayAt(t, "/svc/finance")
+	gw.answers["SELECT env"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[[7]],"row_count":1,"truncated":false}`
+	t.Setenv(EnvDataURL, gw.srv.URL+"/svc/")
+	old := envDataToken
+	envDataToken = func() string { return "env-token" }
+	t.Cleanup(func() { envDataToken = old })
+	file := gatewayProject(t, "[data]\nurl = \"http://127.0.0.1:1\"\ntoken = \"toml-token\"\n")
+
+	s := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT env")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if gw.auth[0] != "Bearer env-token" {
+		t.Errorf("Authorization = %q, want the environment token", gw.auth[0])
+	}
+}
+
+func TestGatewayNotConfigured(t *testing.T) {
+	t.Setenv(EnvDataURL, "")
+	file := gatewayProject(t, "report-id = \"x\"\n")
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT 1")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "gateway finance is not configured") {
+		t.Fatalf("err = %v", err)
+	}
+	_, err = RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "fin/../x", "SELECT 1")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "not valid") {
+		t.Fatalf("bad name err = %v", err)
+	}
+}
+
+func TestGatewayLookupOnlyNeverFetches(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT look"] = `{"query_id":"q","columns":["region","amount"],"column_types":["VARCHAR","DECIMAL(10,2)"],"rows":[["N","1.50"]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT look")
+	lookup := &ViewsOptions{GatewayLookupOnly: true}
+
+	s := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, lookup); err != nil {
+		t.Fatal(err)
+	}
+	if gw.count("/v1/query") != 0 {
+		t.Fatal("a lookup must not send the query")
+	}
+	if _, err := s.DB().ExecContext(context.Background(), `SELECT * FROM src LIMIT 0`); err == nil {
+		t.Error("before any fetch the source must have no columns")
+	}
+
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, lookup); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.DB().QueryContext(context.Background(), `SELECT * FROM src LIMIT 0`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	types, _ := rows.ColumnTypes()
+	if len(types) != 2 || types[0].Name() != "region" || types[1].DatabaseTypeName() != "DECIMAL(10,2)" {
+		t.Errorf("lookup columns = %v", types)
+	}
+	if gw.count("/v1/query") != 1 {
+		t.Errorf("requests = %d, want 1", gw.count("/v1/query"))
+	}
+}
+
+func TestGatewayAccessListsScratchFile(t *testing.T) {
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT acc")
+	if acc := AccessFor([]config.Document{doc}); len(acc.Files) != 0 {
+		t.Fatalf("access before a fetch = %+v", acc)
+	}
+	gw.answers["SELECT acc"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	acc := AccessFor([]config.Document{doc})
+	if acc.Remote || len(acc.Prefixes) != 0 || len(acc.Files) == 0 {
+		t.Fatalf("access = %+v", acc)
+	}
+	for _, f := range acc.Files {
+		if !strings.Contains(f, "/.bino/cache/gateway/gw-") || !strings.HasSuffix(f, ".ndjson") {
+			t.Errorf("file %q is not the scratch file", f)
+		}
+	}
+}
+
+func TestGatewayProbeUsesSample(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT p"] = `{"query_id":"q","columns":["v"],"column_types":["BIGINT"],"rows":[["9007199254740993"]],"row_count":1,"truncated":true,"warning":{"code":"ERR_RESULT_TRUNCATED","message":"cut"}}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	res, err := Probe(context.Background(), openTestSession(t, nil), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type":"gateway","gateway":"finance","query":"SELECT p"}`),
+		BaseDir:  filepath.Dir(file),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gw.count("/v1/sample") != 1 || gw.count("/v1/query") != 0 {
+		t.Errorf("calls = %v", gw.calls)
+	}
+	if len(res.Columns) != 1 || res.Columns[0].Type != "BIGINT" {
+		t.Errorf("columns = %+v", res.Columns)
+	}
+}
+
+func TestGatewayIsEphemeral(t *testing.T) {
+	doc := gatewayDoc(t, filepath.Join(t.TempDir(), "d.yaml"), "src", "finance", "SELECT 1")
+	spec, err := parseSpec(doc.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !spec.IsEphemeral(t.TempDir()) {
+		t.Error("spec.IsEphemeral: gateway must be ephemeral")
+	}
+	if !filehash.IsEphemeralSource(doc, t.TempDir()) {
+		t.Error("filehash.IsEphemeralSource: gateway must be ephemeral")
+	}
+	h1, err := filehash.HashDataSourceFiles(doc)
+	if err != nil || h1 == "" {
+		t.Fatalf("HashDataSourceFiles = %q, %v", h1, err)
+	}
+	if h2, _ := filehash.HashDataSourceFiles(doc); h1 == h2 {
+		t.Error("HashDataSourceFiles must change every build for a gateway source")
+	}
+}
+
+func TestValidDuckDBType(t *testing.T) {
+	for _, ok := range []string{"DECIMAL(18,2)", "TIMESTAMP WITH TIME ZONE", "INTEGER[]", `STRUCT("a" INTEGER, "b c" VARCHAR)`, "MAP(VARCHAR, INTEGER)", `"NULL"`, "INTEGER[3]"} {
+		if !validDuckDBType(ok) {
+			t.Errorf("%q should be valid", ok)
+		}
+	}
+	for _, bad := range []string{"", "INTEGER) AS x FROM read_csv('/etc/passwd') --", "INTEGER; DROP", "VARCHAR'", `STRUCT("a)" INTEGER)`, "(INTEGER", "INTEGER)"} {
+		if validDuckDBType(bad) {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+}
+
+func TestConnectionSecretCannotReadDataToken(t *testing.T) {
+	t.Setenv(EnvDataToken, testGatewayToken)
+	if v, err := resolveEnvVar(EnvDataToken); err == nil || v != "" {
+		t.Fatalf("resolveEnvVar = %q, %v", v, err)
+	}
+}
+
+// A later fetch writes a new rows file, so a view made before it keeps
+// reading the rows it was made from.
+func TestGatewayRefetchKeepsOldRows(t *testing.T) {
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT again")
+	gw.answers["SELECT again"] = `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
+	first := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), first, []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	gw.answers["SELECT again"] = `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`
+	time.Sleep(time.Millisecond)
+	second := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), second, []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for want, s := range map[int]*duckdb.Session{1: first, 2: second} {
+		var v int
+		if err := s.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != want {
+			t.Errorf("v = %d, %v; want %d", v, err, want)
+		}
+	}
+}
+
+func TestGatewayEnumAndUnionReadAsText(t *testing.T) {
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT e")
+	gw.answers["SELECT e"] = `{"query_id":"q","columns":["e","u"],"column_types":["ENUM('a', 'b')","UNION(n INTEGER, s VARCHAR)"],"rows":[["a","1"]],"row_count":1,"truncated":false}`
+	s := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var e, u string
+	if err := s.DB().QueryRowContext(context.Background(), "SELECT e, u FROM src").Scan(&e, &u); err != nil || e != "a" || u != "1" {
+		t.Errorf("e, u = %q, %q, %v", e, u, err)
+	}
+}

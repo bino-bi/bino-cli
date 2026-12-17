@@ -18,6 +18,7 @@ import (
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
 	"bino.bi/bino/internal/report/serve"
@@ -64,6 +65,7 @@ Environment knobs:
   bino serve --live my-dashboard --port 8080
   bino serve --live my-dashboard --work-dir ./reports --addr 0.0.0.0:8080`),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			datasource.SetGatewayReuse(datasource.LiveGatewayReuse)
 			ctx := cmd.Context()
 			logger := logx.FromContext(ctx).Channel("serve")
 

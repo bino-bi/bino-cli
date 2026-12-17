@@ -27,7 +27,9 @@ Docs: https://cli.bino.bi/concepts/workdir-and-manifests/
 
 Four stages, each a kind, each referencing the previous one by name:
 
-1. **DataSource** - raw input: `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`.
+1. **DataSource** - raw input: `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`,
+   `gateway` (a SQL query sent to a named data gateway; its URL and token live in the environment
+   or `bino.toml [data]`, never in the manifest).
 2. **DataSet** - a typed table computed from sources. Exactly one of `spec.query` (DuckDB 2.0 SQL,
    lambdas are `lambda x: ...`, not `x -> ...`), `spec.prql` (currently unavailable: the DuckDB
    prql extension is not published for 2.0, so write SQL), or `spec.source` (pass-through of one

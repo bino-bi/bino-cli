@@ -73,6 +73,9 @@ type ProjectConfig struct {
 	// Registry configures the package registry connection.
 	Registry RegistryConfig `toml:"registry,omitempty"`
 
+	// Data says where the data gateways of `type: gateway` DataSources are.
+	Data DataConfig `toml:"data,omitempty"`
+
 	// Dependencies maps a package coordinate "@scope/name" to an exact
 	// version ("1.2.3" = pinned) or a tag name ("latest", "stable", ...).
 	Dependencies map[string]string `toml:"dependencies,omitempty"`
@@ -108,6 +111,19 @@ type RegistryConfig struct {
 	// single "${VAR}" environment reference. Falls back to the
 	// BINO_REGISTRY_TOKEN environment variable; empty means anonymous.
 	Token string `toml:"token,omitempty"`
+}
+
+// DataConfig is the [data] table in bino.toml. BINO_DATA_URL and
+// BINO_DATA_TOKEN in the environment take precedence over it.
+type DataConfig struct {
+	// URL is the base of a data service: a gateway named g is at <url>/g.
+	URL string `toml:"url,omitempty"`
+	// Token authenticates every gateway of the project: a literal value or a
+	// single "${VAR}" environment reference. Falls back to BINO_DATA_TOKEN.
+	Token string `toml:"token,omitempty"`
+	// Gateways maps a gateway name to its own base URL, for a gateway that
+	// runs alone. It wins over URL for that name.
+	Gateways map[string]string `toml:"gateways,omitempty"`
 }
 
 // TrustConfig is a [trust] table. The same shape is read from bino.toml,

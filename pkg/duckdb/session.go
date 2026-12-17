@@ -50,7 +50,7 @@ type QueryLogger func(query string)
 type QueryExecMeta struct {
 	// Query is the SQL query text.
 	Query string
-	// QueryType classifies the query: "dataset_query", "datasource_query", "attach", "create_view".
+	// QueryType classifies the query: "dataset_query", "datasource_query", "attach", "create_view", "gateway_fetch".
 	QueryType string
 	// Dataset is the dataset name if applicable.
 	Dataset string
@@ -68,6 +68,10 @@ type QueryExecMeta struct {
 	Rows [][]string
 	// Error is the error message if the query failed.
 	Error string
+	// Gateway names the data gateway a "gateway_fetch" was sent to.
+	Gateway string
+	// GatewayQueryID is the id the gateway gave that query, if any.
+	GatewayQueryID string
 }
 
 // QueryExecLogger is called for each query execution with detailed metadata.

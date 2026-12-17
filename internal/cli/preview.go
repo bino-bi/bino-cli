@@ -26,6 +26,7 @@ import (
 	"bino.bi/bino/internal/preview/explorer"
 	"bino.bi/bino/internal/preview/refresh"
 	"bino.bi/bino/internal/report/dataset"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
@@ -78,6 +79,7 @@ Use --verbose (-v) for verbose watcher logs and CDN diagnostics.`),
   bino preview --work-dir examples/coffee-report
   BNR_MAX_QUERY_ROWS=10000 bino preview --port 9000`),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			datasource.SetGatewayReuse(datasource.LiveGatewayReuse)
 			ctx := cmd.Context()
 			logger := logx.FromContext(ctx).Channel("preview")
 

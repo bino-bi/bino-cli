@@ -12,6 +12,7 @@ const (
 	DataSourceTypeInline        DataSourceType = "inline"
 	DataSourceTypePostgresQuery DataSourceType = "postgres_query"
 	DataSourceTypeMySQLQuery    DataSourceType = "mysql_query"
+	DataSourceTypeGateway       DataSourceType = "gateway"
 )
 
 // String returns the string representation of the DataSourceType.
@@ -51,8 +52,11 @@ type DataSourceSpec struct {
 	// Connection holds database connection parameters for postgres_query/mysql_query.
 	Connection *ConnectionSpec `yaml:"connection,omitempty" json:"connection,omitempty"`
 
-	// Query is the SQL query for database sources (postgres_query, mysql_query).
+	// Query is the SQL query for database and gateway sources.
 	Query string `yaml:"query,omitempty" json:"query,omitempty"`
+
+	// Gateway names the data gateway for type "gateway".
+	Gateway string `yaml:"gateway,omitempty" json:"gateway,omitempty"`
 
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `yaml:"sheet,omitempty" json:"sheet,omitempty"`

@@ -1,0 +1,732 @@
+package datasource
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"bino.bi/bino/internal/pathutil"
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/pkg/duckdb"
+)
+
+// Environment variables a hosting service sets to point every gateway of a
+// project at one data service. They win over the [data] table in bino.toml.
+const (
+	EnvDataURL   = "BINO_DATA_URL"
+	EnvDataToken = config.RefusedVar
+)
+
+const sourceTypeGateway = "gateway"
+
+// LiveGatewayReuse is how long preview, serve and the editor services reuse
+// a gateway answer whose DataSource has not changed.
+const LiveGatewayReuse = time.Minute
+
+// gatewayTimeout bounds one request; the gateway has its own statement limit.
+const gatewayTimeout = 5 * time.Minute
+
+var gatewayNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// envDataToken is read once per process, so later changes to the
+// environment cannot reach the token.
+var envDataToken = sync.OnceValue(func() string {
+	return strings.TrimSpace(os.Getenv(EnvDataToken))
+})
+
+// gatewayHTTP is the client for gateway requests; tests may replace it.
+var gatewayHTTP = &http.Client{Timeout: gatewayTimeout}
+
+// gatewayReuse is how long a fetched answer is reused in this process.
+// Zero reuses it for the life of the process: one fetch per build.
+var (
+	gatewayMu      sync.Mutex
+	gatewayReuse   time.Duration
+	gatewayEntries = map[string]*gatewayEntry{}
+	gatewayByName  = map[string]GatewayFetch{}
+	gatewayTempDir string
+)
+
+// SetGatewayReuse sets how long a gateway answer is reused before the next
+// view registration fetches it again. Preview and serve set a short time;
+// a build keeps the default of zero and fetches each query once.
+func SetGatewayReuse(d time.Duration) {
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	gatewayReuse = d
+}
+
+// GatewayFetch is what the last fetch of a gateway DataSource returned.
+type GatewayFetch struct {
+	Gateway string
+	QueryID string
+}
+
+// LastGatewayFetch returns the last fetch for the gateway DataSource name
+// in this process.
+func LastGatewayFetch(name string) (GatewayFetch, bool) {
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	f, ok := gatewayByName[name]
+	return f, ok
+}
+
+type gatewayEntry struct {
+	mu   sync.Mutex
+	done bool
+	at   time.Time
+	meta *gatewayMeta
+	err  error
+}
+
+// gatewayMeta is stored next to the rows so a process that may not fetch
+// (the editor) can still build the view.
+type gatewayMeta struct {
+	Gateway     string   `json:"gateway"`
+	QueryID     string   `json:"query_id,omitempty"`
+	Columns     []string `json:"columns"`
+	ColumnTypes []string `json:"column_types"`
+	RowCount    int      `json:"row_count"`
+	// Rows is the file name of the rows in the cache dir. Each fetch writes
+	// a new file, so a build never sees rows another process fetched later.
+	Rows string `json:"rows"`
+}
+
+// gatewaySource is one gateway DataSource with its place resolved.
+type gatewaySource struct {
+	name    string
+	gateway string
+	query   string
+	base    string
+	cfgErr  error
+	dir     string
+	key     string
+	project string
+}
+
+func (g gatewaySource) metaPath() string { return filepath.Join(g.dir, g.key+".json") }
+
+// rowsPath is the rows file meta names, or "" when the name is not one this
+// key writes (a hand-edited meta file must not point anywhere else).
+func (g gatewaySource) rowsPath(meta *gatewayMeta) string {
+	if meta == nil || !strings.HasPrefix(meta.Rows, g.key+"-") || !gatewayRowsRe.MatchString(meta.Rows) {
+		return ""
+	}
+	return filepath.Join(g.dir, meta.Rows)
+}
+
+var gatewayRowsRe = regexp.MustCompile(`^gw-[0-9a-f]{32}-\d+\.ndjson$`)
+
+// gatewayKeepRows is how long an older rows file of the same query stays, for
+// a build in another process that still reads it.
+const gatewayKeepRows = time.Hour
+
+// GatewayError is a failed gateway fetch. It names the DataSource, the
+// gateway and the gateway's query id, never the token.
+type GatewayError struct {
+	DataSource string
+	Gateway    string
+	QueryID    string
+	Msg        string
+}
+
+func (e *GatewayError) Error() string {
+	msg := fmt.Sprintf("DataSource %s: gateway %s: %s", e.DataSource, e.Gateway, e.Msg)
+	if e.QueryID != "" {
+		msg += fmt.Sprintf(" (query id %s)", e.QueryID)
+	}
+	return msg
+}
+
+// resolveGatewaySource finds where the gateway of spec is and where its
+// answer is kept. A configuration error is kept in cfgErr so a process that
+// does not fetch can still ignore it.
+func resolveGatewaySource(spec sourceSpec, docFile string) gatewaySource {
+	g := gatewaySource{
+		name:    spec.Name,
+		gateway: strings.TrimSpace(spec.Gateway),
+		query:   strings.TrimSpace(spec.Query),
+	}
+	if !gatewayNameRe.MatchString(g.gateway) {
+		g.cfgErr = fmt.Errorf("gateway name %q is not valid: use letters, digits, '.', '_' and '-'", g.gateway)
+		return g
+	}
+	if g.query == "" {
+		g.cfgErr = fmt.Errorf("query is required for gateway datasources")
+		return g
+	}
+	g.project = projectRootFor(docFile)
+	g.base, g.cfgErr = gatewayBase(g.project, g.gateway)
+	if g.cfgErr != nil {
+		return g
+	}
+	sum := sha256.Sum256([]byte(g.gateway + "\x00" + g.query + "\x00" + g.base + "\x00" + g.project))
+	g.key = "gw-" + hex.EncodeToString(sum[:16])
+	g.dir, g.cfgErr = gatewayCacheDir(g.project)
+	return g
+}
+
+func projectRootFor(docFile string) string {
+	if docFile == "" {
+		return ""
+	}
+	root, err := pathutil.FindProjectRoot(filepath.Dir(docFile))
+	if err != nil {
+		return ""
+	}
+	return root
+}
+
+// gatewayBase returns the base URL of a gateway: {BINO_DATA_URL}/{gateway}
+// when the environment sets it, else [data.gateways] or [data] url.
+func gatewayBase(project, gateway string) (string, error) {
+	if u := strings.TrimRight(strings.TrimSpace(os.Getenv(EnvDataURL)), "/"); u != "" {
+		return u + "/" + url.PathEscape(gateway), nil
+	}
+	var data pathutil.DataConfig
+	if project != "" {
+		cfg, err := pathutil.LoadProjectConfig(project)
+		if err != nil {
+			return "", err
+		}
+		data = cfg.Data
+	}
+	if u := strings.TrimRight(strings.TrimSpace(data.Gateways[gateway]), "/"); u != "" {
+		return u, nil
+	}
+	if u := strings.TrimRight(strings.TrimSpace(data.URL), "/"); u != "" {
+		return u + "/" + url.PathEscape(gateway), nil
+	}
+	return "", fmt.Errorf("gateway %s is not configured: set %s, or [data] url or [data.gateways] %s in bino.toml", gateway, EnvDataURL, gateway)
+}
+
+// gatewayToken returns the token for the project: the [data] token (a
+// literal or a single ${VAR}), else BINO_DATA_TOKEN.
+func gatewayToken(project string) (string, error) {
+	if os.Getenv(EnvDataURL) == "" && project != "" {
+		cfg, err := pathutil.LoadProjectConfig(project)
+		if err != nil {
+			return "", err
+		}
+		token := strings.TrimSpace(cfg.Data.Token)
+		if strings.HasPrefix(token, "${") && strings.HasSuffix(token, "}") {
+			name := token[2 : len(token)-1]
+			if name == EnvDataToken {
+				return envDataToken(), nil
+			}
+			val, ok := os.LookupEnv(name)
+			if !ok {
+				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
+			}
+			token = strings.TrimSpace(val)
+		}
+		if token != "" {
+			return token, nil
+		}
+	}
+	return envDataToken(), nil
+}
+
+// gatewayCacheDir is .bino/cache/gateway in the project, or a private
+// directory of this process when there is no project. It is not the inline
+// scratch dir .bino/cache/datasources: the DataSet run removes that one.
+func gatewayCacheDir(project string) (string, error) {
+	if project != "" {
+		return filepath.Join(project, ".bino", "cache", "gateway"), nil
+	}
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	if gatewayTempDir == "" {
+		dir, err := os.MkdirTemp("", "bino-datasources-")
+		if err != nil {
+			return "", err
+		}
+		gatewayTempDir = dir
+	}
+	return gatewayTempDir, nil
+}
+
+// fetchGateway returns the answer for g, fetching it unless this process
+// fetched it within the reuse time. Concurrent callers share one request.
+func fetchGateway(ctx context.Context, session *duckdb.Session, g gatewaySource) (*gatewayMeta, error) {
+	gatewayMu.Lock()
+	e := gatewayEntries[g.key]
+	if e == nil {
+		e = &gatewayEntry{}
+		gatewayEntries[g.key] = e
+	}
+	reuse := gatewayReuse
+	gatewayMu.Unlock()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.done && (reuse == 0 || time.Since(e.at) < reuse) {
+		if e.err != nil {
+			return nil, e.err
+		}
+		if _, err := os.Stat(g.rowsPath(e.meta)); err == nil {
+			recordGatewayFetch(g, e.meta)
+			return e.meta, nil
+		}
+	}
+
+	start := time.Now()
+	meta, rowsBytes, err := requestGateway(ctx, g, "/v1/query")
+	if err == nil {
+		err = writeGatewayFiles(g, meta, rowsBytes)
+	}
+	if session != nil {
+		m := duckdb.QueryExecMeta{
+			Query:      g.query,
+			QueryType:  "gateway_fetch",
+			Datasource: g.name,
+			Gateway:    g.gateway,
+			StartTime:  start,
+			DurationMs: time.Since(start).Milliseconds(),
+		}
+		var ge *GatewayError
+		if meta != nil {
+			m.GatewayQueryID, m.RowCount, m.Columns = meta.QueryID, meta.RowCount, meta.Columns
+		} else if errors.As(err, &ge) {
+			m.GatewayQueryID = ge.QueryID
+		}
+		if err != nil {
+			m.Error = err.Error()
+		}
+		session.LogQueryExec(m)
+	}
+	if err != nil && ctx.Err() != nil {
+		// A cancelled build says nothing about the gateway.
+		return nil, err
+	}
+	e.done, e.at, e.meta, e.err = true, time.Now(), meta, err
+	if err != nil {
+		return nil, err
+	}
+	recordGatewayFetch(g, meta)
+	return meta, nil
+}
+
+func recordGatewayFetch(g gatewaySource, meta *gatewayMeta) {
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	gatewayByName[g.name] = GatewayFetch{Gateway: g.gateway, QueryID: meta.QueryID}
+}
+
+// gatewayAnswer is the JSON answer of POST /v1/query with typed values.
+// Cells stay raw so wide numbers keep every digit.
+type gatewayAnswer struct {
+	QueryID     string              `json:"query_id"`
+	Columns     []string            `json:"columns"`
+	ColumnTypes []string            `json:"column_types"`
+	Rows        [][]json.RawMessage `json:"rows"`
+	RowCount    int                 `json:"row_count"`
+	Truncated   bool                `json:"truncated"`
+}
+
+// requestGateway sends the query and returns the answer as the scratch rows
+// (one JSON object per line, every cell as text or null) and its metadata.
+func requestGateway(ctx context.Context, g gatewaySource, path string) (*gatewayMeta, []byte, error) {
+	fail := func(queryID, format string, args ...any) (*gatewayMeta, []byte, error) {
+		return nil, nil, &GatewayError{DataSource: g.name, Gateway: g.gateway, QueryID: queryID, Msg: fmt.Sprintf(format, args...)}
+	}
+	token, err := gatewayToken(g.project)
+	if err != nil {
+		return fail("", "%v", err)
+	}
+	body, err := json.Marshal(map[string]any{"sql": g.query, "format": "json", "typed_values": true})
+	if err != nil {
+		return nil, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+path, bytes.NewReader(body))
+	if err != nil {
+		return fail("", "build request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := gatewayHTTP.Do(req)
+	if err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+			return fail("", "no answer within the time limit")
+		}
+		return fail("", "cannot reach %s: %v", redactURL(g.base), unwrapURLError(err))
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only body
+	queryID := resp.Header.Get("X-Query-Id")
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fail(queryID, "read answer: %v", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		var e struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			QueryID string `json:"query_id"`
+		}
+		_ = json.Unmarshal(data, &e) //nolint:errcheck // a body that is not JSON leaves the fields empty
+		if e.QueryID != "" {
+			queryID = e.QueryID
+		}
+		detail := strings.TrimSpace(strings.Join(nonEmpty(e.Code, e.Message), ": "))
+		if detail == "" {
+			detail = http.StatusText(resp.StatusCode)
+		}
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			return fail(queryID, "the token was not accepted (401 %s); check %s or [data] token in bino.toml", detail, EnvDataToken)
+		case http.StatusForbidden:
+			return fail(queryID, "the gateway policy denied the query (403 %s)", detail)
+		case http.StatusGatewayTimeout, http.StatusRequestTimeout:
+			return fail(queryID, "the query ran out of time (%d %s)", resp.StatusCode, detail)
+		default:
+			return fail(queryID, "the gateway answered %d %s", resp.StatusCode, detail)
+		}
+	}
+
+	var ans gatewayAnswer
+	if err := json.Unmarshal(data, &ans); err != nil {
+		return fail(queryID, "the answer is not valid JSON: %v", err)
+	}
+	if ans.QueryID != "" {
+		queryID = ans.QueryID
+	}
+	// A sample is partial by design; only a report answer must be whole.
+	if ans.Truncated && path != "/v1/sample" {
+		return fail(queryID, "the gateway cut the answer off after %d rows, and a report is never built from a partial result. Aggregate in the query (GROUP BY, filters) so the result fits the gateway's row limit", len(ans.Rows))
+	}
+	if len(ans.Columns) == 0 {
+		return fail(queryID, "the answer has no columns")
+	}
+	if len(ans.ColumnTypes) != len(ans.Columns) {
+		return fail(queryID, "the answer has no column types for all columns; the gateway must be sluice v0.1.0 or newer")
+	}
+	for i, t := range ans.ColumnTypes {
+		ans.ColumnTypes[i] = readableType(t)
+		if !validDuckDBType(ans.ColumnTypes[i]) {
+			return fail(queryID, "the answer has a column type bino cannot read: %q", t)
+		}
+	}
+
+	var out bytes.Buffer
+	for i, row := range ans.Rows {
+		if len(row) != len(ans.Columns) {
+			return fail(queryID, "row %d has %d values for %d columns", i+1, len(row), len(ans.Columns))
+		}
+		out.WriteByte('{')
+		for c, cell := range row {
+			if c > 0 {
+				out.WriteByte(',')
+			}
+			out.WriteString(`"c` + strconv.Itoa(c) + `":`)
+			out.Write(cellText(cell))
+		}
+		out.WriteString("}\n")
+	}
+	return &gatewayMeta{
+		Gateway:     g.gateway,
+		QueryID:     queryID,
+		Columns:     ans.Columns,
+		ColumnTypes: ans.ColumnTypes,
+		RowCount:    len(ans.Rows),
+	}, out.Bytes(), nil
+}
+
+func nonEmpty(parts ...string) []string {
+	var out []string
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// readableType is the type a column is read as. ENUM and UNION stay text:
+// their values cannot be cast back from the gateway's text.
+func readableType(t string) string {
+	u := strings.ToUpper(strings.TrimSpace(t))
+	if strings.HasPrefix(u, "ENUM(") || strings.HasPrefix(u, "UNION(") {
+		return "VARCHAR"
+	}
+	return t
+}
+
+// redactURL hides a password in a URL for error text.
+func redactURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Redacted()
+	}
+	return raw
+}
+
+// unwrapURLError drops the method and URL that *url.Error repeats.
+func unwrapURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// cellText turns a typed cell into a JSON string or null. Numbers and
+// booleans keep their exact text; the view casts it to the column type.
+func cellText(cell json.RawMessage) []byte {
+	cell = bytes.TrimSpace(cell)
+	switch {
+	case len(cell) == 0 || bytes.Equal(cell, []byte("null")):
+		return []byte("null")
+	case cell[0] == '"':
+		return cell
+	default:
+		quoted, _ := json.Marshal(string(cell)) //nolint:errcheck // marshaling a string cannot fail
+		return quoted
+	}
+}
+
+// writeGatewayFiles writes the rows and the metadata atomically, so a
+// process reading them never sees half a file.
+func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
+	if err := os.MkdirAll(g.dir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", g.dir, err)
+	}
+	meta.Rows = fmt.Sprintf("%s-%d.ndjson", g.key, time.Now().UnixNano())
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(g.rowsPath(meta), rows); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(g.metaPath(), metaBytes); err != nil {
+		return err
+	}
+	pruneGatewayRows(g, meta.Rows)
+	return nil
+}
+
+// pruneGatewayRows removes rows files of g older than gatewayKeepRows.
+func pruneGatewayRows(g gatewaySource, keep string) {
+	old, _ := filepath.Glob(filepath.Join(g.dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
+	for _, f := range old {
+		if filepath.Base(f) == keep {
+			continue
+		}
+		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows {
+			os.Remove(f) //nolint:errcheck // best-effort cleanup
+		}
+	}
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
+		return err
+	}
+	return nil
+}
+
+// readGatewayMeta reads the metadata of the last fetch of g, if any.
+func readGatewayMeta(g gatewaySource) (*gatewayMeta, bool) {
+	if g.cfgErr != nil {
+		return nil, false
+	}
+	data, err := os.ReadFile(g.metaPath())
+	if err != nil {
+		return nil, false
+	}
+	var meta gatewayMeta
+	if json.Unmarshal(data, &meta) != nil || len(meta.Columns) == 0 || len(meta.Columns) != len(meta.ColumnTypes) {
+		return nil, false
+	}
+	if _, err := os.Stat(g.rowsPath(&meta)); err != nil {
+		return nil, false
+	}
+	for _, t := range meta.ColumnTypes {
+		if !validDuckDBType(t) {
+			return nil, false
+		}
+	}
+	return &meta, true
+}
+
+// gatewaySelectSQL reads the scratch rows with the exact column types.
+func gatewaySelectSQL(rowsPath string, meta *gatewayMeta) string {
+	cols := make([]string, len(meta.Columns))
+	exprs := make([]string, len(meta.Columns))
+	for i, name := range meta.Columns {
+		c := "c" + strconv.Itoa(i)
+		cols[i] = fmt.Sprintf("'%s': 'VARCHAR'", c)
+		exprs[i] = castExpr(c, meta.ColumnTypes[i]) + " AS " + quoteIdentifier(name)
+	}
+	return fmt.Sprintf("SELECT %s FROM read_json('%s', columns = {%s}, format = 'newline_delimited')",
+		strings.Join(exprs, ", "), escapeSQLString(filepath.ToSlash(rowsPath)), strings.Join(cols, ", "))
+}
+
+// castExpr turns the text of a cell back into its DuckDB type, following
+// how the gateway writes typed values.
+func castExpr(col, typ string) string {
+	t := strings.ToUpper(strings.TrimSpace(typ))
+	switch {
+	case t == "NULL" || t == `"NULL"`:
+		return "NULL"
+	case t == "VARCHAR":
+		return col
+	case t == "BLOB" || t == "BYTEA":
+		return "from_base64(" + col + ")"
+	case t == "JSON":
+		return "CAST(" + col + " AS JSON)"
+	case strings.HasSuffix(t, "]") || strings.HasPrefix(t, "STRUCT") || strings.HasPrefix(t, "MAP"):
+		return "CAST(CAST(" + col + " AS JSON) AS " + typ + ")"
+	default:
+		return "CAST(" + col + " AS " + typ + ")"
+	}
+}
+
+func quoteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+var (
+	duckDBTypeRe    = regexp.MustCompile(`^[A-Za-z0-9_ ,()\[\]"]+$`)
+	gatewayQuotedRe = regexp.MustCompile(`^[A-Za-z0-9_ ]$`)
+)
+
+// validDuckDBType accepts a type name as DuckDB prints it and refuses
+// anything that could end the CAST it is put in.
+func validDuckDBType(t string) bool {
+	if t == "" || len(t) > 1024 || !duckDBTypeRe.MatchString(t) {
+		return false
+	}
+	depth, quoted := 0, false
+	for _, r := range t {
+		switch {
+		case r == '"':
+			quoted = !quoted
+		case quoted:
+			if !gatewayQuotedRe.MatchString(string(r)) {
+				return false
+			}
+		case r == '(' || r == '[':
+			depth++
+		case r == ')' || r == ']':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0 && !quoted
+}
+
+// gatewayView is the CREATE VIEW for a gateway DataSource. With fetch false
+// it only reuses the last answer on disk and never sends the query; with
+// no answer there yet it returns "", so the name has no columns.
+func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, docFile string, fetch bool) (string, error) {
+	g := resolveGatewaySource(spec, docFile)
+	var meta *gatewayMeta
+	if fetch {
+		if g.cfgErr != nil {
+			return "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
+		}
+		m, err := fetchGateway(ctx, session, g)
+		if err != nil {
+			return "", err
+		}
+		meta = m
+	} else {
+		m, ok := readGatewayMeta(g)
+		if !ok {
+			return "", nil
+		}
+		meta = m
+	}
+	sourceSQL := gatewaySelectSQL(g.rowsPath(meta), meta)
+	sampleClause, err := buildSampleClause(spec.Sample)
+	if err != nil {
+		return "", fmt.Errorf("datasource %q: %w", spec.Name, err)
+	}
+	return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s%s", quoteIdentifier(spec.Name), sourceSQL, sampleClause), nil
+}
+
+// gatewayRowsFile is the scratch file a gateway DataSource view reads, for
+// the locked query session's allow-list.
+func gatewayRowsFile(spec sourceSpec, docFile string) (string, bool) {
+	g := resolveGatewaySource(spec, docFile)
+	if g.cfgErr != nil {
+		return "", false
+	}
+	// The answer this process fetched is the one its views read.
+	gatewayMu.Lock()
+	e := gatewayEntries[g.key]
+	gatewayMu.Unlock()
+	var meta *gatewayMeta
+	if e != nil {
+		e.mu.Lock()
+		meta = e.meta
+		e.mu.Unlock()
+	}
+	if meta == nil {
+		if m, ok := readGatewayMeta(g); ok {
+			meta = m
+		}
+	}
+	if p := g.rowsPath(meta); p != "" {
+		return filepath.ToSlash(p), true
+	}
+	return "", false
+}
+
+// probeGateway asks the gateway for a sample (POST /v1/sample) of a draft
+// DataSource and returns its select over a file in a temporary directory.
+// The caller removes the directory.
+func probeGateway(ctx context.Context, spec sourceSpec, baseDir string) (selectSQL, tmpDir string, err error) {
+	g := resolveGatewaySource(spec, filepath.Join(baseDir, "probe.yaml"))
+	if g.cfgErr != nil {
+		return "", "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
+	}
+	meta, rows, err := requestGateway(ctx, g, "/v1/sample")
+	if err != nil {
+		return "", "", err
+	}
+	tmpDir, err = os.MkdirTemp("", "bino-probe-gateway-")
+	if err != nil {
+		return "", "", err
+	}
+	g.dir = tmpDir
+	if err := writeGatewayFiles(g, meta, rows); err != nil {
+		os.RemoveAll(tmpDir) //nolint:errcheck // best-effort cleanup
+		return "", "", err
+	}
+	return gatewaySelectSQL(g.rowsPath(meta), meta), tmpDir, nil
+}

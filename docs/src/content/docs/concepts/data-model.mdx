@@ -16,6 +16,7 @@ Depending on `spec.type`, bino loads data from:
 - Inline rows embedded in the manifest (`type: inline`)
 - Local files and directories (`type: csv`, `excel`, `parquet`)
 - Remote databases queried via SQL (`type: postgres_query`, `mysql_query`)
+- SQL sent to a data gateway that holds the connection (`type: gateway`)
 - Object storage endpoints via connection secrets (S3, GCS, R2, Azure, HTTP, HuggingFace)
 
 The `ephemeral` flag controls caching behavior:

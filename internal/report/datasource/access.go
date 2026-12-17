@@ -24,7 +24,7 @@ type Access struct {
 
 // AccessFor returns the files and the file and URL prefixes the DataSource
 // documents in docs read. Inline and database sources read no path and add
-// nothing.
+// nothing; a gateway source adds the one scratch file its view reads.
 func AccessFor(docs []config.Document) Access {
 	var acc Access
 	seen := map[string]bool{}
@@ -56,6 +56,13 @@ func AccessFor(docs []config.Document) Access {
 		}
 		spec, err := parseSpec(doc.Raw)
 		if err != nil {
+			continue
+		}
+		if spec.Type == sourceTypeGateway {
+			spec.Name = doc.Name
+			if f, ok := gatewayRowsFile(spec, doc.File); ok {
+				withReal(f, addFile)
+			}
 			continue
 		}
 		path := strings.TrimSpace(spec.Path)

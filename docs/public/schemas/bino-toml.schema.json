@@ -38,6 +38,26 @@
         }
       }
     },
+    "data": {
+      "type": "object",
+      "description": "Where the data gateways of 'type: gateway' DataSources are. BINO_DATA_URL and BINO_DATA_TOKEN in the environment take precedence over this table.",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Base URL of the data service. A gateway named g is at <url>/g."
+        },
+        "token": {
+          "type": "string",
+          "description": "Token for every gateway of the project: a literal value or a single \"${VAR}\" environment reference. Falls back to BINO_DATA_TOKEN."
+        },
+        "gateways": {
+          "type": "object",
+          "description": "Gateway name = its own base URL, for a gateway that runs alone. Wins over url for that name.",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
     "dependencies": {
       "type": "object",
       "description": "Registry packages: \"@scope/name\" = exact version (\"1.2.3\", pinned) or a tag name (\"latest\", \"stable\", ...).",

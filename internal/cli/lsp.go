@@ -433,7 +433,8 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 
 	// Register all DataSources as views so DataSets can reference them
 	_, err = datasource.RegisterViews(ctx, session, allDocs, &datasource.ViewsOptions{
-		TempDir: tempDir,
+		TempDir:           tempDir,
+		GatewayLookupOnly: true,
 	})
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("register views: %w", err)

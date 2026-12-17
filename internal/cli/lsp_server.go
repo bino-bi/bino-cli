@@ -8,6 +8,7 @@ import (
 	"bino.bi/bino/internal/daemon"
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/lsp"
+	"bino.bi/bino/internal/report/datasource"
 )
 
 // newLSPServerCommand runs the bino Language Server over stdio. It mirrors
@@ -35,6 +36,7 @@ this command proxies to that daemon's HTTP routes so the editor reuses the
 already-loaded DuckDB session and file watcher instead of starting a second one.
 With no daemon running, it serves standalone from its own project state.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			datasource.SetGatewayReuse(datasource.LiveGatewayReuse)
 			// stdout is the JSON-RPC channel - route ALL logging to stderr.
 			verbose := logx.DebugEnabled(cmd.Context())
 			logger := logx.NewTerminalWithColor(cmd.ErrOrStderr(), cmd.ErrOrStderr(), verbose, true).Channel("lsp")

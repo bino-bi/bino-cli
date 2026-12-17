@@ -1,7 +1,7 @@
 // Shared types for the DataSource/DataSet wizard webview and its host.
 
 export type FileFormat = 'csv' | 'excel' | 'parquet';
-export type DbType = 'postgres_query' | 'mysql_query';
+export type DbType = 'postgres_query' | 'mysql_query' | 'gateway';
 
 export interface FileSource {
     kind: 'file';
@@ -31,6 +31,8 @@ export interface DbSource {
     dbType: DbType;
     connection: DbConnection;
     query: string;
+    /** Data gateway name, for dbType 'gateway'. Its URL and token come from the environment or bino.toml. */
+    gateway?: string;
 }
 
 export type SourceConfig = FileSource | DbSource;

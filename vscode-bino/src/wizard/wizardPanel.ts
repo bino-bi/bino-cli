@@ -234,6 +234,9 @@ function sourceToSpec(s: SourceConfig): { spec: any; sheet?: string } {
         }
         return { spec: { type: 'parquet', path: s.absPath } };
     }
+    if (s.dbType === 'gateway') {
+        return { spec: { type: 'gateway', gateway: s.gateway ?? '', query: s.query } };
+    }
     return { spec: { type: s.dbType, connection: s.connection, query: s.query } };
 }
 
@@ -250,6 +253,10 @@ function buildScaffoldPayload(req: CreateRequest): any {
         } else if (s.format === 'excel' && s.sheet) {
             ds.sheet = s.sheet;
         }
+    } else if (s.dbType === 'gateway') {
+        ds.type = 'gateway';
+        ds.gateway = s.gateway ?? '';
+        ds.query = s.query;
     } else {
         ds.type = s.dbType;
         ds.connection = s.connection;

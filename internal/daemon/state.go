@@ -98,7 +98,8 @@ func (s *State) Refresh(ctx context.Context) error {
 
 	// Register views on the shared session
 	_, err = datasource.RegisterViews(ctx, s.session, introspect, &datasource.ViewsOptions{
-		TempDir: s.tempDir,
+		TempDir:           s.tempDir,
+		GatewayLookupOnly: true,
 	})
 	if err != nil {
 		s.logger.Warnf("register views: %v", err)

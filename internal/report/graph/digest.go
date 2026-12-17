@@ -14,7 +14,7 @@ import (
 )
 
 // hashDataSource computes the digest for a DataSource manifest.
-// For SQL datasources (postgres_query, mysql_query), the query is hashed
+// For SQL and gateway datasources, the query is hashed
 // rather than stored directly in attributes for security.
 // The ephemeral attribute is set to "true" for sources that will be refetched
 // on every build (databases, URLs, files outside workdir).
@@ -58,6 +58,15 @@ func (b *builder) hashDataSource(doc config.Document, spec dataSourceSpec) (sum 
 		digests = append(digests, filehash.FileDigest{
 			Path:      path,
 			Hash:      filehash.EphemeralHash(doc.Name + ":" + path + ":" + queryHash),
+			Ephemeral: true,
+		})
+		hasEphemeral = true
+	case "gateway":
+		// The gateway's data can change without the manifest changing.
+		path := "gateway:" + spec.Gateway
+		digests = append(digests, filehash.FileDigest{
+			Path:      path,
+			Hash:      filehash.EphemeralHash(doc.Name + ":" + path + ":" + hashQueryString(spec.Query)),
 			Ephemeral: true,
 		})
 		hasEphemeral = true

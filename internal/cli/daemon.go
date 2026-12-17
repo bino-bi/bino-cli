@@ -18,6 +18,7 @@ import (
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/dataset"
+	"bino.bi/bino/internal/report/datasource"
 )
 
 // connCounter wraps an http.Handler and tracks the number of in-flight requests,
@@ -81,6 +82,7 @@ func newDaemonCommand() *cobra.Command { //nolint:gocognit // grandfathered comp
 		Long:   "Runs an HTTP daemon that serves workspace index, validation, and data introspection to IDE extensions.",
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			datasource.SetGatewayReuse(datasource.LiveGatewayReuse)
 			ctx := cmd.Context()
 			logger := logx.FromContext(ctx).Channel("daemon")
 			// The editor that spawned the daemon may exit while other clients

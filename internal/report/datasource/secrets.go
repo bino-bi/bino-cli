@@ -481,6 +481,9 @@ func resolveEnvVar(name string) (string, error) {
 	if name == "" {
 		return "", nil
 	}
+	if name == config.RefusedVar {
+		return "", fmt.Errorf("%s cannot be used in a ConnectionSecret: it is the data gateway token", name)
+	}
 	val, ok := os.LookupEnv(name)
 	if !ok || strings.TrimSpace(val) == "" {
 		return "", fmt.Errorf("environment variable %s is not set", name)

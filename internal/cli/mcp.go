@@ -17,6 +17,7 @@ import (
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/dataset"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/version"
 )
@@ -44,6 +45,7 @@ this command proxies to that daemon's /mcp endpoint so the agent reuses the
 already-loaded DuckDB session and file watcher instead of starting a second one.
 With no daemon running, it serves the MCP directly from its own project state.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			datasource.SetGatewayReuse(datasource.LiveGatewayReuse)
 			// Route ALL logging to stderr - stdout is the JSON-RPC channel and
 			// must carry nothing but MCP protocol traffic.
 			verbose := logx.DebugEnabled(cmd.Context())

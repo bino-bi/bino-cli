@@ -24,6 +24,11 @@ type ViewsOptions struct {
 	// TempDir is the directory for temporary files (e.g., inline CSV files).
 	// If empty, inline sources will be skipped.
 	TempDir string
+
+	// GatewayLookupOnly never sends a gateway query: a gateway source reads
+	// the answer an earlier fetch left on disk, and has no view without one.
+	// Editor lookups set it, so a keystroke never reaches a gateway.
+	GatewayLookupOnly bool
 }
 
 // RegisterViews creates DuckDB views for all DataSource documents in the session.
@@ -45,10 +50,11 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 	}
 
 	var (
-		diags       []Diagnostic
-		extensions  = map[string]struct{}{}
-		views       []viewDef
-		inlineViews []inlineViewDef
+		diags        []Diagnostic
+		extensions   = map[string]struct{}{}
+		views        []viewDef
+		inlineViews  []inlineViewDef
+		gatewayViews []gatewayViewDef
 	)
 
 	// Determine if we can handle inline sources
@@ -91,6 +97,11 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			continue
 		}
 
+		if spec.Type == sourceTypeGateway {
+			gatewayViews = append(gatewayViews, gatewayViewDef{spec: spec, file: doc.File})
+			continue
+		}
+
 		// Track required extensions
 		if ext := extensionForSource(spec.Type); ext != "" {
 			extensions[ext] = struct{}{}
@@ -100,6 +111,13 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			name: doc.Name,
 			spec: spec,
 		})
+	}
+
+	if len(gatewayViews) > 0 {
+		fetch := opts == nil || !opts.GatewayLookupOnly
+		if err := createGatewayViews(ctx, session, gatewayViews, fetch); err != nil {
+			return diags, err
+		}
 	}
 
 	if len(views) == 0 && len(inlineViews) == 0 {
@@ -232,6 +250,51 @@ type viewDef struct {
 	spec sourceSpec
 }
 
+// gatewayViewDef is a gateway DataSource and the manifest it came from.
+type gatewayViewDef struct {
+	spec sourceSpec
+	file string
+}
+
+// createGatewayViews creates a view over the fetched answer of each gateway
+// source. A failed fetch fails the whole registration: a report must not be
+// rendered without, or from part of, a gateway's answer.
+func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gatewayViewDef, fetch bool) error {
+	for _, d := range defs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		viewSQL, err := gatewayView(ctx, session, d.spec, d.file, fetch)
+		if err != nil {
+			if !fetch {
+				continue
+			}
+			return err
+		}
+		if viewSQL == "" {
+			continue
+		}
+		session.LogQuery(viewSQL)
+		start := time.Now()
+		_, execErr := session.DB().ExecContext(ctx, viewSQL)
+		meta := duckdb.QueryExecMeta{
+			Query:      viewSQL,
+			QueryType:  "create_view",
+			Datasource: d.spec.Name,
+			StartTime:  start,
+			DurationMs: time.Since(start).Milliseconds(),
+		}
+		if execErr != nil {
+			meta.Error = execErr.Error()
+		}
+		session.LogQueryExec(meta)
+		if execErr != nil && fetch {
+			return fmt.Errorf("DataSource %s: create view: %w", d.spec.Name, execErr)
+		}
+	}
+	return nil
+}
+
 // inlineViewDef holds the information needed to create a DuckDB view from inline data.
 type inlineViewDef struct {
 	name    string
@@ -334,6 +397,8 @@ func buildViewSourceSQL(spec sourceSpec) (string, error) {
 		return buildMySQLSourceSQL(spec)
 	case sourceTypeInline:
 		return "", fmt.Errorf("inline sources should not be registered as views")
+	case sourceTypeGateway:
+		return "", fmt.Errorf("gateway sources are registered from their fetched answer")
 	default:
 		return "", fmt.Errorf("unsupported datasource type: %s", spec.Type)
 	}

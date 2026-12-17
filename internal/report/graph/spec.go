@@ -13,6 +13,7 @@ import (
 //   - inline: requires Content or Inline block
 //   - excel, csv, parquet: requires Path (local, http(s)://, s3://)
 //   - postgres_query, mysql_query: requires Connection and Query
+//   - gateway: requires Gateway and Query
 //
 // All types support an optional Filter field for SQL filtering.
 type dataSourceSpec struct {
@@ -28,8 +29,11 @@ type dataSourceSpec struct {
 	// This includes host, port, database, user, and an optional reference to a ConnectionSecret.
 	// The ConnectionSecret contains only credentials (password), not connection details.
 	Connection *sqlConnection `json:"connection"`
-	// Query is the SQL query to execute against the remote database.
+	// Query is the SQL query to execute against the remote database or gateway.
 	Query string `json:"query"`
+
+	// Gateway names the data gateway of a gateway source.
+	Gateway string `json:"gateway"`
 
 	// Filter is an optional SQL SELECT statement applied to all source types.
 	Filter string `json:"filter"`

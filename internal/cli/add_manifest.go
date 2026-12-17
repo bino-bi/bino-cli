@@ -391,6 +391,9 @@ type DataSourceManifestData struct {
 	DBSecret   string // ConnectionSecret name
 	DBQuery    string
 
+	// Gateway names the data gateway of a gateway source; DBQuery is its query.
+	Gateway string
+
 	// Excel-specific options
 	Sheet string
 
