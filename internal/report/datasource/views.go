@@ -325,26 +325,69 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 	return files, nil
 }
 
-// gatewayReadBy reports whether a gateway source is read: another document
-// (a DataSet query, a component binding $name) names it as an identifier,
-// or it is the inline source of a DataSet. A name that merely appears in
-// some text fetches one source too many, which is harmless.
+// DataSetTexts returns the SQL a DataSet runs, with $file queries and PRQL
+// resolved. The dataset package sets it; while it is nil every gateway
+// source counts as read.
+var DataSetTexts func(doc config.Document) ([]string, error)
+
+// gatewayReadBy reports whether a gateway source is read: a DataSet runs SQL
+// that names it, another document has a string that names it (a component
+// binding $name), or it is the inline source of a DataSet. When a DataSet
+// cannot be compiled it answers yes for every source, so a source is never
+// left without a view it needs. A name that merely appears in some text
+// fetches one source too many, which is harmless.
 func gatewayReadBy(docs []config.Document) func(name string) bool {
-	var text strings.Builder
+	all := func(string) bool { return true }
+	var texts []string
 	for _, d := range docs {
-		if d.Kind != "DataSource" {
-			text.Write(d.Raw)
-			text.WriteByte('\n')
+		if d.Kind == "DataSource" {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(d.Raw, &v); err != nil {
+			return all
+		}
+		texts = appendStrings(texts, v)
+		if d.Kind == "DataSet" {
+			if DataSetTexts == nil {
+				return all
+			}
+			queries, err := DataSetTexts(d)
+			if err != nil {
+				return all
+			}
+			texts = append(texts, queries...)
 		}
 	}
-	all := text.String()
 	return func(name string) bool {
 		if strings.HasPrefix(name, "_inline_") {
 			return true
 		}
 		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
-		return re.MatchString(all)
+		for _, t := range texts {
+			if re.MatchString(t) {
+				return true
+			}
+		}
+		return false
 	}
+}
+
+// appendStrings appends every string value in a decoded JSON document.
+func appendStrings(out []string, v any) []string {
+	switch x := v.(type) {
+	case string:
+		out = append(out, x)
+	case []any:
+		for _, e := range x {
+			out = appendStrings(out, e)
+		}
+	case map[string]any:
+		for _, e := range x {
+			out = appendStrings(out, e)
+		}
+	}
+	return out
 }
 
 // inlineViewDef holds the information needed to create a DuckDB view from inline data.

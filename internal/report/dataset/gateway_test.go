@@ -278,3 +278,17 @@ func TestGatewaySourceBoundByComponentIsFetched(t *testing.T) {
 		t.Fatalf("sources = %d, err = %v, calls = %d", len(sources), err, calls(sql))
 	}
 }
+
+func TestGatewaySourceReadFromFileQuery(t *testing.T) {
+	srv, calls := countingGateway(t, map[string]string{revenueQuery: revenueAnswer})
+	docs := writeGatewayProject(t, map[string]string{
+		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: revenue\nspec:\n  type: gateway\n  gateway: finance\n  query: " + revenueQuery + "\n" +
+			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  query:\n    $file: ./q/ds.sql\n",
+		"q/ds.sql": "SELECT region\nFROM revenue\n",
+	})
+	res, _, err := Execute(context.Background(), filepath.Dir(docs[0].File), docs, nil)
+	if err != nil || len(res) != 1 || !strings.Contains(string(res[0].Data), "North") || calls(revenueQuery) != 1 {
+		t.Fatalf("res = %+v, err = %v, calls = %d", res, err, calls(revenueQuery))
+	}
+}

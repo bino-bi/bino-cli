@@ -242,7 +242,7 @@ func localFilePath(spec sourceSpec) (string, bool) {
 // gateway returns for its query.
 func probeGatewaySource(ctx context.Context, session *duckdb.Session, spec sourceSpec, baseDir string, limit int) (*ProbeResult, error) {
 	// One row more than shown tells the caller the sample is cut off.
-	base, tmpDir, err := probeGateway(ctx, spec, baseDir, limit+1)
+	base, tmpDir, cut, err := probeGateway(ctx, spec, baseDir, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -251,5 +251,5 @@ func probeGatewaySource(ctx context.Context, session *duckdb.Session, spec sourc
 	if err != nil {
 		return nil, err
 	}
-	return &ProbeResult{Columns: cols, SampleRows: rows, Truncated: truncated}, nil
+	return &ProbeResult{Columns: cols, SampleRows: rows, Truncated: truncated || cut}, nil
 }

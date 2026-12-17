@@ -62,3 +62,12 @@ func TestParamNamedDataTokenGetsNoValue(t *testing.T) {
 		t.Fatalf("token expanded: %s", expanded)
 	}
 }
+
+func TestRefusedEnvKey(t *testing.T) {
+	if RefusedEnvKeyError(map[string]string{"BINO_DATA_URL": "x", "A": "b"}) != nil {
+		t.Error("other keys must pass")
+	}
+	if RefusedEnvKeyError(map[string]string{RefusedVar: "x"}) == nil {
+		t.Error("BINO_DATA_TOKEN must be refused")
+	}
+}

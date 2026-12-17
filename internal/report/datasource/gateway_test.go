@@ -615,3 +615,37 @@ func TestGatewayNestedBlobStaysText(t *testing.T) {
 		t.Errorf("nested = %q (%s), top = %q", nested, typ, top)
 	}
 }
+
+func TestTrimSQLTail(t *testing.T) {
+	for in, want := range map[string]string{
+		"SELECT a FROM t; -- monthly":           "SELECT a FROM t",
+		"SELECT a FROM t /* note */ ;\n":        "SELECT a FROM t",
+		"SELECT ';' AS s; /* a */ -- b\n-- c\n": "SELECT ';' AS s",
+		"SELECT '--x' AS s":                     "SELECT '--x' AS s",
+		"SELECT \"a;b\" FROM t;;":               "SELECT \"a;b\" FROM t",
+		"SELECT 'it''s' -- x":                   "SELECT 'it''s'",
+		"SELECT a -- inside\nFROM t -- tail":    "SELECT a -- inside\nFROM t",
+	} {
+		if got := trimSQLTail(in); got != want {
+			t.Errorf("trimSQLTail(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The gateway's cut-off flag reaches the probe result, and a trailing
+// comment in the draft query does not break the LIMIT wrapper.
+func TestGatewayProbeKeepsTruncatedFlag(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT * FROM (\nSELECT p\n) AS q LIMIT 101"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":true}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	res, err := Probe(context.Background(), openTestSession(t, nil), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type":"gateway","gateway":"finance","query":"SELECT p; -- monthly"}`),
+		BaseDir:  filepath.Dir(file),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Truncated || len(res.SampleRows) != 1 {
+		t.Errorf("result = %+v", res)
+	}
+}

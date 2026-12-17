@@ -12,6 +12,7 @@ import (
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/plugin"
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/runtimecfg"
 	"bino.bi/bino/internal/version"
@@ -78,6 +79,9 @@ func initEnv(ctx context.Context, cmd *cobra.Command, workdir, mode string, logg
 	}
 
 	cmdCfg := commandConfigForMode(projectCfg, mode)
+	if err := config.RefusedEnvKeyError(cmdCfg.Env.Values); err != nil {
+		return nil, ConfigError(fmt.Errorf("bino.toml [%s.env]: %w", mode, err))
+	}
 	applyCommandEnv(cmdCfg, logger)
 
 	hookRunner := hooks.NewRunner(

@@ -26,6 +26,16 @@ func RefusedVarError(s string) error {
 	return nil
 }
 
+// RefusedEnvKeyError reports a bino.toml env table that sets BINO_DATA_TOKEN,
+// or nil. bino removes the token from its environment, so a value set there
+// would only reach plugins, hooks and Chrome.
+func RefusedEnvKeyError(keys map[string]string) error {
+	if _, ok := keys[RefusedVar]; ok {
+		return fmt.Errorf("%s cannot be set in bino.toml: set it in the environment or use [data] token", RefusedVar)
+	}
+	return nil
+}
+
 // escapePlaceholder is used to temporarily replace \${ during expansion.
 const escapePlaceholder = "\x00BINO_ESC_DOLLAR_BRACE\x00"
 

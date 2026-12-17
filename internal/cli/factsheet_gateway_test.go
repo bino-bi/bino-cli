@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/buildlog"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
@@ -74,5 +77,19 @@ func TestGatewayFactsWithoutToken(t *testing.T) {
 	}
 	if !strings.Contains(string(all), `"query_type":"gateway_fetch"`) || !strings.Contains(string(all), `"gateway":"finance","query_id":"q-facts"`) {
 		t.Errorf("build log misses the gateway fetch: %s", all)
+	}
+}
+
+func TestCommandEnvRefusesDataToken(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "bino.toml"), []byte("[build.env]\nBINO_DATA_TOKEN = \"tok-env-table\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := initCommandEnv(context.Background(), &cobra.Command{}, root, "build", logx.Nop())
+	if err == nil || !strings.Contains(err.Error(), "BINO_DATA_TOKEN cannot be set in bino.toml") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := os.LookupEnv("BINO_DATA_TOKEN"); ok {
+		t.Error("the table value reached the environment")
 	}
 }

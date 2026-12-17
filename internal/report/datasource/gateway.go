@@ -100,6 +100,8 @@ type gatewayMeta struct {
 	Columns     []string `json:"columns"`
 	ColumnTypes []string `json:"column_types"`
 	RowCount    int      `json:"row_count"`
+	// Truncated is set only for a probe; a cut-off report answer fails.
+	Truncated bool `json:"truncated,omitempty"`
 	// Rows is the file name of the rows in the cache dir. Each fetch writes
 	// a new file, so a build never sees rows another process fetched later.
 	Rows string `json:"rows"`
@@ -447,6 +449,7 @@ func requestGateway(ctx context.Context, g gatewaySource, partialOK bool) (*gate
 		Columns:     ans.Columns,
 		ColumnTypes: ans.ColumnTypes,
 		RowCount:    len(ans.Rows),
+		Truncated:   ans.Truncated,
 	}, out.Bytes(), nil
 }
 
@@ -517,7 +520,7 @@ func cellText(cell json.RawMessage) []byte {
 // writeGatewayFiles writes the rows and the metadata atomically, so a
 // process reading them never sees half a file.
 func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
-	if err := os.MkdirAll(g.dir, 0o700); err != nil {
+	if err := os.MkdirAll(g.dir, 0o700); err != nil { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
 		return fmt.Errorf("create %s: %w", g.dir, err)
 	}
 	meta.Rows = fmt.Sprintf("%s-%d.ndjson", g.key, time.Now().UnixNano())
@@ -537,19 +540,21 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 
 // pruneGatewayRows removes rows files of g older than gatewayKeepRows.
 func pruneGatewayRows(g gatewaySource, keep string) {
+	// codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
 	old, _ := filepath.Glob(filepath.Join(g.dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
 	for _, f := range old {
 		if filepath.Base(f) == keep {
 			continue
 		}
-		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows {
+		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
+			// codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
 			os.Remove(f) //nolint:errcheck // best-effort cleanup
 		}
 	}
 }
 
 func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
 	if err != nil {
 		return err
 	}
@@ -560,7 +565,7 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
 		return errors.Join(werr, cerr)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := os.Rename(tmp, path); err != nil { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
 		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
 		return err
 	}
@@ -693,25 +698,75 @@ func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, 
 // probeGateway runs the query of a draft DataSource with a LIMIT through
 // POST /v1/query and returns its select over a file in a temporary
 // directory. The caller removes the directory.
-func probeGateway(ctx context.Context, spec sourceSpec, baseDir string, limit int) (selectSQL, tmpDir string, err error) {
+func probeGateway(ctx context.Context, spec sourceSpec, baseDir string, limit int) (selectSQL, tmpDir string, truncated bool, err error) {
 	g := resolveGatewaySource(spec, filepath.Join(baseDir, "probe.yaml"))
 	if g.cfgErr != nil {
-		return "", "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
+		return "", "", false, &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
 	}
-	// Line breaks keep a trailing comment in the query from eating the LIMIT.
-	g.query = fmt.Sprintf("SELECT * FROM (\n%s\n) AS q LIMIT %d", strings.TrimRight(g.query, "; \t\r\n"), limit)
+	g.query = fmt.Sprintf("SELECT * FROM (\n%s\n) AS q LIMIT %d", trimSQLTail(g.query), limit)
 	meta, rows, err := requestGateway(ctx, g, true)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	tmpDir, err = os.MkdirTemp("", "bino-probe-gateway-")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	g.dir = tmpDir
 	if err := writeGatewayFiles(g, meta, rows); err != nil {
 		os.RemoveAll(tmpDir) //nolint:errcheck // best-effort cleanup
-		return "", "", err
+		return "", "", false, err
 	}
-	return gatewaySelectSQL(g.rowsPath(meta), meta), tmpDir, nil
+	return gatewaySelectSQL(g.rowsPath(meta), meta), tmpDir, meta.Truncated, nil
+}
+
+// trimSQLTail drops the semicolons, comments and space after the last
+// statement, so the query can sit inside a subquery.
+func trimSQLTail(q string) string {
+	end := 0
+	for i := 0; i < len(q); {
+		c := q[i]
+		switch {
+		case c == '-' && strings.HasPrefix(q[i:], "--"):
+			j := strings.IndexByte(q[i:], '\n')
+			if j < 0 {
+				i = len(q)
+			} else {
+				i += j
+			}
+		case c == '/' && strings.HasPrefix(q[i:], "/*"):
+			j := strings.Index(q[i+2:], "*/")
+			if j < 0 {
+				i = len(q)
+			} else {
+				i += j + 4
+			}
+		case c == '\'' || c == '"':
+			i = quotedEnd(q, i)
+			end = i
+		case c == ';' || c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			i++
+		default:
+			i++
+			end = i
+		}
+	}
+	return q[:end]
+}
+
+// quotedEnd returns the index after the quoted text that starts at q[i];
+// a doubled quote is part of the text.
+func quotedEnd(q string, i int) int {
+	quote := q[i]
+	for j := i + 1; j < len(q); j++ {
+		if q[j] != quote {
+			continue
+		}
+		if j+1 < len(q) && q[j+1] == quote {
+			j++
+			continue
+		}
+		return j + 1
+	}
+	return len(q)
 }
