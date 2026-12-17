@@ -48,3 +48,25 @@ func TestWithoutDataToken(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestIsRefusedVarCase(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		exact, any bool
+	}{
+		{"BINO_DATA_TOKEN", true, true},
+		{"BINO_DATA_TOKEN_FINANCE", true, true},
+		{"bino_data_token", false, true},
+		{"Bino_Data_Token_Finance", false, true},
+		{"bino_data_token_", false, false},
+		{"BINO_DATA_TOKENS", false, false},
+		{"HOME", false, false},
+	} {
+		if got := isRefusedVar(c.name, false); got != c.exact {
+			t.Errorf("isRefusedVar(%q, exact) = %v", c.name, got)
+		}
+		if got := isRefusedVar(c.name, true); got != c.any {
+			t.Errorf("isRefusedVar(%q, fold) = %v", c.name, got)
+		}
+	}
+}

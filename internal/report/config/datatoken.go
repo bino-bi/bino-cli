@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -16,22 +17,39 @@ func init() {
 	for _, e := range os.Environ() {
 		name, val, _ := strings.Cut(e, "=")
 		if IsRefusedVar(name) {
-			dataTokens[name] = strings.TrimSpace(val)
+			dataTokens[tokenKey(name)] = strings.TrimSpace(val)
 			os.Unsetenv(name) //nolint:errcheck // unsetting cannot fail for a valid name
 		}
 	}
 }
 
+// envFoldCase is true where environment names ignore case.
+var envFoldCase = runtime.GOOS == "windows"
+
 // IsRefusedVar reports whether name holds a data gateway token:
-// BINO_DATA_TOKEN or BINO_DATA_TOKEN_<NAME>.
-func IsRefusedVar(name string) bool {
+// BINO_DATA_TOKEN or BINO_DATA_TOKEN_<NAME>, in any case on Windows.
+func IsRefusedVar(name string) bool { return isRefusedVar(name, envFoldCase) }
+
+func isRefusedVar(name string, foldCase bool) bool {
+	if foldCase {
+		name = strings.ToUpper(name)
+	}
 	return name == RefusedVar || strings.HasPrefix(name, RefusedVar+"_") && len(name) > len(RefusedVar)+1
+}
+
+// tokenKey is the key of name in dataTokens: upper case where the
+// environment ignores case.
+func tokenKey(name string) string {
+	if envFoldCase {
+		return strings.ToUpper(name)
+	}
+	return name
 }
 
 // DataTokenVar returns the value the data token variable name had when
 // bino started.
 func DataTokenVar(name string) (string, bool) {
-	v, ok := dataTokens[name]
+	v, ok := dataTokens[tokenKey(name)]
 	return v, ok
 }
 
