@@ -649,3 +649,52 @@ func TestGatewayProbeKeepsTruncatedFlag(t *testing.T) {
 		t.Errorf("result = %+v", res)
 	}
 }
+
+// An editor session made before a refetch keeps working after the rows file
+// it was made on is pruned, and shows the newer answer.
+func TestGatewayLookupSessionSurvivesRefetchAndPrune(t *testing.T) {
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT lk")
+	gw.answers["SELECT lk"] = `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
+	first := fetchAll()
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, first); err != nil {
+		t.Fatal(err)
+	}
+	editor := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), editor, []config.Document{doc}, &ViewsOptions{GatewayLookupOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	gw.mu.Lock()
+	gw.answers["SELECT lk"] = `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`
+	gw.mu.Unlock()
+	time.Sleep(time.Millisecond)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range first.GatewayFiles {
+		os.Remove(f) //nolint:errcheck // stands in for the prune after an hour
+	}
+
+	var v int
+	if err := editor.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 2 {
+		t.Fatalf("editor view: v = %d, %v; want 2", v, err)
+	}
+}
+
+func TestHasDotDotElement(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/home/a/reports..2024/.bino": false,
+		"/home/a/../b":                true,
+		`C:\a\..\b`:                   true,
+		"..":                          true,
+		"a..":                         false,
+	} {
+		if got := hasDotDotElement(p); got != want {
+			t.Errorf("hasDotDotElement(%q) = %v", p, got)
+		}
+	}
+}

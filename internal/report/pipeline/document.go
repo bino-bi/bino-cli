@@ -8,6 +8,7 @@ import (
 
 	"bino.bi/bino/internal/pdf"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/markdown"
 )
 
@@ -73,6 +74,7 @@ func tocFooterTemplate() string {
 //  3. Render TOC-only HTML with correct page numbers → Chrome PrintToPDF → toc.pdf
 //  4. Merge toc.pdf + content.pdf → final.pdf, stamp Roman numerals on TOC pages
 func (b *Builder) BuildDocumentPDFWithTOC(ctx context.Context, docs []config.Document, artifact config.DocumentArtefact, opts DocumentTOCPDFOptions) error {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	logger := b.logger()
 	artefactName := artifact.Document.Name
 

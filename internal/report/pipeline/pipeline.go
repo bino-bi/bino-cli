@@ -429,6 +429,7 @@ type FrameRenderResult struct {
 // This is the shared entry point for both build and preview rendering.
 // If Workdir is provided, datasets will be executed and their results included.
 func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions) (RenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	var datasetResults []dataset.Result
 	var diags []datasource.Diagnostic
 
@@ -609,6 +610,7 @@ type RenderArtefactOptions struct {
 // For preview rendering, use RenderArtefactHTMLForPreview instead.
 // The workdir parameter is required for dataset execution.
 func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Document, artifact config.Artifact, opts RenderArtefactOptions) (RenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	// Build constraint context from artifact
 	constraintCtx, err := buildConstraintContext(artifact, spec.ModeBuild)
 	if err != nil {
@@ -701,6 +703,7 @@ type RenderScreenshotArtefactOptions struct {
 // When layoutPages is empty, pages are auto-discovered from refs.
 // The workdir parameter is required for dataset execution.
 func RenderScreenshotArtefactHTML(ctx context.Context, workdir string, docs []config.Document, artifact config.ScreenshotArtefact, opts RenderScreenshotArtefactOptions) (RenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	// Build constraint context from screenshot artifact
 	constraintCtx, err := buildScreenshotConstraintContext(artifact, spec.ModeBuild)
 	if err != nil {
@@ -1131,6 +1134,7 @@ func selectLayoutPagesByPatterns(docs []config.Document, patterns []string) ([]c
 // contains the full report content for SSE delivery.
 // The workdir parameter is required for dataset execution.
 func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts RenderOptions) (FrameRenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	// Expand LayoutPages with defined params using overrides/defaults/env values
 	expandedDocs := make([]config.Document, 0, len(docs))
 	for _, doc := range docs {
@@ -1228,6 +1232,7 @@ func RenderArtefactFrameAndContextWithOptions(ctx context.Context, workdir strin
 // The workdir parameter is required for dataset execution.
 // The mode parameter controls constraint evaluation (preview, serve, or build).
 func RenderArtefactFrameAndContextWithModeAndOptions(ctx context.Context, workdir string, docs []config.Document, artifact config.Artifact, mode spec.Mode, opts FrameRenderOptions) (FrameRenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	// Build constraint context from artifact
 	constraintCtx, err := buildConstraintContext(artifact, mode)
 	if err != nil {
@@ -1466,6 +1471,7 @@ type DocumentArtefactRenderOptions struct {
 // artefact in the dependency graph are executed, and only reachable
 // datasources are embedded.
 func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []config.Document, artifact config.DocumentArtefact, opts DocumentArtefactRenderOptions) (DocumentArtefactResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	logger := logx.FromContext(ctx).Channel("document")
 	s := artifact.Spec
 
@@ -1778,11 +1784,13 @@ type PresentationArtefactResult struct {
 
 // RenderPresentationArtefactHTML generates Reveal.js HTML for a ReportArtefact (build mode, standalone).
 func RenderPresentationArtefactHTML(ctx context.Context, workdir string, docs []config.Document, artifact config.Artifact, opts PresentationArtefactRenderOptions) (PresentationArtefactResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	return renderPresentationArtefactHTML(ctx, workdir, docs, artifact, opts, spec.ModeBuild, true)
 }
 
 // RenderPresentationArtefactHTMLForPreview generates Reveal.js HTML for preview mode (server-relative CDN paths).
 func RenderPresentationArtefactHTMLForPreview(ctx context.Context, workdir string, docs []config.Document, artifact config.Artifact, opts PresentationArtefactRenderOptions) (PresentationArtefactResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	return renderPresentationArtefactHTML(ctx, workdir, docs, artifact, opts, spec.ModePreview, false)
 }
 
@@ -1798,6 +1806,7 @@ type PresentationFrameRenderResult struct {
 
 // RenderPresentationFrameAndContext generates a two-phase render for preview mode with SSE support.
 func RenderPresentationFrameAndContext(ctx context.Context, workdir string, docs []config.Document, artifact config.Artifact, opts PresentationArtefactRenderOptions) (PresentationFrameRenderResult, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	constraintCtx, err := buildPresentationConstraintContext(artifact, spec.ModePreview)
 	if err != nil {
 		return PresentationFrameRenderResult{}, err

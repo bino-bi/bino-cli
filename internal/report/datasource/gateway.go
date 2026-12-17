@@ -3,6 +3,7 @@ package datasource
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -120,6 +121,10 @@ type gatewaySource struct {
 }
 
 func (g gatewaySource) metaPath() string { return filepath.Join(g.dir, g.key+".json") }
+
+// latestPath holds a copy of the newest rows. Editor views read it, so they
+// follow each fetch and never point at a rows file that was pruned.
+func (g gatewaySource) latestPath() string { return filepath.Join(g.dir, g.key+".ndjson") }
 
 // rowsPath is the rows file meta names, or "" when the name is not one this
 // key writes (a hand-edited meta file must not point anywhere else).
@@ -265,6 +270,44 @@ func gatewayCacheDir(project string) (string, error) {
 // fetchGateway returns the answer for g, fetching it unless this process
 // fetched it within the reuse time. Concurrent callers share one request.
 func fetchGateway(ctx context.Context, session *duckdb.Session, g gatewaySource) (*gatewayMeta, error) {
+	scope, ok := ctx.Value(gatewayScopeKey{}).(*gatewayScope)
+	if ok {
+		scope.mu.Lock()
+		defer scope.mu.Unlock()
+		if m := scope.metas[g.key]; m != nil {
+			if _, err := os.Stat(g.rowsPath(m)); err == nil {
+				recordGatewayFetch(g, m)
+				return m, nil
+			}
+		}
+	}
+	meta, err := fetchGatewayOnce(ctx, session, g)
+	if ok && err == nil {
+		scope.metas[g.key] = meta
+	}
+	return meta, err
+}
+
+type gatewayScopeKey struct{}
+
+// gatewayScope pins the answer of each gateway query for one render, so
+// every DataSet, payload and pass of it reads the same rows.
+type gatewayScope struct {
+	mu    sync.Mutex
+	metas map[string]*gatewayMeta
+}
+
+// WithGatewayScope returns ctx with a scope in which each gateway query is
+// answered once, whatever the reuse time. An existing scope is kept, so an
+// outer caller can span several renders.
+func WithGatewayScope(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(gatewayScopeKey{}).(*gatewayScope); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, gatewayScopeKey{}, &gatewayScope{metas: map[string]*gatewayMeta{}})
+}
+
+func fetchGatewayOnce(ctx context.Context, session *duckdb.Session, g gatewaySource) (*gatewayMeta, error) {
 	gatewayMu.Lock()
 	e := gatewayEntries[g.key]
 	if e == nil {
@@ -521,7 +564,7 @@ func cellText(cell json.RawMessage) []byte {
 // process reading them never sees half a file.
 func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 	dir := g.dir
-	if strings.Contains(dir, "..") {
+	if hasDotDotElement(dir) {
 		return fmt.Errorf("gateway cache dir %s is not clean", dir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -535,6 +578,9 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 	if err := writeFileAtomic(g.rowsPath(meta), rows); err != nil {
 		return err
 	}
+	if err := writeFileAtomic(g.latestPath(), rows); err != nil {
+		return err
+	}
 	if err := writeFileAtomic(g.metaPath(), metaBytes); err != nil {
 		return err
 	}
@@ -545,12 +591,12 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 // pruneGatewayRows removes rows files of g older than gatewayKeepRows.
 func pruneGatewayRows(g gatewaySource, keep string) {
 	dir := g.dir
-	if strings.Contains(dir, "..") {
+	if hasDotDotElement(dir) {
 		return
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
 	for _, f := range old {
-		if filepath.Base(f) == keep || strings.Contains(f, "..") {
+		if filepath.Base(f) == keep || hasDotDotElement(f) {
 			continue
 		}
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows {
@@ -559,9 +605,25 @@ func pruneGatewayRows(g gatewaySource, keep string) {
 	}
 }
 
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// hasDotDotElement reports a ".." element in p. A name that only contains
+// two dots, like reports..2024, is fine.
+func hasDotDotElement(p string) bool {
+	for _, e := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if e == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 func writeFileAtomic(path string, data []byte) error {
 	// Every path here is built with filepath.Join, which removes "..".
-	if strings.Contains(path, "..") {
+	if hasDotDotElement(path) {
 		return fmt.Errorf("path %s is not clean", path)
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
@@ -593,9 +655,6 @@ func readGatewayMeta(g gatewaySource) (*gatewayMeta, bool) {
 	}
 	var meta gatewayMeta
 	if json.Unmarshal(data, &meta) != nil || len(meta.Columns) == 0 || len(meta.Columns) != len(meta.ColumnTypes) {
-		return nil, false
-	}
-	if _, err := os.Stat(g.rowsPath(&meta)); err != nil {
 		return nil, false
 	}
 	for _, t := range meta.ColumnTypes {
@@ -690,14 +749,18 @@ func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, 
 			return "", "", err
 		}
 		meta = m
+		rowsFile = g.rowsPath(meta)
 	} else {
 		m, ok := readGatewayMeta(g)
 		if !ok {
 			return "", "", nil
 		}
 		meta = m
+		rowsFile = g.latestPath()
+		if !fileExists(rowsFile) {
+			return "", "", nil
+		}
 	}
-	rowsFile = g.rowsPath(meta)
 	sampleClause, err := buildSampleClause(spec.Sample)
 	if err != nil {
 		return "", "", fmt.Errorf("datasource %q: %w", spec.Name, err)
@@ -722,12 +785,19 @@ func probeGateway(ctx context.Context, spec sourceSpec, baseDir string, limit in
 	if err != nil {
 		return "", "", false, err
 	}
-	g.dir = tmpDir
-	if err := writeGatewayFiles(g, meta, rows); err != nil {
+	// The probe writes under a fresh key in its own dir: nothing of the
+	// request names a path it writes.
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
 		os.RemoveAll(tmpDir) //nolint:errcheck // best-effort cleanup
 		return "", "", false, err
 	}
-	return gatewaySelectSQL(g.rowsPath(meta), meta), tmpDir, meta.Truncated, nil
+	w := gatewaySource{name: g.name, gateway: g.gateway, dir: tmpDir, key: "gw-" + hex.EncodeToString(rnd[:])}
+	if err := writeGatewayFiles(w, meta, rows); err != nil {
+		os.RemoveAll(tmpDir) //nolint:errcheck // best-effort cleanup
+		return "", "", false, err
+	}
+	return gatewaySelectSQL(w.rowsPath(meta), meta), tmpDir, meta.Truncated, nil
 }
 
 // trimSQLTail drops the semicolons, comments and space after the last

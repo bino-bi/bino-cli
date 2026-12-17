@@ -3,13 +3,16 @@ package dataset
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
@@ -290,5 +293,89 @@ func TestGatewaySourceReadFromFileQuery(t *testing.T) {
 	res, _, err := Execute(context.Background(), filepath.Dir(docs[0].File), docs, nil)
 	if err != nil || len(res) != 1 || !strings.Contains(string(res[0].Data), "North") || calls(revenueQuery) != 1 {
 		t.Fatalf("res = %+v, err = %v, calls = %d", res, err, calls(revenueQuery))
+	}
+}
+
+// changingGateway answers every request with a new value: 1, 2, 3, ...
+func changingGateway(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		v := n.Add(1)
+		_, _ = fmt.Fprintf(w, `{"query_id":"q-%d","columns":["v"],"column_types":["INTEGER"],"rows":[["%d"]],"row_count":1,"truncated":false}`, v, v)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+// One render reads one answer per query, even when the reuse time ends
+// between its DataSets and its embedded payloads.
+func TestGatewayScopePinsOneAnswerPerRender(t *testing.T) {
+	datasource.SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { datasource.SetGatewayReuse(0) })
+	srv, n := changingGateway(t)
+	docs := writeGatewayProject(t, map[string]string{
+		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: live\nspec:\n  type: gateway\n  gateway: finance\n  query: SELECT live\n" +
+			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  dependencies: [live]\n  query: SELECT v FROM live\n",
+	})
+	workdir := filepath.Dir(docs[0].File)
+
+	ctx := datasource.WithGatewayScope(context.Background())
+	res, _, err := Execute(ctx, workdir, docs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	sources, _, err := datasource.Collect(ctx, docs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := Execute(ctx, workdir, docs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 1 {
+		t.Fatalf("requests in one render = %d, want 1", n.Load())
+	}
+	for _, data := range []string{string(res[0].Data), string(sources[0].Data), string(again[0].Data)} {
+		if !strings.Contains(data, `"v":1`) {
+			t.Errorf("data = %s, want the first answer", data)
+		}
+	}
+
+	// A new render after the reuse time fetches again.
+	if _, _, err := Execute(datasource.WithGatewayScope(context.Background()), workdir, docs, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 2 {
+		t.Errorf("requests after a new render = %d, want 2", n.Load())
+	}
+}
+
+// A project in a folder whose name has two dots still writes its cache.
+func TestGatewayProjectFolderWithDots(t *testing.T) {
+	srv, n := changingGateway(t)
+	root := filepath.Join(t.TempDir(), "reports..2024")
+	files := map[string]string{
+		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: dots\nspec:\n  type: gateway\n  gateway: finance\n  query: SELECT dots\n" +
+			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  query: SELECT v FROM dots\n",
+	}
+	for name, content := range files {
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs, err := config.LoadDir(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := Execute(context.Background(), root, docs, nil)
+	if err != nil || len(res) != 1 || !strings.Contains(string(res[0].Data), `"v":1`) || n.Load() != 1 {
+		t.Fatalf("res = %+v, err = %v, requests = %d", res, err, n.Load())
 	}
 }
