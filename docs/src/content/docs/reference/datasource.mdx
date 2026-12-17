@@ -38,8 +38,9 @@ All attributes are listed in the [Attribute Reference](#attribute-reference) bel
 The example above shows the `csv` variant. The alternatives are `inline` with
 embedded rows (see [Inline datasource](#inline-datasource)), `parquet` with a
 `path` (see [Parquet files](#parquet-files)), `excel` with a `path` and an
-optional `sheet`, and `postgres_query` / `mysql_query` with `connection` and
-`query` (see [PostgreSQL query](#postgresql-query) and [MySQL query](#mysql-query)).
+optional `sheet`, `postgres_query` / `mysql_query` with `connection` and
+`query` (see [PostgreSQL query](#postgresql-query) and [MySQL query](#mysql-query)),
+and `gateway` with `gateway` and `query` (see [Gateway query](#gateway-query)).
 
 ## Inline datasource
 
@@ -212,6 +213,77 @@ spec:
 ```
 
 For more on secrets and object storage, see [ConnectionSecret](/reference/connection-secret/).
+
+## Gateway query
+
+A `gateway` source sends its SQL to a sluice data gateway (v0.1.0 or newer). The
+gateway holds the database connection and the access rules; the manifest names
+only the gateway and the query.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: revenue
+spec:
+  type: gateway
+  gateway: finance
+  query: |
+    SELECT region, month, sum(amount) AS amount
+    FROM erp.public.revenue
+    GROUP BY 1, 2
+```
+
+Where the gateway is never comes from the manifest:
+
+- `BINO_DATA_URL` in the environment: the gateway named `finance` is at
+  `$BINO_DATA_URL/finance`. A hosting service sets it.
+- Else the `[data]` table in `bino.toml`.
+- The token is `BINO_DATA_TOKEN` from the environment, else `[data] token`.
+
+```toml
+[data]
+url = "https://data.example.com"  # gateway g is at <url>/g
+token = "${BINO_DATA_TOKEN_FINANCE}"  # literal or ${BINO_DATA_TOKEN_<NAME>}; BINO_DATA_TOKEN wins
+
+[data.gateways]
+finance = "http://localhost:8765"  # a gateway you run alone; wins over url
+```
+
+One token is sent to every gateway of the project. `${BINO_DATA_TOKEN}` cannot be
+used in a manifest or in `bino.toml`, and bino never writes the token to a log,
+the build log or the fact sheet. bino reads `BINO_DATA_TOKEN` at start and removes
+it from its environment, so plugins, hooks and the browser never see it. Every
+variable named `BINO_DATA_TOKEN_<NAME>` is treated the same way, and these are
+the only variables `[data] token` can read (`token = "${BINO_DATA_TOKEN_FINANCE}"`).
+Any other `${NAME}` there is a configuration error.
+
+How bino reads it:
+
+- bino sends the query once per build and keeps the answer in
+  `.bino/cache/gateway/`, with the exact column types the gateway reports
+  (`DECIMAL`, `DATE`, `TIMESTAMP WITH TIME ZONE`, `BIGINT` and so on). In
+  DataSet SQL wide numbers keep every digit. The JSON a component gets in the
+  browser is encoded as for every other source: a `BIGINT` above 2^53 loses
+  digits there and a `DECIMAL` is not a plain number, so cast such columns in
+  the DataSet query. `ENUM` and `UNION` columns are read as text, and a
+  `BLOB` inside a `LIST`, `STRUCT` or `MAP` is read as its base64 text.
+- Only sources that are read are fetched: a DataSet query or a component
+  (`$name`) names them. A gateway source nothing reads sends no request and has
+  no view.
+- `bino preview` and `bino serve` reuse the answer for one minute, and fetch again
+  at once when the DataSource changes.
+- The editor (column completion, the data explorer) never sends the query. It
+  shows the columns of the last fetched answer, or none before the first fetch.
+  Testing a draft source in the wizard sends the query once with a small `LIMIT`.
+- A gateway source is always ephemeral: DataSets on it are not cached between
+  builds.
+- When the gateway cuts the answer off at its row limit, the build fails. Aggregate
+  in the query so the result fits. A denied query, a rejected token or a timeout
+  also fails the build, with the DataSource name, the gateway name and the
+  gateway's query id.
+
+See [Data from a gateway](/guides/data-from-a-gateway/) for a walkthrough.
 
 ## Sampling
 
@@ -501,7 +573,7 @@ All document kinds share these metadata fields.
 
 | Attribute                  | Type                       | Required    | Default                                                               | Description                                                                                                                                                                                          | Sample                                |
 | -------------------------- | -------------------------- | ----------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `spec.type`                | string                     | yes         | -                                                                     | Data source type. Values: `inline`, `excel`, `csv`, `parquet`, `postgres_query`, `mysql_query`.                                                                                                      | `type: csv`                           |
+| `spec.type`                | string                     | yes         | -                                                                     | Data source type. Values: `inline`, `excel`, `csv`, `parquet`, `postgres_query`, `mysql_query`, `gateway`.                                                                                           | `type: csv`                           |
 | `spec.inline`              | object                     | conditional | -                                                                     | Inline data container holding a single `content` property. Required when `type: inline` and `spec.content` is not set.                                                                               | see below                             |
 | `spec.inline.content`      | array or string            | yes         | -                                                                     | Inline rows as a YAML array of objects, or a JSON array encoded as a string. Required inside `spec.inline`.                                                                                          | see below                             |
 | `spec.content`             | array or string            | conditional | -                                                                     | Inline data as a YAML array of objects or a JSON array encoded as a string. Required when `type: inline` and `spec.inline` is not set.                                                               | see below                             |
@@ -514,8 +586,9 @@ All document kinds share these metadata fields.
 | `spec.connection.user`     | string                     | yes         | -                                                                     | Username for database authentication. Required inside `spec.connection`.                                                                                                                             | `user: reporting`                     |
 | `spec.connection.schema`   | string                     | no          | `public` (PostgreSQL)                                                 | Database schema name.                                                                                                                                                                                | `schema: public`                      |
 | `spec.connection.secret`   | string                     | no          | -                                                                     | Name of a [`ConnectionSecret`](/reference/connection-secret/) that holds the password. Its type must match the datasource type.                                                                      | `secret: postgresCredentials`         |
-| `spec.query`               | string                     | conditional | -                                                                     | SQL query executed against the remote database; its result populates the view. Required when type is `postgres_query` or `mysql_query`.                                                              | `query: SELECT * FROM sales`          |
-| `spec.ephemeral`           | boolean                    | no          | derived from the source type                                          | Controls caching between builds. When unset, database queries and remote URLs count as changing, inline content and in-project files as stable. Set to `false` to cache a remote or database source. | `ephemeral: false`                    |
+| `spec.query`               | string                     | conditional | -                                                                     | SQL query executed against the remote database or sent to the gateway; its result populates the view. Required when type is `postgres_query`, `mysql_query` or `gateway`.                            | `query: SELECT * FROM sales`          |
+| `spec.gateway`             | string                     | conditional | -                                                                     | Name of the data gateway that runs `query`. Required when type is `gateway`. Its URL and token come from the environment or `bino.toml`.                                                             | `gateway: finance`                    |
+| `spec.ephemeral`           | boolean                    | no          | derived from the source type                                          | Controls caching between builds. When unset, database and gateway queries and remote URLs count as changing, inline content and in-project files as stable. Set to `false` to cache a remote or database source. | `ephemeral: false`                    |
 | `spec.sample`              | integer, string, or object | no          | -                                                                     | Row sampling via DuckDB `USING SAMPLE`. An integer (≥ 1) samples rows, a string samples a percentage (`"10%"`), an object also picks the method.                                                     | `sample: 1000`                        |
 | `spec.sample.size`         | integer or string          | yes         | -                                                                     | Number of rows (integer ≥ 1) or percentage (`"10%"`) to sample. Required inside the object form.                                                                                                     | `size: 10000`                         |
 | `spec.sample.method`       | string                     | no          | DuckDB default (`system` for percentages, `reservoir` for row counts) | Sampling method. Values: `bernoulli`, `reservoir`, `system`.                                                                                                                                         | `method: reservoir`                   |

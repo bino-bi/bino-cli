@@ -220,6 +220,7 @@ type LocalAsset struct {
 // Datasource diagnostics and local assets that need HTTP proxying are returned alongside the rendered markup.
 // The engineVersion parameter specifies which template engine version to use (e.g., "v1.2.3").
 func GenerateHTML(ctx context.Context, workdir string, locale string, renderOrientation string, renderFormat string, mode Mode, engineVersion string) (Result, []datasource.Diagnostic, error) {
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this render
 	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
 	if err != nil {
 		return Result{}, nil, fmt.Errorf("render: load manifests: %w", err)

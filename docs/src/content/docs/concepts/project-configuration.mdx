@@ -202,6 +202,29 @@ The `[dependencies]` table is normally maintained by `bino registry add` and
 `bino.toml`. See the [Registry and dependencies guide](/guides/registry-and-dependencies/)
 and the [bino registry](/cli/registry/) command reference.
 
+## Data gateways
+
+The `[data]` table says where the data gateways of `type: gateway` DataSources
+are. `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment each win over
+their field here.
+
+```toml
+[data]
+url = "https://data.example.com"  # gateway g is at <url>/g
+token = "${BINO_DATA_TOKEN_DATA}" # literal or ${BINO_DATA_TOKEN_<NAME>}; BINO_DATA_TOKEN wins
+
+[data.gateways]
+finance = "http://localhost:8765" # a gateway that runs alone; wins over url
+```
+
+| Field             | Type   | Description                                                                                    |
+| ----------------- | ------ | ---------------------------------------------------------------------------------------------- |
+| `data.url`        | string | Optional. Base URL of a data service; the gateway named `g` is at `<url>/g`.                    |
+| `data.token`      | string | Optional. Token for every gateway of the project, literal or `${BINO_DATA_TOKEN_<NAME>}`. `BINO_DATA_TOKEN` wins over it. |
+| `data.gateways.*` | string | Optional. Base URL of one gateway by name.                                                     |
+
+See [Data from a gateway](/guides/data-from-a-gateway/).
+
 ## Trust policy
 
 The `[trust]` table says which registry packages must be signed, and by whom:

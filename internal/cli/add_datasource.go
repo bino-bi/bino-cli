@@ -26,6 +26,7 @@ func newAddDataSourceCommand() *cobra.Command { //nolint:gocognit,funlen // gran
 		flagDBUser       string
 		flagDBSecret     string
 		flagDBQuery      string
+		flagGateway      string
 		flagCSVDelimiter string
 		flagCSVHeader    bool
 		flagCSVNoHeader  bool
@@ -44,8 +45,8 @@ func newAddDataSourceCommand() *cobra.Command { //nolint:gocognit,funlen // gran
 		Long: strings.TrimSpace(`
 Create a new DataSource manifest for defining data connections.
 
-A DataSource provides access to data from databases (PostgreSQL, MySQL) or files
-(CSV, Parquet, Excel, JSON). The wizard guides you through connection setup and
+A DataSource provides access to data from databases (PostgreSQL, MySQL), a data
+gateway, or files (CSV, Parquet, Excel, JSON). The wizard guides you through connection setup and
 security best practices.
 
 Modes:
@@ -107,6 +108,7 @@ Modes:
 			// Check for conflicting flags
 			hasFileConfig := flagFile != ""
 			hasDBConfig := flagDBHost != "" || flagDBPort != 0 || flagDBDatabase != "" || flagDBUser != ""
+			hasGatewayConfig := flagGateway != "" && flagDBQuery != ""
 			if hasFileConfig && hasDBConfig {
 				return ConfigError(fmt.Errorf("cannot specify both file and database connection flags"))
 			}
@@ -120,7 +122,12 @@ Modes:
 				if dsType == DataSourceTypeNone {
 					missing = append(missing, "--type")
 				}
-				if !hasFileConfig && !hasDBConfig {
+				switch {
+				case dsType == DataSourceTypeGateway:
+					if !hasGatewayConfig {
+						missing = append(missing, "--gateway and --db-query")
+					}
+				case !hasFileConfig && !hasDBConfig:
 					missing = append(missing, "--file or database connection flags (--db-host, etc.)")
 				}
 				if flagOutput == "" && flagAppendTo == "" {
@@ -157,6 +164,7 @@ Modes:
 				DBUser:       flagDBUser,
 				DBSecret:     flagDBSecret,
 				DBQuery:      flagDBQuery,
+				Gateway:      flagGateway,
 				CSVDelimiter: flagCSVDelimiter,
 				CSVHeader:    &csvHeader,
 				CSVSkipRows:  flagCSVSkipRows,
@@ -229,7 +237,7 @@ Modes:
 			}
 
 			// Step 3: Connection/File Config
-			needsConfig := data.Path == "" && data.DBHost == ""
+			needsConfig := data.Path == "" && data.DBHost == "" && (data.Gateway == "" || data.DBQuery == "")
 			if needsConfig {
 				if err := promptConnectionConfig(out, workdir, &data); err != nil {
 					if errors.Is(err, errAddCanceled) {
@@ -285,7 +293,7 @@ Modes:
 		SilenceErrors: true,
 	}
 
-	cmd.Flags().StringVar(&flagType, "type", "", "DataSource type (postgres, mysql, csv, parquet, excel, json)")
+	cmd.Flags().StringVar(&flagType, "type", "", "DataSource type (postgres, mysql, gateway, csv, parquet, excel, json)")
 	cmd.Flags().StringVar(&flagFile, "file", "", "File path (for file-based types)")
 	cmd.Flags().StringVar(&flagDBHost, "db-host", "", "Database host")
 	cmd.Flags().IntVar(&flagDBPort, "db-port", 0, "Database port")
@@ -293,7 +301,8 @@ Modes:
 	cmd.Flags().StringVar(&flagDBSchema, "db-schema", "", "Database schema (optional)")
 	cmd.Flags().StringVar(&flagDBUser, "db-user", "", "Database username")
 	cmd.Flags().StringVar(&flagDBSecret, "db-secret", "", "ConnectionSecret name for credentials")
-	cmd.Flags().StringVar(&flagDBQuery, "db-query", "", "SQL query for database sources")
+	cmd.Flags().StringVar(&flagDBQuery, "db-query", "", "SQL query for database and gateway sources")
+	cmd.Flags().StringVar(&flagGateway, "gateway", "", "Data gateway name (for type gateway)")
 	cmd.Flags().StringVar(&flagCSVDelimiter, "csv-delimiter", "", "CSV delimiter character")
 	cmd.Flags().BoolVar(&flagCSVHeader, "csv-header", true, "CSV has header row")
 	cmd.Flags().BoolVar(&flagCSVNoHeader, "csv-no-header", false, "CSV has no header row")
@@ -368,6 +377,7 @@ func promptDataSourceType() (DataSourceType, error) {
 		{Label: "JSON file", Description: "JSON data file"},
 		{Label: "PostgreSQL", Description: "PostgreSQL database query"},
 		{Label: "MySQL", Description: "MySQL database query"},
+		{Label: "Data gateway", Description: "SQL query through a data gateway"},
 	}
 
 	idx, err := addPromptSelect("What type of data source?", options)
@@ -382,6 +392,7 @@ func promptDataSourceType() (DataSourceType, error) {
 		DataSourceTypeJSON,
 		DataSourceTypePostgres,
 		DataSourceTypeMySQL,
+		DataSourceTypeGateway,
 	}
 
 	return types[idx], nil
@@ -392,6 +403,8 @@ func promptConnectionConfig(out io.Writer, workdir string, data *DataSourceManif
 	switch data.Type {
 	case DataSourceTypePostgres, DataSourceTypeMySQL:
 		return promptDatabaseConnection(out, data)
+	case DataSourceTypeGateway:
+		return promptGatewaySource(out, data)
 	case DataSourceTypeCSV:
 		if err := promptFileSource(workdir, data, ".csv"); err != nil {
 			return err
@@ -498,6 +511,30 @@ func promptDatabaseConnection(out io.Writer, data *DataSourceManifestData) error
 	}
 	data.DBQuery = query
 
+	return nil
+}
+
+// promptGatewaySource prompts for the gateway name and the query. Where
+// the gateway is lives in the environment or bino.toml, not the manifest.
+func promptGatewaySource(out io.Writer, data *DataSourceManifestData) error {
+	fmt.Fprintln(out, "\nData Gateway Configuration")
+	fmt.Fprintln(out, "The gateway URL and token come from BINO_DATA_URL/BINO_DATA_TOKEN or [data] in bino.toml.")
+	fmt.Fprintln(out)
+
+	if data.Gateway == "" {
+		gateway, err := addPromptString("Gateway name", "")
+		if err != nil {
+			return err
+		}
+		data.Gateway = gateway
+	}
+	if data.DBQuery == "" {
+		query, err := addPromptString("SQL query", "SELECT * FROM your_table")
+		if err != nil {
+			return err
+		}
+		data.DBQuery = query
+	}
 	return nil
 }
 
@@ -692,6 +729,10 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 		}
 		spec.Query = data.DBQuery
 
+	case DataSourceTypeGateway:
+		spec.Gateway = data.Gateway
+		spec.Query = data.DBQuery
+
 	case DataSourceTypeCSV:
 		spec.Path = data.Path
 		if data.CSVDelimiter != "" && data.CSVDelimiter != "," {
@@ -756,6 +797,8 @@ func convertDataSourceType(t DataSourceType) schema.DataSourceType {
 		return schema.DataSourceTypeJSON
 	case DataSourceTypeInline:
 		return schema.DataSourceTypeInline
+	case DataSourceTypeGateway:
+		return schema.DataSourceTypeGateway
 	default:
 		return ""
 	}

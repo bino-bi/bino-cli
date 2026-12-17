@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/report/config"
 )
 
 // DefaultPreviewPort is the port a preview starts on when the caller names none.
@@ -84,7 +85,7 @@ func (p *PreviewProcess) Start(port int, args ...string) (PreviewInfo, error) {
 	}
 
 	cmd := exec.CommandContext(context.Background(), exe, previewArgs(port, p.root, args)...) //nolint:gosec // G204: exe is our own binary
-	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
+	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

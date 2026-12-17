@@ -956,7 +956,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, same shape as `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
 | `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row after the query has run. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
 
-An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, plus `path`, `content`, `columns`, `connection`, `delimiter`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).
+An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, `gateway`, plus `path`, `content`, `columns`, `connection`, `gateway`, `delimiter`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).
 
 #### External file reference
 

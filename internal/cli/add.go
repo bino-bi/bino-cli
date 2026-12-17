@@ -382,6 +382,7 @@ const (
 	DataSourceTypeExcel
 	DataSourceTypeJSON
 	DataSourceTypeInline
+	DataSourceTypeGateway
 )
 
 // String returns a human-readable name for the data source type.
@@ -401,6 +402,8 @@ func (d DataSourceType) String() string {
 		return "JSON file"
 	case DataSourceTypeInline:
 		return "Inline data"
+	case DataSourceTypeGateway:
+		return "Data gateway"
 	default:
 		return "None"
 	}
@@ -423,6 +426,8 @@ func (d DataSourceType) TypeString() string {
 		return "json"
 	case DataSourceTypeInline:
 		return "inline"
+	case DataSourceTypeGateway:
+		return "gateway"
 	default:
 		return ""
 	}
@@ -445,6 +450,8 @@ func ParseDataSourceType(s string) DataSourceType {
 		return DataSourceTypeJSON
 	case "inline":
 		return DataSourceTypeInline
+	case "gateway":
+		return DataSourceTypeGateway
 	default:
 		return DataSourceTypeNone
 	}

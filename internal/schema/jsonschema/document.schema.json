@@ -633,8 +633,8 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["inline", "excel", "csv", "parquet", "postgres_query", "mysql_query"],
-          "description": "How this datasource loads data. Use 'inline' for embedded data, file types ('excel', 'csv', 'parquet') for file-based sources, or 'postgres_query'/'mysql_query' to run a SQL query against an external database."
+          "enum": ["inline", "excel", "csv", "parquet", "postgres_query", "mysql_query", "gateway"],
+          "description": "How this datasource loads data. Use 'inline' for embedded data, file types ('excel', 'csv', 'parquet') for file-based sources, 'postgres_query'/'mysql_query' to run a SQL query against an external database, or 'gateway' to send a SQL query to a data gateway."
         },
         "inline": { "$ref": "#/$defs/inlineSource" },
         "content": { "$ref": "#/$defs/inlineContent" },
@@ -649,7 +649,12 @@
         "connection": { "$ref": "#/$defs/sqlConnection" },
         "query": {
           "type": "string",
-          "description": "SQL query to execute against the remote PostgreSQL or MySQL database. Required for 'postgres_query' and 'mysql_query' types. The query result populates the DuckDB view (for example 'SELECT * FROM sales')."
+          "description": "SQL query to execute against the remote PostgreSQL or MySQL database, or to send to the data gateway. Required for 'postgres_query', 'mysql_query' and 'gateway' types. The query result populates the DuckDB view (for example 'SELECT * FROM sales')."
+        },
+        "gateway": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "description": "Name of the data gateway that runs the query, for type 'gateway' (for example 'finance'). Where the gateway is comes from BINO_DATA_URL or the [data] table in bino.toml, never from the manifest."
         },
         "ephemeral": {
           "type": "boolean",
@@ -767,6 +772,17 @@
           },
           "then": {
             "required": ["connection", "query"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": { "const": "gateway" }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["gateway", "query"]
           }
         },
         {
@@ -1309,7 +1325,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["inline", "excel", "csv", "parquet", "postgres_query", "mysql_query"],
+          "enum": ["inline", "excel", "csv", "parquet", "postgres_query", "mysql_query", "gateway"],
           "description": "How this datasource loads data."
         },
         "inline": { "$ref": "#/$defs/inlineSource" },
@@ -1325,7 +1341,12 @@
         "connection": { "$ref": "#/$defs/sqlConnection" },
         "query": {
           "type": "string",
-          "description": "SQL query for postgres_query and mysql_query types."
+          "description": "SQL query for postgres_query, mysql_query and gateway types."
+        },
+        "gateway": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "description": "Name of the data gateway that runs the query, for type 'gateway'."
         },
         "ephemeral": {
           "type": "boolean",
@@ -1404,6 +1425,10 @@
         {
           "if": { "properties": { "type": { "const": "mysql_query" } }, "required": ["type"] },
           "then": { "required": ["connection", "query"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "gateway" } }, "required": ["type"] },
+          "then": { "required": ["gateway", "query"] }
         },
         {
           "if": { "properties": { "type": { "const": "csv" } }, "required": ["type"] },

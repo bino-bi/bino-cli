@@ -96,6 +96,8 @@ type QueryEntry struct {
 	QueryType  string     `json:"query_type"`
 	Dataset    string     `json:"dataset,omitempty"`
 	Datasource string     `json:"datasource,omitempty"`
+	Gateway    string     `json:"gateway,omitempty"`
+	QueryID    string     `json:"query_id,omitempty"`
 	StartTime  time.Time  `json:"start_time"`
 	DurationMs int64      `json:"duration_ms"`
 	RowCount   int        `json:"row_count"`
@@ -119,6 +121,8 @@ func BuildQueryEntry(meta duckdb.QueryExecMeta, embedOpts EmbedOptions) QueryEnt
 		QueryType:  meta.QueryType,
 		Dataset:    meta.Dataset,
 		Datasource: meta.Datasource,
+		Gateway:    meta.Gateway,
+		QueryID:    meta.GatewayQueryID,
 		StartTime:  meta.StartTime,
 		DurationMs: meta.DurationMs,
 		RowCount:   meta.RowCount,

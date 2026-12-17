@@ -17,6 +17,7 @@ import (
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/registry"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/filehash"
 	reportgraph "bino.bi/bino/internal/report/graph"
 	"bino.bi/bino/internal/report/layoutstate"
@@ -239,6 +240,8 @@ type fsDatasource struct {
 	Ephemeral bool   `json:"ephemeral"`
 	Path      string `json:"path,omitempty"`
 	Host      string `json:"host,omitempty"`
+	Gateway   string `json:"gateway,omitempty"`
+	QueryID   string `json:"query_id,omitempty"`
 }
 
 type fsDataset struct {
@@ -719,6 +722,7 @@ func datasourceRow(root string, doc config.Document, raw json.RawMessage) fsData
 		Spec struct {
 			Type       string `json:"type"`
 			Path       string `json:"path"`
+			Gateway    string `json:"gateway"`
 			Connection struct {
 				Host string `json:"host"`
 			} `json:"connection"`
@@ -726,7 +730,10 @@ func datasourceRow(root string, doc config.Document, raw json.RawMessage) fsData
 	}
 	// Only the source form: the loaded one may hold a substituted value.
 	if raw != nil && json.Unmarshal(raw, &p) == nil {
-		row.Type, row.Path, row.Host = p.Spec.Type, p.Spec.Path, p.Spec.Connection.Host
+		row.Type, row.Path, row.Host, row.Gateway = p.Spec.Type, p.Spec.Path, p.Spec.Connection.Host, p.Spec.Gateway
+	}
+	if f, ok := datasource.LastGatewayFetch(doc.Name); ok {
+		row.Gateway, row.QueryID = f.Gateway, f.QueryID
 	}
 	return row
 }

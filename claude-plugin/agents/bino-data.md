@@ -42,8 +42,9 @@ inline in your prompt.
 
 ## Hard gates (non-negotiable)
 
-- **H1 - Credentialed source.** A database / S3 / WebDAV / any `connection`/`ConnectionSecret` source
-  is a hard human gate. Write **only** the `*FromEnv` skeleton - **never an inline secret** - do not
+- **H1 - Credentialed source.** A database / S3 / WebDAV / data gateway (`type: gateway`) / any
+  `connection`/`ConnectionSecret` source is a hard human gate. A gateway source names only the
+  gateway and the query; never put its URL or token in a manifest (`${BINO_DATA_TOKEN}` is refused). Write **only** the `*FromEnv` skeleton - **never an inline secret** - do not
   introspect or query the live connection, record it in `human_gates_hit`, and stop.
 - **H2 - execute_queries is untrusted code.** Run it **once**, only on the DataSets you authored this
   run, never against a credentialed source. (DuckDB SQL is not read-only.)
@@ -62,7 +63,7 @@ Write `.bino/agent/data-plan.json`:
     {
       "name": "...",
       "kind": "DataSource",
-      "type": "csv|excel|postgres_query|...",
+      "type": "csv|excel|postgres_query|gateway|...",
       "origin": "...",
       "credentialed": false
     }

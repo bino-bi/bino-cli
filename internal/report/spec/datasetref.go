@@ -192,7 +192,7 @@ func (ds InlineDataSet) HasSource() bool {
 // During parse-time materialization, inline datasources are converted to
 // synthetic Document structs with generated hash-based names.
 type InlineDataSource struct {
-	// Type is the datasource type: inline, csv, excel, parquet, postgres_query, mysql_query.
+	// Type is the datasource type: inline, csv, excel, parquet, postgres_query, mysql_query, gateway.
 	Type string `json:"type"`
 
 	// Inline contains embedded data content for type "inline".
@@ -208,8 +208,11 @@ type InlineDataSource struct {
 	// Connection holds SQL database connection parameters for postgres_query/mysql_query.
 	Connection json.RawMessage `json:"connection,omitempty"`
 
-	// Query is the SQL query for database sources (postgres_query, mysql_query).
+	// Query is the SQL query for database and gateway sources.
 	Query string `json:"query,omitempty"`
+
+	// Gateway names the data gateway for type "gateway".
+	Gateway string `json:"gateway,omitempty"`
 
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `json:"sheet,omitempty"`

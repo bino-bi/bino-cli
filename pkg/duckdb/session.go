@@ -50,7 +50,7 @@ type QueryLogger func(query string)
 type QueryExecMeta struct {
 	// Query is the SQL query text.
 	Query string
-	// QueryType classifies the query: "dataset_query", "datasource_query", "attach", "create_view".
+	// QueryType classifies the query: "dataset_query", "datasource_query", "attach", "create_view", "gateway_fetch".
 	QueryType string
 	// Dataset is the dataset name if applicable.
 	Dataset string
@@ -68,6 +68,10 @@ type QueryExecMeta struct {
 	Rows [][]string
 	// Error is the error message if the query failed.
 	Error string
+	// Gateway names the data gateway a "gateway_fetch" was sent to.
+	Gateway string
+	// GatewayQueryID is the id the gateway gave that query, if any.
+	GatewayQueryID string
 }
 
 // QueryExecLogger is called for each query execution with detailed metadata.
@@ -87,12 +91,30 @@ type Session struct {
 	queryLogger     QueryLogger
 	queryExecLogger QueryExecLogger
 
-	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed and prqlErr
+	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed, prqlErr and attached
 	loadedExts  map[string]struct{} // tracks loaded extensions for idempotent reloading
 	attachedDBs map[string]struct{} // tracks ATTACHed databases for session reuse
 	scratchDir  string              // created on first ScratchDir call, removed by Close
 	closed      bool                // set by Close, so ScratchDir cannot leak a new dir
 	prqlErr     error               // first LoadPRQL failure, returned without another download
+	attached    map[any]any         // per-session state of other packages, see Attachment
+}
+
+// Attachment returns the value stored under key for this session, storing
+// mk() first when there is none. Other packages keep per-session state here
+// so it goes away with the session.
+func (s *Session) Attachment(key any, mk func() any) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attached == nil {
+		s.attached = map[any]any{}
+	}
+	v, ok := s.attached[key]
+	if !ok {
+		v = mk()
+		s.attached[key] = v
+	}
+	return v
 }
 
 // Options capture how a DuckDB session should be created.

@@ -17,6 +17,7 @@ import (
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/plugin"
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/diagnostics"
 	embedkinds "bino.bi/bino/internal/report/embed"
 	"bino.bi/bino/internal/version"
@@ -564,7 +565,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	s.BroadcastEvent("build-progress", map[string]string{"status": "started"})
 
 	cmd := exec.CommandContext(r.Context(), exe, args...) //nolint:gosec // G204: exe is our own binary
-	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
+	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
 	output, cmdErr := cmd.CombinedOutput()
 
 	exitCode := 0

@@ -77,6 +77,9 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 	if spec.Type == sourceTypeInline {
 		return nil, fmt.Errorf("inline sources cannot be introspected")
 	}
+	if spec.Type == sourceTypeGateway {
+		return probeGatewaySource(ctx, session, spec, req.BaseDir, limit)
+	}
 
 	result := &ProbeResult{
 		Columns:    []ProbeColumn{},
@@ -233,4 +236,20 @@ func localFilePath(spec sourceSpec) (string, bool) {
 		return "", false
 	}
 	return resolved, true
+}
+
+// probeGatewaySource introspects a draft gateway source from the sample the
+// gateway returns for its query.
+func probeGatewaySource(ctx context.Context, session *duckdb.Session, spec sourceSpec, baseDir string, limit int) (*ProbeResult, error) {
+	// One row more than shown tells the caller the sample is cut off.
+	base, tmpDir, cut, err := probeGateway(ctx, spec, baseDir, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmpDir) //nolint:errcheck // best-effort cleanup of the probe scratch dir
+	cols, rows, truncated, err := sampleAndDescribe(ctx, session.DB(), base, limit)
+	if err != nil {
+		return nil, err
+	}
+	return &ProbeResult{Columns: cols, SampleRows: rows, Truncated: truncated || cut}, nil
 }

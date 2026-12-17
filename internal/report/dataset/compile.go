@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
@@ -60,6 +61,18 @@ var (
 	shiftPattern = regexp.MustCompile(`^[1-9]\d* (day|week|month|quarter|year)$`)
 	grains       = map[string]bool{"day": true, "week": true, "month": true, "quarter": true, "year": true}
 )
+
+// The datasource package asks which SQL a DataSet runs, to fetch only the
+// gateway sources that are read.
+func init() {
+	datasource.DataSetTexts = func(doc config.Document) ([]string, error) {
+		c, err := Compile(doc)
+		if err != nil {
+			return nil, err
+		}
+		return append([]string{c.Query}, c.Setup...), nil
+	}
+}
 
 // Compile resolves a DataSet document into the statements that produce its rows.
 //

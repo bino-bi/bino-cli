@@ -98,7 +98,8 @@ func (s *State) Refresh(ctx context.Context) error {
 
 	// Register views on the shared session
 	_, err = datasource.RegisterViews(ctx, s.session, introspect, &datasource.ViewsOptions{
-		TempDir: s.tempDir,
+		TempDir:           s.tempDir,
+		GatewayLookupOnly: true,
 	})
 	if err != nil {
 		s.logger.Warnf("register views: %v", err)
@@ -399,6 +400,7 @@ func (s *State) IntrospectColumns(ctx context.Context, name string) ([]string, e
 
 // columnsFor returns the columns of a document target already resolved.
 func (s *State) columnsFor(ctx context.Context, targetDoc *config.Document, ambiguous config.Ambiguities) ([]string, error) {
+	datasource.SyncGatewayViews(ctx, s.session)
 	// Build query (datasource views already registered during refresh)
 	var schemaQuery string
 	var constants []dataset.Constant
@@ -476,6 +478,7 @@ type rowsPreview struct {
 
 // rowsFor returns preview rows of a document target already resolved.
 func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguous config.Ambiguities, limit int) (rowsPreview, error) {
+	datasource.SyncGatewayViews(ctx, s.session)
 	var query string
 	var constants []dataset.Constant
 	switch targetDoc.Kind {

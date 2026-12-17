@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -24,6 +26,20 @@ type ViewsOptions struct {
 	// TempDir is the directory for temporary files (e.g., inline CSV files).
 	// If empty, inline sources will be skipped.
 	TempDir string
+
+	// GatewayLookupOnly never sends a gateway query: a gateway source reads
+	// the answer an earlier fetch left on disk, and has no view without one.
+	// Editor lookups set it, so a keystroke never reaches a gateway.
+	GatewayLookupOnly bool
+
+	// GatewayAll fetches every gateway source in docs. Without it a gateway
+	// source is fetched only when another document names it (see
+	// gatewayReadBy); the others get no view and send no request.
+	GatewayAll bool
+
+	// GatewayFiles is filled with the rows files the gateway views read, so
+	// a locked session can allow exactly those.
+	GatewayFiles []string
 }
 
 // RegisterViews creates DuckDB views for all DataSource documents in the session.
@@ -45,10 +61,11 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 	}
 
 	var (
-		diags       []Diagnostic
-		extensions  = map[string]struct{}{}
-		views       []viewDef
-		inlineViews []inlineViewDef
+		diags        []Diagnostic
+		extensions   = map[string]struct{}{}
+		views        []viewDef
+		inlineViews  []inlineViewDef
+		gatewayViews []gatewayViewDef
 	)
 
 	// Determine if we can handle inline sources
@@ -91,6 +108,11 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			continue
 		}
 
+		if spec.Type == sourceTypeGateway {
+			gatewayViews = append(gatewayViews, gatewayViewDef{spec: spec, file: doc.File})
+			continue
+		}
+
 		// Track required extensions
 		if ext := extensionForSource(spec.Type); ext != "" {
 			extensions[ext] = struct{}{}
@@ -100,6 +122,35 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			name: doc.Name,
 			spec: spec,
 		})
+	}
+
+	if session != nil && opts != nil && opts.GatewayLookupOnly {
+		// A lookup session registers all its sources at once, so a source
+		// that is gone or no longer a gateway loses its record here.
+		b := bindingsOf(session)
+		b.mu.Lock()
+		b.views = map[string]*gatewayBinding{}
+		b.mu.Unlock()
+	}
+	if len(gatewayViews) > 0 {
+		fetch := opts == nil || !opts.GatewayLookupOnly
+		if fetch && (opts == nil || !opts.GatewayAll) {
+			read := gatewayReadBy(docs)
+			kept := gatewayViews[:0]
+			for _, d := range gatewayViews {
+				if read(d.spec.Name) {
+					kept = append(kept, d)
+				}
+			}
+			gatewayViews = kept
+		}
+		files, err := createGatewayViews(ctx, session, gatewayViews, fetch)
+		if opts != nil {
+			opts.GatewayFiles = append(opts.GatewayFiles, files...)
+		}
+		if err != nil {
+			return diags, err
+		}
 	}
 
 	if len(views) == 0 && len(inlineViews) == 0 {
@@ -232,6 +283,200 @@ type viewDef struct {
 	spec sourceSpec
 }
 
+// gatewayViewDef is a gateway DataSource and the manifest it came from.
+type gatewayViewDef struct {
+	spec sourceSpec
+	file string
+}
+
+// gatewayBinding is what a gateway view on a session reads.
+type gatewayBinding struct {
+	spec sourceSpec
+	g    gatewaySource
+	rows string // rows file name of the answer, "" when the view has none
+}
+
+// gatewayBindings are the gateway views of one session, by view name.
+type gatewayBindings struct {
+	mu    sync.Mutex
+	views map[string]*gatewayBinding
+}
+
+type gatewayBindingsKey struct{}
+
+func bindingsOf(session *duckdb.Session) *gatewayBindings {
+	b, _ := session.Attachment(gatewayBindingsKey{}, func() any { //nolint:errcheck // always this type
+		return &gatewayBindings{views: map[string]*gatewayBinding{}}
+	}).(*gatewayBindings)
+	return b
+}
+
+// createGatewayViews creates a view over the fetched answer of each gateway
+// source. A failed fetch fails the whole registration: a report must not be
+// rendered without, or from part of, a gateway's answer.
+func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gatewayViewDef, fetch bool) ([]string, error) {
+	b := bindingsOf(session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var files []string
+	for _, d := range defs {
+		if err := ctx.Err(); err != nil {
+			return files, err
+		}
+		g := resolveGatewaySource(d.spec, d.file)
+		if !fetch {
+			b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g}
+		}
+		if cur := b.views[d.spec.Name]; fetch && heldOnly(ctx) && cur != nil && cur.rows != "" && cur.g.key == g.key && fileExists(filepath.Join(g.dir, cur.rows)) {
+			// The view already reads this query; only the owner of refetching moves it.
+			files = appendRowsFile(files, filepath.Join(g.dir, cur.rows))
+			continue
+		}
+		viewSQL, meta, err := gatewayView(ctx, session, d.spec, g, fetch)
+		if err != nil {
+			if !fetch {
+				continue
+			}
+			return files, err
+		}
+		if viewSQL == "" {
+			continue
+		}
+		files = appendRowsFile(files, g.rowsPath(meta))
+		if execErr := execGatewayView(ctx, session, d.spec.Name, viewSQL); execErr != nil {
+			if fetch {
+				return files, fmt.Errorf("DataSource %s: create view: %w", d.spec.Name, execErr)
+			}
+			continue
+		}
+		b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g, rows: meta.Rows}
+	}
+	return files, nil
+}
+
+func appendRowsFile(files []string, rowsFile string) []string {
+	files = append(files, filepath.ToSlash(rowsFile))
+	// DuckDB compares the path as written; a symlinked dir (macOS /tmp) can appear either way.
+	if resolved, err := filepath.EvalSymlinks(rowsFile); err == nil && filepath.ToSlash(resolved) != filepath.ToSlash(rowsFile) {
+		files = append(files, filepath.ToSlash(resolved))
+	}
+	return files
+}
+
+func execGatewayView(ctx context.Context, session *duckdb.Session, name, viewSQL string) error {
+	session.LogQuery(viewSQL)
+	start := time.Now()
+	_, execErr := session.DB().ExecContext(ctx, viewSQL)
+	meta := duckdb.QueryExecMeta{
+		Query:      viewSQL,
+		QueryType:  "create_view",
+		Datasource: name,
+		StartTime:  start,
+		DurationMs: time.Since(start).Milliseconds(),
+	}
+	if execErr != nil {
+		meta.Error = execErr.Error()
+	}
+	session.LogQueryExec(meta)
+	return execErr
+}
+
+// SyncGatewayViews moves the gateway views of a lookup session to the
+// answer on disk now. Call it before a query on a long-lived session: a
+// fetch elsewhere may have committed a new answer and pruned the old rows.
+// It reads only the small metadata files and never fetches.
+func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
+	if session == nil {
+		return
+	}
+	b := bindingsOf(session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for name, v := range b.views {
+		meta, ok := readGatewayMeta(v.g)
+		if ok && meta.Rows == v.rows && fileExists(v.g.rowsPath(meta)) {
+			continue
+		}
+		viewSQL, meta, err := gatewayView(ctx, session, v.spec, v.g, false)
+		if err != nil || viewSQL == "" {
+			if v.rows != "" {
+				if _, err := session.DB().ExecContext(ctx, "DROP VIEW IF EXISTS "+quoteIdentifier(name)); err == nil {
+					v.rows = ""
+				}
+			}
+			continue
+		}
+		if execGatewayView(ctx, session, name, viewSQL) == nil {
+			v.rows = meta.Rows
+		}
+	}
+}
+
+// DataSetTexts returns the SQL a DataSet runs, with $file queries and PRQL
+// resolved. The dataset package sets it; while it is nil every gateway
+// source counts as read.
+var DataSetTexts func(doc config.Document) ([]string, error)
+
+// gatewayReadBy reports whether a gateway source is read: a DataSet runs SQL
+// that names it, another document has a string that names it (a component
+// binding $name), or it is the inline source of a DataSet. When a DataSet
+// cannot be compiled it answers yes for every source, so a source is never
+// left without a view it needs. A name that merely appears in some text
+// fetches one source too many, which is harmless.
+func gatewayReadBy(docs []config.Document) func(name string) bool {
+	all := func(string) bool { return true }
+	var texts []string
+	for _, d := range docs {
+		if d.Kind == "DataSource" {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(d.Raw, &v); err != nil {
+			return all
+		}
+		texts = appendStrings(texts, v)
+		if d.Kind == "DataSet" {
+			if DataSetTexts == nil {
+				return all
+			}
+			queries, err := DataSetTexts(d)
+			if err != nil {
+				return all
+			}
+			texts = append(texts, queries...)
+		}
+	}
+	return func(name string) bool {
+		if strings.HasPrefix(name, "_inline_") {
+			return true
+		}
+		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
+		for _, t := range texts {
+			if re.MatchString(t) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// appendStrings appends every string value in a decoded JSON document.
+func appendStrings(out []string, v any) []string {
+	switch x := v.(type) {
+	case string:
+		out = append(out, x)
+	case []any:
+		for _, e := range x {
+			out = appendStrings(out, e)
+		}
+	case map[string]any:
+		for _, e := range x {
+			out = appendStrings(out, e)
+		}
+	}
+	return out
+}
+
 // inlineViewDef holds the information needed to create a DuckDB view from inline data.
 type inlineViewDef struct {
 	name    string
@@ -334,6 +579,8 @@ func buildViewSourceSQL(spec sourceSpec) (string, error) {
 		return buildMySQLSourceSQL(spec)
 	case sourceTypeInline:
 		return "", fmt.Errorf("inline sources should not be registered as views")
+	case sourceTypeGateway:
+		return "", fmt.Errorf("gateway sources are registered from their fetched answer")
 	default:
 		return "", fmt.Errorf("unsupported datasource type: %s", spec.Type)
 	}

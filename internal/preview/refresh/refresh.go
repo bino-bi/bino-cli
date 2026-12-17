@@ -269,6 +269,7 @@ func logLintFindings(ctx context.Context, logger logx.Logger, watchDir string, l
 // path not in the slice know their view was not part of this refresh
 // (failure or simply unaffected).
 func Run(ctx context.Context, reason string, changed []string, server *httpserver.Server, explorerSession *explorer.Session, cfg *Config, state *State) ([]string, error) { //nolint:gocognit,funlen // grandfathered complexity - refactor before extending
+	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this refresh
 	logger := cfg.Logger
 	watchDir := cfg.Workdir
 	report := cfg.Reporter
@@ -305,9 +306,13 @@ func Run(ctx context.Context, reason string, changed []string, server *httpserve
 	}
 
 	if explorerSession != nil {
-		if err := explorerSession.Refresh(ctx, docs); err != nil {
-			logger.Warnf("Explorer refresh: %v", err)
-		}
+		// After the render: the explorer never fetches, so it sees a gateway
+		// source only once the render has fetched it.
+		defer func() {
+			if err := explorerSession.Refresh(ctx, docs); err != nil {
+				logger.Warnf("Explorer refresh: %v", err)
+			}
+		}()
 	}
 
 	if cfg.EnableLint {

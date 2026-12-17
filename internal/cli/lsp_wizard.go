@@ -408,6 +408,7 @@ type scaffoldDataSource struct {
 	Ephemeral        *bool               `json:"ephemeral"`
 	Connection       *scaffoldConnection `json:"connection"`
 	Query            string              `json:"query"`
+	Gateway          string              `json:"gateway"`
 }
 
 type scaffoldDataSet struct {
@@ -559,6 +560,7 @@ func dataSourceManifestFromPayload(ds scaffoldDataSource, manifestDir string) Da
 		Columns:             ds.Columns,
 		Ephemeral:           ds.Ephemeral,
 		DBQuery:             ds.Query,
+		Gateway:             ds.Gateway,
 	}
 	if ds.Connection != nil {
 		data.DBHost = ds.Connection.Host

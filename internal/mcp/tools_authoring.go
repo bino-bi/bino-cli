@@ -10,7 +10,7 @@ import (
 // scaffoldSourceInput is the scaffold_source tool input. Its JSON shape matches
 // the scaffold payload the CLI consumes ({dataSource, dataSet}).
 type scaffoldSourceInput struct {
-	DataSource map[string]any `json:"dataSource" jsonschema:"DataSource fields: name (required), type (csv/excel/parquet/json/postgres_query/...), path or connection, plus options"`
+	DataSource map[string]any `json:"dataSource" jsonschema:"DataSource fields: name (required), type (csv/excel/parquet/json/postgres_query/gateway/...), path, connection or gateway and query, plus options"`
 	DataSet    map[string]any `json:"dataSet,omitempty" jsonschema:"optional DataSet: name, columns, sql (verbatim, else a typed SELECT is generated)"`
 }
 

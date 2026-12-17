@@ -268,6 +268,18 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 		content = c
 	}
 
+	if err := RefusedVarError(string(content)); err != nil {
+		docErr := &DocumentError{Op: "expand", File: path, Err: err}
+		switch {
+		case lenient:
+			// ExpandVars keeps the reference as written, so nothing leaks.
+		case collect != nil:
+			*collect = append(*collect, docErr)
+		default:
+			return nil, docErr
+		}
+	}
+
 	// First pass: parse WITHOUT expansion to find param definitions
 	// This allows us to preserve param references for later expansion
 	paramNames := collectParamNamesFromYAML(string(content))

@@ -70,3 +70,28 @@ func TestBuildStillFailsOnUnreadableDataSourceFile(t *testing.T) {
 		t.Fatal("Build ignored a permission error")
 	}
 }
+
+// A gateway DataSource is refetched on every build, so the graph marks it
+// ephemeral and its hash changes from build to build.
+func TestBuildGatewayDataSourceIsEphemeral(t *testing.T) {
+	doc := makeDocAt("DataSource", "revenue", filepath.Join(t.TempDir(), "sources.yaml"), json.RawMessage(`{
+		"apiVersion": "bino.bi/v1alpha1",
+		"kind": "DataSource",
+		"metadata": {"name": "revenue"},
+		"spec": {"type": "gateway", "gateway": "finance", "query": "SELECT 1"}
+	}`))
+	hash := func() string {
+		g, err := Build(context.Background(), []config.Document{doc}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := g.NodeByManifest("DataSource", "revenue")
+		if node.Attributes["ephemeral"] != "true" || node.Attributes["sources"] == "" {
+			t.Fatalf("attributes = %v", node.Attributes)
+		}
+		return node.Hash
+	}
+	if first, second := hash(), hash(); first == second {
+		t.Fatal("a gateway DataSource hash must change between builds")
+	}
+}

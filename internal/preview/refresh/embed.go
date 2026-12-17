@@ -167,7 +167,7 @@ func EmbedByName(ctx context.Context, name, kind, language string, mu *sync.Mute
 	plugins := pluginOptionsSnapshot(cfg.PluginOptions)
 	if overlay := state.liveOverridesSnapshot(); overlay != nil {
 		mu.Unlock()
-		return embedFromOverlay(ctx, name, kind, language, overlay, cfg, plugins, server)
+		return embedFromOverlay(ctx, name, kind, language, overlay, mu, cfg, plugins, server)
 	}
 
 	// The language is part of the key: the same component renders differently
@@ -186,17 +186,27 @@ func EmbedByName(ctx context.Context, name, kind, language string, mu *sync.Mute
 	}
 
 	// Release the lock for the slow render call; the captured values are copies
-	// and docs are replaced (never mutated) by refreshes.
+	// and docs are replaced (never mutated) by refreshes. Without the lock the
+	// embed only uses gateway answers already held: only a refresh refetches.
+	// With none held yet it fetches, under the lock like a refresh.
 	docs := state.lastDocs
 	generation := state.generation
-	mu.Unlock()
+	held := datasource.GatewaysHeld(docs)
+	rctx := ctx
+	if held {
+		mu.Unlock()
+		rctx = datasource.WithGatewayHeldOnly(ctx)
+	}
 
-	body, err := renderEmbedTarget(ctx, name, target, docs, cfg, plugins, language, server)
+	body, err := renderEmbed(rctx, name, target, docs, cfg, plugins, language, server)
+	if held {
+		mu.Lock()
+	}
 	if err != nil {
+		mu.Unlock()
 		return nil, err
 	}
 
-	mu.Lock()
 	if state.generation == generation {
 		if state.embeddingCache == nil {
 			state.embeddingCache = make(map[string][]byte)
@@ -212,7 +222,7 @@ func EmbedByName(ctx context.Context, name, kind, language string, mu *sync.Mute
 // reads or writes embeddingCache and never triggers a full report refresh, so
 // the preview reflects unsaved edits cheaply. Lenient loading means mid-edit
 // invalid YAML degrades to "not found" rather than aborting.
-func embedFromOverlay(ctx context.Context, name, kind, language string, overlay map[string]string, cfg *Config, plugins *render.PluginOptions, server *httpserver.Server) ([]byte, error) {
+func embedFromOverlay(ctx context.Context, name, kind, language string, overlay map[string]string, mu *sync.Mutex, cfg *Config, plugins *render.PluginOptions, server *httpserver.Server) ([]byte, error) {
 	docs, err := config.LoadDirWithOptions(ctx, cfg.Workdir, config.LoadOptions{
 		Lenient:      true,
 		KindProvider: cfg.KindProvider,
@@ -239,7 +249,12 @@ func embedFromOverlay(ctx context.Context, name, kind, language string, overlay 
 		return nil, httpserver.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no embeddable document named %q", name))
 	}
 
-	return renderEmbedTarget(ctx, name, target, docs, cfg, plugins, language, server)
+	if !datasource.GatewaysHeld(docs) {
+		mu.Lock()
+		defer mu.Unlock()
+		return renderEmbed(ctx, name, target, docs, cfg, plugins, language, server)
+	}
+	return renderEmbed(datasource.WithGatewayHeldOnly(ctx), name, target, docs, cfg, plugins, language, server)
 }
 
 // validateEmbedLanguage rejects anything outside the ReportArtefact.spec.language
@@ -254,6 +269,9 @@ func validateEmbedLanguage(language string) error {
 	return httpserver.NewHTTPError(http.StatusBadRequest,
 		fmt.Sprintf("unsupported language %q; want de or en", language))
 }
+
+// renderEmbed is renderEmbedTarget; tests replace it.
+var renderEmbed = renderEmbedTarget
 
 // renderEmbedTarget renders the resolved target against docs and registers any
 // emitted data with the server. It is the shared render path for both the disk

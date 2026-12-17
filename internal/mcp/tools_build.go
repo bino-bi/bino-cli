@@ -17,6 +17,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"bino.bi/bino/internal/report/buildlog"
+	"bino.bi/bino/internal/report/config"
 )
 
 // buildMu serializes builds across the process so concurrent agent-triggered
@@ -92,7 +93,7 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 	}
 
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // G204: exe is our own binary, args are controlled
-	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
+	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
 
 	// Merge stdout+stderr into one pipe so we capture the full build log and can
 	// stream it as progress line by line.

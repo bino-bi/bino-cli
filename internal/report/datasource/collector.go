@@ -93,6 +93,8 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	}
 	var pluginExprResults []pluginExprResult
 
+	gatewayRead := gatewayReadBy(docs)
+
 	// Collect all DataSource documents and separate inline from external
 	for _, doc := range docs {
 		// Route plugin datasource kinds to their owning plugin.
@@ -137,6 +139,11 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 				continue
 			}
 			results = append(results, Result{Name: doc.Name, Data: data})
+			continue
+		}
+
+		// A gateway source nothing reads gets no view (see RegisterViews).
+		if spec.Type == sourceTypeGateway && !gatewayRead(doc.Name) {
 			continue
 		}
 
