@@ -58,8 +58,14 @@ bino add datasource revenue --type gateway --gateway finance \
 ```
 
 The gateway checks the query against its policy and may filter rows or mask
-columns. The table bino gets has the column types the gateway reports, so a
-`DECIMAL(18,2)` stays a decimal and a `BIGINT` keeps every digit.
+columns. The table bino gets has the column types the gateway reports, so in
+DataSet SQL a `DECIMAL(18,2)` stays a decimal and a `BIGINT` keeps every digit.
+
+The data a component gets in the browser is JSON, encoded the same way as for
+every other source. There a `BIGINT` above 2^53 loses digits, and a `DECIMAL`
+does not arrive as a plain number. For values a component shows, cast in the
+DataSet query: `CAST(amount AS DOUBLE)` for a number, or `CAST(id AS VARCHAR)`
+to keep every digit as text.
 
 ## 3. Use it in a DataSet
 
@@ -91,8 +97,10 @@ Gateway sources join like any other source, also across two gateways.
   off, the build fails instead of rendering part of the data. Aggregate in the
   query (`GROUP BY`, filters) so the result fits.
 - **Errors.** A rejected token, a denied query or a timeout fails the build. The
-  message names the DataSource, the gateway and the gateway's query id, so the
-  gateway's audit log can find the request.
+  message names the DataSource, the gateway and the gateway's query id (or its
+  request id when the answer has no query id), so the gateway's audit log can
+  find the request. With no token set at all (`BINO_DATA_TOKEN` or `[data]
+  token`), bino fails before it sends anything.
 - **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there.
   bino does not write the token to logs, the build log or the fact sheet, and
   plugins, hooks and the browser do not get it.

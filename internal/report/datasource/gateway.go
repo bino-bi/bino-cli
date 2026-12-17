@@ -138,11 +138,13 @@ var gatewayRowsRe = regexp.MustCompile(`^gw-[0-9a-f]{32}-\d+\.ndjson$`)
 const gatewayKeepRows = time.Hour
 
 // GatewayError is a failed gateway fetch. It names the DataSource, the
-// gateway and the gateway's query id, never the token.
+// gateway and the gateway's query id (or, without one, its request id),
+// never the token.
 type GatewayError struct {
 	DataSource string
 	Gateway    string
 	QueryID    string
+	RequestID  string
 	Msg        string
 }
 
@@ -150,6 +152,8 @@ func (e *GatewayError) Error() string {
 	msg := fmt.Sprintf("DataSource %s: gateway %s: %s", e.DataSource, e.Gateway, e.Msg)
 	if e.QueryID != "" {
 		msg += fmt.Sprintf(" (query id %s)", e.QueryID)
+	} else if e.RequestID != "" {
+		msg += fmt.Sprintf(" (request id %s)", e.RequestID)
 	}
 	return msg
 }
@@ -448,12 +452,16 @@ type gatewayAnswer struct {
 // requestGateway sends the query and returns the answer as the scratch rows
 // (one JSON object per line, every cell as text or null) and its metadata.
 func requestGateway(ctx context.Context, g gatewaySource, partialOK bool) (*gatewayMeta, []byte, error) {
+	requestID := ""
 	fail := func(queryID, format string, args ...any) (*gatewayMeta, []byte, error) {
-		return nil, nil, &GatewayError{DataSource: g.name, Gateway: g.gateway, QueryID: queryID, Msg: fmt.Sprintf(format, args...)}
+		return nil, nil, &GatewayError{DataSource: g.name, Gateway: g.gateway, QueryID: queryID, RequestID: requestID, Msg: fmt.Sprintf(format, args...)}
 	}
 	token, err := gatewayToken(g.project)
 	if err != nil {
 		return fail("", "%v", err)
+	}
+	if token == "" {
+		return fail("", "no token: set %s or [data] token in bino.toml", EnvDataToken)
 	}
 	body, err := json.Marshal(map[string]any{"sql": g.query, "format": "json", "typed_values": true})
 	if err != nil {
@@ -465,9 +473,7 @@ func requestGateway(ctx context.Context, g gatewaySource, partialOK bool) (*gate
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := gatewayHTTP.Do(req)
 	if err != nil {
 		var ne net.Error
@@ -478,6 +484,7 @@ func requestGateway(ctx context.Context, g gatewaySource, partialOK bool) (*gate
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only body
 	queryID := resp.Header.Get("X-Query-Id")
+	requestID = resp.Header.Get("X-Request-Id")
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fail(queryID, "read answer: %v", err)

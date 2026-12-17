@@ -21,7 +21,7 @@ func TestQueryReadsGatewaySourceInLockedSession(t *testing.T) {
 	t.Cleanup(srv.Close)
 	root := t.TempDir()
 	files := map[string]string{
-		"bino.toml":       "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml":       "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data/secret.csv": "token,v\nhunter2,1\n",
 		"sources.yaml": `apiVersion: bino.bi/v1alpha1
 kind: DataSource

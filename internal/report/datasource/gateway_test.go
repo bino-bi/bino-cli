@@ -116,8 +116,17 @@ func (f *fakeGateway) count(path string) int {
 
 // gatewayProject writes bino.toml pointing gateway names at the fake and
 // returns the manifest path to use as doc.File.
+// A [data] token is added when toml has none, since bino never sends a
+// request without one.
 func gatewayProject(t *testing.T, toml string) string {
 	t.Helper()
+	if !strings.Contains(toml, "token") {
+		if strings.Contains(toml, "[data]\n") {
+			toml = strings.Replace(toml, "[data]\n", "[data]\ntoken = \"test-token\"\n", 1)
+		} else {
+			toml = "[data]\ntoken = \"test-token\"\n" + toml
+		}
+	}
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "bino.toml"), []byte(toml), 0o600); err != nil {
 		t.Fatal(err)
@@ -857,5 +866,41 @@ func TestHasDotDotElement(t *testing.T) {
 		if got := hasDotDotElement(p); got != want {
 			t.Errorf("hasDotDotElement(%q) = %v", p, got)
 		}
+	}
+}
+
+// Without any token bino fails before it sends a request.
+func TestGatewayNoTokenFailsBeforeRequest(t *testing.T) {
+	old := envDataToken
+	envDataToken = func() string { return "" }
+	t.Cleanup(func() { envDataToken = old })
+	gw := newFakeGateway(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "bino.toml"), []byte("[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc := gatewayDoc(t, filepath.Join(root, "data.yaml"), "src", "finance", "SELECT nt")
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll())
+	if err == nil || !strings.Contains(err.Error(), "BINO_DATA_TOKEN") || !strings.Contains(err.Error(), "[data] token") {
+		t.Fatalf("err = %v, want a message naming BINO_DATA_TOKEN and [data] token", err)
+	}
+	if n := gw.count("/v1/query"); n != 0 {
+		t.Errorf("requests = %d, want 0", n)
+	}
+}
+
+// An error answer without a query id shows the gateway's request id.
+func TestGatewayErrorShowsRequestID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Request-Id", "req-7c1")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":"ERR_UNAUTHORIZED","message":"unauthorized"}`))
+	}))
+	t.Cleanup(srv.Close)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT rid")
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll())
+	if err == nil || !strings.Contains(err.Error(), "(request id req-7c1)") || strings.Contains(err.Error(), "query id") {
+		t.Fatalf("err = %v, want the request id and no query id", err)
 	}
 }

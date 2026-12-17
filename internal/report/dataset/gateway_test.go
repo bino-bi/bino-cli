@@ -103,7 +103,7 @@ spec:
 func TestGatewayBuildFetchesOnce(t *testing.T) {
 	srv, calls := countingGateway(t, map[string]string{revenueQuery: revenueAnswer})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml":  "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml":  "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml":  gatewayManifests,
 		"other.yaml": "",
 	})
@@ -147,7 +147,7 @@ func TestGatewayTruncatedFailsBuild(t *testing.T) {
 	answer := strings.Replace(revenueAnswer, `"truncated":false`, `"truncated":true,"warning":{"code":"ERR_RESULT_TRUNCATED","message":"limit"}`, 1)
 	srv, _ := countingGateway(t, map[string]string{revenueQuery: answer})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": gatewayManifests,
 	})
 	workdir := filepath.Dir(docs[0].File)
@@ -166,7 +166,7 @@ func TestGatewayTwoGatewaysJoined(t *testing.T) {
 	fin, finCalls := countingGateway(t, map[string]string{"SELECT region, amount FROM rev": `{"query_id":"a","columns":["region","amount"],"column_types":["VARCHAR","BIGINT"],"rows":[["North","9007199254740993"],["South","5"]],"row_count":2,"truncated":false}`})
 	hr, hrCalls := countingGateway(t, map[string]string{"SELECT region, heads FROM staff": `{"query_id":"b","columns":["region","heads"],"column_types":["VARCHAR","INTEGER"],"rows":[["North",3],["South",4]],"row_count":2,"truncated":false}`})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + fin.URL + "\"\nhr = \"" + hr.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + fin.URL + "\"\nhr = \"" + hr.URL + "\"\n",
 		"data.yaml": `apiVersion: bino.bi/v1alpha1
 kind: DataSource
 metadata:
@@ -233,7 +233,7 @@ func TestGatewayUnusedSourceIsNotFetched(t *testing.T) {
 	const denied = "SELECT denied"
 	srv, calls := countingGateway(t, map[string]string{revenueQuery: revenueAnswer, denied: `{"query_id":"q-d","columns":["v"],"column_types":["INTEGER"],"rows":[],"row_count":0,"truncated":true}`})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": gatewayManifests + `---
 apiVersion: bino.bi/v1alpha1
 kind: DataSource
@@ -272,7 +272,7 @@ func TestGatewaySourceBoundByComponentIsFetched(t *testing.T) {
 	const sql = "SELECT bound"
 	srv, calls := countingGateway(t, map[string]string{sql: `{"query_id":"q-b","columns":["v"],"column_types":["INTEGER"],"rows":[["3"]],"row_count":1,"truncated":false}`})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: bound\nspec:\n  type: gateway\n  gateway: finance\n  query: " + sql + "\n" +
 			"---\napiVersion: bino.bi/v1alpha1\nkind: Text\nmetadata:\n  name: t\nspec:\n  dataset: $bound\n  value: x\n",
 	})
@@ -285,7 +285,7 @@ func TestGatewaySourceBoundByComponentIsFetched(t *testing.T) {
 func TestGatewaySourceReadFromFileQuery(t *testing.T) {
 	srv, calls := countingGateway(t, map[string]string{revenueQuery: revenueAnswer})
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: revenue\nspec:\n  type: gateway\n  gateway: finance\n  query: " + revenueQuery + "\n" +
 			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  query:\n    $file: ./q/ds.sql\n",
 		"q/ds.sql": "SELECT region\nFROM revenue\n",
@@ -315,7 +315,7 @@ func TestGatewayScopePinsOneAnswerPerRender(t *testing.T) {
 	t.Cleanup(func() { datasource.SetGatewayReuse(0) })
 	srv, n := changingGateway(t)
 	docs := writeGatewayProject(t, map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: live\nspec:\n  type: gateway\n  gateway: finance\n  query: SELECT live\n" +
 			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  dependencies: [live]\n  query: SELECT v FROM live\n",
 	})
@@ -358,7 +358,7 @@ func TestGatewayProjectFolderWithDots(t *testing.T) {
 	srv, n := changingGateway(t)
 	root := filepath.Join(t.TempDir(), "reports..2024")
 	files := map[string]string{
-		"bino.toml": "[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
+		"bino.toml": "[data]\ntoken = \"tok\"\n[data.gateways]\nfinance = \"" + srv.URL + "\"\n",
 		"data.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: dots\nspec:\n  type: gateway\n  gateway: finance\n  query: SELECT dots\n" +
 			"---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: ds\nspec:\n  query: SELECT v FROM dots\n",
 	}
