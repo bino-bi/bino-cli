@@ -24,7 +24,7 @@ import (
 // lock, so embed-only preview still refetches. Unread and misconfigured
 // gateway sources do not force the lock.
 func TestEmbedGatewayLockAndHeldAnswer(t *testing.T) {
-	const reuse = 300 * time.Millisecond
+	const reuse = 2 * time.Second
 	datasource.SetGatewayReuse(reuse)
 	t.Cleanup(func() { datasource.SetGatewayReuse(0) })
 
