@@ -520,8 +520,12 @@ func cellText(cell json.RawMessage) []byte {
 // writeGatewayFiles writes the rows and the metadata atomically, so a
 // process reading them never sees half a file.
 func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
-	if err := os.MkdirAll(g.dir, 0o700); err != nil { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
-		return fmt.Errorf("create %s: %w", g.dir, err)
+	dir := g.dir
+	if strings.Contains(dir, "..") {
+		return fmt.Errorf("gateway cache dir %s is not clean", dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	meta.Rows = fmt.Sprintf("%s-%d.ndjson", g.key, time.Now().UnixNano())
 	metaBytes, err := json.Marshal(meta)
@@ -540,21 +544,27 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 
 // pruneGatewayRows removes rows files of g older than gatewayKeepRows.
 func pruneGatewayRows(g gatewaySource, keep string) {
-	// codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
-	old, _ := filepath.Glob(filepath.Join(g.dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
+	dir := g.dir
+	if strings.Contains(dir, "..") {
+		return
+	}
+	old, _ := filepath.Glob(filepath.Join(dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
 	for _, f := range old {
-		if filepath.Base(f) == keep {
+		if filepath.Base(f) == keep || strings.Contains(f, "..") {
 			continue
 		}
-		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
-			// codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
+		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) > gatewayKeepRows {
 			os.Remove(f) //nolint:errcheck // best-effort cleanup
 		}
 	}
 }
 
 func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
+	// Every path here is built with filepath.Join, which removes "..".
+	if strings.Contains(path, "..") {
+		return fmt.Errorf("path %s is not clean", path)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -565,7 +575,7 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
 		return errors.Join(werr, cerr)
 	}
-	if err := os.Rename(tmp, path); err != nil { // codeql[go/path-injection] the gateway cache dir of the project bino runs in, with names bino generates
+	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp) //nolint:errcheck // best-effort cleanup
 		return err
 	}
