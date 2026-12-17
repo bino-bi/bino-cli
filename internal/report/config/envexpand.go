@@ -13,25 +13,29 @@ import (
 var envVarPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}`)
 
 // RefusedVar is never expanded: the data gateway token is read by bino
-// itself and must not reach a manifest, a query or a rendered page.
+// itself and must not reach a manifest, a query or a rendered page. The
+// variable [data] token names is refused the same way (see ProtectVar).
 const RefusedVar = "BINO_DATA_TOKEN"
 
-// RefusedVarError reports a ${BINO_DATA_TOKEN} reference in s, or nil.
+// RefusedVarError reports a ${NAME} reference in s to a data token
+// variable, or nil.
 func RefusedVarError(s string) error {
 	for _, m := range VarRefs(s) {
-		if s[m[2]:m[3]] == RefusedVar {
-			return fmt.Errorf("${%s} cannot be used here: bino sends the data gateway token only to data gateways", RefusedVar)
+		if name := s[m[2]:m[3]]; IsRefusedVar(name) {
+			return fmt.Errorf("${%s} cannot be used here: bino sends the data gateway token only to data gateways", name)
 		}
 	}
 	return nil
 }
 
-// RefusedEnvKeyError reports a bino.toml env table that sets BINO_DATA_TOKEN,
-// or nil. bino removes the token from its environment, so a value set there
-// would only reach plugins, hooks and Chrome.
+// RefusedEnvKeyError reports a bino.toml env table that sets a data token
+// variable, or nil. bino removes the token from its environment, so a value
+// set there would only reach plugins, hooks and Chrome.
 func RefusedEnvKeyError(keys map[string]string) error {
-	if _, ok := keys[RefusedVar]; ok {
-		return fmt.Errorf("%s cannot be set in bino.toml: set it in the environment or use [data] token", RefusedVar)
+	for name := range keys {
+		if IsRefusedVar(name) {
+			return fmt.Errorf("%s cannot be set in bino.toml: set it in the environment or use [data] token", name)
+		}
 	}
 	return nil
 }
@@ -44,10 +48,10 @@ const escapePlaceholder = "\x00BINO_ESC_DOLLAR_BRACE\x00"
 type LookupFunc func(name string) (string, bool)
 
 // EnvLookup returns a LookupFunc that uses os.LookupEnv. It never returns
-// RefusedVar, so a param of that name cannot pick up the token.
+// a data token variable, so a param of that name cannot pick up the token.
 func EnvLookup() LookupFunc {
 	return func(name string) (string, bool) {
-		if name == RefusedVar {
+		if IsRefusedVar(name) {
 			return "", false
 		}
 		return os.LookupEnv(name)
@@ -128,7 +132,7 @@ func ExpandVars(s string, lookup LookupFunc) (expanded string, missingVars []str
 		}
 
 		varName := parts[1]
-		if varName == RefusedVar {
+		if IsRefusedVar(varName) {
 			return match
 		}
 		// hasDefault is true if the colon syntax was used (even with empty default)

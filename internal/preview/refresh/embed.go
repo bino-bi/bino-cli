@@ -198,7 +198,7 @@ func EmbedByName(ctx context.Context, name, kind, language string, mu *sync.Mute
 		rctx = datasource.WithGatewayHeldOnly(ctx)
 	}
 
-	body, err := renderEmbedTarget(rctx, name, target, docs, cfg, plugins, language, server)
+	body, err := renderEmbed(rctx, name, target, docs, cfg, plugins, language, server)
 	if held {
 		mu.Lock()
 	}
@@ -252,9 +252,9 @@ func embedFromOverlay(ctx context.Context, name, kind, language string, overlay 
 	if !datasource.GatewaysHeld(docs) {
 		mu.Lock()
 		defer mu.Unlock()
-		return renderEmbedTarget(ctx, name, target, docs, cfg, plugins, language, server)
+		return renderEmbed(ctx, name, target, docs, cfg, plugins, language, server)
 	}
-	return renderEmbedTarget(datasource.WithGatewayHeldOnly(ctx), name, target, docs, cfg, plugins, language, server)
+	return renderEmbed(datasource.WithGatewayHeldOnly(ctx), name, target, docs, cfg, plugins, language, server)
 }
 
 // validateEmbedLanguage rejects anything outside the ReportArtefact.spec.language
@@ -269,6 +269,9 @@ func validateEmbedLanguage(language string) error {
 	return httpserver.NewHTTPError(http.StatusBadRequest,
 		fmt.Sprintf("unsupported language %q; want de or en", language))
 }
+
+// renderEmbed is renderEmbedTarget; tests replace it.
+var renderEmbed = renderEmbedTarget
 
 // renderEmbedTarget renders the resolved target against docs and registers any
 // emitted data with the server. It is the shared render path for both the disk

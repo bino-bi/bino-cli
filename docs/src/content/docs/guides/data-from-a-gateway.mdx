@@ -101,6 +101,7 @@ Gateway sources join like any other source, also across two gateways.
   request id when the answer has no query id), so the gateway's audit log can
   find the request. With no token set at all (`BINO_DATA_TOKEN` or `[data]
   token`), bino fails before it sends anything.
-- **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there.
-  bino does not write the token to logs, the build log or the fact sheet, and
-  plugins, hooks and the browser do not get it.
+- **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there,
+  and so is the variable that `[data] token` names (`${FINANCE_GATEWAY_TOKEN}`
+  above). bino does not write the token to logs, the build log or the fact
+  sheet, and plugins, hooks and the browser do not get it.

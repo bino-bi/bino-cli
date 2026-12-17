@@ -71,3 +71,47 @@ func TestRefusedEnvKey(t *testing.T) {
 		t.Error("BINO_DATA_TOKEN must be refused")
 	}
 }
+
+// The variable [data] token names is a token like BINO_DATA_TOKEN.
+func TestCustomTokenVarIsProtected(t *testing.T) {
+	const name = "BINO_TEST_GW_TOKEN_CUSTOM"
+	t.Setenv(name, "tok-custom-5e1")
+	ProtectVar(name)
+	if _, ok := os.LookupEnv(name); ok {
+		t.Error("the variable is still in the environment")
+	}
+	if v, ok := ProtectedVar(name); !ok || v != "tok-custom-5e1" {
+		t.Errorf("ProtectedVar = %q, %v", v, ok)
+	}
+	t.Setenv(name, "tok-custom-5e1")
+	if got, _ := ExpandEnvVars("${" + name + "}"); strings.Contains(got, "tok-custom") {
+		t.Errorf("ExpandEnvVars leaks the token: %q", got)
+	}
+	if RefusedVarError("x ${"+name+"} y") == nil {
+		t.Error("RefusedVarError: want an error")
+	}
+	if RefusedEnvKeyError(map[string]string{name: "x"}) == nil {
+		t.Error("RefusedEnvKeyError: want an error")
+	}
+	for _, e := range WithoutDataToken(os.Environ()) {
+		if strings.HasPrefix(e, name+"=") {
+			t.Error("WithoutDataToken keeps the variable")
+		}
+	}
+	found := false
+	for _, e := range ChildEnv() {
+		found = found || e == name+"=tok-custom-5e1"
+	}
+	if !found {
+		t.Error("ChildEnv does not pass the variable to bino children")
+	}
+
+	dir := t.TempDir()
+	manifest := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: leak\nspec:\n  type: inline\n  content: [{ t: \"${" + name + "}\" }]\n"
+	if err := os.WriteFile(filepath.Join(dir, "leak.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadDir(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "cannot be used here") {
+		t.Fatalf("LoadDir err = %v", err)
+	}
+}

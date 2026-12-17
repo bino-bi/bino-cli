@@ -124,6 +124,14 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		})
 	}
 
+	if session != nil && opts != nil && opts.GatewayLookupOnly {
+		// A lookup session registers all its sources at once, so a source
+		// that is gone or no longer a gateway loses its record here.
+		b := bindingsOf(session)
+		b.mu.Lock()
+		b.views = map[string]*gatewayBinding{}
+		b.mu.Unlock()
+	}
 	if len(gatewayViews) > 0 {
 		fetch := opts == nil || !opts.GatewayLookupOnly
 		if fetch && (opts == nil || !opts.GatewayAll) {
@@ -310,10 +318,6 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 	b := bindingsOf(session)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !fetch {
-		// A lookup session registers all its sources at once.
-		b.views = map[string]*gatewayBinding{}
-	}
 	var files []string
 	for _, d := range defs {
 		if err := ctx.Err(); err != nil {
@@ -382,6 +386,9 @@ func execGatewayView(ctx context.Context, session *duckdb.Session, name, viewSQL
 // fetch elsewhere may have committed a new answer and pruned the old rows.
 // It reads only the small metadata files and never fetches.
 func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
+	if session == nil {
+		return
+	}
 	b := bindingsOf(session)
 	b.mu.Lock()
 	defer b.mu.Unlock()

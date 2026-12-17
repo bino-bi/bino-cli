@@ -232,12 +232,11 @@ func gatewayToken(project string) (string, error) {
 			return "", err
 		}
 		token := strings.TrimSpace(cfg.Data.Token)
-		if strings.HasPrefix(token, "${") && strings.HasSuffix(token, "}") {
-			name := token[2 : len(token)-1]
+		if name := config.TokenVarName(token); name != "" {
 			if name == EnvDataToken {
 				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
 			}
-			val, ok := os.LookupEnv(name)
+			val, ok := config.ProtectedVar(name)
 			if !ok {
 				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
 			}
@@ -284,7 +283,7 @@ func fetchGateway(ctx context.Context, session *duckdb.Session, g gatewaySource)
 	var meta *gatewayMeta
 	var err error
 	if heldOnly(ctx) {
-		meta = heldGatewayMeta(g)
+		meta = heldGatewayMeta(g, false)
 		if meta == nil {
 			err = &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: "no answer fetched yet"}
 		} else {
@@ -335,9 +334,12 @@ func heldOnly(ctx context.Context) bool {
 }
 
 // heldGatewayMeta is the last good answer of this process for g, or nil.
-func heldGatewayMeta(g gatewaySource) *gatewayMeta {
+// With fresh set it is nil also when the answer is older than the reuse
+// time.
+func heldGatewayMeta(g gatewaySource, fresh bool) *gatewayMeta {
 	gatewayMu.Lock()
 	e := gatewayEntries[g.key]
+	reuse := gatewayReuse
 	gatewayMu.Unlock()
 	if e == nil {
 		return nil
@@ -347,12 +349,19 @@ func heldGatewayMeta(g gatewaySource) *gatewayMeta {
 	if !e.done || e.err != nil || !fileExists(g.rowsPath(e.meta)) {
 		return nil
 	}
+	if fresh && reuse > 0 && time.Since(e.at) >= reuse {
+		return nil
+	}
 	return e.meta
 }
 
-// GatewaysHeld reports whether this process holds an answer for every
-// gateway DataSource in docs, so a render with WithGatewayHeldOnly can run.
+// GatewaysHeld reports whether this process holds an answer within the
+// reuse time for every gateway DataSource in docs that a render would fetch
+// (read and configured), so a render with WithGatewayHeldOnly can run.
+// When it is false the caller fetches, under the lock of whoever owns
+// refetching.
 func GatewaysHeld(docs []config.Document) bool {
+	read := gatewayReadBy(docs)
 	for _, doc := range docs {
 		if doc.Kind != "DataSource" {
 			continue
@@ -362,7 +371,11 @@ func GatewaysHeld(docs []config.Document) bool {
 			continue
 		}
 		spec.Name = doc.Name
-		if heldGatewayMeta(resolveGatewaySource(spec, doc.File)) == nil {
+		g := resolveGatewaySource(spec, doc.File)
+		if g.cfgErr != nil || !read(doc.Name) {
+			continue
+		}
+		if heldGatewayMeta(g, true) == nil {
 			return false
 		}
 	}

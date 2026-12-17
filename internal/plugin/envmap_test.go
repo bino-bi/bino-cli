@@ -17,3 +17,12 @@ func TestEnvMapHasNoDataToken(t *testing.T) {
 		t.Error("other variables are lost")
 	}
 }
+
+func TestEnvMapHasNoCustomTokenVar(t *testing.T) {
+	const name = "BINO_TEST_GW_TOKEN_PLUGIN"
+	config.ProtectVar(name)
+	t.Setenv(name, "tok-plugin-custom")
+	if _, ok := envMap()[name]; ok {
+		t.Error("plugins get the [data] token variable")
+	}
+}

@@ -779,7 +779,10 @@ func TestGatewayHeldOnlyNeverFetchesOrMovesViews(t *testing.T) {
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT ho")
 	other := gatewayDoc(t, file, "other", "finance", "SELECT never")
-	docs := []config.Document{doc}
+	reader := func(text string) config.Document {
+		return config.Document{Kind: "Table", Name: "t", File: file, Raw: []byte(`{"kind":"Table","spec":{"dataset":"` + text + `"}}`)}
+	}
+	docs := []config.Document{doc, reader("$src")}
 	if GatewaysHeld(docs) {
 		t.Fatal("held before any fetch")
 	}
@@ -792,8 +795,16 @@ func TestGatewayHeldOnlyNeverFetchesOrMovesViews(t *testing.T) {
 	if _, err := RegisterViews(WithGatewayScope(context.Background()), shared, docs, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
-	if !GatewaysHeld(docs) || GatewaysHeld([]config.Document{doc, other}) {
+	SetGatewayReuse(time.Hour) // GatewaysHeld counts only answers within the reuse time
+	if !GatewaysHeld(docs) || GatewaysHeld([]config.Document{doc, other, reader("$src $other")}) {
 		t.Fatal("GatewaysHeld: want true for src only")
+	}
+	if !GatewaysHeld([]config.Document{doc, other, reader("$src")}) {
+		t.Fatal("GatewaysHeld: an unread source must not count")
+	}
+	SetGatewayReuse(time.Nanosecond)
+	if GatewaysHeld(docs) {
+		t.Fatal("GatewaysHeld: an answer older than the reuse time must not count")
 	}
 
 	setAnswer(gw, "SELECT ho", `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`)
@@ -902,5 +913,43 @@ func TestGatewayErrorShowsRequestID(t *testing.T) {
 	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll())
 	if err == nil || !strings.Contains(err.Error(), "(request id req-7c1)") || strings.Contains(err.Error(), "query id") {
 		t.Fatalf("err = %v, want the request id and no query id", err)
+	}
+}
+
+// A lookup session that no longer has any gateway source forgets its old
+// gateway views, so a sync never brings one back.
+func TestGatewayLookupRecordsResetWithoutGatewaySources(t *testing.T) {
+	gw := newFakeGateway(t)
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	doc := gatewayDoc(t, file, "src", "finance", "SELECT gone")
+	setAnswer(gw, "SELECT gone", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	editor := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), editor, []config.Document{doc}, &ViewsOptions{GatewayLookupOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The source is removed; the daemon drops its view and registers the rest.
+	if _, err := editor.DB().ExecContext(context.Background(), `DROP VIEW "src"`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterViews(context.Background(), editor, nil, &ViewsOptions{GatewayLookupOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A new answer makes the old record look out of date.
+	setAnswer(gw, "SELECT gone", `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`)
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
+	time.Sleep(time.Millisecond)
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+
+	SyncGatewayViews(context.Background(), editor)
+	var n int
+	if err := editor.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM duckdb_views() WHERE view_name = 'src'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("views named src = %d, %v; want 0", n, err)
 	}
 }
