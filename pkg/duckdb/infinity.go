@@ -3,6 +3,8 @@ package duckdb
 import (
 	"math"
 	"time"
+
+	duckdbdriver "github.com/duckdb/duckdb-go/v2"
 )
 
 // The driver hands an infinite DATE or TIMESTAMP back as a time.Time at the
@@ -30,7 +32,8 @@ var (
 // NormalizeInfinity returns "infinity" or "-infinity", the text DuckDB
 // prints, when v is an infinite DATE or TIMESTAMP, and v unchanged otherwise.
 // encoding/json cannot write the infinite times because their year is
-// outside [0,9999]. LIST and STRUCT values are rewritten in place.
+// outside [0,9999]. LIST and STRUCT values are rewritten in place; MAP and
+// UNION values are copied, since their contents cannot be set in place.
 func NormalizeInfinity(v any) any {
 	var t time.Time
 	switch val := v.(type) {
@@ -46,6 +49,15 @@ func NormalizeInfinity(v any) any {
 			val[k] = NormalizeInfinity(val[k])
 		}
 		return v
+	case duckdbdriver.OrderedMap:
+		var out duckdbdriver.OrderedMap
+		values := val.Values()
+		for i, k := range val.Keys() {
+			out.Set(NormalizeInfinity(k), NormalizeInfinity(values[i]))
+		}
+		return out
+	case duckdbdriver.Union:
+		return duckdbdriver.Union{Value: NormalizeInfinity(val.Value), Tag: val.Tag}
 	default:
 		return v
 	}

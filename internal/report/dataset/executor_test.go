@@ -1723,3 +1723,44 @@ spec:
 		t.Errorf("data =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestExecute_InfinityInsideMapAndUnion(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "dataset.yaml", `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: nested
+spec:
+  query: |
+    SELECT
+      MAP {'a': 'infinity'::DATE} AS m,
+      MAP {'a': ['infinity'::TIMESTAMP, '-infinity'::TIMESTAMP]} AS ml,
+      union_value(d := '-infinity'::TIMESTAMP) AS u,
+      MAP {'b': '2024-01-15'::DATE, 'a': NULL} AS fm,
+      union_value(d := '2024-01-15 08:30:00'::TIMESTAMP) AS fu
+`)
+	docs, err := config.LoadDir(ctx, workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	results, _, err := Execute(ctx, workdir, docs, nil)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("results = %d, want 1", len(results))
+	}
+	want := `[{` +
+		`"fm":{"b":"2024-01-15T00:00:00Z","a":null},` +
+		`"fu":{"value":"2024-01-15T08:30:00Z","tag":"d"},` +
+		`"m":{"a":"infinity"},` +
+		`"ml":{"a":["infinity","-infinity"]},` +
+		`"u":{"value":"-infinity","tag":"d"}}]`
+	if got := string(results[0].Data); got != want {
+		t.Errorf("data =\n%s\nwant\n%s", got, want)
+	}
+}

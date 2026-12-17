@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	duckdbdrv "github.com/duckdb/duckdb-go/v2"
+
 	"bino.bi/bino/internal/report/config"
 )
 
@@ -285,6 +287,15 @@ func TestNormalizeTimes(t *testing.T) {
 	}
 	if string(got) != `["infinity",["infinity"],"infinity"]` {
 		t.Errorf("infinity = %s", got)
+	}
+	var m duckdbdrv.OrderedMap
+	m.Set(inf, inf)
+	got, err = json.Marshal(normalize(duckdbdrv.Union{Value: m, Tag: "m"}))
+	if err != nil {
+		t.Fatalf("marshal map: %v", err)
+	}
+	if string(got) != `{"infinity":"infinity"}` {
+		t.Errorf("map = %s", got)
 	}
 	d := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
 	if got := normalizeTyped(d, "DATE"); got != "2024-03-01" {

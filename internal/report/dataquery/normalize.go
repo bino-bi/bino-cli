@@ -72,6 +72,13 @@ func normalize(v any) any {
 			out[fmt.Sprint(normalize(k))] = normalize(x)
 		}
 		return out
+	case duckdbdrv.OrderedMap:
+		out := make(map[string]any, val.Len())
+		values := val.Values()
+		for i, k := range val.Keys() {
+			out[fmt.Sprint(normalize(k))] = normalize(values[i])
+		}
+		return out
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for k, x := range val {

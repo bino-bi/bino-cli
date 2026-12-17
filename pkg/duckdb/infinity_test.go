@@ -36,6 +36,10 @@ func TestNormalizeInfinity(t *testing.T) {
 		{"NULL::DATE", `null`},
 		{"['infinity'::DATE, '2024-01-15'::DATE]", `["infinity","2024-01-15T00:00:00Z"]`},
 		{"{'a': '-infinity'::TIMESTAMP}", `{"a":"-infinity"}`},
+		{"MAP {'a': 'infinity'::DATE}", `{"a":"infinity"}`},
+		{"MAP {'a': ['infinity'::TIMESTAMP, '-infinity'::TIMESTAMP]}", `{"a":["infinity","-infinity"]}`},
+		{"MAP {'infinity'::DATE: 1, '2024-01-15'::DATE: 2}", `{"infinity":1,"2024-01-15T00:00:00Z":2}`},
+		{"union_value(d := '-infinity'::TIMESTAMP)", `{"value":"-infinity","tag":"d"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.expr, func(t *testing.T) {
@@ -76,6 +80,39 @@ func TestNormalizeInfinityKeepsFiniteNeighbours(t *testing.T) {
 		}
 		if _, ok := NormalizeInfinity(v).(time.Time); !ok {
 			t.Errorf("%s: got %v, want a time", expr, NormalizeInfinity(v))
+		}
+	}
+}
+
+// Finite MAP and UNION values must encode exactly as the driver's own
+// values do.
+func TestNormalizeInfinityKeepsFiniteMapAndUnion(t *testing.T) {
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	for _, expr := range []string{
+		"MAP {'b': '2024-01-15'::DATE, 'a': NULL}",
+		"MAP {3: 1.5::DECIMAL(4,2), 1: 2.25::DECIMAL(4,2)}",
+		"MAP {'x': [1, 2]}",
+		"union_value(d := '2024-01-15 08:30:00'::TIMESTAMP)",
+	} {
+		var v any
+		if err := db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&v); err != nil {
+			t.Fatalf("%s: scan: %v", expr, err)
+		}
+		want, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("%s: marshal raw: %v", expr, err)
+		}
+		got, err := json.Marshal(NormalizeInfinity(v))
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", expr, err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("%s: got %s, want %s", expr, got, want)
 		}
 	}
 }
