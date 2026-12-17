@@ -120,3 +120,11 @@ func TestResolveConfig(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveConfigRefusesDataToken(t *testing.T) {
+	t.Setenv("BINO_DATA_TOKEN", "tok-registry")
+	cfg, err := ResolveConfig("https://registry.example.com", "${BINO_DATA_TOKEN}")
+	if err == nil || cfg.Token != "" {
+		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+}

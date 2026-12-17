@@ -43,11 +43,9 @@ const gatewayTimeout = 5 * time.Minute
 
 var gatewayNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
-// envDataToken is read once per process, so later changes to the
-// environment cannot reach the token.
-var envDataToken = sync.OnceValue(func() string {
-	return strings.TrimSpace(os.Getenv(EnvDataToken))
-})
+// envDataToken is BINO_DATA_TOKEN, read once and then removed from the
+// environment (see config.DataToken). Tests may replace it.
+var envDataToken = config.DataToken
 
 // gatewayHTTP is the client for gateway requests; tests may replace it.
 var gatewayHTTP = &http.Client{Timeout: gatewayTimeout}
@@ -215,10 +213,13 @@ func gatewayBase(project, gateway string) (string, error) {
 	return "", fmt.Errorf("gateway %s is not configured: set %s, or [data] url or [data.gateways] %s in bino.toml", gateway, EnvDataURL, gateway)
 }
 
-// gatewayToken returns the token for the project: the [data] token (a
-// literal or a single ${VAR}), else BINO_DATA_TOKEN.
+// gatewayToken returns the token for the project: BINO_DATA_TOKEN, else the
+// [data] token (a literal or a single ${VAR}).
 func gatewayToken(project string) (string, error) {
-	if os.Getenv(EnvDataURL) == "" && project != "" {
+	if token := envDataToken(); token != "" {
+		return token, nil
+	}
+	if project != "" {
 		cfg, err := pathutil.LoadProjectConfig(project)
 		if err != nil {
 			return "", err
@@ -227,7 +228,7 @@ func gatewayToken(project string) (string, error) {
 		if strings.HasPrefix(token, "${") && strings.HasSuffix(token, "}") {
 			name := token[2 : len(token)-1]
 			if name == EnvDataToken {
-				return envDataToken(), nil
+				return "", fmt.Errorf("[data] token references ${%s} but %s is not set", name, name)
 			}
 			val, ok := os.LookupEnv(name)
 			if !ok {
@@ -235,11 +236,9 @@ func gatewayToken(project string) (string, error) {
 			}
 			token = strings.TrimSpace(val)
 		}
-		if token != "" {
-			return token, nil
-		}
+		return token, nil
 	}
-	return envDataToken(), nil
+	return "", nil
 }
 
 // gatewayCacheDir is .bino/cache/gateway in the project, or a private
@@ -286,7 +285,7 @@ func fetchGateway(ctx context.Context, session *duckdb.Session, g gatewaySource)
 	}
 
 	start := time.Now()
-	meta, rowsBytes, err := requestGateway(ctx, g, "/v1/query")
+	meta, rowsBytes, err := requestGateway(ctx, g, false)
 	if err == nil {
 		err = writeGatewayFiles(g, meta, rowsBytes)
 	}
@@ -341,7 +340,7 @@ type gatewayAnswer struct {
 
 // requestGateway sends the query and returns the answer as the scratch rows
 // (one JSON object per line, every cell as text or null) and its metadata.
-func requestGateway(ctx context.Context, g gatewaySource, path string) (*gatewayMeta, []byte, error) {
+func requestGateway(ctx context.Context, g gatewaySource, partialOK bool) (*gatewayMeta, []byte, error) {
 	fail := func(queryID, format string, args ...any) (*gatewayMeta, []byte, error) {
 		return nil, nil, &GatewayError{DataSource: g.name, Gateway: g.gateway, QueryID: queryID, Msg: fmt.Sprintf(format, args...)}
 	}
@@ -353,7 +352,7 @@ func requestGateway(ctx context.Context, g gatewaySource, path string) (*gateway
 	if err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.base+"/v1/query", bytes.NewReader(body))
 	if err != nil {
 		return fail("", "build request: %v", err)
 	}
@@ -410,8 +409,8 @@ func requestGateway(ctx context.Context, g gatewaySource, path string) (*gateway
 	if ans.QueryID != "" {
 		queryID = ans.QueryID
 	}
-	// A sample is partial by design; only a report answer must be whole.
-	if ans.Truncated && path != "/v1/sample" {
+	// A probe is partial by design; only a report answer must be whole.
+	if ans.Truncated && !partialOK {
 		return fail(queryID, "the gateway cut the answer off after %d rows, and a report is never built from a partial result. Aggregate in the query (GROUP BY, filters) so the result fits the gateway's row limit", len(ans.Rows))
 	}
 	if len(ans.Columns) == 0 {
@@ -462,14 +461,26 @@ func nonEmpty(parts ...string) []string {
 }
 
 // readableType is the type a column is read as. ENUM and UNION stay text:
-// their values cannot be cast back from the gateway's text.
+// their values cannot be cast back from the gateway's text. A BLOB inside a
+// LIST, STRUCT or MAP stays its base64 text, because a JSON cast would keep
+// that text as the bytes.
 func readableType(t string) string {
 	u := strings.ToUpper(strings.TrimSpace(t))
 	if strings.HasPrefix(u, "ENUM(") || strings.HasPrefix(u, "UNION(") {
 		return "VARCHAR"
 	}
-	return t
+	if !strings.ContainsAny(t, "([") {
+		return t
+	}
+	// Only outside quoted field names, and only in type position.
+	parts := strings.Split(t, `"`)
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = nestedBlobRe.ReplaceAllString(parts[i], "${1}VARCHAR$3")
+	}
+	return strings.Join(parts, `"`)
 }
+
+var nestedBlobRe = regexp.MustCompile(`(?i)(^|[\s(,])(BLOB|BYTEA|VARBINARY|BINARY)(\s*(?:[,)\[]|$))`)
 
 // redactURL hides a password in a URL for error text.
 func redactURL(raw string) string {
@@ -652,70 +663,44 @@ func validDuckDBType(t string) bool {
 // gatewayView is the CREATE VIEW for a gateway DataSource. With fetch false
 // it only reuses the last answer on disk and never sends the query; with
 // no answer there yet it returns "", so the name has no columns.
-func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, docFile string, fetch bool) (string, error) {
+func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, docFile string, fetch bool) (viewSQL, rowsFile string, err error) {
 	g := resolveGatewaySource(spec, docFile)
 	var meta *gatewayMeta
 	if fetch {
 		if g.cfgErr != nil {
-			return "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
+			return "", "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
 		}
 		m, err := fetchGateway(ctx, session, g)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		meta = m
 	} else {
 		m, ok := readGatewayMeta(g)
 		if !ok {
-			return "", nil
+			return "", "", nil
 		}
 		meta = m
 	}
-	sourceSQL := gatewaySelectSQL(g.rowsPath(meta), meta)
+	rowsFile = g.rowsPath(meta)
 	sampleClause, err := buildSampleClause(spec.Sample)
 	if err != nil {
-		return "", fmt.Errorf("datasource %q: %w", spec.Name, err)
+		return "", "", fmt.Errorf("datasource %q: %w", spec.Name, err)
 	}
-	return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s%s", quoteIdentifier(spec.Name), sourceSQL, sampleClause), nil
+	return fmt.Sprintf("CREATE OR REPLACE VIEW %s AS %s%s", quoteIdentifier(spec.Name), gatewaySelectSQL(rowsFile, meta), sampleClause), rowsFile, nil
 }
 
-// gatewayRowsFile is the scratch file a gateway DataSource view reads, for
-// the locked query session's allow-list.
-func gatewayRowsFile(spec sourceSpec, docFile string) (string, bool) {
-	g := resolveGatewaySource(spec, docFile)
-	if g.cfgErr != nil {
-		return "", false
-	}
-	// The answer this process fetched is the one its views read.
-	gatewayMu.Lock()
-	e := gatewayEntries[g.key]
-	gatewayMu.Unlock()
-	var meta *gatewayMeta
-	if e != nil {
-		e.mu.Lock()
-		meta = e.meta
-		e.mu.Unlock()
-	}
-	if meta == nil {
-		if m, ok := readGatewayMeta(g); ok {
-			meta = m
-		}
-	}
-	if p := g.rowsPath(meta); p != "" {
-		return filepath.ToSlash(p), true
-	}
-	return "", false
-}
-
-// probeGateway asks the gateway for a sample (POST /v1/sample) of a draft
-// DataSource and returns its select over a file in a temporary directory.
-// The caller removes the directory.
-func probeGateway(ctx context.Context, spec sourceSpec, baseDir string) (selectSQL, tmpDir string, err error) {
+// probeGateway runs the query of a draft DataSource with a LIMIT through
+// POST /v1/query and returns its select over a file in a temporary
+// directory. The caller removes the directory.
+func probeGateway(ctx context.Context, spec sourceSpec, baseDir string, limit int) (selectSQL, tmpDir string, err error) {
 	g := resolveGatewaySource(spec, filepath.Join(baseDir, "probe.yaml"))
 	if g.cfgErr != nil {
 		return "", "", &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
 	}
-	meta, rows, err := requestGateway(ctx, g, "/v1/sample")
+	// Line breaks keep a trailing comment in the query from eating the LIMIT.
+	g.query = fmt.Sprintf("SELECT * FROM (\n%s\n) AS q LIMIT %d", strings.TrimRight(g.query, "; \t\r\n"), limit)
+	meta, rows, err := requestGateway(ctx, g, true)
 	if err != nil {
 		return "", "", err
 	}

@@ -8,6 +8,7 @@ import (
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/pathutil"
+	"bino.bi/bino/internal/report/config"
 )
 
 // testLogger collects log messages for assertions.
@@ -298,5 +299,18 @@ func TestBuildEnvSlice(t *testing.T) {
 		if got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+func TestHookEnvHasNoDataToken(t *testing.T) {
+	t.Setenv(config.RefusedVar, "tok-hook")
+	env := hookEnv([]string{"BINO_HOOK_X=1"})
+	for _, e := range env {
+		if strings.HasPrefix(e, config.RefusedVar+"=") {
+			t.Fatal("hooks get the data gateway token")
+		}
+	}
+	if env[len(env)-1] != "BINO_HOOK_X=1" {
+		t.Error("extra variables are lost")
 	}
 }

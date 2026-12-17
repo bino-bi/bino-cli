@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/report/config"
 )
 
 // ExitCodeSkip is the exit code that means "skip" - the hook succeeded but
@@ -77,11 +78,17 @@ func (r *Runner) Run(ctx context.Context, checkpoint string, env HookEnv) error 
 	return nil
 }
 
+// hookEnv is the environment of a hook: the current one without the data
+// gateway token, plus extra.
+func hookEnv(extra []string) []string {
+	return append(config.WithoutDataToken(os.Environ()), extra...)
+}
+
 // execCommand runs a single shell command and handles exit codes.
 func (r *Runner) execCommand(ctx context.Context, cmdStr string, extraEnv []string) error {
 	cmd := shellCommandContext(ctx, cmdStr)
 	cmd.Dir = r.workdir
-	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.Env = hookEnv(extraEnv)
 
 	// Capture output for logging
 	stdout := &logWriter{logger: r.logger, level: "info"}

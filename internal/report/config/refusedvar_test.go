@@ -38,7 +38,7 @@ spec:
 		t.Fatal(err)
 	}
 	_, err := LoadDir(context.Background(), dir)
-	if err == nil || !strings.Contains(err.Error(), "${BINO_DATA_TOKEN} cannot be used in a manifest") {
+	if err == nil || !strings.Contains(err.Error(), "${BINO_DATA_TOKEN} cannot be used here") {
 		t.Fatalf("LoadDir err = %v", err)
 	}
 	docs, err := LoadDirWithOptions(context.Background(), dir, LoadOptions{Lenient: true})

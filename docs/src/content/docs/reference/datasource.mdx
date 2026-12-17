@@ -236,33 +236,40 @@ spec:
 
 Where the gateway is never comes from the manifest:
 
-- `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment: the gateway named
-  `finance` is at `$BINO_DATA_URL/finance`. A hosting service sets these.
-- Else the `[data]` table in `bino.toml`:
+- `BINO_DATA_URL` in the environment: the gateway named `finance` is at
+  `$BINO_DATA_URL/finance`. A hosting service sets it.
+- Else the `[data]` table in `bino.toml`.
+- The token is `BINO_DATA_TOKEN` from the environment, else `[data] token`.
 
 ```toml
 [data]
 url = "https://data.example.com"  # gateway g is at <url>/g
-token = "${FINANCE_GATEWAY_TOKEN}"  # literal or one ${VAR}; falls back to BINO_DATA_TOKEN
+token = "${FINANCE_GATEWAY_TOKEN}"  # literal or one ${VAR}; BINO_DATA_TOKEN wins
 
 [data.gateways]
 finance = "http://localhost:8765"  # a gateway you run alone; wins over url
 ```
 
 One token is sent to every gateway of the project. `${BINO_DATA_TOKEN}` cannot be
-used in a manifest, and bino never writes the token to a log, the build log or the
-fact sheet.
+used in a manifest or in `bino.toml`, and bino never writes the token to a log,
+the build log or the fact sheet. bino reads `BINO_DATA_TOKEN` at start and removes
+it from its environment, so plugins, hooks and the browser never see it.
 
 How bino reads it:
 
 - bino sends the query once per build and keeps the answer in
   `.bino/cache/gateway/`, with the exact column types the gateway reports
   (`DECIMAL`, `DATE`, `TIMESTAMP WITH TIME ZONE`, `BIGINT` and so on). Wide
-  numbers keep every digit.
+  numbers keep every digit. `ENUM` and `UNION` columns are read as text, and a
+  `BLOB` inside a `LIST`, `STRUCT` or `MAP` is read as its base64 text.
+- Only sources that are read are fetched: a DataSet query or a component
+  (`$name`) names them. A gateway source nothing reads sends no request and has
+  no view.
 - `bino preview` and `bino serve` reuse the answer for one minute, and fetch again
   at once when the DataSource changes.
 - The editor (column completion, the data explorer) never sends the query. It
   shows the columns of the last fetched answer, or none before the first fetch.
+  Testing a draft source in the wizard sends the query once with a small `LIMIT`.
 - A gateway source is always ephemeral: DataSets on it are not cached between
   builds.
 - When the gateway cuts the answer off at its row limit, the build fails. Aggregate

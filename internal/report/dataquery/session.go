@@ -190,6 +190,7 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 	}
 
 	var viewDocs, sources []config.Document
+	var gatewayFiles []string
 	for _, d := range docs {
 		switch {
 		case d.Kind != "DataSource":
@@ -209,7 +210,9 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 				return nil, err
 			}
 		}
-		diags, err := datasource.RegisterViews(ctx, s.sess, viewDocs, &datasource.ViewsOptions{TempDir: scratch})
+		viewOpts := &datasource.ViewsOptions{TempDir: scratch, GatewayAll: true}
+		diags, err := datasource.RegisterViews(ctx, s.sess, viewDocs, viewOpts)
+		gatewayFiles = viewOpts.GatewayFiles
 		if err != nil {
 			return nil, ambiguous.Explain(err)
 		}
@@ -239,6 +242,7 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 		out[key] = strings.TrimRight(strings.TrimSpace(c.Query), "; \t\r\n")
 	}
 	s.access = datasource.AccessFor(sources)
+	s.access.Files = append(s.access.Files, gatewayFiles...)
 	return out, nil
 }
 

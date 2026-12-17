@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 // DefaultURL is the public bino registry.
@@ -40,6 +42,9 @@ func ResolveConfig(rawURL, rawToken string) (Config, error) {
 	token := strings.TrimSpace(rawToken)
 	if strings.HasPrefix(token, "${") && strings.HasSuffix(token, "}") {
 		name := token[2 : len(token)-1]
+		if err := config.RefusedVarError(token); err != nil {
+			return Config{}, fmt.Errorf("registry token: %w", err)
+		}
 		val, ok := os.LookupEnv(name)
 		if !ok {
 			return Config{}, fmt.Errorf("registry token references ${%s} but %s is not set", name, name)

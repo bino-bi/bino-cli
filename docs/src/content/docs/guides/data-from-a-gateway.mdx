@@ -29,8 +29,8 @@ token = "${DATA_TOKEN}"
 ```
 
 A hosting service sets `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment.
-They win over the `[data]` table. The token is the same for every gateway of the
-project.
+They win over the `[data]` table, each on its own. The token is the same for every
+gateway of the project.
 
 ## 2. Add the DataSource
 
@@ -82,6 +82,7 @@ Gateway sources join like any other source, also across two gateways.
 
 - **One request per build.** bino fetches each gateway query once and keeps the
   answer in `.bino/cache/gateway/`. Every DataSet and component reads that copy.
+  A gateway source that no DataSet or component reads is not fetched at all.
 - **Preview.** `bino preview` reuses the answer for one minute and fetches again
   as soon as you change the DataSource.
 - **Editor.** Column completion and the data explorer never send the query. They
@@ -93,4 +94,5 @@ Gateway sources join like any other source, also across two gateways.
   message names the DataSource, the gateway and the gateway's query id, so the
   gateway's audit log can find the request.
 - **The token.** Keep it out of manifests: `${BINO_DATA_TOKEN}` is refused there.
-  bino does not write the token to logs, the build log or the fact sheet.
+  bino does not write the token to logs, the build log or the fact sheet, and
+  plugins, hooks and the browser do not get it.

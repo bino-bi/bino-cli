@@ -12,6 +12,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/layoutstate"
 )
 
@@ -152,7 +153,7 @@ func runLayoutCapture(ctx context.Context, root, artefact string) error {
 		"--layout-state", "--artefact", artefact, "--log-format", "json",
 	}
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // G204: exe is our own binary, args are controlled
-	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
+	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
 
 	output, runErr := cmd.CombinedOutput()
 	if runErr != nil {

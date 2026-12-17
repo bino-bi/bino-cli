@@ -44,9 +44,10 @@ func newFakeGatewayAt(t *testing.T, prefix string) *fakeGateway {
 		defer f.mu.Unlock()
 		f.calls[r.URL.Path]++
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost {
+		body, ok := decodeGatewayRequest(r)
+		if !ok {
 			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"ERR_BAD_REQUEST","message":"bad request"}`))
 			return
 		}
 		f.bodies = append(f.bodies, body)
@@ -67,6 +68,44 @@ func newFakeGatewayAt(t *testing.T, prefix string) *fakeGateway {
 	})))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// decodeGatewayRequest reads a request body the way sluice does: unknown
+// fields are refused. /v1/query takes SQL; /v1/sample takes a table.
+func decodeGatewayRequest(r *http.Request) (map[string]any, bool) {
+	if r.Method != http.MethodPost {
+		return nil, false
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	switch r.URL.Path {
+	case "/v1/query":
+		var q struct {
+			SQL         string          `json:"sql"`
+			Format      string          `json:"format"`
+			TypedValues bool            `json:"typed_values"`
+			Meta        json.RawMessage `json:"meta"`
+		}
+		if dec.Decode(&q) != nil || q.SQL == "" || !q.TypedValues {
+			return nil, false
+		}
+		return map[string]any{"sql": q.SQL, "format": q.Format, "typed_values": q.TypedValues}, true
+	case "/v1/sample":
+		var q struct {
+			Table       string          `json:"table"`
+			Columns     []string        `json:"columns"`
+			Rows        int             `json:"rows"`
+			Where       string          `json:"where"`
+			Format      string          `json:"format"`
+			TypedValues bool            `json:"typed_values"`
+			Meta        json.RawMessage `json:"meta"`
+		}
+		if dec.Decode(&q) != nil || q.Table == "" {
+			return nil, false
+		}
+		return map[string]any{"table": q.Table, "sql": ""}, true
+	}
+	return nil, false
 }
 
 func (f *fakeGateway) count(path string) int {
@@ -133,7 +172,7 @@ func TestGatewayTypesRoundTrip(t *testing.T) {
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \""+testGatewayToken+"\"\n")
 	s := openTestSession(t, nil)
 
-	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "typed", "finance", "SELECT typed")}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "typed", "finance", "SELECT typed")}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	if got := gw.auth[0]; got != "Bearer "+testGatewayToken {
@@ -181,7 +220,7 @@ func TestGatewayFetchOncePerQuery(t *testing.T) {
 
 	for range 3 {
 		s := openTestSession(t, nil)
-		if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT a")}, nil); err != nil {
+		if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT a")}, fetchAll()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -190,7 +229,7 @@ func TestGatewayFetchOncePerQuery(t *testing.T) {
 	}
 
 	s := openTestSession(t, nil)
-	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT b")}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT b")}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	if n := gw.count("/v1/query"); n != 2 {
@@ -214,7 +253,7 @@ func TestGatewayReuseTimeToLive(t *testing.T) {
 
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT ttl")
 	for range 2 {
-		if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+		if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -222,7 +261,7 @@ func TestGatewayReuseTimeToLive(t *testing.T) {
 		t.Fatalf("requests within the time-to-live = %d, want 1", n)
 	}
 	time.Sleep(60 * time.Millisecond)
-	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	if n := gw.count("/v1/query"); n != 2 {
@@ -236,7 +275,7 @@ func TestGatewayTruncatedFails(t *testing.T) {
 		`"warning":{"code":"ERR_RESULT_TRUNCATED","message":"row limit"}}`
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	s := openTestSession(t, nil)
-	_, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT big")}, nil)
+	_, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT big")}, fetchAll())
 	if err == nil {
 		t.Fatal("a truncated answer must fail")
 	}
@@ -265,7 +304,7 @@ func TestGatewayErrors(t *testing.T) {
 		gw.status, gw.errBody = tc.status, tc.body
 		file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \""+testGatewayToken+"\"\n")
 		var logs []duckdb.QueryExecMeta
-		_, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT 1")}, nil)
+		_, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "revenue", "finance", "SELECT 1")}, fetchAll())
 		if err == nil {
 			t.Fatalf("%d: want an error", tc.status)
 		}
@@ -287,7 +326,7 @@ func TestGatewayErrors(t *testing.T) {
 	gatewayHTTP = &http.Client{Timeout: 20 * time.Millisecond}
 	t.Cleanup(func() { gatewayHTTP = old })
 	file := gatewayProject(t, "[data.gateways]\nslow = \""+slow.URL+"\"\n")
-	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "revenue", "slow", "SELECT 1")}, nil)
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "revenue", "slow", "SELECT 1")}, fetchAll())
 	if err == nil || !strings.Contains(err.Error(), "no answer within the time limit") || !strings.Contains(err.Error(), "gateway slow") {
 		t.Errorf("timeout error = %v", err)
 	}
@@ -310,7 +349,7 @@ func TestGatewayFetchLoggedWithoutToken(t *testing.T) {
 	t.Setenv("GW_TEST_TOKEN", testGatewayToken)
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n[data]\ntoken = \"${GW_TEST_TOKEN}\"\n")
 	var logs []duckdb.QueryExecMeta
-	if _, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "logged", "finance", "SELECT logged")}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), openTestSession(t, &logs), []config.Document{gatewayDoc(t, file, "logged", "finance", "SELECT logged")}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	if gw.auth[0] != "Bearer "+testGatewayToken {
@@ -338,7 +377,7 @@ func TestGatewayEnvironmentWins(t *testing.T) {
 	file := gatewayProject(t, "[data]\nurl = \"http://127.0.0.1:1\"\ntoken = \"toml-token\"\n")
 
 	s := openTestSession(t, nil)
-	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT env")}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT env")}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	if gw.auth[0] != "Bearer env-token" {
@@ -349,11 +388,11 @@ func TestGatewayEnvironmentWins(t *testing.T) {
 func TestGatewayNotConfigured(t *testing.T) {
 	t.Setenv(EnvDataURL, "")
 	file := gatewayProject(t, "report-id = \"x\"\n")
-	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT 1")}, nil)
+	_, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT 1")}, fetchAll())
 	if err == nil || !strings.Contains(err.Error(), "gateway finance is not configured") {
 		t.Fatalf("err = %v", err)
 	}
-	_, err = RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "fin/../x", "SELECT 1")}, nil)
+	_, err = RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "fin/../x", "SELECT 1")}, fetchAll())
 	if err == nil || !strings.Contains(err.Error(), "not valid") {
 		t.Fatalf("bad name err = %v", err)
 	}
@@ -377,7 +416,7 @@ func TestGatewayLookupOnlyNeverFetches(t *testing.T) {
 		t.Error("before any fetch the source must have no columns")
 	}
 
-	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	s = openTestSession(t, nil)
@@ -398,31 +437,46 @@ func TestGatewayLookupOnlyNeverFetches(t *testing.T) {
 	}
 }
 
-func TestGatewayAccessListsScratchFile(t *testing.T) {
+// The rows file a view was made on is what a locked session may read; a
+// later fetch in this process does not change it.
+func TestGatewayViewReportsItsRowsFile(t *testing.T) {
+	SetGatewayReuse(time.Nanosecond)
+	t.Cleanup(func() { SetGatewayReuse(0) })
 	gw := newFakeGateway(t)
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT acc")
-	if acc := AccessFor([]config.Document{doc}); len(acc.Files) != 0 {
-		t.Fatalf("access before a fetch = %+v", acc)
+	if acc := AccessFor([]config.Document{doc}); len(acc.Files) != 0 || acc.Remote {
+		t.Fatalf("AccessFor = %+v, want nothing for a gateway source", acc)
 	}
 	gw.answers["SELECT acc"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
-	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, nil); err != nil {
+	opts := fetchAll()
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, opts); err != nil {
 		t.Fatal(err)
 	}
-	acc := AccessFor([]config.Document{doc})
-	if acc.Remote || len(acc.Prefixes) != 0 || len(acc.Files) == 0 {
-		t.Fatalf("access = %+v", acc)
+	if len(opts.GatewayFiles) == 0 {
+		t.Fatal("no rows file reported")
 	}
-	for _, f := range acc.Files {
+	for _, f := range opts.GatewayFiles {
 		if !strings.Contains(f, "/.bino/cache/gateway/gw-") || !strings.HasSuffix(f, ".ndjson") {
 			t.Errorf("file %q is not the scratch file", f)
 		}
 	}
+	time.Sleep(time.Millisecond)
+	again := fetchAll()
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, again); err != nil {
+		t.Fatal(err)
+	}
+	if again.GatewayFiles[0] == opts.GatewayFiles[0] {
+		t.Error("a refetch should write a new rows file")
+	}
+	if _, err := os.Stat(opts.GatewayFiles[0]); err != nil {
+		t.Errorf("the first rows file is gone: %v", err)
+	}
 }
 
-func TestGatewayProbeUsesSample(t *testing.T) {
+func TestGatewayProbeUsesLimitedQuery(t *testing.T) {
 	gw := newFakeGateway(t)
-	gw.answers["SELECT p"] = `{"query_id":"q","columns":["v"],"column_types":["BIGINT"],"rows":[["9007199254740993"]],"row_count":1,"truncated":true,"warning":{"code":"ERR_RESULT_TRUNCATED","message":"cut"}}`
+	gw.answers["SELECT * FROM (\nSELECT p\n) AS q LIMIT 101"] = `{"query_id":"q","columns":["v"],"column_types":["BIGINT"],"rows":[["9007199254740993"]],"row_count":1,"truncated":true,"warning":{"code":"ERR_RESULT_TRUNCATED","message":"cut"}}`
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	res, err := Probe(context.Background(), openTestSession(t, nil), ProbeRequest{
 		SpecJSON: json.RawMessage(`{"type":"gateway","gateway":"finance","query":"SELECT p"}`),
@@ -431,7 +485,7 @@ func TestGatewayProbeUsesSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gw.count("/v1/sample") != 1 || gw.count("/v1/query") != 0 {
+	if gw.count("/v1/query") != 1 || gw.count("/v1/sample") != 0 {
 		t.Errorf("calls = %v", gw.calls)
 	}
 	if len(res.Columns) != 1 || res.Columns[0].Type != "BIGINT" {
@@ -490,13 +544,13 @@ func TestGatewayRefetchKeepsOldRows(t *testing.T) {
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT again")
 	gw.answers["SELECT again"] = `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`
 	first := openTestSession(t, nil)
-	if _, err := RegisterViews(context.Background(), first, []config.Document{doc}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), first, []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	gw.answers["SELECT again"] = `{"query_id":"q2","columns":["v"],"column_types":["INTEGER"],"rows":[["2"]],"row_count":1,"truncated":false}`
 	time.Sleep(time.Millisecond)
 	second := openTestSession(t, nil)
-	if _, err := RegisterViews(context.Background(), second, []config.Document{doc}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), second, []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	for want, s := range map[int]*duckdb.Session{1: first, 2: second} {
@@ -513,11 +567,51 @@ func TestGatewayEnumAndUnionReadAsText(t *testing.T) {
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT e")
 	gw.answers["SELECT e"] = `{"query_id":"q","columns":["e","u"],"column_types":["ENUM('a', 'b')","UNION(n INTEGER, s VARCHAR)"],"rows":[["a","1"]],"row_count":1,"truncated":false}`
 	s := openTestSession(t, nil)
-	if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, nil); err != nil {
+	if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, fetchAll()); err != nil {
 		t.Fatal(err)
 	}
 	var e, u string
 	if err := s.DB().QueryRowContext(context.Background(), "SELECT e, u FROM src").Scan(&e, &u); err != nil || e != "a" || u != "1" {
 		t.Errorf("e, u = %q, %q, %v", e, u, err)
+	}
+}
+
+// fetchAll registers every gateway source, read by another document or not.
+func fetchAll() *ViewsOptions { return &ViewsOptions{GatewayAll: true} }
+
+// BINO_DATA_TOKEN wins over [data] token also when BINO_DATA_URL is unset.
+func TestGatewayEnvironmentTokenWinsOverToml(t *testing.T) {
+	t.Setenv(EnvDataURL, "")
+	old := envDataToken
+	envDataToken = func() string { return "env-token" }
+	t.Cleanup(func() { envDataToken = old })
+	gw := newFakeGateway(t)
+	gw.answers["SELECT tw"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["7"]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data]\ntoken = \"toml-token\"\n[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT tw")}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	if gw.auth[0] != "Bearer env-token" {
+		t.Errorf("Authorization = %q, want the environment token", gw.auth[0])
+	}
+}
+
+// Inside a LIST, STRUCT or MAP a BLOB is read as its base64 text, never as
+// the bytes of that text.
+func TestGatewayNestedBlobStaysText(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT nb"] = `{"query_id":"q","columns":["s","b"],"column_types":["STRUCT(b BLOB)","BLOB"],"rows":[["{\"b\":\"AAE=\"}","AAE="]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	s := openTestSession(t, nil)
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT nb")}, fetchAll()); err != nil {
+		t.Fatal(err)
+	}
+	var nested, typ string
+	var top []byte
+	if err := s.DB().QueryRowContext(context.Background(), "SELECT s.b, typeof(s), b FROM src").Scan(&nested, &typ, &top); err != nil {
+		t.Fatal(err)
+	}
+	if nested != "AAE=" || typ != "STRUCT(b VARCHAR)" || string(top) != "\x00\x01" {
+		t.Errorf("nested = %q (%s), top = %q", nested, typ, top)
 	}
 }

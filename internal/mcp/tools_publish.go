@@ -14,6 +14,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"bino.bi/bino/internal/registry"
+	"bino.bi/bino/internal/report/config"
 )
 
 type registryPublishInput struct {
@@ -120,7 +121,7 @@ func (h *handlers) runPublish(ctx context.Context, _ *mcpsdk.CallToolRequest, in
 	// `bino publish` has no --work-dir and resolves the project from its cwd.
 	// The server is long-lived and shared, so never os.Chdir here.
 	cmd.Dir = h.root()
-	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
+	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
 	// With --json stdout carries only the JSON object; progress and the
 	// registry's gate findings go to stderr.
 	var stdout, stderr bytes.Buffer

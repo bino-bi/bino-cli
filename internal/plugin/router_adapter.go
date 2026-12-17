@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
 )
 
@@ -50,10 +51,11 @@ func (a *pluginCollectorAdapter) CollectDataSource(ctx context.Context, name str
 	}, nil
 }
 
-// envMap returns the current environment as a string map.
+// envMap returns the current environment as a string map, without the data
+// gateway token.
 func envMap() map[string]string {
 	m := make(map[string]string)
-	for _, e := range os.Environ() {
+	for _, e := range config.WithoutDataToken(os.Environ()) {
 		for i := range e {
 			if e[i] == '=' {
 				m[e[:i]] = e[i+1:]

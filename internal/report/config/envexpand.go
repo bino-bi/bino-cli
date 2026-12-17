@@ -20,7 +20,7 @@ const RefusedVar = "BINO_DATA_TOKEN"
 func RefusedVarError(s string) error {
 	for _, m := range VarRefs(s) {
 		if s[m[2]:m[3]] == RefusedVar {
-			return fmt.Errorf("${%s} cannot be used in a manifest: bino sends the data gateway token itself", RefusedVar)
+			return fmt.Errorf("${%s} cannot be used here: bino sends the data gateway token only to data gateways", RefusedVar)
 		}
 	}
 	return nil

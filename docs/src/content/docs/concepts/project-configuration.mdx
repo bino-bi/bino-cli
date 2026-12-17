@@ -205,12 +205,13 @@ and the [bino registry](/cli/registry/) command reference.
 ## Data gateways
 
 The `[data]` table says where the data gateways of `type: gateway` DataSources
-are. `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment win over it.
+are. `BINO_DATA_URL` and `BINO_DATA_TOKEN` in the environment each win over
+their field here.
 
 ```toml
 [data]
 url = "https://data.example.com"  # gateway g is at <url>/g
-token = "${DATA_TOKEN}"           # literal or one ${VAR}; falls back to BINO_DATA_TOKEN
+token = "${DATA_TOKEN}"           # literal or one ${VAR}; BINO_DATA_TOKEN wins
 
 [data.gateways]
 finance = "http://localhost:8765" # a gateway that runs alone; wins over url
@@ -219,7 +220,7 @@ finance = "http://localhost:8765" # a gateway that runs alone; wins over url
 | Field             | Type   | Description                                                                                    |
 | ----------------- | ------ | ---------------------------------------------------------------------------------------------- |
 | `data.url`        | string | Optional. Base URL of a data service; the gateway named `g` is at `<url>/g`.                    |
-| `data.token`      | string | Optional. Token for every gateway of the project, literal or one `${ENV_VAR}` reference.        |
+| `data.token`      | string | Optional. Token for every gateway of the project, literal or one `${ENV_VAR}` reference. `BINO_DATA_TOKEN` wins over it. |
 | `data.gateways.*` | string | Optional. Base URL of one gateway by name.                                                     |
 
 See [Data from a gateway](/guides/data-from-a-gateway/).

@@ -53,7 +53,7 @@ func TestGatewayFactsWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close() //nolint:errcheck // test teardown
-	if _, err := datasource.RegisterViews(context.Background(), session, docs, nil); err != nil {
+	if _, err := datasource.RegisterViews(context.Background(), session, docs, &datasource.ViewsOptions{GatewayAll: true}); err != nil {
 		t.Fatal(err)
 	}
 
