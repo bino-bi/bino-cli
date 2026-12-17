@@ -10,12 +10,17 @@ import (
 	"unicode/utf8"
 
 	duckdbdrv "github.com/duckdb/duckdb-go/v2"
+
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // normalizeTyped is normalize for a value of a column of DuckDB type typ:
 // a DATE becomes "2006-01-02" and a TIME "15:04:05.999999".
 func normalizeTyped(v any, typ string) any {
 	if t, ok := v.(time.Time); ok {
+		if s, inf := duckdb.NormalizeInfinity(t).(string); inf {
+			return s
+		}
 		switch {
 		case typ == "DATE":
 			return t.Format(time.DateOnly)
@@ -30,12 +35,15 @@ func normalizeTyped(v any, typ string) any {
 // write without losing digits: DECIMAL and HUGEINT become JSON numbers from
 // their exact text, NaN and infinity become strings, MAP keys become strings.
 // A time becomes RFC 3339 text, which also covers years encoding/json
-// refuses (DuckDB's infinity is a time far beyond year 9999).
+// refuses; an infinite DATE or TIMESTAMP becomes "infinity" or "-infinity".
 func normalize(v any) any {
 	switch val := v.(type) {
 	case nil:
 		return nil
 	case time.Time:
+		if s, inf := duckdb.NormalizeInfinity(val).(string); inf {
+			return s
+		}
 		return val.Format(time.RFC3339Nano)
 	case []byte:
 		return string(val)

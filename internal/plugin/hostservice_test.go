@@ -432,3 +432,14 @@ func TestListDocuments(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryDuckDB_InfiniteDatesAndTimestamps(t *testing.T) {
+	h := NewBinoHostServer()
+	h.SetDuckDBOpener(testDuckDBOpener(t))
+
+	rows, _ := queryRows(t, h, `SELECT 'infinity'::DATE AS d, '-infinity'::TIMESTAMP AS ts, '2024-01-15'::DATE AS f`)
+	want := []map[string]any{{"d": "infinity", "ts": "-infinity", "f": "2024-01-15T00:00:00Z"}}
+	if !reflect.DeepEqual(rows, want) {
+		t.Fatalf("rows = %+v, want %+v", rows, want)
+	}
+}

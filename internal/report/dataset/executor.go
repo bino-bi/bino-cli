@@ -821,8 +821,9 @@ func scanRows(rows rowScanner, maxRows int) (results []map[string]any, columns [
 		row := make(map[string]any, len(cols))
 		rowStr := make([]string, len(cols))
 		for i, col := range cols {
-			row[col] = values[i]
-			rowStr[i] = valueToString(values[i])
+			v := duckdb.NormalizeInfinity(values[i])
+			row[col] = v
+			rowStr[i] = valueToString(v)
 		}
 		results = append(results, row)
 		rowStrings = append(rowStrings, rowStr)

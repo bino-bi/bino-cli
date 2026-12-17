@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/report/filehash"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 func escapeSQLString(value string) string {
@@ -56,7 +57,7 @@ func normalizeValue(v any) any {
 	case []byte:
 		return string(val)
 	default:
-		return val
+		return duckdb.NormalizeInfinity(val)
 	}
 }
 

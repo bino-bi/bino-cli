@@ -279,8 +279,12 @@ func TestAcquireRespectsContext(t *testing.T) {
 
 func TestNormalizeTimes(t *testing.T) {
 	inf := time.Date(5881580, time.July, 11, 0, 0, 0, 0, time.UTC)
-	if _, err := json.Marshal([]any{normalize(inf), normalize([]any{inf})}); err != nil {
+	got, err := json.Marshal([]any{normalize(inf), normalize([]any{inf}), normalizeTyped(inf, "DATE")})
+	if err != nil {
 		t.Fatalf("marshal: %v", err)
+	}
+	if string(got) != `["infinity",["infinity"],"infinity"]` {
+		t.Errorf("infinity = %s", got)
 	}
 	d := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
 	if got := normalizeTyped(d, "DATE"); got != "2024-03-01" {

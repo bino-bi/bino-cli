@@ -537,7 +537,7 @@ func normalizeValue(v any) any {
 		// Otherwise return as string
 		return string(val)
 	default:
-		return val
+		return duckdb.NormalizeInfinity(val)
 	}
 }
 

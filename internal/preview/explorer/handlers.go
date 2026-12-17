@@ -14,6 +14,7 @@ import (
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasummary"
 	"bino.bi/bino/internal/runtimecfg"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // Handler returns an http.Handler that serves all explorer endpoints under
@@ -429,9 +430,12 @@ func normalizeValue(v any) any {
 	case []byte:
 		return string(val)
 	case time.Time:
+		if s, ok := duckdb.NormalizeInfinity(val).(string); ok {
+			return s
+		}
 		return val.Format(time.RFC3339)
 	default:
-		return val
+		return duckdb.NormalizeInfinity(val)
 	}
 }
 
