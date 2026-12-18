@@ -294,6 +294,7 @@ type gatewayBinding struct {
 	spec sourceSpec
 	g    gatewaySource
 	rows string // rows file name of the answer, "" when the view has none
+	file string // rows file path of the answer
 }
 
 // gatewayBindings are the gateway views of one session, by view name.
@@ -327,9 +328,9 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 		if !fetch {
 			b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g}
 		}
-		if cur := b.views[d.spec.Name]; fetch && heldOnly(ctx) && cur != nil && cur.rows != "" && cur.g.key == g.key && fileExists(filepath.Join(g.dir, cur.rows)) {
+		if cur := b.views[d.spec.Name]; fetch && heldOnly(ctx) && cur != nil && cur.rows != "" && cur.g.key == g.key && fileExists(cur.file) {
 			// The view already reads this query; only the owner of refetching moves it.
-			files = appendRowsFile(files, filepath.Join(g.dir, cur.rows))
+			files = appendRowsFile(files, cur.file)
 			continue
 		}
 		viewSQL, meta, err := gatewayView(ctx, session, d.spec, g, fetch)
@@ -349,7 +350,7 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 			}
 			continue
 		}
-		b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g, rows: meta.Rows}
+		b.views[d.spec.Name] = &gatewayBinding{spec: d.spec, g: g, rows: meta.Rows, file: g.rowsPath(meta)}
 	}
 	return files, nil
 }
@@ -401,13 +402,13 @@ func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
 		if err != nil || viewSQL == "" {
 			if v.rows != "" {
 				if _, err := session.DB().ExecContext(ctx, "DROP VIEW IF EXISTS "+quoteIdentifier(name)); err == nil {
-					v.rows = ""
+					v.rows, v.file = "", ""
 				}
 			}
 			continue
 		}
 		if execGatewayView(ctx, session, name, viewSQL) == nil {
-			v.rows = meta.Rows
+			v.rows, v.file = meta.Rows, v.g.rowsPath(meta)
 		}
 	}
 }

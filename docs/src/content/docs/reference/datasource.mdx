@@ -261,7 +261,8 @@ Any other `${NAME}` there is a configuration error.
 How bino reads it:
 
 - bino sends the query once per build and keeps the answer in
-  `.bino/cache/gateway/`, with the exact column types the gateway reports
+  `.bino/cache/gateway/` (a temp dir when the project directory is read-only),
+  with the exact column types the gateway reports
   (`DECIMAL`, `DATE`, `TIMESTAMP WITH TIME ZONE`, `BIGINT` and so on). In
   DataSet SQL wide numbers keep every digit. The JSON a component gets in the
   browser is encoded as for every other source: a `BIGINT` above 2^53 loses

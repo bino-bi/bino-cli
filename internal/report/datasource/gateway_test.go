@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -844,18 +845,20 @@ func TestGatewayWriteFailureIsNotCached(t *testing.T) {
 	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
 	doc := gatewayDoc(t, file, "src", "finance", "SELECT wf")
 	setAnswer(gw, "SELECT wf", `{"query_id":"q1","columns":["v"],"column_types":["INTEGER"],"rows":[["1"]],"row_count":1,"truncated":false}`)
-	cache := filepath.Join(filepath.Dir(file), ".bino", "cache")
-	if err := os.MkdirAll(cache, 0o700); err != nil {
+	spec, err := parseSpec(doc.Raw)
+	if err != nil {
 		t.Fatal(err)
 	}
-	blocker := filepath.Join(cache, "gateway")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+	spec.Name = doc.Name
+	// A dir where the metadata goes makes the commit rename fail.
+	blocker := resolveGatewaySource(spec, doc.File).metaPath()
+	if err := os.MkdirAll(filepath.Join(blocker, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err == nil {
 		t.Fatal("want a write error")
 	}
-	if err := os.Remove(blocker); err != nil {
+	if err := os.RemoveAll(blocker); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
@@ -990,4 +993,133 @@ func TestGatewayTokenVarMustBeDataToken(t *testing.T) {
 	if os.Getenv("HOME") != home || os.Getenv("BINO_REGISTRY_TOKEN") != "reg-tok" {
 		t.Error("bino.toml changed the environment")
 	}
+}
+
+func TestGatewayReadOnlyProject(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a read-only dir")
+	}
+	gw := newFakeGateway(t)
+	gw.answers["SELECT ro"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["7"]],"row_count":1,"truncated":false}`
+	file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+	root := filepath.Dir(file)
+	if err := os.Chmod(root, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+
+	s := openTestSession(t, nil)
+	opts := fetchAll()
+	if _, err := RegisterViews(context.Background(), s, []config.Document{gatewayDoc(t, file, "src", "finance", "SELECT ro")}, opts); err != nil {
+		t.Fatal(err)
+	}
+	var v int
+	if err := s.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 7 {
+		t.Fatalf("v = %d, %v; want 7", v, err)
+	}
+	if len(opts.GatewayFiles) == 0 {
+		t.Fatal("no rows file reported")
+	}
+	for _, f := range opts.GatewayFiles {
+		if rel, err := filepath.Rel(root, f); err == nil && !strings.HasPrefix(rel, "..") {
+			t.Errorf("rows file %s is inside the project", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".bino")); !os.IsNotExist(err) {
+		t.Errorf(".bino was created: %v", err)
+	}
+}
+
+// A lookup in a process that cannot write the project still reads the
+// answer an earlier process left there.
+func TestGatewayLookupReadsProjectAnswerWhenNotWritable(t *testing.T) {
+	for _, mode := range []string{"read-only", "cache off"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "read-only" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("needs a read-only dir")
+			}
+			gw := newFakeGateway(t)
+			gw.answers["SELECT kept"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["5"]],"row_count":1,"truncated":false}`
+			file := gatewayProject(t, "[data.gateways]\nfinance = \""+gw.srv.URL+"\"\n")
+			root := filepath.Dir(file)
+			doc := gatewayDoc(t, file, "src", "finance", "SELECT kept")
+			if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{doc}, fetchAll()); err != nil {
+				t.Fatal(err)
+			}
+
+			// Act as a new process: forget the answer held and the probe result.
+			gatewayMu.Lock()
+			clear(gatewayEntries)
+			delete(gatewayProjectWritable, root)
+			gatewayMu.Unlock()
+			if mode == "read-only" {
+				for _, d := range []string{filepath.Join(root, ".bino", "cache", "gateway"), root} {
+					if err := os.Chmod(d, 0o555); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
+				}
+			} else {
+				SetProjectCacheOff(true)
+				t.Cleanup(func() { SetProjectCacheOff(false) })
+			}
+			t.Cleanup(func() {
+				gatewayMu.Lock()
+				delete(gatewayProjectWritable, root)
+				gatewayMu.Unlock()
+			})
+
+			s := openTestSession(t, nil)
+			if _, err := RegisterViews(context.Background(), s, []config.Document{doc}, &ViewsOptions{GatewayLookupOnly: true}); err != nil {
+				t.Fatal(err)
+			}
+			var v int
+			if err := s.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 5 {
+				t.Fatalf("v = %d, %v; want 5", v, err)
+			}
+			if gw.count("/v1/query") != 1 {
+				t.Errorf("requests = %d, want 1", gw.count("/v1/query"))
+			}
+		})
+	}
+}
+
+func TestGatewayProjectDirWithDotsInName(t *testing.T) {
+	gw := newFakeGateway(t)
+	gw.answers["SELECT dots"] = `{"query_id":"q","columns":["v"],"column_types":["INTEGER"],"rows":[["3"]],"row_count":1,"truncated":false}`
+	root := filepath.Join(t.TempDir(), "q1..q2")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[data]\ntoken = \"test-token\"\n[data.gateways]\nfinance = \"" + gw.srv.URL + "\"\n"
+	if err := os.WriteFile(filepath.Join(root, "bino.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := fetchAll()
+	if _, err := RegisterViews(context.Background(), openTestSession(t, nil), []config.Document{gatewayDoc(t, filepath.Join(root, "data.yaml"), "src", "finance", "SELECT dots")}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.GatewayFiles) == 0 || !strings.HasPrefix(opts.GatewayFiles[0], filepath.ToSlash(filepath.Join(root, ".bino", "cache", "gateway"))+"/") {
+		t.Errorf("rows files = %v, want them in the project", opts.GatewayFiles)
+	}
+}
+
+func TestRemoveGatewayTempDir(t *testing.T) {
+	dir, err := gatewayCacheDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dir); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
+		t.Fatalf("temp dir: %v, %v", info, err)
+	}
+	if err := RemoveGatewayTempDir(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("temp dir still there: %v", err)
+	}
+	if again, err := gatewayCacheDir(""); err != nil || again == dir {
+		t.Errorf("after removal got %q, %v; want a new dir", again, err)
+	}
+	t.Cleanup(func() { _ = RemoveGatewayTempDir() })
 }

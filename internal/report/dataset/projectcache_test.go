@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/report/datasource"
 )
 
 func TestDisableProjectCacheWritesNothing(t *testing.T) {
 	DisableProjectCache()
-	t.Cleanup(func() { projectCacheOff.Store(false) })
+	t.Cleanup(func() { datasource.SetProjectCacheOff(false) })
 	root := t.TempDir()
 	if err := probeWritable(filepath.Join(root, ".bino", "cache", "datasets")); err == nil {
 		t.Fatal("probeWritable succeeded with the project cache off")
@@ -24,5 +26,12 @@ func TestDisableProjectCacheWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".bino")); !os.IsNotExist(err) {
 		t.Errorf(".bino was created: %v", err)
+	}
+}
+
+func TestProbeWritableAcceptsDotsInAName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "q1..q2", ".bino", "cache", "datasets")
+	if err := probeWritable(dir); err != nil {
+		t.Errorf("probeWritable(%s) = %v", dir, err)
 	}
 }

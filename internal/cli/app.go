@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/report/datasource"
 )
 
 // App wires root command and exposes a uniform execution entry point.
@@ -21,6 +22,7 @@ func New() *App {
 
 // Execute runs the CLI within the provided context.
 func (a *App) Execute(ctx context.Context) error {
+	defer datasource.RemoveGatewayTempDir() //nolint:errcheck // best-effort cleanup on exit
 	ran, err := a.root.ExecuteContextC(ctx)
 	a.ran = ran
 	return err
