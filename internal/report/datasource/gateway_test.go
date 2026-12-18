@@ -1017,6 +1017,9 @@ func TestGatewayReadOnlyProject(t *testing.T) {
 	if err := s.DB().QueryRowContext(context.Background(), "SELECT v FROM src").Scan(&v); err != nil || v != 7 {
 		t.Fatalf("v = %d, %v; want 7", v, err)
 	}
+	if len(opts.GatewayFiles) == 0 {
+		t.Fatal("no rows file reported")
+	}
 	for _, f := range opts.GatewayFiles {
 		if rel, err := filepath.Rel(root, f); err == nil && !strings.HasPrefix(rel, "..") {
 			t.Errorf("rows file %s is inside the project", f)
