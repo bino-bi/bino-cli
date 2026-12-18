@@ -113,6 +113,8 @@ type gatewayMeta struct {
 	// Rows is the file name of the rows in the cache dir. Each fetch writes
 	// a new file, so a build never sees rows another process fetched later.
 	Rows string `json:"rows"`
+	// dir is the cache dir the rows were written to or read from.
+	dir string
 }
 
 // gatewaySource is one gateway DataSource with its place resolved.
@@ -122,9 +124,12 @@ type gatewaySource struct {
 	query   string
 	base    string
 	cfgErr  error
-	dir     string
-	key     string
-	project string
+	dir     string // where this process writes the answer
+	// projectDir is the project cache dir when dir is a temp dir, so an
+	// answer already in the project can still be read.
+	projectDir string
+	key        string
+	project    string
 }
 
 func (g gatewaySource) metaPath() string { return filepath.Join(g.dir, g.key+".json") }
@@ -134,6 +139,9 @@ func (g gatewaySource) metaPath() string { return filepath.Join(g.dir, g.key+".j
 func (g gatewaySource) rowsPath(meta *gatewayMeta) string {
 	if meta == nil || !strings.HasPrefix(meta.Rows, g.key+"-") || !gatewayRowsRe.MatchString(meta.Rows) {
 		return ""
+	}
+	if meta.dir != "" {
+		return filepath.Join(meta.dir, meta.Rows)
 	}
 	return filepath.Join(g.dir, meta.Rows)
 }
@@ -190,6 +198,11 @@ func resolveGatewaySource(spec sourceSpec, docFile string) gatewaySource {
 	sum := sha256.Sum256([]byte(g.gateway + "\x00" + g.query + "\x00" + g.base + "\x00" + g.project))
 	g.key = "gw-" + hex.EncodeToString(sum[:16])
 	g.dir, g.cfgErr = gatewayCacheDir(g.project)
+	if g.project != "" {
+		if pd := filepath.Join(g.project, ".bino", "cache", "gateway"); pd != g.dir {
+			g.projectDir = pd
+		}
+	}
 	return g
 }
 
@@ -274,6 +287,7 @@ func gatewayCacheDir(project string) (string, error) {
 		}
 	}
 	if gatewayTempDir == "" {
+		// MkdirTemp creates the dir with mode 0700.
 		dir, err := os.MkdirTemp("", "bino-datasources-")
 		if err != nil {
 			return "", err
@@ -281,6 +295,19 @@ func gatewayCacheDir(project string) (string, error) {
 		gatewayTempDir = dir
 	}
 	return gatewayTempDir, nil
+}
+
+// RemoveGatewayTempDir removes the temp dir that holds gateway answers of
+// this process, if one was made. The CLI calls it on exit.
+func RemoveGatewayTempDir() error {
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	if gatewayTempDir == "" {
+		return nil
+	}
+	err := os.RemoveAll(gatewayTempDir)
+	gatewayTempDir = ""
+	return err
 }
 
 // fetchGateway returns the answer for g, fetching it unless this process
@@ -672,6 +699,7 @@ func writeGatewayFiles(g gatewaySource, meta *gatewayMeta, rows []byte) error {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	meta.Rows = fmt.Sprintf("%s-%d.ndjson", g.key, time.Now().UnixNano())
+	meta.dir = dir
 	metaBytes, err := json.Marshal(meta)
 	if err != nil {
 		return err
@@ -695,7 +723,7 @@ func pruneGatewayRows(g gatewaySource, keep string) {
 		return
 	}
 	current := ""
-	if meta, ok := readGatewayMeta(g); ok {
+	if meta, ok := readGatewayMetaIn(g, g.dir); ok {
 		current = meta.Rows
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, g.key+"-*.ndjson")) //nolint:errcheck // the pattern is valid
@@ -748,12 +776,23 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
-// readGatewayMeta reads the metadata of the last fetch of g, if any.
+// readGatewayMeta reads the metadata of the last fetch of g, if any: the
+// one this process writes, else one already in the project.
 func readGatewayMeta(g gatewaySource) (*gatewayMeta, bool) {
+	if meta, ok := readGatewayMetaIn(g, g.dir); ok {
+		return meta, true
+	}
+	if g.projectDir != "" {
+		return readGatewayMetaIn(g, g.projectDir)
+	}
+	return nil, false
+}
+
+func readGatewayMetaIn(g gatewaySource, dir string) (*gatewayMeta, bool) {
 	if g.cfgErr != nil {
 		return nil, false
 	}
-	data, err := os.ReadFile(g.metaPath())
+	data, err := os.ReadFile(filepath.Join(dir, g.key+".json"))
 	if err != nil {
 		return nil, false
 	}
@@ -766,6 +805,7 @@ func readGatewayMeta(g gatewaySource) (*gatewayMeta, bool) {
 			return nil, false
 		}
 	}
+	meta.dir = dir
 	return &meta, true
 }
 
