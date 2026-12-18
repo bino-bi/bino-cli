@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
+	"path/filepath"
 	"sync/atomic"
 )
 
@@ -24,7 +24,8 @@ func ProbeWritable(dir string, perm os.FileMode) error {
 		return errProjectCacheOff
 	}
 	// dir is built with filepath.Join, which removes "..": refuse anything else.
-	if strings.Contains(dir, "..") {
+	dir = filepath.Clean(dir)
+	if hasDotDotElement(dir) {
 		return fmt.Errorf("path %s is not clean", dir)
 	}
 	if err := os.MkdirAll(dir, perm); err != nil {

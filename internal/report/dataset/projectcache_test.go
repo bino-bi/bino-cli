@@ -28,3 +28,10 @@ func TestDisableProjectCacheWritesNothing(t *testing.T) {
 		t.Errorf(".bino was created: %v", err)
 	}
 }
+
+func TestProbeWritableAcceptsDotsInAName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "q1..q2", ".bino", "cache", "datasets")
+	if err := probeWritable(dir); err != nil {
+		t.Errorf("probeWritable(%s) = %v", dir, err)
+	}
+}
