@@ -177,6 +177,22 @@ func (e *GatewayError) Error() string {
 // answer is kept. A configuration error is kept in cfgErr so a process that
 // does not fetch can still ignore it.
 func resolveGatewaySource(spec sourceSpec, docFile string) gatewaySource {
+	g := resolveGatewayTarget(spec, docFile)
+	if g.cfgErr != nil {
+		return g
+	}
+	g.dir, g.cfgErr = gatewayCacheDir(g.project)
+	if g.project != "" {
+		if pd := filepath.Join(g.project, ".bino", "cache", "gateway"); pd != g.dir {
+			g.projectDir = pd
+		}
+	}
+	return g
+}
+
+// resolveGatewayTarget is resolveGatewaySource without the cache dir, so a
+// probe, which writes to a dir of its own, touches nothing in the project.
+func resolveGatewayTarget(spec sourceSpec, docFile string) gatewaySource {
 	g := gatewaySource{
 		name:    spec.Name,
 		gateway: strings.TrimSpace(spec.Gateway),
@@ -197,12 +213,6 @@ func resolveGatewaySource(spec sourceSpec, docFile string) gatewaySource {
 	}
 	sum := sha256.Sum256([]byte(g.gateway + "\x00" + g.query + "\x00" + g.base + "\x00" + g.project))
 	g.key = "gw-" + hex.EncodeToString(sum[:16])
-	g.dir, g.cfgErr = gatewayCacheDir(g.project)
-	if g.project != "" {
-		if pd := filepath.Join(g.project, ".bino", "cache", "gateway"); pd != g.dir {
-			g.projectDir = pd
-		}
-	}
 	return g
 }
 
@@ -909,7 +919,7 @@ func gatewayView(ctx context.Context, session *duckdb.Session, spec sourceSpec, 
 // POST /v1/query and returns its select over a file in a temporary
 // directory. The caller removes the directory.
 func probeGateway(ctx context.Context, spec sourceSpec, baseDir string, limit int) (selectSQL, tmpDir string, truncated bool, err error) {
-	g := resolveGatewaySource(spec, filepath.Join(baseDir, "probe.yaml"))
+	g := resolveGatewayTarget(spec, filepath.Join(baseDir, "probe.yaml"))
 	if g.cfgErr != nil {
 		return "", "", false, &GatewayError{DataSource: g.name, Gateway: g.gateway, Msg: g.cfgErr.Error()}
 	}
