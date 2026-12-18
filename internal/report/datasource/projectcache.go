@@ -2,7 +2,9 @@ package datasource
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 )
 
@@ -20,6 +22,10 @@ func SetProjectCacheOff(off bool) { projectCacheOff.Store(off) }
 func ProbeWritable(dir string, perm os.FileMode) error {
 	if projectCacheOff.Load() {
 		return errProjectCacheOff
+	}
+	// dir is built with filepath.Join, which removes "..": refuse anything else.
+	if strings.Contains(dir, "..") {
+		return fmt.Errorf("path %s is not clean", dir)
 	}
 	if err := os.MkdirAll(dir, perm); err != nil {
 		return err
