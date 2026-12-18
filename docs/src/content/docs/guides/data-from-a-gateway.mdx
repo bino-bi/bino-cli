@@ -91,7 +91,8 @@ Gateway sources join like any other source, also across two gateways.
 ## What to expect
 
 - **One request per build.** bino fetches each gateway query once and keeps the
-  answer in `.bino/cache/gateway/`. Every DataSet and component reads that copy.
+  answer in `.bino/cache/gateway/`, or in a temp dir when the project directory
+  is read-only. Every DataSet and component reads that copy.
   A gateway source that no DataSet or component reads is not fetched at all.
 - **Preview.** `bino preview` reuses the answer for one minute and fetches again
   as soon as you change the DataSource.

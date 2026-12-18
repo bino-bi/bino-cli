@@ -63,6 +63,9 @@ var (
 	gatewayEntries = map[string]*gatewayEntry{}
 	gatewayByName  = map[string]GatewayFetch{}
 	gatewayTempDir string
+	// gatewayProjectWritable is whether the gateway cache dir of a project
+	// could be written when this process first looked.
+	gatewayProjectWritable = map[string]bool{}
 )
 
 // SetGatewayReuse sets how long a gateway answer is reused before the next
@@ -252,14 +255,24 @@ func gatewayToken(project string) (string, error) {
 }
 
 // gatewayCacheDir is .bino/cache/gateway in the project, or a private
-// directory of this process when there is no project. It is not the inline
-// scratch dir .bino/cache/datasources: the DataSet run removes that one.
+// directory of this process when there is no project or it is not writable.
+// The choice is made once per project, so every reader finds the answer
+// where it was written. It is not the inline scratch dir
+// .bino/cache/datasources: the DataSet run removes that one.
 func gatewayCacheDir(project string) (string, error) {
-	if project != "" {
-		return filepath.Join(project, ".bino", "cache", "gateway"), nil
-	}
 	gatewayMu.Lock()
 	defer gatewayMu.Unlock()
+	if project != "" {
+		dir := filepath.Join(project, ".bino", "cache", "gateway")
+		writable, ok := gatewayProjectWritable[project]
+		if !ok {
+			writable = ProbeWritable(dir, 0o700) == nil
+			gatewayProjectWritable[project] = writable
+		}
+		if writable {
+			return dir, nil
+		}
+	}
 	if gatewayTempDir == "" {
 		dir, err := os.MkdirTemp("", "bino-datasources-")
 		if err != nil {
