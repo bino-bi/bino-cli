@@ -607,6 +607,9 @@ jobs:
     name: Publish VS Code Extension
     needs: [release, build-vscode-extension, resolve-tag]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Harden the runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -623,13 +626,12 @@ jobs:
         with:
           name: vscode-extension
 
+      # Trusted publishing (GitHub OIDC) needs vsce 4 or newer.
       - name: Install vsce
-        run: npm install -g @vscode/vsce
+        run: npm install -g @vscode/vsce@^4
 
       - name: Publish to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: vsce publish -p "$VSCE_PAT" --packagePath vscode-bino.vsix
+        run: vsce publish --oidc --packagePath vscode-bino.vsix
 
       - name: Publish to Open VSX
         env:
