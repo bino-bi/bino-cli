@@ -85,8 +85,7 @@ warning. Values are drawn as delivered (no auto-SI scaling).
 
 ## Fields
 
-- `dataset` - required dataset name, inline definition, or an array of
-  those.
+- `dataset` - required dataset name or inline definition.
 - `actual`, `target` - optional measure mappings (slot or object with
   `measure`, `label`, `unit`); omitted values auto-detect.
 - `ranges` - optional qualitative bands as ascending fractions of the
@@ -190,7 +189,7 @@ spec:
 
 | Attribute              | Type                     | Required             | Default                                         | Description                                                                                                                                                                                                                                      | Sample                                    |
 | ---------------------- | ------------------------ | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| `spec.dataset`         | string, object, or array | yes                  | -                                               | Dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of those (at least one). Maps to the `datasets` HTML attribute.                                                                                    | `dataset: kpis`                           |
+| `spec.dataset`         | string or object         | yes                  | -                                               | Dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition. Maps to the `datasets` HTML attribute.                                                                                                                       | `dataset: kpis`                           |
 | `spec.actual`          | string or object         | no                   | auto (`ac1`, else the first available scenario) | Actual-value measure mapping: a bare scenario slot or the object form below. Maps to the `actual` HTML attribute.                                                                                                                                | `actual: ac1`                             |
 | `spec.actual.measure`  | string                   | yes (in object form) | -                                               | Plain scenario slot: `ac1`-`ac4`, `pp1`-`pp4`, `fc1`-`fc4`, `pl1`-`pl4`. Variance tokens are not allowed.                                                                                                                                        | `measure: ac1`                            |
 | `spec.actual.label`    | string                   | no                   | -                                               | Caption of the measure, shown above the first row.                                                                                                                                                                                               | `label: "AC"`                             |

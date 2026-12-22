@@ -40,7 +40,7 @@ and `orderDirection` can be inherited from the surrounding layout (see
 
 ## Fields
 
-- `dataset` - required; a dataset name, an inline dataset definition, or an array of those.
+- `dataset` - required; a dataset name or an inline dataset definition.
 - `chartTitle` - optional custom title.
 - `filter` - optional filter expression.
 - `level` - aggregation level: `rowgroup`, `category`, `subcategory`, one of the index variants (`rowgroupindex`, `categoryindex`, `subcategoryindex` - keep the original dataset order instead of sorting), or `auto`. When set to `auto`, the level is detected from the dataset silently. When omitted, it is detected with a warning.
@@ -320,7 +320,7 @@ spec:
 `scenarios: []` and the two `dataFormatDigits*` fields need template engine **v1.0.0-next.46** or newer. Older engines ignore them. So with an older engine `bino build` and `bino lint` stop with [`small-multiple-span-engine-version`](/appendix/lint-rules/#small-multiple-span-engine-version). The check also sees a field that a [dataset default](/reference/dataset/#dataset-defaults) sets.
 
 :::caution[Dataset defaults]
-`dataFormatDigitsDecimal` and `dataFormatDigitsPercent` were `Table` fields only. A dataset default for every kind, `_spec_any_dataFormatDigitsDecimal` or `constants.spec.any.dataFormatDigitsDecimal` (and the same for `Percent`), now also reaches a `ChartStructure` that binds this dataset as its primary dataset. To keep the digits on tables only, use the table default: `_spec_table_dataFormatDigitsDecimal` or `constants.spec.table.dataFormatDigitsDecimal`. See [Dataset defaults](/reference/dataset/#dataset-defaults).
+`dataFormatDigitsDecimal` and `dataFormatDigitsPercent` were `Table` fields only. A dataset default for every kind, `_spec_any_dataFormatDigitsDecimal` or `constants.spec.any.dataFormatDigitsDecimal` (and the same for `Percent`), now also reaches a `ChartStructure` that binds this dataset. To keep the digits on tables only, use the table default: `_spec_table_dataFormatDigitsDecimal` or `constants.spec.table.dataFormatDigitsDecimal`. See [Dataset defaults](/reference/dataset/#dataset-defaults).
 :::
 
 ## Example: 100% stacked bars
@@ -426,7 +426,7 @@ children:
 
 | Attribute                | Type                     | Required             | Default                  | Description                                                                                                                                                                                                                                                                                                 | Sample                            |
 | ------------------------ | ------------------------ | -------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `spec.dataset`           | string, object, or array | yes                  | -                        | Dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of those (at least one). Provided by the **withDataset** mixin in the template engine.                                                                                                                        | `dataset: revenue_by_region`      |
+| `spec.dataset`           | string or object         | yes                  | -                        | Dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition. Provided by the **withDataset** mixin in the template engine.                                                                                                                                                           | `dataset: revenue_by_region`      |
 | `spec.chartTitle`        | string                   | no                   | `""`                     | Custom chart title.                                                                                                                                                                                                                                                                                         | `chartTitle: "Revenue by region"` |
 | `spec.filter`            | string                   | no                   | `""`                     | AlaSQL WHERE clause fragment to filter rows.                                                                                                                                                                                                                                                                | `filter: "region_group = 'EMEA'"` |
 | `spec.level`             | string                   | no                   | auto-detect with warning | Aggregation level. Values: `rowgroup`, `rowgroupindex`, `category`, `categoryindex`, `subcategory`, `subcategoryindex`, `auto`. The index variants keep the original dataset order. When `auto`, detected silently. When omitted, detected with a warning.                                                  | `level: category`                 |

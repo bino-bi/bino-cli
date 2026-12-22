@@ -19,6 +19,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `artefact-layoutpage-required`    | Artefact LayoutPage Required                | Warning  | Each ReportArtefact must have at least one LayoutPage that matches its constraints and format.                              |
 | `text-content-required`           | Text Content Required                       | Warning  | Text components must have a non-empty `spec.value` field.                                                                   |
 | `dataset-required`                | Dataset Required                            | Warning  | Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, and ChartBullet components must have a `spec.dataset` binding. |
+| `several-datasets`                | Several Datasets                            | Error    | A component that draws one dataset must not list several in `spec.dataset`. Stops `bino build`.                             |
 | `table-sum-title-unused`          | Table Sum Title Unused                      | Warning  | `spec.sumTitle` only labels the grand-total row of `type: sum` / `type: opt` tables.                                        |
 | `table-category-interval-position-unused`| Table Category Interval Position Unused     | Warning  | `spec.categoryIntervalPosition` only works on a Table with an active `interval`.                                            |
 | `table-thereof-position-unused` | Table Thereof Position Unused | Warning | `spec.thereofPosition: above` only works on a Table with a `thereof` list. |
@@ -64,7 +65,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `table-calculation-scheme-engine-version` | Table Calculation Scheme Engine Version | Error | A Table with `runningSum`, `thereofPosition: above` or `varianceWaterfall` needs template engine v1.0.0-next.40 or newer. Stops `bino lint` and `bino build`. |
 | `small-multiple-scale` | Small Multiple Scale | Error | A SmallMultiple needs a fixed `scale` and, for ChartStructure, ChartTime and Table, a fixed `unitScaling`. |
 | `small-multiple-base-dataset` | Small Multiple Base Dataset | Warning | `base.spec.dataset` of a SmallMultiple is replaced by its `dataset`. |
-| `small-multiple-by-datasource` | Small Multiple By Datasource | Error | `panels.by` needs a DataSet as the first dataset, not a `$datasource`. |
+| `small-multiple-by-datasource` | Small Multiple By Datasource | Error | `panels.by` needs a DataSet as the dataset, not a `$datasource`. |
 | `small-multiple-card` | Small Multiple Card | Warning / Error | A caption next to a `card` names each panel twice (warning). `panels.items[].card` without `card` (error). |
 | `small-multiple-span` | Small Multiple Span | Error | A `columnSpan` of a SmallMultiple panel must not be larger than `columns`. |
 | `small-multiple-override-duplicate` | Small Multiple Override Duplicate | Error | A value may have only one entry in `panels.overrides` of a SmallMultiple. |
@@ -173,14 +174,43 @@ spec:
   dataset: sales-data
 ```
 
-Or multiple datasets for charts:
+### several-datasets
+
+`Table`, `ChartStructure`, `ChartTime`, `ChartScatter`, `ChartBubble`, `ChartBullet` and `SmallMultiple` draw one dataset. `spec.dataset` accepts a list for every kind, but on these kinds only one entry would be drawn, and which one is random. So `bino build` stops when such a component is drawn, and `bino preview` shows the error. Names in one string (`"revenue,costs"`) count as a list too.
+
+`Text`, the `Label` of a `Tree` and plugin kinds may read several datasets.
+
+**Example problem:**
 
 ```yaml
+kind: Table
+metadata:
+  name: sales-table
 spec:
-  dataset:
-    - revenue
-    - costs
+  dataset: [revenue, costs] # which one is drawn?
 ```
+
+**Fix:** combine the rows in one DataSet. A DataSet cannot read another DataSet, so the query must read the DataSources behind the two:
+
+```yaml
+kind: DataSet
+metadata:
+  name: revenue_and_costs
+spec:
+  dependencies: [revenue_csv, costs_csv]
+  query: |
+    SELECT 'Revenue' AS category, 1 AS categoryIndex, sum(amount) AS ac1 FROM revenue_csv
+    UNION ALL
+    SELECT 'Costs' AS category, 2 AS categoryIndex, sum(amount) AS ac1 FROM costs_csv
+---
+kind: Table
+metadata:
+  name: sales-table
+spec:
+  dataset: revenue_and_costs
+```
+
+The rule also reports a document that the report does not draw. Such a report still builds.
 
 ### table-sum-title-unused
 
@@ -962,7 +992,7 @@ target:
   point: { date: "1999-01-01", scenario: ac1 }  # no row of that date
 ```
 
-This rule needs the data. `bino lint` reports it with `--execute-queries`, and so does `validate_project` of the MCP server with `execute_queries`. `bino build` and `bino preview` write it to their log, where `[lint] disable` does not hide it because the numbers depend on it. A component that binds several datasets is not checked.
+This rule needs the data. `bino lint` reports it with `--execute-queries`, and so does `validate_project` of the MCP server with `execute_queries`. `bino build` and `bino preview` write it to their log, where `[lint] disable` does not hide it because the numbers depend on it.
 
 ### annotation-engine-version
 
@@ -1030,7 +1060,7 @@ The project uses a field of template engine v1.0.0-next.46 and the engine is old
 
 It stops `bino lint` and `bino build`, whatever the severity, and `bino preview` shows the error. The editor and `validate_project` of the MCP server report it too. A project that leaves these fields at their defaults keeps working on the older engine. `cellBackground: transparent` is the default too.
 
-A chart field can also come from a [dataset default](/reference/dataset/#dataset-defaults): a `_spec_` column or `constants.spec` of the primary dataset of a `ChartTime` or `ChartStructure`. The manifests do not show such a value, so this part of the check runs after the queries: in `bino build`, `bino preview` and `bino lint --execute-queries`.
+A chart field can also come from a [dataset default](/reference/dataset/#dataset-defaults): a `_spec_` column or `constants.spec` of the dataset of a `ChartTime` or `ChartStructure`. The manifests do not show such a value, so this part of the check runs after the queries: in `bino build`, `bino preview` and `bino lint --execute-queries`.
 
 An empty `scenarios` list on a chart is in this list because its meaning changed: it used to mean detection, and now it means "no scenarios". Write `scenarios: auto` or remove the field to keep the detection, on every engine.
 
@@ -1071,7 +1101,7 @@ spec:
 
 **Fix:** use a value from 0 to the number of groups.
 
-Bino counts the distinct `setname` values in all rows of the bound datasets, before the `filter` of the Table runs. Rows without a `setname` count as one group. So a filter that removes groups can still leave the value too large without this warning. Then the table itself shows the warning. Tables with a date interval are not checked here: only the engine knows their groups, and the table shows the warning.
+Bino counts the distinct `setname` values in all rows of the dataset, before the `filter` of the Table runs. Rows without a `setname` count as one group. So a filter that removes groups can still leave the value too large without this warning. Then the table itself shows the warning. Tables with a date interval are not checked here: only the engine knows their groups, and the table shows the warning.
 
 This rule needs the data. `bino lint` reports it with `--execute-queries`, and so does `validate_project` of the MCP server with `execute_queries`. `bino build` and `bino preview` write it to their log, where `[lint] disable` does not hide it. A Table that binds a `$datasource` is not checked. A Table shown inside a markdown text with `:ref` is checked by `bino lint` only, not in the build log.
 
@@ -1081,7 +1111,7 @@ The check uses the values the table is rendered with: a child with a `ref` takes
 
 A `Table` sets `runningSum: true`, `thereofPosition: above` or `varianceWaterfall: true` and the engine is older than v1.0.0-next.40. The message names the fields in use. An older engine ignores them and renders the plain table, without an error. It stops `bino lint` and `bino build`, whatever the severity, and `bino preview` shows the error. The editor and `validate_project` of the MCP server report it too. A project that leaves the three fields at their defaults keeps working on the older engine.
 
-A value that comes only from a [dataset default](/reference/dataset/#dataset-defaults) counts too, for a Table that binds the dataset first and does not set the field itself. When the dataset of a Table is only known at render time, as with a `${PARAM}` placeholder in its name or a Table that is the base of a `SmallMultiple`, the defaults of all datasets count, so the rule can also fire for a default that the Table does not use. It shows only after the queries ran: `bino build` and `bino preview` stop on it, and `bino lint` reports it with `--execute-queries`.
+A value that comes only from a [dataset default](/reference/dataset/#dataset-defaults) counts too, for a Table that binds the dataset and does not set the field itself. When the dataset of a Table is only known at render time, as with a `${PARAM}` placeholder in its name or a Table that is the base of a `SmallMultiple`, the defaults of all datasets count, so the rule can also fire for a default that the Table does not use. It shows only after the queries ran: `bino build` and `bino preview` stop on it, and `bino lint` reports it with `--execute-queries`.
 
 **Fix:** set `engine-version` in `bino.toml` to v1.0.0-next.40 or newer, or remove the fields.
 
@@ -1112,7 +1142,7 @@ Every panel of a `SmallMultiple` reads the dataset of the SmallMultiple (or of i
 
 ### small-multiple-by-datasource
 
-`panels.by` takes the panel values from the rows of the first dataset. The rows of a `$datasource` are not there when the panels are built, so the build fails.
+`panels.by` takes the panel values from the rows of the dataset. The rows of a `$datasource` are not there when the panels are built, so the build fails.
 
 **Fix:** use a DataSet with `source: <datasource>` as the dataset, or list the panels yourself in `panels.items`.
 
@@ -1198,7 +1228,7 @@ spec:
 
 ### dataset-column
 
-A component reads a column that its DataSet does not have: a column of `filter`, `order`, `level`, `attributes`, the grouping columns that `grouped`, `thereof`, `partof`, `columnthereof` and `interval` need, an XY or bullet measure, or a `data.<dataset>[i].<column>` in a Text template. The query runs, but the build or the rendered component fails or stays empty. Column names are case sensitive; when the DataSet has the name in another case, the message says so. A component with several datasets is reported only when none of them has the column. Columns the engine finds by itself (`auto`), parameters (`${...}`), `setnameIndex` and the columns a component reads without a field (such as `category` and `operation` of a Table, or `date` of a ChartTime) are not checked.
+A component reads a column that its DataSet does not have: a column of `filter`, `order`, `level`, `attributes`, the grouping columns that `grouped`, `thereof`, `partof`, `columnthereof` and `interval` need, an XY or bullet measure, or a `data.<dataset>[i].<column>` in a Text template. The query runs, but the build or the rendered component fails or stays empty. Column names are case sensitive; when the DataSet has the name in another case, the message says so. A `Text` with several datasets is reported only when none of them has the column. Columns the engine finds by itself (`auto`), parameters (`${...}`), `setnameIndex` and the columns a component reads without a field (such as `category` and `operation` of a Table, or `date` of a ChartTime) are not checked.
 
 ```yaml
 kind: ChartStructure

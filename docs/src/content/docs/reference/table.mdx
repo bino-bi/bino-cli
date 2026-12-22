@@ -29,14 +29,14 @@ spec:
 
 All attributes are listed in the [Attribute Reference](#attribute-reference) below.
 
-`dataset` accepts the dataset name shown above, an inline [`DataSet`](/reference/dataset/)
-definition, or an array of both. `scenarios`, `variances`, `order`, and
+`dataset` accepts the dataset name shown above or an inline [`DataSet`](/reference/dataset/)
+definition. `scenarios`, `variances`, `order`, and
 `orderDirection` can also be taken from the surrounding layout instead of being
 repeated here (see [Inherited props](#inherited-props)).
 
 ## Fields
 
-- `dataset` - required dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of those.
+- `dataset` - required dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition.
 - `filter` - optional filter expression.
 - `order` - sort keys as a comma list: a dimension, a scenario or a variance, see [Sorting](#sorting). Scenario keys must appear in `scenarios`. Default: `category`. `auto` uses the key suggested by the dataset instead: subCategory if the dataset has subCategory values, else category, else rowGroup. With subCategory values the category rows keep their dataset order and `orderDirection` has no effect on them; `thereof` drilldown rows are sorted by subCategory, in the opposite direction to `orderDirection`. With only category values, `auto` and an omitted `order` sort the same.
 - `orderDirection` - sort direction (`asc` or `desc`).
@@ -701,7 +701,7 @@ See the [ChartStructure inherited props](/reference/chart-structure/#inherited-p
 
 | Attribute                        | Type                     | Required        | Default                 | Description                                                                                                                                                                                                                                                                                                           | Sample                             |
 | -------------------------------- | ------------------------ | --------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `spec.dataset`                   | string, object, or array | yes             | -                       | Dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of those (at least one). Provided by the **withDataset** mixin in the template engine.                                                                                                                                  | `dataset: revenue_by_customer`     |
+| `spec.dataset`                   | string or object         | yes             | -                       | Dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition. Provided by the **withDataset** mixin in the template engine.                                                                                                                                                                     | `dataset: revenue_by_customer`     |
 | `spec.filter`                    | string                   | no              | `""`                    | AlaSQL WHERE clause fragment to filter rows before rendering.                                                                                                                                                                                                                                                         | `filter: "region = 'DE'"`          |
 | `spec.order`                     | string                   | no              | `category`              | Sort keys as a comma list. A scenario key must also appear in `scenarios`. Values: `auto`, `inherited-closest`, `inherited-page`, or keys from `category`, `categoryindex`, `rowgroup`, `rowgroupindex`, `subcategory`, `subcategoryindex`, `ac1`-`ac4`, `fc1`-`fc4`, `pp1`-`pp4`, `pl1`-`pl4`, a variance like `dac1_pp1`, and a scenario or variance with `@<setname>`. `auto` uses the dataset's suggested key instead of `category` (see [Fields](#fields)). See [Sorting](#sorting). | `order: rowgroupindex,dac1_pp1` |
 | `spec.orderDirection`            | string                   | no              | `asc`                   | Sort direction. Values: `asc`, `desc`, `inherited-closest`, `inherited-page`.                                                                                                                                                                                                                                         | `orderDirection: desc`             |

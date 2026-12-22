@@ -38,8 +38,8 @@ spec:
 
 All attributes are listed in the [Attribute Reference](#attribute-reference) below.
 
-`dataset` also accepts an inline [`DataSet`](/reference/dataset/) definition or an
-array of either form, and `x`, `y`, `size`, and `share` accept the bare
+`dataset` also accepts an inline [`DataSet`](/reference/dataset/) definition,
+and `x`, `y`, `size`, and `share` accept the bare
 measure-token shorthand instead of the object form shown above (see
 [Measure tokens](#measure-tokens)).
 
@@ -88,7 +88,7 @@ a blocking render error. For full comparability also pin identical axis
 
 ## Fields
 
-- `dataset` - required dataset name or array.
+- `dataset` - required dataset name or inline definition.
 - `x`, `y` - required axis measure mappings (token or object with
   `measure`, `label`, `unit`, `min`, `max`, `step`, `decimals`, `titlePosition`, `refLine`, `highlight`).
 - `size` - required bubble size mapping (token or object with `measure`,
@@ -200,7 +200,7 @@ spec:
 
 | Attribute               | Type                     | Required             | Default                                  | Description                                                                                                                                                                                                                                | Sample                                         |
 | ----------------------- | ------------------------ | -------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| `spec.dataset`          | string, object, or array | yes                  | -                                        | Dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of either.                                                                                                                                   | `dataset: business_units`                      |
+| `spec.dataset`          | string or object         | yes                  | -                                        | Dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition.                                                                                                                                                        | `dataset: business_units`                      |
 | `spec.x`                | string or object         | yes                  | -                                        | Horizontal axis measure mapping: a bare measure token or an object. All plain scenario measures across `x`, `y`, `size`, and `share` must share one scenario family. Maps to the `x` HTML attribute.                                       | `x: ac1`                                       |
 | `spec.x.measure`        | string                   | yes (object form)    | -                                        | Scenario slot (`ac1`-`ac4`, `pp1`-`pp4`, `fc1`-`fc4`, `pl1`-`pl4`) or variance token. See [Measure tokens](#measure-tokens). A `dr` token makes this a percent axis.                                                                       | `measure: ac1`                                 |
 | `spec.x.label`          | string                   | no                   | -                                        | Axis title displayed next to the axis.                                                                                                                                                                                                     | `label: "Market attractiveness"`               |

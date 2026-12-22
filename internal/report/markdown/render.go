@@ -1205,6 +1205,17 @@ func (r *refRendererWithContext) renderRef(w util.BufWriter, source []byte, node
 	if r.rc != nil {
 		doc, found := r.rc.ResolveRef(kind, name)
 		if found {
+			// Any other render error ends in the placeholder below. This one
+			// must stop the build: the component would show a random dataset.
+			var payload struct {
+				Spec json.RawMessage `json:"spec"`
+			}
+			if json.Unmarshal(doc.Raw, &payload) == nil {
+				if err := render.CheckOneDataset(kind, name, payload.Spec); err != nil {
+					return ast.WalkStop, err
+				}
+			}
+
 			// Render the actual component. data-bino-kind/name mirror the
 			// report renderer's source attributes so the preview's search,
 			// inspector, and cmd/ctrl-click reveal-source work on embedded

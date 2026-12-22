@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1107,6 +1108,9 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 			return "", false, fmt.Errorf("apply dataset defaults to %s child: %w", child.Kind, err)
 		}
 	}
+	if err = CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
+		return "", false, err
+	}
 	rc.recordDataRefs(effectiveSpec)
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeChild)
 	rc.noteAnnotationSpec(child, effectiveSpec)
@@ -1475,6 +1479,9 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s node: %w", node.Kind, err)
 	}
+	if err = CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
+		return "", err
+	}
 	rc.recordDataRefs(effectiveSpec)
 	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, placeTree)
 	rc.noteTreeAnnotationSpec(node, effectiveSpec)
@@ -1715,6 +1722,9 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 	effectiveSpec, err = applyDatasetDefaults(effectiveSpec, child.Kind, child.Metadata.Name, rc)
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s grid child: %w", child.Kind, err)
+	}
+	if err = CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
+		return "", err
 	}
 	rc.recordDataRefs(effectiveSpec)
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeGrid)
@@ -1990,6 +2000,9 @@ func renderStandaloneComponentDoc(doc config.Document, rc *renderCtx) (string, e
 	effectiveSpec, err = applyDatasetDefaults(effectiveSpec, doc.Kind, doc.Name, rc)
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s %q: %w", doc.Kind, doc.Name, err)
+	}
+	if err = CheckOneDataset(doc.Kind, doc.Name, effectiveSpec); err != nil {
+		return "", err
 	}
 	if doc.Kind == "Table" {
 		var s tableSpec

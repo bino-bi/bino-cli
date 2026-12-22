@@ -5559,7 +5559,7 @@
         },
         "dataset": {
           "$ref": "#/$defs/datasetRef",
-          "description": "The dataset of every panel: a DataSet name, an inline DataSet, or a list. The rows of the first entry give the values of panels.by, so with panels.by the first entry must be a DataSet, not a $datasource."
+          "description": "The dataset of every panel: a DataSet name or an inline DataSet. Its rows give the values of panels.by, so with panels.by it must be a DataSet, not a $datasource."
         },
         "filter": {
           "type": "string",

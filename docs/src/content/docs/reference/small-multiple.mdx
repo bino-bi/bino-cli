@@ -213,7 +213,7 @@ spec:
 
 | Attribute                  | Type             | Required    | Default            | Description                                                                                              |
 | -------------------------- | ---------------- | ----------- | ------------------ | -------------------------------------------------------------------------------------------------------- |
-| `spec.dataset`             | string or object | yes         | -                  | Dataset of every panel: a DataSet name, an inline DataSet, or a list. With `panels.by` the first entry must be a DataSet. |
+| `spec.dataset`             | string or object | yes         | -                  | Dataset of every panel: a DataSet name or an inline DataSet. With `panels.by` it must not be a `$datasource`.             |
 | `spec.filter`              | string           | no          | -                  | AlaSQL WHERE fragment ANDed into every panel filter.                                                     |
 | `spec.unitScaling`         | string or number | conditional | -                  | Shared unit scaling. Required for ChartStructure, ChartTime and Table bases, never `auto`.               |
 | `spec.percentageScaling`   | string or number | no          | -                  | Shared percentage scaling, never `auto`.                                                                 |
