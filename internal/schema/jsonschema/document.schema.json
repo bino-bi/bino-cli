@@ -2301,7 +2301,7 @@
       "pattern": "^(([cC]ategory|[rR]ow[gG]roup|[sS]ub[cC]ategory)([iI]ndex)?|((ac|fc|pp|pl)[1-4]|dr?(ac|fc|pp|pl)[1-4]_(ac|fc|pp|pl)[1-4](_(pos|neg|neu|opinv|op))?)(@[^,\\s]([^,]*[^,\\s])?)?)(,(([cC]ategory|[rR]ow[gG]roup|[sS]ub[cC]ategory)([iI]ndex)?|((ac|fc|pp|pl)[1-4]|dr?(ac|fc|pp|pl)[1-4]_(ac|fc|pp|pl)[1-4](_(pos|neg|neu|opinv|op))?)(@[^,\\s]([^,]*[^,\\s])?)?))*$"
     },
     "datasetRef": {
-      "description": "Single or multiple dataset references. Each reference can be a string name or an inline DataSet definition.",
+      "description": "A DataSet name or an inline DataSet. Only Text and Tree labels may list several, the other kinds draw one.",
       "oneOf": [
         {
           "type": "string",
@@ -5559,7 +5559,7 @@
         },
         "dataset": {
           "$ref": "#/$defs/datasetRef",
-          "description": "The dataset of every panel: a DataSet name, an inline DataSet, or a list. The rows of the first entry give the values of panels.by, so with panels.by the first entry must be a DataSet, not a $datasource."
+          "description": "The dataset of every panel: a DataSet name or an inline DataSet. Its rows give the values of panels.by, so with panels.by it must be a DataSet, not a $datasource."
         },
         "filter": {
           "type": "string",

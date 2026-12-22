@@ -390,14 +390,6 @@ func TestAnnotations_TwoPlacesWithDifferentDatasets(t *testing.T) {
 	}
 }
 
-func TestAnnotations_SeveralDatasetsAreNotChecked(t *testing.T) {
-	chart := makeTestDoc("ChartTime", "trend", json.RawMessage(`{"metadata":{"name":"trend"},"spec":{"dataset":["sales","other"]}}`))
-	out := renderAnnotations(t, ModeBuild, chart, missingPoint, annotationTestPage(chartRefChild))
-	if items := layerItems(t, out); len(items) != 1 || items[0].Label != "1" {
-		t.Fatalf("layer = %+v", items)
-	}
-}
-
 func TestAnnotations_EngineGate(t *testing.T) {
 	docs := []config.Document{chartDoc, marker2024, annotationTestPage(chartRefChild)}
 	_, _, err := GenerateHTMLFromDocuments(context.Background(), docs, "en", "", "", ModeBuild, "v1.0.0-next.29")

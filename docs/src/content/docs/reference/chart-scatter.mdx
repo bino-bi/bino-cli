@@ -94,7 +94,7 @@ in the unit of the lines.
 
 ## Fields
 
-- `dataset` - required dataset name, inline definition, or array of either.
+- `dataset` - required dataset name or inline definition.
 - `x`, `y` - required axis measure mappings (token or object with
   `measure`, `label`, `unit`, `min`, `max`, `step`, `decimals`, `titlePosition`, `refLine`, and `highlight` with
   `from`/`to`; an open end runs to the domain edge).
@@ -206,7 +206,7 @@ spec:
 
 | Attribute                 | Type                       | Required                  | Default                                    | Description                                                                                                                                                                                                                                      | Sample                               |
 | ------------------------- | -------------------------- | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| `spec.dataset`            | string, object, or array   | yes                       | -                                          | Dataset reference: a name, an inline [`DataSet`](/reference/dataset/) definition, or an array of either.                                                                                                                                         | `dataset: products`                  |
+| `spec.dataset`            | string or object           | yes                       | -                                          | Dataset reference: a name or an inline [`DataSet`](/reference/dataset/) definition.                                                                                                                                                              | `dataset: products`                  |
 | `spec.x`                  | string or object           | yes                       | -                                          | Horizontal axis measure mapping: a bare [measure token](#measure-tokens) or the object below. All plain scenario measures across `x` and `y` must share one scenario family. Maps to the `x` HTML attribute.                                     | `x: ac1`                             |
 | `spec.x.measure`          | string                     | yes (object form)         | -                                          | Scenario slot (`ac1`-`ac4`, `pp1`-`pp4`, `fc1`-`fc4`, `pl1`-`pl4`) or a variance token (`dac1_pp1`, `drac1_pl1`). A `dr` token makes this a [percent axis](#measure-tokens).                                                                     | `measure: ac1`                       |
 | `spec.x.label`            | string                     | no                        | -                                          | Axis title displayed next to the axis.                                                                                                                                                                                                           | `label: "Margin"`                    |

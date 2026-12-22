@@ -206,7 +206,7 @@ var smallMultipleBaseDataset = Rule{
 var smallMultipleByDatasource = Rule{
 	ID:          "small-multiple-by-datasource",
 	Name:        "Small Multiple By Datasource",
-	Description: "panels.by needs a DataSet as the first dataset of a SmallMultiple, not a $datasource.",
+	Description: "panels.by needs a DataSet as the dataset of a SmallMultiple, not a $datasource.",
 	Check: func(_ context.Context, docs []Document) []Finding {
 		var findings []Finding
 		for _, site := range smallMultipleSites(docs, false) {
@@ -216,7 +216,7 @@ var smallMultipleByDatasource = Rule{
 			}
 			findings = append(findings, Finding{
 				RuleID:   "small-multiple-by-datasource",
-				Message:  fmt.Sprintf("panels.by needs a DataSet as the first dataset, not %q; wrap it in a DataSet or list the panels in panels.items", entries[0].Ref),
+				Message:  fmt.Sprintf("panels.by needs a DataSet as the dataset, not %q; wrap it in a DataSet or list the panels in panels.items", entries[0].Ref),
 				File:     site.doc.File,
 				DocIdx:   site.doc.Position,
 				Path:     joinLintPath(site.path, "dataset"),

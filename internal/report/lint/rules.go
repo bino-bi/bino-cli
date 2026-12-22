@@ -20,6 +20,7 @@ func DefaultRules() []Rule {
 		duplicateName,
 		textContentRequired,
 		datasetRequired,
+		severalDatasets,
 		tableSumTitleUnused,
 		tableCategoryIntervalPositionUnused,
 		tableThereofPositionUnused,

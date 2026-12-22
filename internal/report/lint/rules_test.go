@@ -472,6 +472,7 @@ func TestDefaultRulesIncludesAllRules(t *testing.T) {
 		"duplicate-name",
 		"text-content-required",
 		"dataset-required",
+		"several-datasets",
 		"table-sum-title-unused",
 		"table-category-interval-position-unused",
 		"table-thereof-position-unused",

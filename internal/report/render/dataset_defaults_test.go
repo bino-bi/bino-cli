@@ -146,15 +146,15 @@ func TestDatasetDefaults_TableScaling(t *testing.T) {
 }
 
 func TestDatasetDefaults_NonPrimaryDatasetWarns(t *testing.T) {
-	sales := defaultsResult(t, "sales", map[string]any{"_spec_table_barColumns": "ac1"})
-	other := defaultsResult(t, "other", map[string]any{"_spec_table_measureUnit": "kEUR"})
-	page := tablePage(`{"dataset": ["sales", "other"]}`)
+	sales := defaultsResult(t, "sales", map[string]any{"_spec_text_selectedStyle": "corp"})
+	other := defaultsResult(t, "other", map[string]any{"_spec_text_i18nNamespace": "ns"})
+	page := pageDoc(`{"children": [{"kind": "Text", "metadata": {"name": "x"}, "spec": {"dataset": ["sales", "other"], "value": "hi"}}]}`)
 	html, warnings := renderWithDefaults(t, []config.Document{page}, []dataset.Result{sales, other}, "")
-	tag := openTag(t, html, "bn-table")
-	if !strings.Contains(tag, `bar-columns='ac1'`) || strings.Contains(tag, "measure-unit") {
+	tag := openTag(t, html, "bn-text")
+	if !strings.Contains(tag, `selected-style='corp'`) || strings.Contains(tag, "i18n-namespace") {
 		t.Errorf("only the primary dataset's defaults apply: %s", tag)
 	}
-	want := `Table "t": dataset "other" carries _spec_ columns but is not its primary dataset; ignored`
+	want := `Text "x": dataset "other" carries _spec_ columns but is not its primary dataset; ignored`
 	if len(warnings) != 1 || warnings[0] != want {
 		t.Errorf("warnings = %v, want [%s]", warnings, want)
 	}

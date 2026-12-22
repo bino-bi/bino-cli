@@ -396,7 +396,7 @@ func smallMultiplePanels(s smallMultipleSpec, name, primary string, baseFilter b
 	var panels []panel
 	if by := s.Panels.By; by != "" {
 		if primary == "" || strings.HasPrefix(primary, "$") {
-			return nil, fmt.Errorf("SmallMultiple %q: panels.by needs a DataSet as the first dataset, not %q", name, primary)
+			return nil, fmt.Errorf("SmallMultiple %q: panels.by needs a DataSet as the dataset, not %q", name, primary)
 		}
 		byPanels, err := panelsFromRows(rc.datasetRows[primary], by, s.Panels.Order)
 		if err != nil {
