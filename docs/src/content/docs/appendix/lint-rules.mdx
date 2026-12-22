@@ -210,7 +210,7 @@ spec:
   dataset: revenue_and_costs
 ```
 
-The rule also reports a document that the report does not draw. Such a report still builds.
+The rule reads the manifests as they are written. So it also reports a document that the report does not draw, and such a report still builds. A list that comes from a param is found only by the build.
 
 ### table-sum-title-unused
 
@@ -1228,7 +1228,7 @@ spec:
 
 ### dataset-column
 
-A component reads a column that its DataSet does not have: a column of `filter`, `order`, `level`, `attributes`, the grouping columns that `grouped`, `thereof`, `partof`, `columnthereof` and `interval` need, an XY or bullet measure, or a `data.<dataset>[i].<column>` in a Text template. The query runs, but the build or the rendered component fails or stays empty. Column names are case sensitive; when the DataSet has the name in another case, the message says so. A `Text` with several datasets is reported only when none of them has the column. Columns the engine finds by itself (`auto`), parameters (`${...}`), `setnameIndex` and the columns a component reads without a field (such as `category` and `operation` of a Table, or `date` of a ChartTime) are not checked.
+A component reads a column that its DataSet does not have: a column of `filter`, `order`, `level`, `attributes`, the grouping columns that `grouped`, `thereof`, `partof`, `columnthereof` and `interval` need, an XY or bullet measure, or a `data.<dataset>[i].<column>` in a Text template. The query runs, but the build or the rendered component fails or stays empty. Column names are case sensitive; when the DataSet has the name in another case, the message says so. A placeholder in a `Text` is checked against the dataset it names. When a `Text` reads the same column from several datasets, it is reported only when none of them has the column. Columns the engine finds by itself (`auto`), parameters (`${...}`), `setnameIndex` and the columns a component reads without a field (such as `category` and `operation` of a Table, or `date` of a ChartTime) are not checked.
 
 ```yaml
 kind: ChartStructure

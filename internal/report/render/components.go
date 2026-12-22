@@ -1108,7 +1108,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 			return "", false, fmt.Errorf("apply dataset defaults to %s child: %w", child.Kind, err)
 		}
 	}
-	if err = CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
+	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", false, err
 	}
 	rc.recordDataRefs(effectiveSpec)
@@ -1479,7 +1479,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s node: %w", node.Kind, err)
 	}
-	if err = CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
+	if err := CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
 		return "", err
 	}
 	rc.recordDataRefs(effectiveSpec)
@@ -1723,7 +1723,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s grid child: %w", child.Kind, err)
 	}
-	if err = CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
+	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", err
 	}
 	rc.recordDataRefs(effectiveSpec)
@@ -2001,7 +2001,7 @@ func renderStandaloneComponentDoc(doc config.Document, rc *renderCtx) (string, e
 	if err != nil {
 		return "", fmt.Errorf("apply dataset defaults to %s %q: %w", doc.Kind, doc.Name, err)
 	}
-	if err = CheckOneDataset(doc.Kind, doc.Name, effectiveSpec); err != nil {
+	if err := CheckOneDataset(doc.Kind, doc.Name, effectiveSpec); err != nil {
 		return "", err
 	}
 	if doc.Kind == "Table" {
