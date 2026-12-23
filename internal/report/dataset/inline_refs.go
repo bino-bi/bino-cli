@@ -2,13 +2,14 @@ package dataset
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 // inlineRefPattern matches @inline(N) references in SQL/PRQL queries.
 // Examples: @inline(0), @inline(1), @inline(42)
-var inlineRefPattern = regexp.MustCompile(`@inline\((\d+)\)`)
+var inlineRefPattern = config.InlineRefPattern
 
 // RewriteInlineRefs replaces @inline(N) placeholders with generated datasource names.
 // The inlineNames slice contains the generated DataSource names for inline dependencies,

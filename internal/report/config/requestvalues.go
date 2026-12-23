@@ -1,0 +1,1125 @@
+package config
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"bino.bi/bino/internal/report/spec"
+	"bino.bi/bino/internal/schema"
+)
+
+// serve parses the manifests once, with a marker for each reference to a
+// query parameter, and puts the values of a request into the parsed scalars.
+// A value is data: it never becomes a key, an entry, a document or a reference.
+
+// QueryValue is a value that a request sent for a query parameter.
+type QueryValue struct {
+	Text string
+	// Limited is true when the type or the static options of the parameter
+	// limit the value.
+	Limited bool
+}
+
+// QueryValues are the values of the query parameters in one request, by the
+// name of the reference (NAME, NAME_max, NAME_LABEL).
+type QueryValues struct {
+	Sent     map[string]QueryValue
+	Defaults map[string]string // the author's defaults, also of the sent ones
+}
+
+// RefusedValueError reports request values that their place in a manifest
+// does not take.
+type RefusedValueError struct {
+	Names []string // the references, see QueryValues
+}
+
+func (e *RefusedValueError) Error() string {
+	return "value not allowed for query parameter " + strings.Join(e.Names, ", ")
+}
+
+func refusedValues(names []string) error {
+	names = slices.Clone(names)
+	slices.Sort(names)
+	return &RefusedValueError{Names: slices.Compact(names)}
+}
+
+// A marker stands for a reference in the parsed manifests. Its characters are
+// no text in Unicode, and a request value must not hold them (see ValidRequestText).
+const (
+	markerStart = "\uFDD0"
+	markerEnd   = "\uFDD1"
+	plainScalar = "\uFDD2" // in front of a scalar without quotes
+	flowScalar  = "\uFDD3" // the same, as an entry of a [...] list
+	markerRunes = markerStart + markerEnd + plainScalar + flowScalar
+)
+
+// markerPattern matches name, inline default in hex, and how the scalar was
+// written: in double or single quotes, or the plain reference alone. With ":l"
+// it stands for no value, it notes a request value in the label of a panel.
+var markerPattern = regexp.MustCompile(markerStart + `([A-Za-z_][A-Za-z0-9_]*)(\.[0-9a-f]*)?(:[dspl])?` + markerEnd)
+
+// ValidRequestText reports whether s can be used as a request value.
+func ValidRequestText(s string) bool { return !strings.ContainsAny(s, "\x00"+markerRunes) }
+
+// QueryReference returns text that takes the value of the query parameter
+// name when a document is filled for a request.
+func QueryReference(name string) string { return markerStart + name + markerEnd }
+
+// reference is a parsed marker.
+type reference struct {
+	name   string
+	inline *string // the default of ${NAME:default}
+	// The author's value is YAML text, in these quotes.
+	isYAML bool
+	quote  string
+	isNote bool // no value, see markerPattern
+}
+
+// replaceReferences calls replace for each marker in s.
+func replaceReferences(s string, replace func(ref reference, raw string) string) string {
+	if !strings.Contains(s, markerStart) {
+		return s
+	}
+	return markerPattern.ReplaceAllStringFunc(s, func(raw string) string {
+		m := markerPattern.FindStringSubmatch(raw)
+		ref := reference{name: m[1], isYAML: m[3] != "", quote: map[string]string{":d": `"`, ":s": "'"}[m[3]], isNote: m[3] == ":l"}
+		if m[2] != "" {
+			if inline, err := hex.DecodeString(m[2][1:]); err == nil {
+				text := string(inline)
+				ref.inline = &text
+			}
+		}
+		return replace(ref, raw)
+	})
+}
+
+// resolvedValue is what a reference stands for.
+type resolvedValue struct {
+	QueryValue
+	sent  bool // from the request, else the author's text
+	found bool
+}
+
+// resolve returns the value of ref: the request, the default of the query
+// parameter, the environment, the inline default, empty.
+func (v QueryValues) resolve(ref reference) resolvedValue {
+	if sent, ok := v.Sent[ref.name]; ok {
+		return resolvedValue{QueryValue: sent, sent: true, found: true}
+	}
+	return v.resolveAuthor(ref)
+}
+
+// resolveAuthor is resolve without the request.
+func (v QueryValues) resolveAuthor(ref reference) resolvedValue {
+	text, found := ChainLookup(MapLookup(v.Defaults), EnvLookup())(ref.name)
+	if !found && ref.inline != nil {
+		text, found = *ref.inline, true
+	}
+	if ref.isYAML {
+		var unquoted string
+		if yaml.Unmarshal([]byte(ref.quote+text+ref.quote), &unquoted) == nil {
+			text = unquoted
+		}
+	}
+	return resolvedValue{QueryValue: QueryValue{Text: text}, found: found}
+}
+
+// text fills s with the values as they are.
+func (v QueryValues) text(s string) string {
+	return replaceReferences(s, func(ref reference, _ string) string {
+		if ref.isNote {
+			return ""
+		}
+		return v.resolve(ref).Text
+	})
+}
+
+// RequestTemplates are the manifests of the startup load, ready to take the
+// values of a request.
+type RequestTemplates struct {
+	docs     []requestTemplate
+	provider KindProvider
+}
+
+// requestTemplate is one parsed document with its markers.
+type requestTemplate struct {
+	doc  Document // of the startup load
+	tree map[string]any
+	raw  json.RawMessage // set when the document has no marker
+}
+
+// documentRequest ties a document that takes params to the request it was
+// filled for. The params are expanded later, so it keeps the markers.
+type documentRequest struct {
+	tree     map[string]any
+	values   QueryValues
+	artefact *spec.ConstraintContext // see filler
+	refused  []string                // values that the document does not take, an error when it is drawn
+}
+
+// NewRequestTemplates parses the manifests of docs, the startup load, again
+// from the text that load has read. names are the references to query parameters.
+func NewRequestTemplates(docs []Document, names map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
+	t := &RequestTemplates{provider: provider}
+	var file string
+	var trees []map[string]any
+	for _, doc := range docs {
+		if IsGeneratedInline(doc) {
+			continue
+		}
+		if doc.File != file {
+			var err error
+			if trees, err = parseTemplates(doc.source, names); err != nil {
+				return nil, &DocumentError{Op: "decode", File: doc.File, Err: fmt.Errorf("with references to query parameters: %w", err)}
+			}
+			file = doc.File
+		}
+		if doc.Position < 1 || doc.Position > len(trees) {
+			return nil, &DocumentError{Op: "decode", File: doc.File, Position: doc.Position, Err: errors.New("a reference to a query parameter changes the documents of the file")}
+		}
+		tmpl := requestTemplate{doc: doc, tree: trees[doc.Position-1]}
+		raw, err := json.Marshal(tmpl.tree)
+		if err != nil {
+			return nil, &DocumentError{Op: "marshal", File: doc.File, Position: doc.Position, Err: err}
+		}
+		if !strings.Contains(string(raw), markerStart) {
+			tmpl.raw = raw
+		}
+		t.docs = append(t.docs, tmpl)
+	}
+	return t, nil
+}
+
+// parseTemplates decodes the documents of a manifest file as the loader does,
+// with markers for the references to names.
+func parseTemplates(source string, names map[string]struct{}) ([]map[string]any, error) {
+	fileParams := collectParamNamesFromYAML(source)
+	text, _ := ExpandVars(markReferences(source, names), func(name string) (string, bool) {
+		if _, ok := fileParams[name]; ok {
+			return "${" + name + "}", true
+		}
+		return EnvLookup()(name)
+	})
+
+	var trees []map[string]any
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	for {
+		var node yaml.Node
+		if err := decoder.Decode(&node); errors.Is(err, io.EOF) {
+			return trees, nil
+		} else if err != nil {
+			return nil, err
+		}
+		markScalars(&node, false)
+		var tree map[string]any
+		if err := node.Decode(&tree); err != nil {
+			return nil, err
+		}
+		if len(tree) == 0 {
+			continue
+		}
+		// In a document with a param of the same name the param counts.
+		if own := declaredParamNames(tree); len(own) > 0 {
+			tree, _ = restoreReferences(tree, own).(map[string]any) //nolint:errcheck // a map stays a map
+		}
+		trees = append(trees, tree)
+	}
+}
+
+// markReferences replaces each ${NAME} and ${NAME:default} of names by its marker.
+func markReferences(text string, names map[string]struct{}) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range VarRefs(text) {
+		name := text[m[2]:m[3]]
+		if _, ok := names[name]; !ok {
+			continue
+		}
+		b.WriteString(text[last:m[0]] + markerStart + name)
+		if m[4] >= 0 {
+			b.WriteString("." + hex.EncodeToString([]byte(text[m[4]:m[5]])))
+		}
+		b.WriteString(markerEnd)
+		last = m[1]
+	}
+	return b.String() + text[last:]
+}
+
+// markScalars notes on each scalar with a marker how it was written. A scalar
+// without quotes gets its type only when the value is in.
+func markScalars(node *yaml.Node, inFlow bool) {
+	for i, child := range node.Content {
+		isKey := node.Kind == yaml.MappingNode && i%2 == 0
+		if child.Kind != yaml.ScalarNode {
+			markScalars(child, child.Kind == yaml.SequenceNode && child.Style&yaml.FlowStyle != 0)
+			continue
+		}
+		if !strings.Contains(child.Value, markerStart) {
+			continue
+		}
+		if child.Style&yaml.TaggedStyle != 0 && child.Tag != "!!str" {
+			child.Tag, child.Style = "", 0 // the marker is no !!int
+		}
+		switch {
+		case child.Style&yaml.DoubleQuotedStyle != 0:
+			child.Value = strings.ReplaceAll(child.Value, markerEnd, ":d"+markerEnd)
+		case child.Style&yaml.SingleQuotedStyle != 0:
+			child.Value = strings.ReplaceAll(child.Value, markerEnd, ":s"+markerEnd)
+		case child.Style != 0 || isKey:
+			// a block scalar, a tag or a key: always a string
+		case inFlow:
+			child.Value = flowScalar + child.Value
+		default:
+			child.Value = plainScalar + child.Value
+		}
+	}
+}
+
+// restoreReferences turns the markers of names back into ${NAME}.
+func restoreReferences(node any, names map[string]struct{}) any {
+	return mapStrings(node, func(s string) string {
+		out := replaceReferences(s, func(ref reference, raw string) string {
+			if _, ok := names[ref.name]; ok {
+				return "${" + ref.name + "}"
+			}
+			return raw
+		})
+		if !strings.Contains(out, markerStart) {
+			out = strings.Trim(out, plainScalar+flowScalar)
+		}
+		return out
+	})
+}
+
+// mapStrings returns node with change applied to each key and string.
+func mapStrings(node any, change func(s string) string) any {
+	switch v := node.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, child := range v {
+			out[change(key)] = mapStrings(child, change)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, child := range v {
+			out[i] = mapStrings(child, change)
+		}
+		return out
+	case string:
+		return change(v)
+	default:
+		return node
+	}
+}
+
+// LayoutPages returns the layoutPages of a route of the LiveReportArtefact
+// live, with the entry params for this request. Pages, count and order stay
+// those of pages, the startup load.
+func (t *RequestTemplates) LayoutPages(live, route string, pages LayoutPagesOrRefs, values QueryValues) LayoutPagesOrRefs {
+	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
+		return d.doc.Kind == "LiveReportArtefact" && d.doc.Name == live
+	})
+	if i < 0 || t.docs[i].raw != nil {
+		return pages
+	}
+	var tmpl struct {
+		Spec struct {
+			Routes map[string]struct {
+				LayoutPages LayoutPagesOrRefs `json:"layoutPages"`
+			} `json:"routes"`
+		} `json:"spec"`
+	}
+	raw, err := json.Marshal((&filler{}).keep(t.docs[i].tree))
+	if err != nil || json.Unmarshal(raw, &tmpl) != nil || len(tmpl.Spec.Routes[route].LayoutPages) != len(pages) {
+		return pages
+	}
+	pages = slices.Clone(pages)
+	for i, entry := range tmpl.Spec.Routes[route].LayoutPages {
+		if len(entry.Params) == 0 {
+			continue
+		}
+		params := make(map[string]string, len(entry.Params))
+		for name, value := range entry.Params {
+			refs, found := 0, false
+			filled := replaceReferences(value, func(ref reference, _ string) string {
+				v := values.resolve(ref)
+				refs++
+				found = found || v.found
+				return v.Text
+			})
+			if refs > 0 && !found && filled == "" {
+				continue // no value at all: the default of the page counts
+			}
+			params[name] = value
+		}
+		pages[i].Params = params
+	}
+	return pages
+}
+
+// Fill returns the documents with the values of a request. It returns a
+// *RefusedValueError when a place does not take a request value. A page or a
+// component may not be a part of the response, so its error comes later, from
+// ExpandDocument or RefusedValues. artefact is the ReportArtefact of the route,
+// or empty: what its constraints leave out does not refuse a value.
+func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefact string) ([]Document, error) {
+	var validator *schema.Validator
+	if vp, ok := t.provider.(DocumentValidatorProvider); ok {
+		v, err := vp.DocumentValidator(ctx)
+		if err != nil {
+			return nil, err
+		}
+		validator = v
+	}
+
+	docs := make([]Document, 0, len(t.docs))
+	constraintCtx := t.constraintContext(artefact, values, validator)
+	var refused, used []string
+	for i := range t.docs {
+		f := &filler{values: values, artefact: constraintCtx}
+		doc, err := t.fillDocument(&t.docs[i], f, validator)
+		if err != nil && len(f.refused) == 0 {
+			return nil, err
+		}
+		refused = append(refused, f.refused...)
+		for _, u := range f.used {
+			used = append(used, u.name)
+		}
+		docs = append(docs, doc)
+	}
+	if len(refused) > 0 {
+		return nil, refusedValues(refused)
+	}
+
+	docs, err := MaterializeInlineDefinitions(docs)
+	if err == nil {
+		err = ValidateDocuments(docs)
+	}
+	if err != nil {
+		if len(used) > 0 { // the author's values passed at startup
+			return nil, refusedValues(used)
+		}
+		return nil, err
+	}
+	for i := range docs {
+		if doc := &docs[i]; doc.request != nil && len(doc.Params) > 0 {
+			var filled any
+			if err := json.Unmarshal(doc.Raw, &filled); err != nil {
+				return nil, err
+			}
+			doc.request.tree, _ = withInlineNames(doc.request.tree, filled).(map[string]any) //nolint:errcheck // a map stays a map
+		}
+	}
+	return docs, nil
+}
+
+// constraintContext returns what the pipeline checks constraints against when
+// it renders the ReportArtefact name, or nil without one.
+func (t *RequestTemplates) constraintContext(name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
+	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
+		return d.doc.Kind == "ReportArtefact" && d.doc.Name == name
+	})
+	if i < 0 {
+		return nil
+	}
+	doc, err := t.fillDocument(&t.docs[i], &filler{values: values}, validator)
+	if err != nil {
+		return nil // Fill reports it
+	}
+	fields, err := spec.ToMap(doc.Raw)
+	if err != nil {
+		return nil
+	}
+	return &spec.ConstraintContext{Labels: doc.Labels, Spec: fields, Mode: spec.ModeServe, ArtefactKind: "report"}
+}
+
+// fillDocument fills one document. Refused values are in f afterwards.
+func (t *RequestTemplates) fillDocument(tmpl *requestTemplate, f *filler, validator *schema.Validator) (Document, error) {
+	doc := tmpl.doc
+	if _, ok := ParamCapableKinds[doc.Kind]; ok {
+		doc.request = &documentRequest{tree: tmpl.tree, values: f.values, artefact: f.artefact}
+	}
+	if tmpl.raw != nil {
+		doc.Raw = tmpl.raw
+		return doc, nil
+	}
+
+	raw, err := json.Marshal(f.fill(tmpl.tree, documentPlace(doc.Kind, t.provider), ""))
+	if err != nil {
+		f.always = true
+		f.refuseFor(err)
+		return doc, &DocumentError{Op: "marshal", File: doc.File, Position: doc.Position, Err: err}
+	}
+	doc.Raw = raw
+
+	switch {
+	case len(f.refused) > 0:
+	case validator != nil:
+		err = spec.ValidateDocumentWith(validator, raw)
+	case !IsPluginKind(doc.Kind, t.provider):
+		err = spec.ValidateDocument(raw)
+	default:
+	}
+	if err != nil {
+		f.refuseFor(err)
+	}
+	var header documentHeader
+	headerErr := json.Unmarshal(raw, &header)
+	if headerErr == nil {
+		doc.Name, doc.Labels, doc.Params = header.Metadata.Name, header.Metadata.Labels, header.Metadata.Params
+		doc.Constraints, headerErr = spec.ParseMixedConstraints(header.Metadata.Constraints)
+	}
+	if headerErr != nil {
+		f.always = true
+		f.refuseFor(headerErr)
+		err = headerErr
+	}
+	if len(f.refused) > 0 && !f.refusedAlways && doc.request != nil {
+		doc.request.refused, f.refused = f.refused, nil
+		return doc, nil
+	}
+	if err != nil {
+		return doc, fmt.Errorf("%s document %d: %w", doc.File, doc.Position, err)
+	}
+	return doc, nil
+}
+
+// WithValues returns docs, the result of Fill, with the values also in the
+// params that Fill leaves to ExpandDocument.
+func WithValues(docs []Document, values QueryValues) ([]Document, error) {
+	docs = slices.Clone(docs)
+	for i := range docs {
+		if !strings.Contains(string(docs[i].Raw), markerStart) {
+			continue
+		}
+		tree, err := decodeJSON(docs[i].Raw)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(mapStrings(tree, values.text))
+		if err != nil {
+			return nil, err
+		}
+		docs[i].Raw = raw
+	}
+	return docs, nil
+}
+
+// withInlineNames returns tree with the generated names of its inline
+// datasets, taken from filled, the document they were materialized in.
+func withInlineNames(tree, filled any) any {
+	switch v := tree.(type) {
+	case map[string]any:
+		other, ok := filled.(map[string]any)
+		if !ok {
+			return tree
+		}
+		out := make(map[string]any, len(v))
+		for key, child := range v {
+			if key == "dataset" && hasObject(child) && !hasObject(other[key]) {
+				out[key] = other[key]
+				continue
+			}
+			out[key] = withInlineNames(child, other[key])
+		}
+		return out
+	case []any:
+		other, ok := filled.([]any)
+		if !ok || len(other) != len(v) {
+			return tree
+		}
+		out := make([]any, len(v))
+		for i, child := range v {
+			out[i] = withInlineNames(child, other[i])
+		}
+		return out
+	default:
+		return tree
+	}
+}
+
+// hasObject reports whether a dataset field holds an inline definition.
+func hasObject(dataset any) bool {
+	if list, ok := dataset.([]any); ok {
+		return slices.ContainsFunc(list, hasObject)
+	}
+	_, ok := dataset.(map[string]any)
+	return ok
+}
+
+// place is what a manifest field does with its text.
+type place int
+
+const (
+	placeDocument      place = iota
+	placeMetadata            // metadata of a document or a child
+	placeParams              // metadata.params
+	placeComponent           // the spec of a component, a page or an artefact, and every field in it that is not known: a name or a setting
+	placeSmallMultiple       // the spec of a SmallMultiple
+	placePanels              // its panels
+	placePanelLabel          // the label of a panel: text that the renderer puts into other fields
+	placeText                // shown as text, or compared with the data
+	placeDataSet             // a dataset: a name or an inline definition
+	placeConstants           // constants of a DataSet: data
+	placeDataSource          // a DataSource: a name or an inline definition
+	placeName                // opens or names something
+	placeAuthor              // takes no request value, the author's value stays
+	placeQuery               // query of a DataSet
+	placePRQL                // prql of a DataSet
+	placePostgres            // query of a postgres_query or gateway DataSource
+	placeMySQL               // query of a mysql_query DataSource
+	placeFilter              // filter of a component
+)
+
+var queryPlaces = map[place]queryLang{
+	placeQuery: langDuckDB, placePRQL: langPRQL, placePostgres: langPostgres, placeMySQL: langMySQL, placeFilter: langAlaSQL,
+}
+
+// textFields are the component fields that are shown as text, or that name
+// rows of the data. The engine never makes them a part of a query.
+var textFields = map[string]bool{
+	"value": true, "text": true, "title": true, "chartTitle": true, "caption": true, "label": true, "description": true,
+	"footerText": true, "messageText": true, "markText": true, "sumTitle": true, "totalTitle": true, "valueSuffix": true,
+	"titleBusinessUnit": true, "titleMeasures": true, "titleDateStart": true, "titleDateEnd": true,
+	"columnHeaders": true, "rowHeaders": true, "unit": true, "measureUnit": true,
+	"author": true, "subject": true, "keywords": true,
+	"thereof": true, "partof": true, "columnthereof": true, "ratios": true, "points": true, "point": true, "panel": true,
+	"italicCategories": true, "exclude": true,
+}
+
+// documentPlace is the place of the spec of a document.
+func documentPlace(kind string, provider KindProvider) specPlace {
+	switch kind {
+	case "DataSet":
+		return specPlace{placeDocument, placeDataSet}
+	case "DataSource":
+		return specPlace{placeDocument, placeDataSource}
+	case "ConnectionSecret", "Asset":
+		return specPlace{placeDocument, placeName}
+	case "Internationalization":
+		return specPlace{placeDocument, placeText}
+	case "SmallMultiple":
+		return specPlace{placeDocument, placeSmallMultiple}
+	case "LiveReportArtefact", "DocumentArtefact", "ScreenshotArtefact", "SigningProfile":
+		return specPlace{placeAuthor, placeAuthor}
+	default:
+		if provider != nil {
+			if info, ok := provider.GetKind(kind); ok && info.Category == KindCategoryDataSource {
+				return specPlace{placeDocument, placeName}
+			}
+		}
+		return specPlace{placeDocument, placeComponent}
+	}
+}
+
+// specPlace is a place, with the place of the spec below a document.
+type specPlace struct{ at, spec place }
+
+// field returns the place of the field key of the object parent at p.
+func (p specPlace) field(key string, parent map[string]any) specPlace {
+	in := func(at place) specPlace { return specPlace{at: at} }
+	switch p.at {
+	case placeDocument:
+		switch key {
+		case "spec":
+			return in(p.spec)
+		case "metadata":
+			return in(placeMetadata)
+		default:
+			return in(placeAuthor)
+		}
+	case placeMetadata:
+		switch key {
+		case "params":
+			return in(placeParams)
+		case "description", "annotations":
+			return in(placeText)
+		default:
+			return in(placeName)
+		}
+	case placeParams:
+		if key == "value" || key == "label" || key == "description" {
+			return in(placeText)
+		}
+		return p
+	case placeComponent:
+		switch {
+		case key == "filter":
+			return in(placeFilter)
+		case key == "dataset" || key == "sumDataset":
+			return in(placeDataSet)
+		case key == "metadata":
+			return in(placeMetadata)
+		case key == "filename" || key == "signingProfile":
+			return in(placeAuthor) // only used by a build
+		case textFields[key], key == "labels" && parent["measure"] != nil: // share.labels names points
+			return in(placeText)
+		case key == "spec" && parent["kind"] == "SmallMultiple":
+			return in(placeSmallMultiple)
+		default:
+			return p
+		}
+	case placeSmallMultiple:
+		if key == "panels" {
+			return in(placePanels)
+		}
+		return in(placeComponent).field(key, parent)
+	case placePanels:
+		switch key {
+		case "items":
+			return p
+		case "label":
+			return in(placePanelLabel)
+		default:
+			return in(placeComponent).field(key, parent)
+		}
+	case placeDataSet:
+		switch key {
+		case "query":
+			return in(placeQuery)
+		case "prql":
+			return in(placePRQL)
+		case "source", "dependencies":
+			return in(placeDataSource)
+		case "constants":
+			return in(placeConstants)
+		default:
+			return in(placeName)
+		}
+	case placeDataSource:
+		if key != "query" {
+			return in(placeName)
+		}
+		switch parent["type"] {
+		case "postgres_query", "gateway":
+			return in(placePostgres)
+		case "mysql_query":
+			return in(placeMySQL)
+		default:
+			return in(placeName)
+		}
+	case placeConstants:
+		if key == "spec" { // constants.spec.<kind>.<field> sets a field of a component
+			return in(placeComponent)
+		}
+		return p
+	case placeQuery, placePRQL, placePostgres, placeMySQL, placeFilter:
+		return in(placeName) // {$file: ...}
+	default:
+		return p
+	}
+}
+
+// filler puts the values of a request into a document.
+type filler struct {
+	values QueryValues
+	// params expands the ${NAME} references of a document that takes params.
+	params LookupFunc
+
+	// artefact is what the constraints are checked against, nil when they do not count.
+	artefact *spec.ConstraintContext
+
+	// always is set for a part of the document that counts in every request,
+	// also when the document is not drawn: its metadata and its inline datasets.
+	always bool
+
+	refused       []string
+	refusedAlways bool // one of refused is in such a part
+	used          []usedValue
+}
+
+// usedValue notes where a request value went.
+type usedValue struct {
+	path, name string
+	always     bool
+}
+
+func (f *filler) refuse(values ...usedValue) {
+	for _, v := range values {
+		f.refused = append(f.refused, v.name)
+		f.refusedAlways = f.refusedAlways || f.always || v.always
+	}
+}
+
+// usedAt returns the request values used at path or below.
+func (f *filler) usedAt(path string) []usedValue {
+	var used []usedValue
+	for _, u := range f.used {
+		if path == "" || u.path == path || strings.HasPrefix(u.path, path+".") {
+			used = append(used, u)
+		}
+	}
+	return used
+}
+
+// refuseFor refuses the values that err is about, or all when that is not known.
+func (f *filler) refuseFor(err error) {
+	var schemaErr *spec.SchemaValidationError
+	var used []usedValue
+	if errors.As(err, &schemaErr) {
+		for _, issue := range schemaErr.Errors {
+			used = append(used, f.usedAt(issue.Field)...)
+		}
+	}
+	if len(used) == 0 {
+		used = f.usedAt("")
+	}
+	f.refuse(used...)
+}
+
+// fill returns node with the values in. The template is not changed.
+func (f *filler) fill(node any, at specPlace, path string) any {
+	switch v := node.(type) {
+	case map[string]any:
+		before := *f
+		if !f.always && (at.at == placeDataSet || path == "metadata") {
+			f.always = true
+			defer func() { f.always = false }()
+		}
+		out := make(map[string]any, len(v))
+		_, isRef := v["ref"]
+		_, isPage := v["page"]
+		for key, child := range v {
+			below := strings.TrimPrefix(path+"."+key, ".")
+			filledKey := f.key(key, at)
+			switch {
+			case key == "params" && (isRef || isPage) && (at.at == placeComponent || at.at == placeAuthor),
+				key == "default" && at.at == placeParams:
+				// The document that takes the params fills the values.
+				out[filledKey] = f.keep(child)
+			default:
+				out[filledKey] = f.fill(child, at.field(key, v), below)
+				if entries, ok := out[filledKey].(flowEntries); ok { // an alias of an entry
+					out[filledKey] = nil
+					if len(entries) > 0 {
+						out[filledKey] = entries[0]
+					}
+				}
+			}
+		}
+		if len(f.refused) > len(before.refused) && f.leavesOut(v) {
+			*f = before
+			return f.fill(v, specPlace{placeAuthor, placeAuthor}, path)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for i, child := range v {
+			filled := f.fill(child, at, strings.TrimPrefix(path+"."+strconv.Itoa(i), "."))
+			if entries, ok := filled.(flowEntries); ok {
+				out = append(out, entries...)
+				continue
+			}
+			out = append(out, filled)
+		}
+		return out
+	case string:
+		return f.scalar(v, at.at, path)
+	default:
+		return node
+	}
+}
+
+// leavesOut reports whether constraints leave node, a document or a child, out
+// of the artefact.
+func (f *filler) leavesOut(node map[string]any) bool {
+	metadata, _ := node["metadata"].(map[string]any)
+	list, _ := metadata["constraints"].([]any)
+	if f.artefact == nil || len(list) == 0 || node["kind"] == "ReportArtefact" {
+		return false
+	}
+	known := true
+	mapStrings(list, func(s string) string {
+		known = known && !strings.Contains(s, markerStart) && !strings.Contains(s, "${")
+		return s
+	})
+	constraints, err := spec.ParseMixedConstraints(list)
+	if !known || err != nil {
+		return false
+	}
+	match, err := spec.EvaluateParsedConstraints(constraints, f.artefact)
+	return err == nil && !match
+}
+
+// keep returns node with its markers, ready to be a param value.
+func (f *filler) keep(node any) any {
+	return mapStrings(node, func(s string) string {
+		text := strings.TrimLeft(s, plainScalar+flowScalar)
+		if text != s && markerPattern.FindString(text) == text {
+			text = strings.TrimSuffix(text, markerEnd) + ":p" + markerEnd
+		}
+		return f.expandParams(text)
+	})
+}
+
+func (f *filler) expandParams(s string) string {
+	if f.params == nil || !strings.Contains(s, "${") {
+		return s
+	}
+	s, _ = ExpandVars(s, f.params)
+	return s
+}
+
+// key fills a mapping key. A request value cannot be one.
+func (f *filler) key(key string, at specPlace) string {
+	key = f.expandParams(strings.TrimLeft(key, plainScalar+flowScalar)) // an alias has the prefix of its anchor
+	return replaceReferences(key, func(ref reference, _ string) string {
+		if v := f.values.resolve(ref); v.sent && at.at != placeAuthor {
+			f.refuse(usedValue{name: ref.name})
+		}
+		return f.values.resolveAuthor(ref).Text
+	})
+}
+
+// flowEntries are the entries that the author's value adds to a [...] list.
+type flowEntries []any
+
+// scalar fills a scalar and gives it its type.
+func (f *filler) scalar(s string, at place, path string) any {
+	text := strings.TrimLeft(s, plainScalar+flowScalar)
+	isFlow, isPlain := strings.HasPrefix(s, flowScalar), strings.HasPrefix(s, plainScalar)
+	// A scalar with a param of the document was a string before the param was in.
+	isString := !isFlow && !isPlain || strings.Contains(text, "${") && len(VarRefs(text)) > 0
+	text = f.expandParams(text)
+	if !strings.Contains(text, markerStart) {
+		return text
+	}
+
+	var sent []usedValue
+	resolve := func(ref reference) resolvedValue {
+		if at == placeAuthor {
+			return f.values.resolveAuthor(ref)
+		}
+		v := f.values.resolve(ref)
+		if v.sent {
+			sent = append(sent, usedValue{path: path, name: ref.name, always: f.always})
+		}
+		return v
+	}
+	template := text
+	text, refused := fillText(template, at, resolve)
+	for _, name := range refused {
+		f.refuse(usedValue{name: name})
+	}
+	f.used = append(f.used, sent...)
+	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
+	if panel := "${panel."; (at == placeText || at == placePanelLabel || at == placeFilter) && strings.Count(text, panel) > strings.Count(template, panel) {
+		f.refuse(sent...)
+	}
+	if at == placePanelLabel {
+		n := len(text)
+		for _, u := range sent {
+			if !f.values.Sent[u.name].Limited {
+				text += markerStart + u.name + ":l" + markerEnd
+			}
+		}
+		if len(text) > n {
+			return text
+		}
+	}
+
+	switch {
+	case isString:
+		return text
+	case isFlow && text == "":
+		return flowEntries(nil)
+	case len(sent) > 0:
+		// The value is one scalar, whatever YAML would read in it.
+		var value any
+		node := yaml.Node{Kind: yaml.ScalarNode, Value: text}
+		if err := node.Decode(&value); err != nil {
+			return text
+		}
+		if _, err := json.Marshal(value); err != nil { // .inf and .nan
+			f.refuse(sent...)
+			return text
+		}
+		return value
+	case isFlow:
+		var entries []any
+		if yaml.Unmarshal([]byte("["+text+"]"), &entries) == nil {
+			return flowEntries(entries)
+		}
+	default:
+		var value any
+		if yaml.Unmarshal([]byte(text), &value) == nil {
+			return value
+		}
+	}
+	return text
+}
+
+// PanelLabel splits the label of a SmallMultiple panel, as Fill leaves it, into
+// the text and the names of the request values in it that have no limit.
+func PanelLabel(label string) (text string, names []string) {
+	text = replaceReferences(label, func(ref reference, _ string) string {
+		names = append(names, ref.name)
+		return ""
+	})
+	return text, names
+}
+
+// FillPanel puts the label of a panel into raw, the spec of its chart or its
+// card, for ${panel.label} and ${panel.value}. names are those of PanelLabel. It
+// returns a *RefusedValueError when a place does not take the label.
+func FillPanel(raw json.RawMessage, label string, names []string) (json.RawMessage, error) {
+	tree, err := decodeJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	const name = "panel"
+	placeholders := strings.NewReplacer("${panel.label}", QueryReference(name), "${panel.value}", QueryReference(name))
+	f := &filler{values: QueryValues{Sent: map[string]QueryValue{name: {Text: label}}}}
+	filled, err := json.Marshal(f.fill(mapStrings(tree, placeholders.Replace), specPlace{at: placeComponent}, ""))
+	if len(f.refused) > 0 {
+		return nil, refusedValues(names)
+	}
+	return filled, err
+}
+
+// fillText fills the references of text for its place and returns the names
+// of the request values that the place does not take.
+func fillText(text string, at place, resolve func(reference) resolvedValue) (filled string, refused []string) {
+	if lang, ok := queryPlaces[at]; ok {
+		return fillQuery(text, lang, resolve)
+	}
+	isJSON := at == placeText && isJSONText(text)
+	var free []string
+	filled = replaceReferences(text, func(ref reference, _ string) string {
+		v := resolve(ref)
+		switch {
+		case !v.sent:
+		case !v.Limited && !takesText(at, v.Text):
+			refused = append(refused, ref.name)
+			return ""
+		case isJSON:
+			if quoted, err := json.Marshal(v.Text); err == nil {
+				return string(quoted[1 : len(quoted)-1])
+			}
+		default:
+		}
+		if v.sent && !v.Limited && !decimalPattern.MatchString(v.Text) {
+			free = append(free, ref.name)
+		}
+		return v.Text
+	})
+	if at == placeText && !isJSON && isJSONText(filled) { // the list must come from the author
+		refused = append(refused, free...)
+	}
+	return filled, refused
+}
+
+// isJSONText reports whether a text field reads text as JSON, some also take a list.
+func isJSONText(text string) bool {
+	text = strings.TrimSpace(text)
+	return (strings.HasPrefix(text, "[") || strings.HasPrefix(text, "{")) && json.Valid([]byte(text))
+}
+
+// decodeJSON decodes raw and keeps its numbers as they are written.
+func decodeJSON(raw json.RawMessage) (tree any, err error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	err = decoder.Decode(&tree)
+	return tree, err
+}
+
+// takesText reports whether a place that is no query takes text as a free value.
+func takesText(at place, text string) bool {
+	switch at {
+	case placeText, placePanelLabel, placeConstants:
+		return true
+	case placeComponent, placeSmallMultiple, placePanels:
+		return settingPattern.MatchString(text)
+	default:
+		return namePattern.MatchString(text)
+	}
+}
+
+// ForRequest reports whether doc was filled for a request and still holds the
+// markers of its params.
+func (d Document) ForRequest() bool { return d.request != nil }
+
+// RefusedValues returns the *RefusedValueError of a document that does not take
+// the values of its request, or nil.
+func (d Document) RefusedValues() error {
+	if d.request == nil || len(d.request.refused) == 0 {
+		return nil
+	}
+	return refusedValues(d.request.refused)
+}
+
+// ExpandDocument returns the raw content of doc with its params expanded, and
+// the effective values. A document of a served request also takes the request
+// values here; the error is a *RefusedValueError then.
+func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMessage, effective map[string]string, err error) {
+	if doc.request == nil {
+		raw, effective = ExpandDocParams(doc.Raw, doc.Params, refParams)
+		return raw, effective, nil
+	}
+	if err := doc.RefusedValues(); err != nil {
+		return nil, nil, err
+	}
+	if len(doc.Params) == 0 {
+		return doc.Raw, nil, nil
+	}
+	values := doc.request.values
+	params := effectiveParamValues(doc.Params, refParams, values.text)
+	lookup := ChainLookup(MapLookup(params), EnvLookup())
+	f := &filler{values: values, artefact: doc.request.artefact, params: func(name string) (string, bool) {
+		value, ok := lookup(name)
+		return unescapeJSON(value), ok
+	}}
+	raw, err = json.Marshal(f.fill(doc.request.tree, documentPlace(doc.Kind, nil), ""))
+	if len(f.refused) > 0 {
+		return nil, nil, refusedValues(f.refused)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	effective = make(map[string]string, len(params))
+	for name, value := range params {
+		effective[name] = values.text(value)
+	}
+	return raw, effective, nil
+}
+
+// unescapeJSON reads text as the inside of a JSON string, as ExpandDocParams
+// does with a param value of the author.
+func unescapeJSON(text string) string {
+	var out string
+	if json.Unmarshal([]byte(`"`+text+`"`), &out) != nil {
+		return text
+	}
+	return out
+}
+
+// QueryParamNames returns the references that the query parameters of a
+// LiveReportArtefact provide: NAME, NAME_max for a number_range and
+// NAME_LABEL for a select with static items.
+func (s LiveReportArtefactSpec) QueryParamNames() map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, route := range s.Routes {
+		for _, p := range route.QueryParams {
+			names[p.Name] = struct{}{}
+			if p.Type == "number_range" {
+				names[p.Name+"_max"] = struct{}{}
+			}
+			if p.Type == "select" && p.Options != nil && len(p.Options.Items) > 0 {
+				names[p.Name+"_LABEL"] = struct{}{}
+			}
+		}
+	}
+	return names
+}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -287,7 +286,7 @@ spec:
       spec:
         value: "NOTE-${CAT}"
 `
-	// Only the reload for a request gives this page the name sales-other.
+	// Only a request gives this page the name sales-other.
 	files["variant.yaml"] = `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
 metadata:
@@ -359,8 +358,6 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 		BaseDocs:      docs,
 		EngineVersion: "v1.0.0",
 		Session:       session,
-
-		LayoutPageTemplates: loadLayoutPageTemplates(ctx, logger, workdir, nil, *liveArtefact),
 	})
 	if err != nil {
 		t.Fatalf("setup serve routes: %v", err)
@@ -402,7 +399,7 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 		{name: "same pages in another order", path: "/reversed", warm: "/", want: []string{eu, us}},
 		{name: "glob expands to the matching pages only", path: "/glob", want: []string{eu, us}, notWant: []string{regional, "PRINT-ONLY"}},
 		{
-			name: "glob leaves out a page that only the reload has", path: "/glob-query",
+			name: "glob leaves out a page whose name takes a query param", path: "/glob-query",
 			want: []string{eu, us}, notWant: []string{"VARIANT-PAGE"},
 		},
 		{
@@ -479,28 +476,39 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 		})
 	}
 
-	// Each value has a character that free text must not have. The response is
-	// the parameter form, without any report content.
-	t.Run("refused request value shows the parameter form", func(t *testing.T) {
-		for _, tt := range []struct{ path, param, value string }{
-			{"/note", "AREA", `a"b`},
-			{"/glob-query", "CAT", "a\nb"},
-			{"/by-name", "REGION", "a}b"},
-			{"/same-name", "REGION", "US$"},
-			{"/area", "AREA", "US$"},
-			{"/note-param", "CAT", "US$"},
-			{"/budget", "AMOUNT", "a{b"},
-			{"/joined", "AREA", "US$"},
+	// A request value is text, also one that reads like YAML, JSON or a
+	// variable reference. It does not change which pages the route renders.
+	t.Run("request value is text", func(t *testing.T) {
+		t.Setenv("BINO_TEST_SERVER_VALUE", "from-server")
+		for _, tt := range []struct {
+			path  string
+			query url.Values
+			want  string
+		}{
+			{"/note", url.Values{"AREA": {"a\"\nb: c"}}, "REGION-IS-EU"},
+			{"/glob-query", url.Values{"CAT": {"a\"\nb: c"}}, us},
+			{"/by-name", url.Values{"REGION": {"a}b"}}, "REGION-IS-a}b"},
+			{"/by-name", url.Values{"REGION": {"${BINO_TEST_SERVER_VALUE}"}}, "REGION-IS-${BINO_TEST_SERVER_VALUE}"},
+			{"/same-name", url.Values{"REGION": {"${BINO_TEST_SERVER_VALUE}"}}, "REGION-IS-${BINO_TEST_SERVER_VALUE}"},
+			{"/area", url.Values{"AREA": {"${BINO_TEST_SERVER_VALUE}"}}, "REGION-IS-${BINO_TEST_SERVER_VALUE}"},
+			{"/note-param", url.Values{"CAT": {"${BINO_TEST_SERVER_VALUE}"}}, "NOTE-${BINO_TEST_SERVER_VALUE}"},
+			{"/budget", url.Values{"AMOUNT": {"{BINO_TEST_SERVER_VALUE}"}}, "BUDGET-IS-${BINO_TEST_SERVER_VALUE}"},
+			{"/joined", url.Values{"AREA": {"$"}, "ZONE": {"{BINO_TEST_SERVER_VALUE}"}}, "REGION-IS-${BINO_TEST_SERVER_VALUE}"},
+			{"/joined", url.Values{"AREA": {"US"}, "ZONE": {"$"}}, "REGION-IS-US$"},
 		} {
-			body, contextHTML, err := request(tt.path, url.Values{tt.param: {tt.value}})
+			_, noValue, err := request(tt.path, nil)
 			if err != nil {
 				t.Fatalf("request %s: %v", tt.path, err)
 			}
-			if want := `"missingParams":["` + tt.param + `"]`; !strings.Contains(body, want) {
-				t.Errorf("route %s, value %q: response does not contain %s", tt.path, tt.value, want)
+			_, contextHTML, err := request(tt.path, tt.query)
+			if err != nil {
+				t.Fatalf("request %s: %v", tt.path, err)
 			}
-			if contextHTML != "" {
-				t.Errorf("route %s, value %q: response has report content:\n%s", tt.path, tt.value, contextHTML)
+			if strings.Contains(contextHTML, "from-server") || !strings.Contains(contextHTML, tt.want) {
+				t.Errorf("route %s, %v: missing %s in:\n%s", tt.path, tt.query, tt.want, contextHTML)
+			}
+			if got, want := strings.Count(contextHTML, "data-bino-page="), strings.Count(noValue, "data-bino-page="); got != want {
+				t.Errorf("route %s, %v: %d pages, want %d", tt.path, tt.query, got, want)
 			}
 		}
 	})
@@ -510,7 +518,7 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 	t.Run("default with a variable reference is not expanded", func(t *testing.T) {
 		t.Setenv("BINO_TEST_SERVER_VALUE", "from-server")
 		for path, want := range map[string]string{
-			"/joined":     "REGION-IS-EU",
+			"/joined":     "REGION-IS-${BINO_TEST_SERVER_VALUE}",
 			"/note-param": "NOTE-${BINO_TEST_SERVER_VALUE}",
 			"/budget":     "BUDGET-IS-${BINO_TEST_SERVER_VALUE}",
 		} {
@@ -525,7 +533,7 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 	})
 }
 
-// TestSelectablePages checks which LayoutPages of a reload a route may select.
+// TestSelectablePages checks which LayoutPages of a request a route may select.
 func TestSelectablePages(t *testing.T) {
 	buildOnly, err := spec.ParseConstraint("mode==build")
 	if err != nil {
@@ -549,12 +557,14 @@ func TestSelectablePages(t *testing.T) {
 	}
 }
 
-// TestLoadLayoutPageTemplates checks the entry params of a route against the
+// TestServeRoutes_EntryParams checks the entry params of a route against the
 // query params of a request. The entry is valid YAML only once its references
 // are replaced, and the artefact has a reference in a number field.
-func TestLoadLayoutPageTemplates(t *testing.T) {
-	unsetFixtureEnv(t)
-	ctx := context.Background()
+func TestServeRoutes_EntryParams(t *testing.T) {
+	for _, name := range []string{"AREA", "AREA_LABEL", "AREA__X", "ZONE", "KIND", "KIND_LABEL", "LIMIT", "TOP"} {
+		t.Setenv(name, "") // restores the caller's value after the test
+		os.Unsetenv(name)
+	}
 	workdir := t.TempDir()
 	manifest := `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
@@ -563,11 +573,19 @@ metadata:
   params:
     - name: REGION
       default: "EU"
+    - name: TITLE
+      default: "EU"
+    - name: LABEL
+      default: "EU"
+    - name: PAIR
+      default: "EU"
+    - name: EMPTY
+      default: "page default"
 spec:
   children:
     - kind: Text
       spec:
-        value: "REGION-IS-${REGION}"
+        value: "REGION=${REGION}; TITLE=${TITLE}; LABEL=${LABEL}; PAIR=${PAIR}; EMPTY=${EMPTY};"
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LiveReportArtefact
@@ -578,7 +596,7 @@ spec:
   routes:
     /:
       layoutPages:
-        - {page: regional, params: {REGION: ${AREA:US}, TITLE: ${AREA__X:t}, LABEL: "${AREA_LABEL}", PAIR: "${AREA}-${ZONE}"}}
+        - {page: regional, params: {REGION: ${AREA:US}, TITLE: ${AREA__X:t}, LABEL: "${KIND_LABEL}", PAIR: "${AREA}-${ZONE}", EMPTY: "${ZONE}"}}
       queryParams:
         - name: AREA
           optional: true
@@ -586,6 +604,13 @@ spec:
           optional: true
         - name: ZONE
           optional: true
+        - name: KIND
+          type: select
+          optional: true
+          options:
+            items:
+              - value: a
+                label: Asia
         - name: LIMIT
           type: number
           default: "10"
@@ -598,73 +623,25 @@ spec:
 	if err := os.WriteFile(filepath.Join(workdir, "report.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatalf("write report.yaml: %v", err)
 	}
-	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
-	if err != nil {
-		t.Fatalf("load docs: %v", err)
-	}
-	liveArtefacts, err := config.CollectLiveArtefacts(docs)
-	if err != nil {
-		t.Fatalf("collect live artefacts: %v", err)
-	}
-	liveArtefact := config.FindLiveArtefact(liveArtefacts, "dash")
-	if liveArtefact == nil {
-		t.Fatal("live artefact dash not found")
-	}
-
-	entries := liveArtefact.Spec.Routes["/"].LayoutPages
-	templates := loadLayoutPageTemplates(ctx, logx.Nop(), workdir, nil, *liveArtefact)["/"]
-	if templates == nil {
-		t.Fatal("no templates for route /")
-	}
-	tests := []struct {
-		name        string
-		queryParams map[string]string
-		param, want string
+	server := newServeTestServer(t, workdir)
+	for _, tt := range []struct {
+		name  string
+		query url.Values
+		want  string
 	}{
-		{"query param sent", map[string]string{"AREA": "APAC"}, "REGION", "APAC"},
-		{"query param not sent keeps the inline default", nil, "REGION", "US"},
-		{"label of a query param", map[string]string{"AREA": "a", "AREA_LABEL": "Asia"}, "LABEL", "Asia"},
-		{"query param whose name starts like another", map[string]string{"AREA": "one", "AREA__X": "two"}, "TITLE", "two"},
-		{"one of two references sent", map[string]string{"AREA": "APAC"}, "PAIR", "APAC-"},
-	}
-	for _, tt := range tests {
+		{"query param sent", url.Values{"AREA": {"APAC"}}, "REGION=APAC;"},
+		{"query param not sent keeps the inline default", nil, "REGION=US;"},
+		{"label of a query param", url.Values{"KIND": {"a"}}, "LABEL=Asia;"},
+		{"query param whose name starts like another", url.Values{"AREA": {"one"}, "AREA__X": {"two"}}, "TITLE=two;"},
+		{"one of two references sent", url.Values{"AREA": {"APAC"}}, "PAIR=APAC-;"},
+		{"no value leaves the page default", nil, "EMPTY=page default;"},
+		{"text of a variable reference", url.Values{"AREA": {"${HOME}"}}, "REGION=${HOME};"},
+		{"quotes and backslashes", url.Values{"AREA": {`a "b" c\d`}}, `REGION=a &quot;b&quot; c\d;`},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			refs := resolveLayoutPageParams(entries, templates, tt.queryParams)
-			if len(refs) != 1 || refs[0].Params[tt.param] != tt.want {
-				t.Errorf("entries = %v, want %s=%s", refs, tt.param, tt.want)
+			if got := server.page(t, "/", tt.query); !strings.Contains(got, tt.want) {
+				t.Errorf("missing %s in:\n%s", tt.want, got)
 			}
 		})
-	}
-}
-
-// TestResolveLayoutPageParams_NoTemplates checks the entries of a route whose
-// references could not be read at startup. An empty value may be a reference
-// that the startup load replaced, so it must not blank the page param.
-func TestResolveLayoutPageParams_NoTemplates(t *testing.T) {
-	unsetFixtureEnv(t)
-	entries := config.LayoutPagesOrRefs{{Page: "regional", Params: map[string]string{"REGION": "", "YEAR": "2024"}}}
-	refs := resolveLayoutPageParams(entries, nil, map[string]string{"REGION": "US"})
-	if _, set := refs[0].Params["REGION"]; set || refs[0].Params["YEAR"] != "2024" {
-		t.Errorf("params = %v, want YEAR=2024 only", refs[0].Params)
-	}
-}
-
-// TestPlainQueryParams checks what a request value looks like when it may
-// become a page param.
-func TestPlainQueryParams(t *testing.T) {
-	got := plainQueryParams(map[string]string{
-		"TEXT":      `Food & "Beverage" <a\b>`,
-		"REFERENCE": "${HOME}",
-		"FALLBACK":  "${HOME}",
-		"UNCLOSED":  "a${b",
-		"MARKER":    "\x00BINO_ESC_DOLLAR_BRACE\x00",
-	}, map[string]string{"FALLBACK": "EU"})
-	want := map[string]string{
-		"TEXT":     `Food & \"Beverage\" <a\\b>`,
-		"FALLBACK": "EU",
-		"UNCLOSED": "a${b",
-	}
-	if !maps.Equal(got, want) {
-		t.Errorf("plainQueryParams() = %v, want %v", got, want)
 	}
 }

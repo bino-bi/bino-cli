@@ -268,7 +268,8 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 		content = c
 	}
 
-	if err := RefusedVarError(string(content)); err != nil {
+	source := string(content)
+	if err := RefusedVarError(source); err != nil {
 		docErr := &DocumentError{Op: "expand", File: path, Err: err}
 		switch {
 		case lenient:
@@ -282,7 +283,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 
 	// First pass: parse WITHOUT expansion to find param definitions
 	// This allows us to preserve param references for later expansion
-	paramNames := collectParamNamesFromYAML(string(content))
+	paramNames := collectParamNamesFromYAML(source)
 
 	// Create lookup that skips param names (preserves them as-is for later expansion)
 	paramPreservingLookup := func(name string) (string, bool) {
@@ -294,7 +295,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 	}
 
 	// Expand variables before YAML parsing, but preserve param references
-	expanded, missingVars := ExpandVars(string(content), paramPreservingLookup)
+	expanded, missingVars := ExpandVars(source, paramPreservingLookup)
 
 	// Filter out param names from missingVars since they're intentionally preserved
 	filteredMissingVars := make([]string, 0, len(missingVars))
@@ -394,6 +395,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 				Params:         header.Metadata.Params,
 				Raw:            rawJSON,
 				MissingEnvVars: filteredMissingVars,
+				source:         source,
 			})
 			continue
 		}
@@ -446,6 +448,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 					Params:         header.Metadata.Params,
 					Raw:            rawJSON,
 					MissingEnvVars: filteredMissingVars,
+					source:         source,
 				})
 				continue
 			}
@@ -493,6 +496,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 			Params:         header.Metadata.Params,
 			Raw:            rawJSON,
 			MissingEnvVars: filteredMissingVars,
+			source:         source,
 		})
 	}
 
@@ -573,41 +577,46 @@ func collectParamNamesFromYAML(content string) map[string]struct{} {
 			continue
 		}
 
-		// Check if this document kind can declare params
-		kind, _ := doc["kind"].(string)
-		if _, ok := ParamCapableKinds[kind]; !ok {
-			continue
-		}
-
-		// Extract metadata.params
-		metadata, ok := doc["metadata"].(map[string]any)
-		if !ok {
-			continue
-		}
-		params, ok := metadata["params"].([]any)
-		if !ok {
-			continue
-		}
-
-		// Collect param names (and _LABEL variants for select type)
-		for _, p := range params {
-			param, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
-			name, ok := param["name"].(string)
-			if ok && name != "" {
-				paramNames[name] = struct{}{}
-				// For select params, also preserve the _LABEL variant
-				paramType, _ := param["type"].(string)
-				if paramType == "select" {
-					paramNames[name+"_LABEL"] = struct{}{}
-				}
-			}
+		for name := range declaredParamNames(doc) {
+			paramNames[name] = struct{}{}
 		}
 	}
 
 	return paramNames
+}
+
+// declaredParamNames returns the metadata.params names of a param-capable
+// document, with the _LABEL variants for the select type.
+func declaredParamNames(doc map[string]any) map[string]struct{} {
+	kind, _ := doc["kind"].(string)
+	if _, ok := ParamCapableKinds[kind]; !ok {
+		return nil
+	}
+	metadata, ok := doc["metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	params, ok := metadata["params"].([]any)
+	if !ok {
+		return nil
+	}
+
+	names := make(map[string]struct{})
+	for _, p := range params {
+		param, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, ok := param["name"].(string)
+		if ok && name != "" {
+			names[name] = struct{}{}
+			paramType, _ := param["type"].(string)
+			if paramType == "select" {
+				names[name+"_LABEL"] = struct{}{}
+			}
+		}
+	}
+	return names
 }
 
 func shouldSkipDir(root, current string, entry fs.DirEntry) bool {

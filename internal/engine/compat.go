@@ -151,6 +151,25 @@ func CheckAnnotationSupport(engineVersion string) error {
 	return nil
 }
 
+// ServeMinVersion is the first engine release that shows every request value
+// as text. It is a floor for serve only: a build has no request values.
+const ServeMinVersion = "v1.0.0-next.28"
+
+// CheckServeSupport returns an error when serve would run on an engine older
+// than ServeMinVersion. An empty or unreadable version is no finding, as in
+// CheckAnnotationSupport.
+func CheckServeSupport(engineVersion string) error {
+	v, err := semver.NewVersion(engineVersion)
+	if err != nil {
+		return nil //nolint:nilerr // CheckCompatibility reports an unreadable version
+	}
+	if before(v, ServeMinVersion) {
+		return fmt.Errorf("bino serve needs template engine %s or newer, this project uses %s.\n"+
+			"Pin a newer engine in bino.toml: engine-version = %q", ServeMinVersion, engineVersion, pinFor(ServeMinVersion))
+	}
+	return nil
+}
+
 // GridCellLayoutMinVersion is the first engine release whose bn-grid knows
 // cell-height, cell-width, cell-vertical-align, cell-horizontal-align and
 // cell-captions. Older engines ignore these attributes without an error. It is

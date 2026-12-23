@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/ref"
 	reportspec "bino.bi/bino/internal/report/spec"
@@ -76,6 +78,8 @@ type smallMultipleItem struct {
 // panel is one cell of a SmallMultiple.
 type panel struct {
 	label string
+	// labelParams are the request values in the label, see config.PanelLabel.
+	labelParams []string
 	// value is the by value as a filter literal; empty for an item.
 	value string
 	// num is the by value when it is a number, so numbers sort as numbers.
@@ -241,7 +245,15 @@ func renderSmallMultipleComponent(s smallMultipleSpec, name string, rc *renderCt
 				axisTitle = "right"
 			}
 		}
-		cellSpec, err := smallMultipleCellSpec(s, p, i, baseSpec, axisTitle)
+		s, base := s, baseSpec
+		if len(p.labelParams) > 0 {
+			item := *p.item
+			p.item = &item
+			if err := fillPanelLabel(p, &base, &item.Spec, &s.Card, &item.Card); err != nil {
+				return "", fmt.Errorf("SmallMultiple %q: panel %q: %w", name, p.label, err)
+			}
+		}
+		cellSpec, err := smallMultipleCellSpec(s, p, i, base, axisTitle)
 		if err != nil {
 			return "", fmt.Errorf("SmallMultiple %q: panel %q: %w", name, p.label, err)
 		}
@@ -436,12 +448,13 @@ func smallMultiplePanels(s smallMultipleSpec, name, primary string, baseFilter b
 	}
 	for i := range s.Panels.Items {
 		item := &s.Panels.Items[i]
+		label, labelParams := config.PanelLabel(item.Label)
 		if item.Dataset != "" {
 			if rows, ok := rc.datasetRows[item.Dataset]; ok && isEmptyRows(rows) {
-				rc.warn(fmt.Sprintf("SmallMultiple %q: panel %q: dataset %q has no rows", name, item.Label, item.Dataset))
+				rc.warn(fmt.Sprintf("SmallMultiple %q: panel %q: dataset %q has no rows", name, label, item.Dataset))
 			}
 		}
-		panels = append(panels, panel{label: item.Label, item: item, rowSpan: item.RowSpan, columnSpan: item.ColumnSpan, background: item.Background})
+		panels = append(panels, panel{label: label, labelParams: labelParams, item: item, rowSpan: item.RowSpan, columnSpan: item.ColumnSpan, background: item.Background})
 	}
 	for i := range panels {
 		panels[i].rowSpan, panels[i].columnSpan = max(panels[i].rowSpan, 1), max(panels[i].columnSpan, 1)
@@ -589,7 +602,7 @@ func parsePanelOrder(order string) (key string, desc bool) {
 func panelValue(v any) (label, literal string, ok bool) {
 	switch x := v.(type) {
 	case string:
-		return x, "'" + strings.ReplaceAll(x, "'", "''") + "'", true
+		return x, "'" + sqlEscape(x) + "'", true
 	case json.Number:
 		return x.String(), x.String(), true
 	case bool:
@@ -637,6 +650,22 @@ func resolveSmallMultipleBase(s smallMultipleSpec, rc *renderCtx) (spec json.Raw
 		return nil, true, nil
 	}
 	return res.Spec, false, nil
+}
+
+// fillPanelLabel puts a label with request values into the specs of its panel.
+// Unlike a label of the author, each place there checks it.
+func fillPanelLabel(p panel, specs ...*json.RawMessage) error {
+	for _, spec := range specs {
+		if !isSet(*spec) {
+			continue
+		}
+		filled, err := config.FillPanel(*spec, p.label, p.labelParams)
+		if err != nil {
+			return err
+		}
+		*spec = filled
+	}
+	return nil
 }
 
 // smallMultipleCellSpec builds the spec of one panel. Precedence, lowest
@@ -795,9 +824,18 @@ func jsonEscape(v string) string {
 	return string(data[1 : len(data)-1])
 }
 
-// sqlEscape makes v safe inside an SQL string literal.
+// escapingBackslash matches backslashes that would take the quote after them,
+// or the end of the literal, into the literal.
+var escapingBackslash = regexp.MustCompile(`\\+('|$)`)
+
+// sqlEscape makes v safe inside an AlaSQL string literal. \' does not end the
+// literal there, and no escape gives a backslash, so it goes in as CHAR(92). An
+// IN list takes no such expression, so all other backslashes stay.
 func sqlEscape(v string) string {
-	return strings.ReplaceAll(v, "'", "''")
+	return escapingBackslash.ReplaceAllStringFunc(strings.ReplaceAll(v, "'", "''"), func(m string) string {
+		n := strings.Count(m, `\`)
+		return strings.Repeat("' + CHAR(92) + '", n) + m[n:]
+	})
 }
 
 // joinFilters ANDs the non-empty parts, each in parentheses when there are several.

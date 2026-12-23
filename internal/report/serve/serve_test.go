@@ -324,25 +324,25 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 			wantParams:   map[string]string{"YEAR": "2025", "REGION": "EU", "REGION_LABEL": "Europe"},
 		},
 		{
-			name: "string and dataset-backed selects take plain text",
+			name: "string and dataset-backed selects take any value",
 			requestQuery: map[string][]string{
-				"CATEGORY": {"not listed"},
+				"CATEGORY": {"not checked"},
 				"CITY":     {"Amsterdam"},
-				"NOTE":     {"a & b"},
+				"NOTE":     {"a ${b} c"},
 			},
 			wantParams: map[string]string{
 				"YEAR":         "2024",
 				"REGION":       "EU",
 				"REGION_LABEL": "Europe",
-				"CATEGORY":     "not listed",
+				"CATEGORY":     "not checked",
 				"CITY":         "Amsterdam",
 				"CITY_LABEL":   "Amsterdam",
-				"NOTE":         "a & b",
+				"NOTE":         "a ${b} c",
 			},
 		},
 		{
-			name:         "untyped: refused sign",
-			requestQuery: map[string][]string{"NOTE": {"US$"}},
+			name:         "untyped: NUL byte",
+			requestQuery: map[string][]string{"NOTE": {"a\x00b"}},
 			wantRejected: "NOTE",
 		},
 		{
@@ -405,141 +405,6 @@ func TestValidateAndMergeQueryParamsChecksValues(t *testing.T) {
 		result := ValidateAndMergeQueryParams(spec, nil)
 		if !result.IsValid() || result.Params["TOP"] != "0" {
 			t.Errorf("missing names = %v, params = %v, want the default merged", result.MissingNames, result.Params)
-		}
-	})
-}
-
-// TestValidateAndMergeQueryParamsFreeText checks the values of params that
-// neither a type nor a static option list limits.
-func TestValidateAndMergeQueryParamsFreeText(t *testing.T) {
-	const authorDefault = "O'Brien (West); #1"
-	fromDataset := &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}
-	itemsAndDataset := &config.LiveQueryParamOptions{
-		Items:   []config.LiveQueryParamOptionItem{{Value: "a;b"}},
-		Dataset: "cities", ValueColumn: "id",
-	}
-	params := []struct {
-		name string
-		spec config.LiveQueryParamSpec
-	}{
-		{"string", config.LiveQueryParamSpec{Type: "string"}},
-		{"untyped", config.LiveQueryParamSpec{}},
-		{"select with a dataset", config.LiveQueryParamSpec{Type: "select", Options: fromDataset}},
-		{"select with items and a dataset", config.LiveQueryParamSpec{Type: "select", Options: itemsAndDataset}},
-		{"select without options", config.LiveQueryParamSpec{Type: "select"}},
-		{"select with empty options", config.LiveQueryParamSpec{Type: "select", Options: &config.LiveQueryParamOptions{}}},
-	}
-	values := []struct {
-		value string
-		valid bool
-	}{
-		{"", true},
-		{authorDefault, true},
-		{"Müller & Co", true},
-		{"Zürich", true},
-		{"Zu\u0308rich", true}, // u with a combining mark
-		{"東京", true},
-		{"50% off", true},
-		{"50%", true},
-		{"5%a", true},
-		{"Q1+Q2", true},
-		{"2024-01-01T10:00", true},
-		{"info@x.de", true},
-		{"a/b", true},
-		{"a_b-c, d.", true},
-		{"7", true},
-
-		{"O'Brien", false},
-		{`a"b`, false},
-		{"a`b", false},
-		{"a’b", false},
-		{"Nord (West)", false},
-		{"a)", false},
-		{"a(b", false},
-		{"a[b", false},
-		{"a]b", false},
-		{"a{b", false},
-		{"a}", false},
-		{"{a", false},
-		{"US$", false},
-		{"a;b", false},
-		{"a=b", false},
-		{"a<b", false},
-		{"a>b", false},
-		{"a*b", false},
-		{"a|b", false},
-		{"a!", false},
-		{"a?", false},
-		{"a#b", false},
-		{"a~b", false},
-		{"a^b", false},
-		{`a\b`, false},
-		{"a\tb", false},
-		{"a\nb", false},
-		{"a\rb", false},
-		{"a\x00b", false},
-		{"a\u0085b", false}, // next line
-		{"a\u00a0b", false}, // no-break space
-		{"a\u2028b", false}, // line separator
-		{"a\u200bb", false}, // zero width space
-		{"a\xffb", false},   // invalid UTF-8
-		{"a..b", false},
-		{"a--b", false},
-		{"a//b", false},
-		{"a%2fb", false},
-		{"a%2F", false},
-		{"a:b", false},
-		{"10:", false},
-		{"10:b", false},
-		{"a:10", false},
-		{"1::2", false},
-		{":10", false},
-		{" a", false},
-		{"-5", false},
-		{"/a", false},
-		{".a", false},
-		{"&a", false},
-		{"@a", false},
-		{"%a", false},
-		{"\u0308a", false}, // starts with a combining mark
-	}
-	for _, p := range params {
-		t.Run(p.name, func(t *testing.T) {
-			p.spec.Name = "NOTE"
-			p.spec.Default = ptr(authorDefault)
-			route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{p.spec}}
-			for _, v := range values {
-				result := ValidateAndMergeQueryParams(route, map[string][]string{"NOTE": {v.value}})
-				want := v.value
-				if !v.valid {
-					want = authorDefault
-				}
-				if result.IsValid() != v.valid || result.Params["NOTE"] != want {
-					t.Errorf("value %q: valid = %v, param = %q, want %v, %q", v.value, result.IsValid(), result.Params["NOTE"], v.valid, want)
-				}
-			}
-		})
-	}
-
-	// The parameter form trims the default before it sends it back.
-	t.Run("default without its outer spaces", func(t *testing.T) {
-		route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{{Name: "NOTE", Default: ptr(" (all)\n")}}}
-		for value, valid := range map[string]bool{"(all)": true, " (all)\n": true, "(all": false} {
-			if got := ValidateAndMergeQueryParams(route, map[string][]string{"NOTE": {value}}); got.IsValid() != valid {
-				t.Errorf("value %q: valid = %v, want %v", value, got.IsValid(), valid)
-			}
-		}
-	})
-
-	t.Run("select with static items takes what its list has", func(t *testing.T) {
-		route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{{
-			Name: "NOTE", Type: "select",
-			Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "Nord (West)"}, {Value: "-5"}}},
-		}}}
-		for value, valid := range map[string]bool{"Nord (West)": true, "-5": true, "Nord": false} {
-			if got := ValidateAndMergeQueryParams(route, map[string][]string{"NOTE": {value}}); got.IsValid() != valid {
-				t.Errorf("value %q: valid = %v, want %v", value, got.IsValid(), valid)
-			}
 		}
 	})
 }

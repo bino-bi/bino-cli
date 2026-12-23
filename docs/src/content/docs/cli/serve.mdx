@@ -4,7 +4,7 @@ description: Serve a live report application for production use.
 ---
 
 `bino serve` starts a production HTTP server that serves a `LiveReportArtefact` as an interactive web application.
-Unlike `preview`, serve does not watch for file changes and renders on-demand per request.
+Unlike `preview`, serve does not watch for file changes and renders on-demand per request. It needs template engine **v1.0.0-next.28** or newer.
 
 ## Usage
 
@@ -28,7 +28,7 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 
 ## How it works
 
-1. **Loads configuration** - reads all manifests from the work directory.
+1. **Loads configuration** - reads all manifests from the work directory, once at startup. A changed manifest needs a restart.
 2. **Validates routes** - ensures the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist.
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
 4. **Nvigation** - enables smooth client-side navigation without full page reloads.
@@ -114,7 +114,7 @@ Query parameters support different input types in the serve UI sidebar:
 Parameters are **required** by default. To make a parameter optional, either:
 
 - Set a `default` value, or
-- Set `optional: true` (the parameter will be empty if not provided)
+- Set `optional: true` (see [Parameters without a request value](/reference/live-report-artefact/#parameters-without-a-request-value))
 
 If a required parameter is missing, the server returns HTTP 400 with a JSON error listing the missing parameters.
 

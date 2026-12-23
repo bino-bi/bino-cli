@@ -171,7 +171,7 @@ Each parameter has:
 - `name` (required) - parameter name, used as `${name}` in documents.
 - `type` - input type for the serve UI. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
 - `default` - default value if parameter is not provided.
-- `optional` - if `true`, the parameter is optional even without a default value. The parameter will be empty if not provided.
+- `optional` - if `true`, the parameter is optional even without a default value. See [Parameters without a request value](#parameters-without-a-request-value).
 - `description` - human-readable description.
 - `options` - configuration for `select`, `number`, and `number_range` types: `items` for a static option list (each item requires a `value`, its `label` defaults to that value), `dataset` with `valueColumn` and `labelColumn` for options loaded from a `DataSet`, and `min`, `max`, `step` for numeric inputs.
 
@@ -190,9 +190,9 @@ Each parameter has:
 
 The server checks each request value against the declared `type` and `options`. A `number` or `number_range` value must be a decimal number within `min` and `max` (for a `number_range`, `{name}` must not be above `{name}_max`), a `select` value must be one of the static `items`, a `date` must be `YYYY-MM-DD`, and a `date_time` must be `YYYY-MM-DDTHH:MM` (seconds optional) or RFC 3339. A value that does not match is not used: the page shows the parameter form with the field highlighted instead of the report. An empty value for one of these types counts as not sent, so the default applies.
 
-Free text is a `string` value, or a value of a `select` that has no static `items` or sets `options.dataset`. It must start with a letter or a digit and may hold only letters, digits, spaces and `. , & % @ + / _ -`. A `:` is allowed only between two digits, as in `10:30`, and `..`, `--`, `//` and a `%` followed by two hex digits are not allowed. An empty value and the `default` of the parameter are always accepted. So `O'Brien`, `Nord (West)` and `-5` are refused as free text, also when a `select` loads them from a DataSet. In SQL, put a text parameter in quotes (`'${REGION}'`), or give it the type `number`. A date needs quotes too.
+Any other value is free text: a `string` value, or a value of a `select` that has no static `items` or sets `options.dataset`. Which free text is allowed depends on the place of the reference, see [What a request value can be](#what-a-request-value-can-be). In SQL, put a text parameter in quotes (`'${REGION}'`), or give it the type `number`. A date needs quotes too.
 
-Do not use a free text parameter in a path, a URL or a connection field. Use a `select` with static `items` there.
+For a path, a URL or a connection field use a `select` with static `items`.
 
 ### Options configuration
 
@@ -259,7 +259,7 @@ queryParams:
 
 ## Query parameter substitution
 
-Query parameters are substituted into your report documents using the same `${VAR}` syntax as environment variables. This allows dynamic filtering of data.
+Query parameters are substituted into your report documents using the same `${VAR}` syntax as environment variables. This allows dynamic filtering of data. `bino serve` reads the manifests once at startup. A changed manifest needs a restart.
 
 Example DataSet using a query parameter:
 
@@ -284,6 +284,46 @@ AND region = 'EU'
 ```
 
 When a route must deliver only some rows, filter in the DataSet query as `filtered_sales` does. Do not use a component `filter` for this: it runs in the browser, so every row of the component's dataset reaches the viewer. Filtering in the DataSet limits the rows per viewer only when a layer in front of `bino serve`, for example a proxy, sets the parameters and the viewer cannot change them. See [Data sent to the browser](/cli/serve/#data-sent-to-the-browser).
+
+### What a request value can be
+
+A request value is data. It never adds a YAML key, a list entry or a document, and a `${...}` inside it is not expanded. A field without quotes gets its type from the value: with `?N=5`, `limit: ${N:10}` is a number and `value: "${N}"` is a string. At startup a parameter has no value yet, so a field that needs one takes an inline default like the `10` here.
+
+In SQL, PRQL and a component `filter`, the place of the reference decides which free text is allowed. A value of the type `number`, `number_range`, `date` or `date_time`, and a value of a `select` with static `items` and without `options.dataset`, is allowed in all of these places. Only a `'` in it is refused inside a text that runs as a query.
+
+Bino knows the usual functions that run their text as a query. Do not put a reference into the text of another one, for example your own database function.
+
+| Place                                                                                     | Free text can be                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| In single quotes: `region = '${REGION}'`                                                  | Any text. Bino doubles each `'`, so `O'Brien` finds its row. A `\` is refused in a `filter` and in the query of a DataSource.                                                                   |
+| Without quotes: `year = ${YEAR}`                                                          | A decimal number.                                                                                                                                                                               |
+| In `"..."`, `E'...'`, `$$...$$`, a comment, or the text of a function like `query('...')` | A decimal number.                                                                                                                                                                               |
+| A query with a column like `_spec_table_filter`, which sets the filter of a component     | A decimal number, in all of the query.                                                                                                                                                          |
+| In a statement that does more than read, like `SET`, and after one like `CREATE`          | A decimal number.                                                                                                                                                                               |
+| A string that is a path or a table name: `FROM '${FILE}.csv'`, `read_csv('${FILE}.csv')`  | Letters, digits, spaces, `_` and `-`.                                                                                                                                                           |
+| A string in PRQL                                                                          | Any text without quotes, `\` and `\|`, which are refused for the types above too. After `from` and `join`, letters, digits, spaces, `_` and `-`. With a prefix like `s'...'`, a decimal number. |
+
+These fields take only letters, digits, spaces, `_` and `-` as free text:
+
+- all fields of a `DataSource` except `query`, and all fields of a `ConnectionSecret` and an `Asset`. Each route opens every `DataSource` that no constraint leaves out, so this counts also for one that the page does not use,
+- `source`, `dependencies` and the `$file` path of a `DataSet`,
+- the component fields that name or set something, for example `scenarios` or `order`. They also take commas and a decimal number, like `ac1,pp1` or `0.5`.
+
+Fields with text, like `value`, `chartTitle` or `footerText`, fields that name rows of the data, like `thereof`, `partof` or `labels.points`, and the `constants` of a `DataSet` take any text. Only the placeholders of a [`SmallMultiple`](/reference/small-multiple/), like `${panel.label}`, are refused in a text and in a `filter`. A request value in the `label` of a panel must fit every place that `${panel.label}` puts it into.
+
+A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), shows the parameter form with the field highlighted, like a value of a wrong type does.
+
+The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`.
+
+### Parameters without a request value
+
+A parameter that the request does not send takes the first of these values:
+
+1. its `default`,
+2. the environment variable with the same name,
+3. the inline default in the reference, `${NAME:x}`.
+
+Without any of them it is empty.
 
 ### Using labels in display text
 
@@ -712,7 +752,7 @@ Validation errors are reported before the server starts.
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
 | `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Without a default and without `optional: true` the request returns HTTP 400.                                                                       | `default: "2024"`                                               |
-| `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default; it is then empty.                                                                                                                         | `optional: true`                                                |
+| `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |
 | `spec.routes[path].queryParams[].description`           | string            | no                                | -                  | Human-readable description of what the parameter controls.                                                                                                                                           | `description: "Year to display"`                                |
 | `spec.routes[path].queryParams[].options`               | object            | no                                | -                  | Input configuration for `select`, `number`, and `number_range`. See [Options configuration](#options-configuration).                                                                                 | `options: { min: 2000, max: 2030 }`                             |
 | `spec.routes[path].queryParams[].options.items`         | array             | no                                | -                  | Static option list for `select`.                                                                                                                                                                     | `items: [{ value: "EU", label: "Europe" }]`                     |

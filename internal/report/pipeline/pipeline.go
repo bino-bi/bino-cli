@@ -939,14 +939,18 @@ type SelectedLayoutPage struct {
 // - For select params, ${PARAM_LABEL} is also available with the label from the option item
 // - A unique name suffix based on the param values (e.g., "page#REGION=EU,YEAR=2024")
 // If both params is empty and doc has no params defined, returns the original document unchanged.
-func expandLayoutPageWithParams(doc config.Document, params map[string]string) config.Document {
+// The error is about a request value of a served document, see config.ExpandDocument.
+func expandLayoutPageWithParams(doc config.Document, params map[string]string) (config.Document, error) {
 	// If no explicit params and no defined params, return unchanged
 	if len(params) == 0 && len(doc.Params) == 0 {
-		return doc
+		return doc, doc.RefusedValues()
 	}
 
 	// Expand params into the document content (explicit params > defaults > ENV)
-	expandedContent, effectiveParams := config.ExpandDocParams(doc.Raw, doc.Params, params)
+	expandedContent, effectiveParams, err := config.ExpandDocument(doc, params)
+	if err != nil {
+		return config.Document{}, fmt.Errorf("layout page %q: %w", doc.Name, err)
+	}
 
 	// Generate unique name suffix based on effective param values
 	keys := make([]string, 0, len(doc.Params))
@@ -962,6 +966,13 @@ func expandLayoutPageWithParams(doc config.Document, params map[string]string) c
 		nameSuffix = "#" + strings.Join(keys, ",")
 	}
 
+	// A page of a served request is complete now. Without its declarations it
+	// is not expanded again, so a request value is never read as a reference.
+	declared := doc.Params
+	if doc.ForRequest() {
+		declared = nil
+	}
+
 	// Create new document with expanded content and unique name
 	return config.Document{
 		File:           doc.File,
@@ -970,11 +981,11 @@ func expandLayoutPageWithParams(doc config.Document, params map[string]string) c
 		Name:           doc.Name + nameSuffix,
 		Labels:         doc.Labels,
 		Constraints:    doc.Constraints,
-		Params:         doc.Params,
+		Params:         declared,
 		Raw:            []byte(expandedContent),
 		MissingEnvVars: nil, // Params should have resolved any missing vars
 		PageParams:     pageParams,
-	}
+	}, nil
 }
 
 // selectLayoutPagesByRefs filters and orders LayoutPage documents by LayoutPageRef entries.
@@ -991,12 +1002,11 @@ func selectLayoutPagesByRefs(docs []config.Document, refs config.LayoutPagesOrRe
 		for _, doc := range docs {
 			if doc.Kind == "LayoutPage" {
 				// Expand with defaults if the page has params defined
-				if len(doc.Params) > 0 {
-					expandedDoc := expandLayoutPageWithParams(doc, nil)
-					expandedDocs = append(expandedDocs, expandedDoc)
-				} else {
-					expandedDocs = append(expandedDocs, doc)
+				expandedDoc, err := expandLayoutPageWithParams(doc, nil)
+				if err != nil {
+					return nil, err
 				}
+				expandedDocs = append(expandedDocs, expandedDoc)
 			} else {
 				expandedDocs = append(expandedDocs, doc)
 			}
@@ -1060,12 +1070,11 @@ func selectLayoutPagesByRefs(docs []config.Document, refs config.LayoutPagesOrRe
 			// Add to selected (mark as seen to avoid duplicates from globs)
 			// Expand pages with params using their defaults
 			for _, doc := range matches {
-				if len(doc.Params) > 0 {
-					expandedDoc := expandLayoutPageWithParams(doc, nil)
-					selectedDocs = append(selectedDocs, expandedDoc)
-				} else {
-					selectedDocs = append(selectedDocs, doc)
+				expandedDoc, err := expandLayoutPageWithParams(doc, nil)
+				if err != nil {
+					return nil, err
 				}
+				selectedDocs = append(selectedDocs, expandedDoc)
 				seenGlob[doc.Name] = true
 			}
 		} else {
@@ -1084,18 +1093,13 @@ func selectLayoutPagesByRefs(docs []config.Document, refs config.LayoutPagesOrRe
 					continue
 				}
 				seenGlob[pageName] = true
-				// Expand with defaults if the page has params defined
-				if len(doc.Params) > 0 {
-					expandedDoc := expandLayoutPageWithParams(doc, nil)
-					selectedDocs = append(selectedDocs, expandedDoc)
-				} else {
-					selectedDocs = append(selectedDocs, doc)
-				}
-			} else {
-				// Expand params into document to create unique instance
-				expandedDoc := expandLayoutPageWithParams(doc, ref.Params)
-				selectedDocs = append(selectedDocs, expandedDoc)
 			}
+			// Expand params into document to create unique instance
+			expandedDoc, err := expandLayoutPageWithParams(doc, ref.Params)
+			if err != nil {
+				return nil, err
+			}
+			selectedDocs = append(selectedDocs, expandedDoc)
 		}
 	}
 
@@ -1139,7 +1143,10 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 	expandedDocs := make([]config.Document, 0, len(docs))
 	for _, doc := range docs {
 		if doc.Kind == "LayoutPage" && len(doc.Params) > 0 {
-			expandedDoc := expandLayoutPageWithParams(doc, opts.LayoutPageParams)
+			expandedDoc, err := expandLayoutPageWithParams(doc, opts.LayoutPageParams)
+			if err != nil {
+				return FrameRenderResult{}, err
+			}
 			expandedDocs = append(expandedDocs, expandedDoc)
 		} else {
 			expandedDocs = append(expandedDocs, doc)

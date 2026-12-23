@@ -97,9 +97,9 @@ Confirm it is up:
 curl -fsS http://localhost:8080/healthz
 ```
 
-The bundle must stay mounted and readable for the whole life of the container. `serve` reloads
-manifests from disk whenever a request misses the render cache - this is not a build-once,
-ship-static model.
+The bundle must stay mounted and readable for the whole life of the container. `serve` reads the
+manifests once at startup, but it opens data files, `$file` queries and assets whenever it renders a
+page - this is not a build-once, ship-static model.
 
 ### Move flags into bino.toml
 
@@ -176,7 +176,7 @@ spec:
 
 ### Bake the bundle into an image
 
-Because `serve` reads manifests from disk at request time, the bundle has to be present in every pod
+Because `serve` reads data files from disk at request time, the bundle has to be present in every pod
 for the pod's whole life. The cleanest way to do that is a two-line derived image - immutable,
 identical across replicas, and no ReadWriteMany volume:
 
@@ -193,7 +193,7 @@ docker push registry.example.com/reports/sales-dashboard:2026-07-28
 
 A ConfigMap works for a bundle of a handful of small manifests, and a git-sync sidecar works if you
 want the bundle to track a branch - but both reintroduce the question of what a given pod is serving
-at any moment. A tagged image answers it.
+at any moment, and a running pod keeps the manifests of its start. A tagged image answers it.
 
 ### Deployment
 
@@ -303,9 +303,9 @@ kubectl create secret generic sales-dashboard-db \
   --from-literal=password="$POSTGRES_PASSWORD"
 ```
 
-Environment variables are read at request time, not only at startup - `${VAR}` substitution and the
-`*FromEnv` fields of a `ConnectionSecret` are resolved per render. Everything the report needs to
-reach its data must be in the container environment, not just in the build environment.
+Environment variables are read by the running process - `${VAR}` in a manifest at startup, the
+`*FromEnv` fields of a `ConnectionSecret` per render. Everything the report needs to reach its data
+must be in the container environment, not just in the build environment.
 
 ### About the probes
 
@@ -391,9 +391,10 @@ On a single host, Caddy, nginx, or Traefik in front of the Compose service does 
 
 ### Refreshing the data
 
-A running `serve` process reloads manifests on a cache miss but answers repeat URLs from its render
+A running `serve` process reads the data on a cache miss but answers repeat URLs from its render
 cache, so fresh data appears when a new parameter combination is requested or when the pod restarts.
-For a predictable refresh, restart on a schedule or roll a new bundle image:
+A changed manifest appears only after a restart. For a predictable refresh, restart on a schedule or
+roll a new bundle image:
 
 ```bash
 kubectl rollout restart deployment/sales-dashboard

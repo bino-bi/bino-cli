@@ -4,7 +4,9 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"bino.bi/bino/internal/engine"
 	"bino.bi/bino/internal/hooks"
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
@@ -96,6 +99,10 @@ Environment knobs:
 				return ConfigErrorf("--live flag is required: specify the name of a LiveReportArtefact to serve")
 			}
 
+			if err := engine.CheckServeSupport(env.EngineVersion); err != nil {
+				return ConfigError(err)
+			}
+
 			logger.Infof("Starting serve on %s", addr)
 			logger.Infof("Project directory %s", env.ProjectRoot)
 			logger.Infof("Serving LiveReportArtefact %q", live)
@@ -143,18 +150,8 @@ Environment knobs:
 				return ConfigErrorf("LiveReportArtefact %q not found; available: %s", live, strings.Join(available, ", "))
 			}
 
-			// Collect all query param names from the live artifact to exclude from env var check
-			// For select type params with static items, also exclude {name}_LABEL
-			excludeNames := make(map[string]struct{})
-			for _, route := range liveArtefact.Spec.Routes {
-				for _, p := range route.QueryParams {
-					excludeNames[p.Name] = struct{}{}
-					// For select params with static items, also exclude the _LABEL variant
-					if p.Type == "select" && p.Options != nil && len(p.Options.Items) > 0 {
-						excludeNames[p.Name+"_LABEL"] = struct{}{}
-					}
-				}
-			}
+			// Query params have no value yet, so they are no missing env vars.
+			excludeNames := liveArtefact.Spec.QueryParamNames()
 
 			// Also exclude LayoutPage param names (they're resolved at render time)
 			for name := range config.CollectLayoutPageParamNames(docs) {
@@ -277,8 +274,6 @@ Environment knobs:
 				HostService:        serveHostSvcRef,
 				Server:             server,
 				PWA:                pwaContent,
-
-				LayoutPageTemplates: loadLayoutPageTemplates(ctx, logger, env.ProjectRoot, env.PluginRegistry, *liveArtefact),
 			})
 			if err != nil {
 				return ConfigError(err)
@@ -328,89 +323,112 @@ func serveServerConfig(addr, cacheDir string, logger logx.Logger) httpserver.Con
 	}
 }
 
-// serveRequestContext holds the result of processing query parameters for a serve request.
-type serveRequestContext struct {
-	ReqInfo     httpserver.RequestInfo
-	QueryParams map[string]string
-	Docs        []config.Document // Documents reloaded with query params (or baseDocs if no params)
+// serveRequest is one request to a route of the LiveReportArtefact.
+type serveRequest struct {
+	cfg       *serveRouteConfig
+	templates *config.RequestTemplates
+	cache     *serveRenderCache
+	routePath string
+	routeSpec config.LiveRouteSpec
 }
 
-// prepareServeRequest processes query parameters for a serve request.
-// Returns nil and missing params HTML if validation fails.
-// Returns the request context with reloaded documents if successful.
-func prepareServeRequest(
-	ctx context.Context,
-	logger logx.Logger,
-	workdir string,
-	baseDocs []config.Document,
-	routeSpec config.LiveRouteSpec,
-	liveArtefact config.LiveArtefact,
-	routePath string,
-	session *duckdb.Session,
-	kindProvider config.KindProvider,
-	engineVersion string,
-) (*serveRequestContext, []byte, error) {
+const serveContentType = "text/html; charset=utf-8"
+
+// handle answers a request: the parameter form when a value is missing or not
+// allowed, else the page. draw renders the page from the documents of the request.
+func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[string]string) string, draw func(docs []config.Document, values config.QueryValues) (pipeline.FrameRenderResult, error)) (body []byte, contentType string, err error) {
+	cfg := r.cfg
 	reqInfo := httpserver.GetRequestInfo(ctx)
-
-	// Validate and merge query parameters
-	validation := serve.ValidateAndMergeQueryParams(routeSpec, reqInfo.Query)
-
-	queryParams := validation.Params
-
-	// If there are missing required params, return missing params HTML
+	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
 	if !validation.IsValid() {
-		optionDocs, err := selectOptionDocs(ctx, logger, workdir, baseDocs, routeSpec, queryParams, kindProvider)
+		return r.form(ctx, reqInfo, validation.MissingNames)
+	}
+	page := func(entry *serveRenderEntry, docs []config.Document) ([]byte, string, error) {
+		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, cfg.Workdir, docs, cfg.Session), serveContentType, nil
+	}
+
+	key := cacheKey(validation.Params)
+	if entry, ok := r.cache.Get(key); ok {
+		docs, err := r.optionDocs(ctx, validation.Values)
 		if err != nil {
-			return nil, nil, err
+			return nil, "", err
 		}
-		datasetOptions := serve.ResolveDatasetOptions(ctx, workdir, optionDocs, routeSpec, session)
-		html := serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions, engineVersion)
-		return nil, html, nil
+		return page(entry, docs)
 	}
 
-	docs, err := reloadServeDocs(ctx, logger, workdir, baseDocs, queryParams, kindProvider)
+	docs, err := r.templates.Fill(ctx, validation.Values, r.routeSpec.Artifact)
+	var result pipeline.FrameRenderResult
+	if err == nil {
+		if cfg.HostService != nil {
+			hostDocs, err := config.WithValues(docs, validation.Values)
+			if err != nil {
+				return nil, "", err
+			}
+			cfg.HostService.SetDocuments(plugin.DocumentsFromConfig(hostDocs))
+		}
+		result, err = draw(docs, validation.Values)
+	}
+	var refused *config.RefusedValueError
+	if errors.As(err, &refused) {
+		return r.form(ctx, reqInfo, refused.Names)
+	}
 	if err != nil {
-		return nil, nil, err
+		cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
+		return nil, "", err
 	}
+	diagnostics := cfg.Logger.Channel("datasource")
+	if r.routeSpec.Artifact != "" {
+		diagnostics = diagnostics.Channel(r.routeSpec.Artifact)
+	}
+	pipeline.LogDiagnostics(diagnostics, result.Diagnostics)
 
-	return &serveRequestContext{
-		ReqInfo:     reqInfo,
-		QueryParams: queryParams,
-		Docs:        docs,
-	}, nil, nil
+	entry := &serveRenderEntry{
+		frameHTML:   serve.WithStyles(result.FrameHTML),
+		contextHTML: result.ContextHTML,
+		assets:      result.LocalAssets,
+		emitted:     result.EmittedData,
+	}
+	r.cache.Set(key, entry)
+	return page(entry, docs)
 }
 
-// reloadServeDocs returns the documents of a request: the project reloaded
-// with queryParams as variables, or baseDocs when there are none. A rejected
-// request value is not in queryParams.
-func reloadServeDocs(ctx context.Context, logger logx.Logger, workdir string, baseDocs []config.Document, queryParams map[string]string, kindProvider config.KindProvider) ([]config.Document, error) {
-	if len(queryParams) == 0 {
-		return baseDocs, nil
+// form returns the parameter form. names are the params without a usable
+// value, or references that a param provides, like NAME_max.
+func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, names []string) (body []byte, contentType string, err error) {
+	query := maps.Clone(reqInfo.Query)
+	var missing []string
+	for {
+		for _, p := range r.routeSpec.QueryParams {
+			if slices.Contains(names, p.Name) || slices.Contains(names, p.Name+"_max") || slices.Contains(names, p.Name+"_LABEL") {
+				missing = append(missing, p.Name)
+				delete(query, p.Name)
+				delete(query, p.Name+"_max")
+			}
+		}
+		// The options of a select can depend on the values that are left.
+		docs, err := r.optionDocs(ctx, serve.ValidateAndMergeQueryParams(r.routeSpec, query).Values)
+		var refused *config.RefusedValueError
+		if errors.As(err, &refused) {
+			names = refused.Names
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		options := serve.ResolveDatasetOptions(ctx, r.cfg.Workdir, docs, r.routeSpec, r.cfg.Session)
+		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, options, r.cfg.EngineVersion), serveContentType, nil
 	}
-	lookup := config.ChainLookup(config.MapLookup(queryParams), config.EnvLookup())
-	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{
-		Lookup:       lookup,
-		KindProvider: kindProvider,
-	})
-	if err != nil {
-		logger.Errorf("Reload failed with query params: %v", err)
-		return nil, err
-	}
-	return docs, nil
 }
 
-// selectOptionDocs returns the documents to resolve the select options of a
-// route with. Options that come from a DataSet must be resolved with the
-// params of the request, so they need the reloaded documents. A route without
-// such options never reads the documents, and the reload is skipped. This
-// keeps a cached page from reading the manifests again.
-func selectOptionDocs(ctx context.Context, logger logx.Logger, workdir string, baseDocs []config.Document, routeSpec config.LiveRouteSpec, queryParams map[string]string, kindProvider config.KindProvider) ([]config.Document, error) {
-	for _, p := range routeSpec.QueryParams {
+// optionDocs returns the documents to resolve the select options of the route
+// with. Only options that come from a DataSet need the values of the request.
+func (r *serveRequest) optionDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+	for _, p := range r.routeSpec.QueryParams {
 		if p.Options != nil && p.Options.Dataset != "" {
-			return reloadServeDocs(ctx, logger, workdir, baseDocs, queryParams, kindProvider)
+			return r.templates.Fill(ctx, values, r.routeSpec.Artifact)
 		}
 	}
-	return baseDocs, nil
+	return r.cfg.BaseDocs, nil
 }
 
 // serveRouteConfig holds configuration for setting up serve routes.
@@ -436,10 +454,6 @@ type serveRouteConfig struct {
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
 	PWA *serve.PWAContent
-	// LayoutPageTemplates holds, per route path, the layoutPages with the
-	// query param references in entry params not yet filled in. See
-	// loadLayoutPageTemplates. May be nil.
-	LayoutPageTemplates map[string]config.LayoutPagesOrRefs
 }
 
 // serveRouteSetup holds the results of route setup.
@@ -450,6 +464,11 @@ type serveRouteSetup struct {
 
 // setupServeRoutes builds the route map and root content function from a LiveReportArtefact.
 func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
+	// The manifests are parsed once. Requests only fill in their values.
+	templates, err := config.NewRequestTemplates(cfg.BaseDocs, cfg.LiveArtefact.Spec.QueryParamNames(), cfg.KindProvider)
+	if err != nil {
+		return nil, err
+	}
 	renderCache := newServeRenderCache()
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
@@ -463,44 +482,21 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	var renderMu sync.Mutex
 
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
-		routePath := path
-		routeSpec := route
-
+		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, routePath: path, routeSpec: route}
+		answer := request.layoutPages
 		if route.Artifact != "" {
-			art, ok := cfg.ArtefactMap[route.Artifact]
-			if !ok {
+			if _, ok := cfg.ArtefactMap[route.Artifact]; !ok {
 				return nil, fmt.Errorf("route %q references unknown artefact %q", path, route.Artifact)
 			}
-			routeArt := art
-
-			routeMap[routePath] = func(reqCtx context.Context) ([]byte, string, error) {
-				if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
-					return nil, "", err
-				}
-				renderMu.Lock()
-				defer renderMu.Unlock()
-				return serveRenderHandler(
-					reqCtx, cfg.Logger, renderCache, cfg.Workdir, cfg.BaseDocs, routeArt,
-					cfg.LiveArtefact, routePath, routeSpec, cfg.QueryLogger, cfg.EngineVersion, cfg.Session,
-					cfg.KindProvider, cfg.PluginOptions, cfg.PostRenderHTMLHook, cfg.PostDatasetHook, cfg.HostService,
-				)
+			answer = request.artefact
+		}
+		routeMap[path] = func(reqCtx context.Context) ([]byte, string, error) {
+			if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
+				return nil, "", err
 			}
-		} else {
-			routeLayoutPages := route.LayoutPages
-			routeTemplates := cfg.LayoutPageTemplates[path]
-
-			routeMap[routePath] = func(reqCtx context.Context) ([]byte, string, error) {
-				if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
-					return nil, "", err
-				}
-				renderMu.Lock()
-				defer renderMu.Unlock()
-				return serveLayoutPagesHandler(
-					reqCtx, cfg.Logger, renderCache, cfg.Workdir, cfg.BaseDocs, routeLayoutPages, routeTemplates,
-					cfg.LiveArtefact, routePath, routeSpec, cfg.QueryLogger, cfg.EngineVersion, cfg.Session,
-					cfg.KindProvider, cfg.PluginOptions, cfg.PostRenderHTMLHook, cfg.PostDatasetHook, cfg.HostService,
-				)
-			}
+			renderMu.Lock()
+			defer renderMu.Unlock()
+			return answer(reqCtx)
 		}
 	}
 
@@ -513,44 +509,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 		routeMap["/sw.js"] = httpserver.StaticContent(cfg.PWA.ServiceWorker, "text/javascript; charset=utf-8")
 	}
 
-	setup := &serveRouteSetup{RouteMap: routeMap}
-
-	// Set default content function for root if "/" is in routes
-	if rootRoute, ok := cfg.LiveArtefact.Spec.Routes["/"]; ok {
-		rootSpec := rootRoute
-		if rootRoute.Artifact != "" {
-			rootArt := cfg.ArtefactMap[rootRoute.Artifact]
-			setup.RootContent = func(reqCtx context.Context) ([]byte, string, error) {
-				if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
-					return nil, "", err
-				}
-				renderMu.Lock()
-				defer renderMu.Unlock()
-				return serveRenderHandler(
-					reqCtx, cfg.Logger, renderCache, cfg.Workdir, cfg.BaseDocs, rootArt,
-					cfg.LiveArtefact, "/", rootSpec, cfg.QueryLogger, cfg.EngineVersion, cfg.Session,
-					cfg.KindProvider, cfg.PluginOptions, cfg.PostRenderHTMLHook, cfg.PostDatasetHook, cfg.HostService,
-				)
-			}
-		} else {
-			rootLayoutPages := rootRoute.LayoutPages
-			rootTemplates := cfg.LayoutPageTemplates["/"]
-			setup.RootContent = func(reqCtx context.Context) ([]byte, string, error) {
-				if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
-					return nil, "", err
-				}
-				renderMu.Lock()
-				defer renderMu.Unlock()
-				return serveLayoutPagesHandler(
-					reqCtx, cfg.Logger, renderCache, cfg.Workdir, cfg.BaseDocs, rootLayoutPages, rootTemplates,
-					cfg.LiveArtefact, "/", rootSpec, cfg.QueryLogger, cfg.EngineVersion, cfg.Session,
-					cfg.KindProvider, cfg.PluginOptions, cfg.PostRenderHTMLHook, cfg.PostDatasetHook, cfg.HostService,
-				)
-			}
-		}
-	}
-
-	return setup, nil
+	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"]}, nil
 }
 
 // resolveServeDataMode validates the --data-mode value of serve. An empty
@@ -739,348 +698,65 @@ func (c *serveRenderCache) data(kind, name, hash string) ([]byte, bool) {
 	return nil, false
 }
 
-// serveRenderHandler handles on-demand rendering for a route with query param substitution.
-func serveRenderHandler(
-	ctx context.Context,
-	logger logx.Logger,
-	cache *serveRenderCache,
-	workdir string,
-	baseDocs []config.Document,
-	artifact config.Artifact,
-	liveArtefact config.LiveArtefact,
-	routePath string,
-	routeSpec config.LiveRouteSpec,
-	queryLogger func(string),
-	engineVersion string,
-	session *duckdb.Session,
-	kindProvider config.KindProvider,
-	pluginOpts *render.PluginOptions,
-	postRenderHook func(context.Context, []byte) ([]byte, error),
-	postDatasetHook func(context.Context, []pipeline.DatasetPayload) error,
-	hostService *plugin.BinoHostServer,
-) (body []byte, contentType string, err error) {
-	// Extract query parameters from request context
-	reqInfo := httpserver.GetRequestInfo(ctx)
-
-	// Validate and merge query parameters
-	validation := serve.ValidateAndMergeQueryParams(routeSpec, reqInfo.Query)
-	queryParams := validation.Params
-
-	// If there are missing required params, show the sidebar with error indicators
-	if !validation.IsValid() {
-		// Resolve dataset options for select parameters (needed for sidebar)
-		optionDocs, err := selectOptionDocs(ctx, logger, workdir, baseDocs, routeSpec, queryParams, kindProvider)
+// artefact answers a request to a route with a ReportArtefact.
+func (r *serveRequest) artefact(ctx context.Context) (body []byte, contentType string, err error) {
+	name := r.routeSpec.Artifact
+	// The default of one route can be a request value on another one.
+	cacheKey := func(params map[string]string) string { return r.routePath + " " + buildCacheKey(name, params) }
+	return r.handle(ctx, cacheKey, func(docs []config.Document, _ config.QueryValues) (pipeline.FrameRenderResult, error) {
+		artefacts, err := config.CollectArtefacts(docs)
 		if err != nil {
-			return nil, "", err
+			return pipeline.FrameRenderResult{}, err
 		}
-		datasetOptions := serve.ResolveDatasetOptions(ctx, workdir, optionDocs, routeSpec, session)
-		return serve.BuildMissingParamsHTML(liveArtefact, routePath, routeSpec, reqInfo.RawQuery, validation.MissingNames, datasetOptions, engineVersion), "text/html; charset=utf-8", nil
+		i := slices.IndexFunc(artefacts, func(a config.Artifact) bool { return a.Document.Name == name })
+		if i < 0 {
+			return pipeline.FrameRenderResult{}, fmt.Errorf("artefact %s not found", name)
+		}
+		cfg := r.cfg
+		return pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, cfg.Workdir, docs, artefacts[i], spec.ModeServe, pipeline.FrameRenderOptions{
+			QueryLogger:        cfg.QueryLogger,
+			EngineVersion:      cfg.EngineVersion,
+			Session:            cfg.Session,
+			PluginOptions:      cfg.PluginOptions,
+			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
+			PostDatasetHook:    cfg.PostDatasetHook,
+		})
+	})
+}
+
+// layoutPages answers a request to a route with layoutPages.
+func (r *serveRequest) layoutPages(ctx context.Context) (body []byte, contentType string, err error) {
+	// Two routes can list the same pages and still render differently: in
+	// another order, or with entry params that take different query params.
+	cacheKey := func(params map[string]string) string {
+		return r.routePath + " " + buildLayoutPagesCacheKey(r.routeSpec.LayoutPages, params)
 	}
-
-	// Build cache key from artifact name + sorted query params
-	cacheKey := buildCacheKey(artifact.Document.Name, queryParams)
-
-	// Try cache first
-	if entry, ok := cache.Get(cacheKey); ok {
-		optionDocs, err := selectOptionDocs(ctx, logger, workdir, baseDocs, routeSpec, queryParams, kindProvider)
+	return r.handle(ctx, cacheKey, func(docs []config.Document, values config.QueryValues) (pipeline.FrameRenderResult, error) {
+		cfg := r.cfg
+		// Select the route's pages like a ReportArtefact does: globs, entry
+		// params, a page listed more than once, and route order.
+		refs := r.templates.LayoutPages(cfg.LiveArtefact.Document.Name, r.routePath, r.routeSpec.LayoutPages, values)
+		selected, err := pipeline.SelectLayoutPages(withQueryParamDefaults(selectablePages(docs, cfg.BaseDocs), values), refs)
 		if err != nil {
-			return nil, "", err
+			return pipeline.FrameRenderResult{}, err
 		}
-		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, liveArtefact, routePath, routeSpec, reqInfo.RawQuery, workdir, optionDocs, session), "text/html; charset=utf-8", nil
-	}
-
-	// If we have query params, reload documents with query params as variables
-	docs, err := reloadServeDocs(ctx, logger, workdir, baseDocs, queryParams, kindProvider)
-	if err != nil {
-		return nil, "", err
-	}
-	currentArtefact := artifact
-	if len(queryParams) > 0 {
-		// Update host service with reloaded documents.
-		if hostService != nil {
-			hostService.SetDocuments(plugin.DocumentsFromConfig(docs))
-		}
-
-		// Re-collect artifacts to get the one with expanded query params
-		artifacts, err := config.CollectArtefacts(docs)
-		if err != nil {
-			logger.Errorf("Collect artefacts failed for %s: %v", artifact.Document.Name, err)
-			return nil, "", err
-		}
-
-		// Find the matching artifact by name
-		found := false
-		for _, a := range artifacts {
-			if a.Document.Name == artifact.Document.Name {
-				currentArtefact = a
-				found = true
-				break
-			}
-		}
-		if !found {
-			logger.Errorf("Artefact %s not found after reload", artifact.Document.Name)
-			return nil, "", fmt.Errorf("artefact %s not found after reload", artifact.Document.Name)
-		}
-	}
-
-	// Render the artifact with serve mode for constraint evaluation
-	renderResult, err := pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, workdir, docs, currentArtefact, spec.ModeServe, pipeline.FrameRenderOptions{
-		QueryLogger:        queryLogger,
-		EngineVersion:      engineVersion,
-		Session:            session,
-		PluginOptions:      pluginOpts,
-		PostRenderHTMLHook: postRenderHook,
-		PostDatasetHook:    postDatasetHook,
+		return pipeline.RenderHTMLFrameAndContext(ctx, selected, pipeline.RenderOptions{
+			Workdir:            cfg.Workdir,
+			Mode:               pipeline.RenderModeServe,
+			EngineVersion:      cfg.EngineVersion,
+			QueryLogger:        cfg.QueryLogger,
+			Session:            cfg.Session,
+			PluginOptions:      cfg.PluginOptions,
+			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
+			PostDatasetHook:    cfg.PostDatasetHook,
+		})
 	})
-	if err != nil {
-		logger.Errorf("Render failed for %s: %v", artifact.Document.Name, err)
-		return nil, "", err
-	}
-
-	pipeline.LogDiagnostics(logger.Channel("datasource").Channel(artifact.Document.Name), renderResult.Diagnostics)
-
-	// Apply serve styles
-	frameHTML := serve.WithStyles(renderResult.FrameHTML)
-	contextHTML := renderResult.ContextHTML
-
-	// Cache the result
-	cache.Set(cacheKey, &serveRenderEntry{
-		frameHTML:   frameHTML,
-		contextHTML: contextHTML,
-		assets:      renderResult.LocalAssets,
-		emitted:     renderResult.EmittedData,
-	})
-
-	return serve.BuildHTML(ctx, frameHTML, contextHTML, liveArtefact, routePath, routeSpec, reqInfo.RawQuery, workdir, docs, session), "text/html; charset=utf-8", nil
-}
-
-// serveLayoutPagesHandler handles on-demand rendering for a route with layoutPages.
-func serveLayoutPagesHandler(
-	ctx context.Context,
-	logger logx.Logger,
-	cache *serveRenderCache,
-	workdir string,
-	baseDocs []config.Document,
-	layoutPages config.LayoutPagesOrRefs,
-	templates config.LayoutPagesOrRefs,
-	liveArtefact config.LiveArtefact,
-	routePath string,
-	routeSpec config.LiveRouteSpec,
-	queryLogger func(string),
-	engineVersion string,
-	session *duckdb.Session,
-	kindProvider config.KindProvider,
-	pluginOpts *render.PluginOptions,
-	postRenderHook func(context.Context, []byte) ([]byte, error),
-	postDatasetHook func(context.Context, []pipeline.DatasetPayload) error,
-	hostService *plugin.BinoHostServer,
-) (body []byte, contentType string, err error) {
-	// Process query parameters and reload documents if needed
-	reqCtx, missingParamsHTML, err := prepareServeRequest(ctx, logger, workdir, baseDocs, routeSpec, liveArtefact, routePath, session, kindProvider, engineVersion)
-	if err != nil {
-		return nil, "", err
-	}
-	if missingParamsHTML != nil {
-		return missingParamsHTML, "text/html; charset=utf-8", nil
-	}
-
-	// Update host service with reloaded documents (when query params caused a reload).
-	if hostService != nil && len(reqCtx.QueryParams) > 0 {
-		hostService.SetDocuments(plugin.DocumentsFromConfig(reqCtx.Docs))
-	}
-
-	// Build cache key from route + layout pages + sorted query params. Two
-	// routes can list the same pages and still render differently: in another
-	// order, or with entry params that take different query params.
-	cacheKey := routePath + " " + buildLayoutPagesCacheKey(layoutPages, reqCtx.QueryParams)
-
-	// Try cache first
-	if entry, ok := cache.Get(cacheKey); ok {
-		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, liveArtefact, routePath, routeSpec, reqCtx.ReqInfo.RawQuery, workdir, reqCtx.Docs, session), "text/html; charset=utf-8", nil
-	}
-
-	// Select the route's pages like a ReportArtefact does: globs, entry params,
-	// a page listed more than once, and route order.
-	pageParams := plainQueryParams(reqCtx.QueryParams, routeSpec.GetQueryParamDefaults())
-	docs := withQueryParamDefaults(selectablePages(reqCtx.Docs, baseDocs), pageParams)
-	refs := resolveLayoutPageParams(layoutPages, templates, pageParams)
-	// An entry param has no effect on a page that declares no params, but it
-	// makes the selector expand the page. Such a page was never expanded, and
-	// its text can hold request values from the reload.
-	declaresParams := make(map[string]bool)
-	for _, doc := range docs {
-		if doc.Kind == "LayoutPage" && len(doc.Params) > 0 {
-			declaresParams[doc.Name] = true
-		}
-	}
-	for i := range refs {
-		if !declaresParams[refs[i].Page] {
-			refs[i].Params = nil
-		}
-	}
-	selectedDocs, err := pipeline.SelectLayoutPages(docs, refs)
-	if err != nil {
-		logger.Errorf("Select layoutPages failed for route %s: %v", routePath, err)
-		return nil, "", err
-	}
-	// The selector expanded the page params. Without their declarations the
-	// renderer does not expand the pages a second time. That pass would read
-	// a request value next to a "$" of the page text as a variable reference.
-	for i := range selectedDocs {
-		if selectedDocs[i].Kind == "LayoutPage" {
-			selectedDocs[i].Params = nil
-		}
-	}
-
-	// Render the selected layout pages directly
-	renderResult, err := pipeline.RenderHTMLFrameAndContext(ctx, selectedDocs, pipeline.RenderOptions{
-		Workdir:            workdir,
-		Mode:               pipeline.RenderModeServe,
-		EngineVersion:      engineVersion,
-		QueryLogger:        queryLogger,
-		Session:            session,
-		PluginOptions:      pluginOpts,
-		PostRenderHTMLHook: postRenderHook,
-		PostDatasetHook:    postDatasetHook,
-	})
-	if err != nil {
-		logger.Errorf("Render failed for layoutPages: %v", err)
-		return nil, "", err
-	}
-
-	pipeline.LogDiagnostics(logger.Channel("datasource"), renderResult.Diagnostics)
-
-	// Apply serve styles
-	frameHTML := serve.WithStyles(renderResult.FrameHTML)
-	contextHTML := renderResult.ContextHTML
-
-	// Cache the result
-	cache.Set(cacheKey, &serveRenderEntry{
-		frameHTML:   frameHTML,
-		contextHTML: contextHTML,
-		assets:      renderResult.LocalAssets,
-		emitted:     renderResult.EmittedData,
-	})
-
-	return serve.BuildHTML(ctx, frameHTML, contextHTML, liveArtefact, routePath, routeSpec, reqCtx.ReqInfo.RawQuery, workdir, reqCtx.Docs, session), "text/html; charset=utf-8", nil
-}
-
-// loadLayoutPageTemplates loads the project once more, with every reference to
-// a query param of the LiveReportArtefact kept, and returns the layoutPages of
-// each route from that load, with the references as ${NAME} text. A request
-// fills its query params into these entry params. The startup load has already
-// replaced the references. The documents reloaded for a request are not used
-// for this: request values are put into their text and could add or change
-// entries.
-// Returns nil when no entry has params or the load does not match the routes.
-// The entry params then stay as the startup load resolved them.
-func loadLayoutPageTemplates(ctx context.Context, logger logx.Logger, workdir string, kindProvider config.KindProvider, live config.LiveArtefact) map[string]config.LayoutPagesOrRefs {
-	// A marker stands in for each reference while the YAML is parsed: ${NAME}
-	// itself is not valid in a flow mapping. A name cannot hold the "." that
-	// ends the marker, so no marker starts like another.
-	markers := make(map[string]string)
-	var toReference []string
-	hasParams := false
-	for _, route := range live.Spec.Routes {
-		for _, p := range route.QueryParams {
-			for _, name := range []string{p.Name, p.Name + "_LABEL"} {
-				markers[name] = "bino-query-param." + name + "."
-				toReference = append(toReference, markers[name], "${"+name+"}")
-			}
-		}
-		for _, ref := range route.LayoutPages {
-			hasParams = hasParams || len(ref.Params) > 0
-		}
-	}
-	if !hasParams {
-		return nil
-	}
-	unavailable := func(reason any) map[string]config.LayoutPagesOrRefs {
-		logger.Warnf("LiveReportArtefact %s: query params are not passed to layoutPages entry params: %v", live.Document.Name, reason)
-		return nil
-	}
-
-	// Lenient: a marker is not valid where the schema wants a number.
-	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{
-		Lookup:       config.ChainLookup(config.MapLookup(markers), config.EnvLookup()),
-		KindProvider: kindProvider,
-		Lenient:      true,
-	})
-	if err != nil {
-		return unavailable(err)
-	}
-	i := slices.IndexFunc(docs, func(doc config.Document) bool {
-		return doc.Kind == "LiveReportArtefact" && doc.Name == live.Document.Name
-	})
-	// Only the routes are read: elsewhere a marker may sit where a number is wanted.
-	var loaded struct {
-		Spec struct {
-			Routes map[string]struct {
-				LayoutPages config.LayoutPagesOrRefs `json:"layoutPages"`
-			} `json:"routes"`
-		} `json:"spec"`
-	}
-	if i < 0 {
-		return unavailable("the second load of the manifests does not have it")
-	}
-	if err := json.Unmarshal(docs[i].Raw, &loaded); err != nil {
-		return unavailable(err)
-	}
-	references := strings.NewReplacer(toReference...)
-	templates := make(map[string]config.LayoutPagesOrRefs, len(live.Spec.Routes))
-	for path, route := range live.Spec.Routes {
-		if len(loaded.Spec.Routes[path].LayoutPages) != len(route.LayoutPages) {
-			return unavailable("the second load of the manifests does not match the routes")
-		}
-		templates[path] = loaded.Spec.Routes[path].LayoutPages
-		for _, ref := range templates[path] {
-			for name, value := range ref.Params {
-				ref.Params[name] = references.Replace(value)
-			}
-		}
-	}
-	return templates
-}
-
-// plainQueryParams returns the query params that may become page params, as
-// text for the page JSON: a page param is put into the JSON text of the page,
-// so a quote in a request value would end the string it sits in.
-// The page selector also expands entry params against the server environment.
-// A request value that such an expansion would change is not used: one with a
-// variable reference, or with the marker the expansion uses for an escaped
-// "${". The default of the query param takes its place, as if the value was
-// not sent. Query params that the reload puts into the manifest text do not
-// pass through here.
-func plainQueryParams(queryParams, defaults map[string]string) map[string]string {
-	plain := make(map[string]string, len(queryParams))
-	for name, value := range queryParams {
-		if !expandsToItself(value) {
-			var hasDefault bool
-			if value, hasDefault = defaults[name]; !hasDefault {
-				continue
-			}
-		}
-		plain[name] = jsonText(value)
-	}
-	return plain
-}
-
-// jsonText returns s as the content of a JSON string, without the quotes.
-// "&", "<" and ">" stay as they are: a select param finds its label by
-// comparing this text with the option values.
-func jsonText(s string) string {
-	var quoted strings.Builder
-	encoder := json.NewEncoder(&quoted)
-	encoder.SetEscapeHTML(false)
-	encoder.Encode(s) //nolint:errcheck // a string always encodes
-	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(quoted.String()), `"`), `"`)
 }
 
 // selectablePages returns docs without the LayoutPages that a route must not
 // select.
-// A page that the startup load does not have: the reload for a request puts
-// request values into the manifest text, and a value can add a document
-// there. Such a page must not match a glob of the route.
+// A page that the startup load does not have: its name takes a query param.
+// Such a page must not match a glob of the route.
 // A page whose constraints rule out serve mode: pages may share a name when
 // their constraints differ, and the selector keeps one page per name. A
 // constraint on labels or spec cannot be evaluated, a route has neither, so
@@ -1105,63 +781,10 @@ func selectablePages(docs, baseDocs []config.Document) []config.Document {
 	})
 }
 
-// resolveLayoutPageParams returns the route entries with the params for this
-// request: the ${NAME} references of the templates are filled with the query
-// params, then the environment. Page names, count and order are always those
-// of layoutPages, the startup load. Without templates its entry params are
-// used, with the references the loader kept as text.
-func resolveLayoutPageParams(layoutPages, templates config.LayoutPagesOrRefs, queryParams map[string]string) config.LayoutPagesOrRefs {
-	noTemplates := templates == nil
-	if noTemplates {
-		templates = layoutPages
-	}
-	lookup := config.ChainLookup(config.MapLookup(queryParams), config.EnvLookup())
-	refs := slices.Clone(layoutPages)
-	for i, ref := range refs {
-		if len(templates[i].Params) == 0 {
-			continue
-		}
-		params := make(map[string]string, len(templates[i].Params))
-		for name, template := range templates[i].Params {
-			// A reference without a value is empty next to one that has a
-			// value. Its inline default is not known here.
-			found := false
-			value, missing := config.ExpandVars(template, func(name string) (string, bool) {
-				v, ok := lookup(name)
-				found = found || ok
-				return v, ok
-			})
-			resolved := (len(missing) == 0 || found) && expandsToItself(value)
-			if !resolved {
-				// No reference has a value, or request values join to a
-				// reference: the startup load holds the inline default.
-				value = ref.Params[name]
-			}
-			// An empty startup value can be a reference that the startup
-			// load replaced. The page default applies then.
-			if (!resolved || noTemplates) && (value == "" || !expandsToItself(value)) {
-				continue
-			}
-			params[name] = value
-		}
-		refs[i].Params = params
-	}
-	return refs
-}
-
-// expandsToItself reports whether another variable expansion leaves s as it is.
-func expandsToItself(s string) bool {
-	expanded, _ := config.ExpandVars(s, func(string) (string, bool) { return "", false })
-	return expanded == s
-}
-
 // withQueryParamDefaults makes each query param the default of the LayoutPage
 // param with the same name. The page selector then uses it wherever a
 // layoutPages entry does not set that param itself.
-func withQueryParamDefaults(docs []config.Document, queryParams map[string]string) []config.Document {
-	if len(queryParams) == 0 {
-		return docs
-	}
+func withQueryParamDefaults(docs []config.Document, values config.QueryValues) []config.Document {
 	result := slices.Clone(docs)
 	for i, doc := range result {
 		if doc.Kind != "LayoutPage" || len(doc.Params) == 0 {
@@ -1169,7 +792,10 @@ func withQueryParamDefaults(docs []config.Document, queryParams map[string]strin
 		}
 		params := slices.Clone(doc.Params)
 		for j, param := range params {
-			if value, ok := queryParams[param.Name]; ok {
+			_, sent := values.Sent[param.Name]
+			_, hasDefault := values.Defaults[param.Name]
+			if sent || hasDefault {
+				value := config.QueryReference(param.Name)
 				params[j].Default = &value
 			}
 		}

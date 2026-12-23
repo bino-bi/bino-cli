@@ -214,6 +214,29 @@ func TestCheckAnnotationSupport(t *testing.T) {
 	}
 }
 
+func TestCheckServeSupport(t *testing.T) {
+	cases := []struct {
+		version string
+		ok      bool
+	}{
+		{"v1.0.0-next.28", true},
+		{"1.0.0-next.100", true},
+		{"v0.50.0", true},
+		{"v1.0.0", true},
+		{"v1.0.0-next.27", false},
+		{"v1.0.0-next.3", false},
+		{"v1.0.0-alpha.19", false},
+		{"v0.49.0", false},
+		{"", true}, // nothing resolved: not this check's job
+		{"junk", true},
+	}
+	for _, c := range cases {
+		if err := CheckServeSupport(c.version); (err == nil) != c.ok {
+			t.Errorf("CheckServeSupport(%q) = %v, want ok=%v", c.version, err, c.ok)
+		}
+	}
+}
+
 func TestCheckGridCellLayoutSupport(t *testing.T) {
 	cases := []struct {
 		version string
@@ -419,6 +442,7 @@ func TestFeatureGates_ReleaseLine(t *testing.T) {
 	}
 	checks := map[string]func(string) error{
 		"annotations":        CheckAnnotationSupport,
+		"serve":              CheckServeSupport,
 		"grid cell layout":   CheckGridCellLayoutSupport,
 		"small multiple":     CheckSmallMultipleCardSupport,
 		"op sentiment":       CheckOperationSentimentSupport,

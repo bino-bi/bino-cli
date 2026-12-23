@@ -32,6 +32,21 @@ var ParamCapableKinds = map[string]struct{}{
 //
 // Returns the expanded content and the effective parameter values.
 func ExpandDocParams(raw json.RawMessage, declared []LayoutPageParamSpec, refParams map[string]string) (expanded json.RawMessage, effective map[string]string) {
+	effectiveParams := effectiveParamValues(declared, refParams, func(value string) string { return value })
+
+	// Params first, ENV as the fallback for non-param vars
+	lookup := ChainLookup(
+		MapLookup(effectiveParams),
+		EnvLookup(),
+	)
+	expandedContent, _ := ExpandVars(string(raw), lookup)
+
+	return json.RawMessage(expandedContent), effectiveParams
+}
+
+// effectiveParamValues builds the param values of a document. text returns
+// what a value stands for, to find the label of a select option.
+func effectiveParamValues(declared []LayoutPageParamSpec, refParams map[string]string, text func(value string) string) map[string]string {
 	envLookup := EnvLookup()
 
 	// Step 1: Expand param values themselves (they may contain ${VAR} from ENV)
@@ -50,40 +65,30 @@ func ExpandDocParams(raw json.RawMessage, declared []LayoutPageParamSpec, refPar
 			effectiveParams[def.Name] = v
 			// For select params, also set the _LABEL variant
 			if def.Type == "select" && def.Options != nil {
-				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, v)
+				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, v, text)
 			}
 		} else if def.Default != nil {
 			effectiveParams[def.Name] = *def.Default
 			// For select params with default, also set the label
 			if def.Type == "select" && def.Options != nil {
-				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, *def.Default)
+				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, *def.Default, text)
 			}
 		} else if envVal, found := envLookup(def.Name); found {
 			// Param comes from environment variable - still look up its label
 			effectiveParams[def.Name] = envVal
 			if def.Type == "select" && def.Options != nil {
-				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, envVal)
+				effectiveParams[def.Name+"_LABEL"] = lookupSelectLabel(def.Options.Items, envVal, text)
 			}
 		}
 	}
-
-	// Step 3: Create lookup chain: params > ENV (fallback for non-param vars)
-	lookup := ChainLookup(
-		MapLookup(effectiveParams),
-		envLookup,
-	)
-
-	// Step 4: Expand document content
-	expandedContent, _ := ExpandVars(string(raw), lookup)
-
-	return json.RawMessage(expandedContent), effectiveParams
+	return effectiveParams
 }
 
 // lookupSelectLabel finds the label for a given value in a list of select option items.
 // If the value is not found or has no label, the value itself is returned.
-func lookupSelectLabel(items []LayoutPageParamOptionItem, value string) string {
+func lookupSelectLabel(items []LayoutPageParamOptionItem, value string, text func(value string) string) string {
 	for _, item := range items {
-		if item.Value == value {
+		if item.Value == text(value) {
 			if item.Label != "" {
 				return item.Label
 			}

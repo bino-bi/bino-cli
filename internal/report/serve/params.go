@@ -8,10 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
@@ -21,8 +21,9 @@ import (
 
 // QueryParamValidationResult holds the result of query parameter validation.
 type QueryParamValidationResult struct {
-	Params       map[string]string // Merged parameters (request values + defaults)
-	MissingNames []string          // Names of missing required parameters and of parameters with a rejected value
+	Params       map[string]string  // Merged parameters (request values + defaults)
+	Values       config.QueryValues // The same parameters, with request values and defaults apart
+	MissingNames []string           // Names of missing required parameters and of parameters with a rejected value
 }
 
 // IsValid returns true if no required parameter is missing and no value was rejected.
@@ -33,12 +34,13 @@ func (r QueryParamValidationResult) IsValid() bool {
 // ValidateAndMergeQueryParams validates query parameters against route spec.
 // Returns merged params (request values + defaults) and list of missing required params.
 // Missing params are reported in the result, not as an error.
-// A request value that breaks the declared type or options, or the rule for free text, is not merged; its param is listed as missing too.
-// Defaults are not checked.
+// A request value that breaks the declared type or options is not merged; its param is listed as missing too.
+// Defaults are not checked. A request value that equals the default counts as the default.
 // For select type params with static items, also adds {name}_LABEL with the label from the option item.
 func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery map[string][]string) QueryParamValidationResult {
 	result := QueryParamValidationResult{
 		Params:       make(map[string]string),
+		Values:       config.QueryValues{Sent: make(map[string]config.QueryValue), Defaults: make(map[string]string)},
 		MissingNames: nil,
 	}
 
@@ -57,16 +59,12 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 			result.Params[name+"_LABEL"] = lookupLiveSelectLabel(s.Options.Items, defaultVal)
 		}
 	}
+	maps.Copy(result.Values.Defaults, result.Params)
 
 	// Override with request values (only for declared params)
 	for _, p := range routeSpec.QueryParams {
 		spec := valueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
-		if valid && isFreeText(p) {
-			// The parameter form trims a default before it sends it back.
-			isDefault := p.Default != nil && (value == *p.Default || value == strings.TrimSpace(*p.Default))
-			valid = isDefault || isPlainText(value)
-		}
 		var maxValue string
 		var maxSent bool
 		if valid && p.Type == "number_range" {
@@ -82,14 +80,19 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 			result.MissingNames = append(result.MissingNames, p.Name)
 			continue
 		}
-		if maxSent {
-			result.Params[p.Name+"_max"] = maxValue
+		send := func(name, text string) {
+			result.Params[name] = text
+			result.Values.Sent[name] = config.QueryValue{Text: text, Limited: !isFreeText(p)}
 		}
-		if sent {
-			result.Params[p.Name] = value
+		if maxSent {
+			send(p.Name+"_max", maxValue)
+		}
+		// The parameter form trims a default before it sends it back.
+		if sent && (p.Default == nil || value != *p.Default && value != strings.TrimSpace(*p.Default)) {
+			send(p.Name, value)
 			// Add _LABEL for select params with static items
 			if p.Type == "select" && p.Options != nil && len(p.Options.Items) > 0 {
-				result.Params[p.Name+"_LABEL"] = lookupLiveSelectLabel(p.Options.Items, value)
+				send(p.Name+"_LABEL", lookupLiveSelectLabel(p.Options.Items, value))
 			}
 		}
 	}
@@ -114,6 +117,8 @@ func requestValue(requestQuery map[string][]string, name string, spec config.Lay
 	}
 	err := config.CheckParamValue("query", name, values[0], spec)
 	switch {
+	case !config.ValidRequestText(values[0]):
+		return "", false, false
 	case err == nil:
 		return values[0], true, true
 	case values[0] == "":
@@ -133,40 +138,6 @@ func isFreeText(p config.LiveQueryParamSpec) bool {
 	default:
 		return true
 	}
-}
-
-// isPlainText reports whether value is empty or plain text that starts with a letter or a digit.
-// Request values become part of manifests and queries, so only a small set of characters is allowed.
-// Some of them still have a meaning outside quotes.
-func isPlainText(value string) bool {
-	if strings.Contains(value, "..") || strings.Contains(value, "--") || strings.Contains(value, "//") {
-		return false
-	}
-	runes := []rune(value)
-	for i, r := range runes {
-		switch {
-		case unicode.IsLetter(r), unicode.IsDigit(r):
-		case i == 0:
-			return false
-		case r == ':':
-			if !unicode.IsDigit(runes[i-1]) || i+1 == len(runes) || !unicode.IsDigit(runes[i+1]) {
-				return false
-			}
-		case r == '%':
-			// A percent-encoded character
-			if i+2 < len(runes) && isHexDigit(runes[i+1]) && isHexDigit(runes[i+2]) {
-				return false
-			}
-		case unicode.IsMark(r), strings.ContainsRune(" .,&@+/_-", r):
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func isHexDigit(r rune) bool {
-	return strings.ContainsRune("0123456789abcdefABCDEF", r)
 }
 
 // valueCheckSpec adapts a query param to the spec config.CheckParamValue takes.
