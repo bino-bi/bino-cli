@@ -39,6 +39,9 @@ spec:
           options:
             min: 0
             max: 10
+        - name: NOTE
+          type: string
+          optional: true
 `
 	routes := []struct {
 		name   string
@@ -55,7 +58,10 @@ spec:
 		{"select value outside items", url.Values{"REGION": {"MARS"}}, "REGION"},
 		{"number with trailing text", url.Values{"REGION": {"DACH"}, "SALT": {"1 OR 1=1"}}, "SALT"},
 		{"number above max", url.Values{"REGION": {"DACH"}, "SALT": {"11"}}, "SALT"},
-		{"valid values", url.Values{"REGION": {"DACH"}, "SALT": {"1"}}, ""},
+		{"text with a quote", url.Values{"REGION": {"DACH"}, "NOTE": {"O'Brien"}}, "NOTE"},
+		{"text with a bracket", url.Values{"REGION": {"DACH"}, "NOTE": {"Nord (West)"}}, "NOTE"},
+		{"text with a dollar sign", url.Values{"REGION": {"DACH"}, "NOTE": {"US$"}}, "NOTE"},
+		{"valid values", url.Values{"REGION": {"DACH"}, "SALT": {"1"}, "NOTE": {"Müller & Co"}}, ""},
 	}
 
 	ctx := context.Background()
