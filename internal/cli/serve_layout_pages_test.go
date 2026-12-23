@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -143,6 +145,8 @@ spec:
       queryParams:
         - name: CAT
           default: "x"
+        - name: VARIANT
+          default: "other"
     /static:
       layoutPages:
         - page: regional
@@ -207,7 +211,7 @@ spec:
             X: "1"
       queryParams:
         - name: CAT
-          default: "x"
+          default: "\${BINO_TEST_SERVER_VALUE}"
     /cover:
       layoutPages:
         - cover
@@ -216,7 +220,7 @@ spec:
         - budget
       queryParams:
         - name: AMOUNT
-          default: "0"
+          default: "{BINO_TEST_SERVER_VALUE}"
     /joined:
       layoutPages:
         - page: regional
@@ -224,9 +228,9 @@ spec:
             REGION: "${AREA}${ZONE}"
       queryParams:
         - name: AREA
-          default: "EU"
+          default: "$"
         - name: ZONE
-          default: ""
+          default: "{BINO_TEST_SERVER_VALUE}"
     /same-name:
       layoutPages:
         - page: regional
@@ -243,6 +247,18 @@ spec:
       queryParams:
         - name: REGION
           optional: true
+    /pick:
+      layoutPages:
+        - "${PICK:sales-eu}"
+      queryParams:
+        - name: PICK
+          default: "sales-eu"
+    /quoted:
+      layoutPages:
+        - regional
+      queryParams:
+        - name: REGION
+          default: 'the "DE" region'
     /by-name:
       layoutPages:
         - regional
@@ -260,8 +276,7 @@ spec:
         - sales-eu
 `,
 	}
-	// The query param ends the last line of this file, so a request value can
-	// close the string and add a document.
+	// Page note declares no params.
 	files["note.yaml"] = `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
 metadata:
@@ -271,6 +286,17 @@ spec:
     - kind: Text
       spec:
         value: "NOTE-${CAT}"
+`
+	// Only the reload for a request gives this page the name sales-other.
+	files["variant.yaml"] = `apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: sales-${VARIANT:start}
+spec:
+  children:
+    - kind: Text
+      spec:
+        value: "VARIANT-PAGE"
 `
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(workdir, name), []byte(content), 0o644); err != nil {
@@ -284,7 +310,7 @@ spec:
 // and page param names. A reference without a value falls back to them.
 func unsetFixtureEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"REGION", "AREA", "AREA_LABEL", "AREA__X", "ZONE", "AMOUNT", "CAT"} {
+	for _, name := range []string{"REGION", "AREA", "AREA_LABEL", "AREA__X", "ZONE", "AMOUNT", "CAT", "VARIANT", "PICK"} {
 		t.Setenv(name, "") // restores the caller's value after the test
 		os.Unsetenv(name)
 	}
@@ -376,6 +402,15 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 		{name: "same pages in another order", path: "/reversed", warm: "/", want: []string{eu, us}},
 		{name: "glob expands to the matching pages only", path: "/glob", want: []string{eu, us}, notWant: []string{regional, "PRINT-ONLY"}},
 		{
+			name: "glob leaves out a page that only the reload has", path: "/glob-query",
+			want: []string{eu, us}, notWant: []string{"VARIANT-PAGE"},
+		},
+		{
+			name: "request value does not change the page list", path: "/pick",
+			query: url.Values{"PICK": {"sales-us"}}, want: []string{eu}, notWant: []string{us},
+		},
+		{name: "default with quotes stays text", path: "/quoted", want: []string{"REGION-IS-the"}},
+		{
 			name: "of pages with the same name the one for serve renders", path: "/cover",
 			want: []string{"COVER-IS-SERVE"}, notWant: []string{"COVER-IS-BUILD"},
 		},
@@ -444,100 +479,74 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 		})
 	}
 
-	// The reload for a request puts the request values into the manifest text.
-	// This value closes the string of the entry param and adds a list entry.
-	// The page does not declare NOTE, so the value does not reach the page.
-	t.Run("request value cannot add pages to the route", func(t *testing.T) {
-		_, contextHTML, err := request("/note", url.Values{"AREA": {"US\"\n        - \"sales-*"}})
-		if err != nil {
-			t.Fatalf("request /note: %v", err)
-		}
-		if !strings.Contains(contextHTML, regional) || strings.Contains(contextHTML, "data-bino-page='sales-") {
-			t.Errorf("route /note must render page regional only:\n%s", contextHTML)
-		}
-	})
-
-	// This value closes the string in note.yaml and adds a LayoutPage with a
-	// name that the glob of the route matches.
-	t.Run("request value cannot add a page with a new name to a glob", func(t *testing.T) {
-		injected := "x\"\n---\napiVersion: bino.bi/v1alpha1\nkind: LayoutPage\nmetadata:\n  name: sales-zzz\nspec:\n  children:\n    - kind: Text\n      spec:\n        value: \"INJECTED"
-		_, contextHTML, err := request("/glob-query", url.Values{"CAT": {injected}})
-		if err != nil {
-			t.Fatalf("request /glob-query: %v", err)
-		}
-		if !strings.Contains(contextHTML, eu) || strings.Contains(contextHTML, "sales-zzz") || strings.Contains(contextHTML, "INJECTED") {
-			t.Errorf("route /glob-query must render the pages of the manifest only:\n%s", contextHTML)
-		}
-	})
-
-	// A page param is put into the JSON text of the page. This value ends the
-	// string it sits in and adds a Table on a DataSet that the page does not use.
-	t.Run("request value cannot add a component to the page", func(t *testing.T) {
-		injected := `x"}},{"kind":"Table","spec":{"dataset":"us_data"}},{"kind":"Text","spec":{"value":"tail`
-		body, contextHTML, err := request("/by-name", url.Values{"REGION": {injected}})
-		if err != nil {
-			t.Fatalf("request /by-name: %v", err)
-		}
-		if strings.Contains(body+contextHTML, "name='us_data'") || !strings.Contains(contextHTML, "REGION-IS-x") {
-			t.Errorf("route /by-name must render the request value as text:\n%s", contextHTML)
-		}
-	})
-
-	// Page params are expanded against the server environment. A request value
-	// that could be read as a variable reference there must not become a page
-	// param: the default of the query param is used, not the request value and
-	// not an environment variable of the same name. The second value carries
-	// the marker that the expansion itself turns into "${".
-	t.Run("request value with a variable reference is not passed to the page", func(t *testing.T) {
-		t.Setenv("BINO_TEST_SERVER_SECRET", "leaked")
-		t.Setenv("AREA", "leaked")
-		t.Setenv("REGION", "leaked")
-		for _, value := range []string{
-			"${BINO_TEST_SERVER_SECRET}",
-			"\x00BINO_ESC_DOLLAR_BRACE\x00BINO_TEST_SERVER_SECRET}",
+	// Each value has a character that free text must not have. The response is
+	// the parameter form, without any report content.
+	t.Run("refused request value shows the parameter form", func(t *testing.T) {
+		for _, tt := range []struct{ path, param, value string }{
+			{"/note", "AREA", `a"b`},
+			{"/glob-query", "CAT", "a\nb"},
+			{"/by-name", "REGION", "a}b"},
+			{"/same-name", "REGION", "US$"},
+			{"/area", "AREA", "US$"},
+			{"/note-param", "CAT", "US$"},
+			{"/budget", "AMOUNT", "a{b"},
+			{"/joined", "AREA", "US$"},
 		} {
-			for path, param := range map[string]string{"/by-name": "REGION", "/same-name": "REGION", "/area": "AREA"} {
-				_, contextHTML, err := request(path, url.Values{param: {value}})
-				if err != nil {
-					t.Fatalf("request %s: %v", path, err)
-				}
-				if strings.Contains(contextHTML, "leaked") {
-					t.Errorf("route %s: %q was expanded from the environment:\n%s", path, value, contextHTML)
-				}
-				if !strings.Contains(contextHTML, "REGION-IS-DE") {
-					t.Errorf("route %s: %q did not leave the default of the query param:\n%s", path, value, contextHTML)
-				}
+			body, contextHTML, err := request(tt.path, url.Values{tt.param: {tt.value}})
+			if err != nil {
+				t.Fatalf("request %s: %v", tt.path, err)
+			}
+			if want := `"missingParams":["` + tt.param + `"]`; !strings.Contains(body, want) {
+				t.Errorf("route %s, value %q: response does not contain %s", tt.path, tt.value, want)
+			}
+			if contextHTML != "" {
+				t.Errorf("route %s, value %q: response has report content:\n%s", tt.path, tt.value, contextHTML)
 			}
 		}
+	})
 
-		// Two harmless values that an entry param joins to a reference.
-		_, contextHTML, err := request("/joined", url.Values{"AREA": {"$"}, "ZONE": {"{BINO_TEST_SERVER_SECRET}"}})
-		if err != nil {
-			t.Fatalf("request /joined: %v", err)
-		}
-		if strings.Contains(contextHTML, "leaked") || !strings.Contains(contextHTML, "REGION-IS-EU") {
-			t.Errorf("route /joined: joined request values were expanded:\n%s", contextHTML)
-		}
-
-		// Page note declares no params. An entry param must not make the
-		// selector expand it: the reload has put the request value into its text.
-		_, contextHTML, err = request("/note-param", url.Values{"CAT": {"${BINO_TEST_SERVER_SECRET}"}})
-		if err != nil {
-			t.Fatalf("request /note-param: %v", err)
-		}
-		if strings.Contains(contextHTML, "leaked") || !strings.Contains(contextHTML, "NOTE-${BINO_TEST_SERVER_SECRET}") {
-			t.Errorf("route /note-param: page without params was expanded:\n%s", contextHTML)
-		}
-
-		// A harmless value that the page text completes to a reference.
-		_, contextHTML, err = request("/budget", url.Values{"AMOUNT": {"{BINO_TEST_SERVER_SECRET}"}})
-		if err != nil {
-			t.Fatalf("request /budget: %v", err)
-		}
-		if strings.Contains(contextHTML, "leaked") || !strings.Contains(contextHTML, "BUDGET-IS-${BINO_TEST_SERVER_SECRET}") {
-			t.Errorf("route /budget: request value was expanded together with the page text:\n%s", contextHTML)
+	// A default is not checked. One that reads like a variable reference, alone
+	// or next to the page text, stays text too.
+	t.Run("default with a variable reference is not expanded", func(t *testing.T) {
+		t.Setenv("BINO_TEST_SERVER_VALUE", "from-server")
+		for path, want := range map[string]string{
+			"/joined":     "REGION-IS-EU",
+			"/note-param": "NOTE-${BINO_TEST_SERVER_VALUE}",
+			"/budget":     "BUDGET-IS-${BINO_TEST_SERVER_VALUE}",
+		} {
+			_, contextHTML, err := request(path, nil)
+			if err != nil {
+				t.Fatalf("request %s: %v", path, err)
+			}
+			if strings.Contains(contextHTML, "from-server") || !strings.Contains(contextHTML, want) {
+				t.Errorf("route %s: missing %s in:\n%s", path, want, contextHTML)
+			}
 		}
 	})
+}
+
+// TestSelectablePages checks which LayoutPages of a reload a route may select.
+func TestSelectablePages(t *testing.T) {
+	buildOnly, err := spec.ParseConstraint("mode==build")
+	if err != nil {
+		t.Fatalf("parse constraint: %v", err)
+	}
+	baseDocs := []config.Document{
+		{Kind: "LayoutPage", Name: "a"},
+		{Kind: "LayoutPage", Name: "b", Constraints: []*spec.Constraint{buildOnly}},
+	}
+	docs := append(slices.Clone(baseDocs),
+		config.Document{Kind: "LayoutPage", Name: "added"},
+		config.Document{Kind: "Text", Name: "added"},
+	)
+
+	got := make([]string, 0, len(docs))
+	for _, doc := range selectablePages(docs, baseDocs) {
+		got = append(got, doc.Kind+" "+doc.Name)
+	}
+	if want := []string{"LayoutPage a", "Text added"}; !slices.Equal(got, want) {
+		t.Errorf("selectablePages() = %v, want %v", got, want)
+	}
 }
 
 // TestLoadLayoutPageTemplates checks the entry params of a route against the
@@ -648,6 +657,7 @@ func TestPlainQueryParams(t *testing.T) {
 		"REFERENCE": "${HOME}",
 		"FALLBACK":  "${HOME}",
 		"UNCLOSED":  "a${b",
+		"MARKER":    "\x00BINO_ESC_DOLLAR_BRACE\x00",
 	}, map[string]string{"FALLBACK": "EU"})
 	want := map[string]string{
 		"TEXT":     `Food & \"Beverage\" <a\\b>`,
