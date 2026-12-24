@@ -988,6 +988,10 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "failed to render content", http.StatusInternalServerError)
+		if s.cfg.Public && ctx.Err() != nil { // the visitor is gone
+			s.cfg.Logger.Debugf("content function canceled: %v", err)
+			return
+		}
 		s.cfg.Logger.Errorf("content function failed: %v", err)
 		return
 	}
