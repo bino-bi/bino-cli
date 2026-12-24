@@ -33,16 +33,19 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 	region := selectParam("REGION", "EU", "EU", "US")
 	years := selectParam("YEAR", "", "2024", "2025")
 	years.Optional = true
+	static := region // without a DataSet only the items are allowed
+	static.Options = &config.LiveQueryParamOptions{Items: region.Options.Items}
 	from := "100"
 	field := func(name, paramType, def string) config.LiveQueryParamSpec {
 		return config.LiveQueryParamSpec{Name: name, Type: paramType, Default: &def}
 	}
 	routes := map[string]config.LiveRouteSpec{
-		"/a":     {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
-		"/b":     {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
-		"/other": {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
-		"/years": {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
-		"/need":  {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
+		"/a":      {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/b":      {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/other":  {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
+		"/static": {Title: "Static", QueryParams: []config.LiveQueryParamSpec{static}},
+		"/years":  {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
+		"/need":   {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
 		}},
@@ -130,13 +133,29 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{menu("A"), "/a", "EU", "EU"},
 			{back, "/a?REGION=XX", "XX", "XX (not in the list)"},
 		}},
+		{"empty value of a select, the page uses the default", "/static?REGION=", []step{
+			{"", "/static?REGION=", "EU", "EU"},
+			{menu("A"), "/a", "EU", "EU"},
+			{back, "/static?REGION=", "EU", "EU"},
+			{apply, "/static?REGION=EU", "EU", "EU"},
+		}},
+		{"empty value of a select with a DataSet, the page uses it", "/other?REGION=", []step{
+			{"", "/other?REGION=", "", "-- Select --"},
+		}},
+		{"empty value in every type of field", "/fields?NOTE=&COUNT=&DAY=&AT=&LIMIT=&UNTIL=", []step{
+			{"", "/fields?NOTE=&COUNT=&DAY=&AT=&LIMIT=&UNTIL=", "", ", 5, 2024-01-15, 2024-01-15T10:30, , "},
+		}},
+		{"empty value of a range", "/range?FROM=&FROM_max=", []step{
+			{"", "/range?FROM=&FROM_max=", "EU", "100 to 1000, 100, 1000, EU"},
+		}},
 		{"a pick stays until a page is loaded", "/need", []step{
-			{"", "/need", "", "EU, 2024"},
-			{set("REGION", "US"), "/need", "", "US, 2024"},
+			{"", "/need", "", "Please choose, Please choose"},
+			{set("REGION", "US"), "/need", "", "US, Please choose"},
+			{apply, "/need", "", "US, Please choose"},
 			{set("YEAR", "2025"), "/need", "", "US, 2025"},
 			{redraw, "/need", "", "US, 2025"},
 			{apply, "/need?REGION=US&YEAR=2025", "US2025", "US, 2025"},
-			{back, "/need", "", "EU, 2024"},
+			{back, "/need", "", "Please choose, Please choose"},
 		}},
 		{"select below a moved range", "/range", []step{
 			{set("FROM", "400") + set("REGION", "US") + apply, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},

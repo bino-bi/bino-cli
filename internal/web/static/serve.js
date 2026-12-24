@@ -310,7 +310,7 @@ var st=Object.defineProperty;var Me=(i,e,t)=>()=>{if(t)throw t[0];try{return i&&
         @click=${this._onApply}>
         ${this._loading?"Loading...":"Apply"}
       </button>
-    `}_renderParamGroup(e,t){var r=t.get(e.name),n=null;e.type==="number_range"&&(n=t.get(e.name+"_max")),r===null&&e.default!==void 0&&e.default!==null&&(r=e.default),r=r||"",n=n||"";var o=this._errors.has(e.name),u=o&&this._serverMissing.has(e.name),p="param-"+e.name,m=[e.description?p+"-desc":"",e.optionsFailed?p+"-options":"",o?p+"-error":""].filter(Boolean).join(" ");return M`
+    `}_renderParamGroup(e,t){var r=t.get(e.name),n=null;e.type==="number_range"&&(n=t.get(e.name+"_max")),r===""&&!e.allowEmpty&&(r=null),r===null&&e.default!==void 0&&e.default!==null&&(r=e.default),r=r||"",n=n||"";var o=this._errors.has(e.name),u=o&&this._serverMissing.has(e.name),p="param-"+e.name,m=[e.description?p+"-desc":"",e.optionsFailed?p+"-options":"",o?p+"-error":""].filter(Boolean).join(" ");return M`
       <div class="param-group ${u?"missing":""}">
         <label class="param-label" for=${p}>
           ${e.label||e.name}${e.required?M`<span class="required" aria-hidden="true">*</span>`:""}
@@ -355,7 +355,7 @@ var st=Object.defineProperty;var Me=(i,e,t)=>()=>{if(t)throw t[0];try{return i&&
             name=${e.name} data-required=${e.required} data-param=${e.name}
             aria-required=${f} aria-invalid=${E} aria-describedby=${y}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
-            ${e.required?"":M`<option value="" .selected=${R($==="")}>-- Select --</option>`}
+            <option value="" .selected=${R($==="")}>${e.required?"Please choose":"-- Select --"}</option>
             ${a?"":M`<option value=${t} .selected=${R($===t)}>${t} (not in the list)</option>`}
             ${s.map(d=>M`
               <option value=${d.value} .selected=${R($===d.value)}>

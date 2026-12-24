@@ -418,6 +418,7 @@ class BinoControlPanel extends LitElement {
     if (param.type === 'number_range') {
       value2 = urlParams.get(param.name + '_max');
     }
+    if (value === '' && !param.allowEmpty) value = null;
     if (value === null && param.default !== undefined && param.default !== null) {
       value = param.default;
     }
@@ -509,7 +510,7 @@ class BinoControlPanel extends LitElement {
             name=${param.name} data-required=${param.required} data-param=${param.name}
             aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
-            ${!param.required ? html`<option value="" .selected=${live(shown === '')}>-- Select --</option>` : ''}
+            <option value="" .selected=${live(shown === '')}>${param.required ? 'Please choose' : '-- Select --'}</option>
             ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value} (not in the list)</option>` : ''}
             ${items.map(item => html`
               <option value=${item.value} .selected=${live(shown === item.value)}>

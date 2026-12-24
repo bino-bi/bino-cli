@@ -170,6 +170,8 @@ type queryParamInfo struct {
 	Options     *queryParamOptions `json:"options,omitempty"`
 	// OptionsFailed is set when the options of a dataset-backed select could not be loaded.
 	OptionsFailed bool `json:"optionsFailed,omitempty"`
+	// AllowEmpty is set when an empty request value is a value. Else the page uses the default.
+	AllowEmpty bool `json:"allowEmpty,omitempty"`
 }
 
 // queryParamOptions holds options for select, number, and number_range type parameters.
