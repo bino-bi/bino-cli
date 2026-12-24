@@ -1,0 +1,97 @@
+package cli
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// tokenServer serves a CSV file whose row names the bearer token of the
+// request. Without a token there is no file.
+func tokenServer(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprintf(w, "region,amount\nrows-of-%s,1\n", token)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// TestServeRoutes_SecretOfTheRequest reads a file with the token of a
+// ConnectionSecret. The constraints of a route or a parameter decide about the
+// secret. No request may read with the one of the request before.
+func TestServeRoutes_SecretOfTheRequest(t *testing.T) {
+	unsetServeValueEnv(t)
+	token := func(value string) string { return "  type: http\n  http: {bearerToken: \"" + value + "\"}" }
+	ofA, ofB := constrained("ConnectionSecret", "api", "[labels.customer==a]", token("a")), constrained("ConnectionSecret", "api", "[labels.customer==b]", token("b"))
+	routes, reports := "", ""
+	for _, customer := range []string{"a", "b"} {
+		routes += "    /" + customer + ": {artefact: report-" + customer + "}\n"
+		reports += strings.Replace(serveValueDoc("ReportArtefact", "report-"+customer, "  filename: x.pdf\n  title: X\n  layoutPages: [main]"),
+			"spec:\n", "  labels: {customer: "+customer+"}\nspec:\n", 1)
+	}
+	for _, route := range serveValueRoutes {
+		routes += "    " + route + ": {" + map[string]string{"/": "artefact: report", "/pages": "layoutPages: [main]"}[route] + ", queryParams: [{name: NOTE, default: x}]}\n"
+	}
+
+	type visit struct {
+		path, note, token string // no token: the page has no rows
+	}
+	for _, tt := range []struct {
+		name, secrets string
+		visits        []visit
+	}{
+		{"one for each customer", ofA + ofB, []visit{{"/a", "", "a"}, {"/b", "", "b"}}},
+		{"none for customer b", ofA, []visit{{"/a", "", "a"}, {"/b", "", ""}}},
+		{"parameter in the token", serveValueDoc("ConnectionSecret", "api", token("${NOTE:x}")), []visit{{"/", "x", "x"}, {"/", "y", "y"}, {"/pages", "z", "z"}}},
+		{"parameter in the name", serveValueDoc("ConnectionSecret", "api_${NOTE:x}", token("${NOTE:x}")), []visit{{"/", "x", "x"}, {"/", "y", "y"}, {"/pages", "z", "z"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newServeTestServer(t, writeServeRoutes(t, routes, tt.secrets+reports+
+				serveValueDoc("DataSource", "raw", "  type: csv\n  path: "+tokenServer(t)+"/rows.csv")+serveValueTable("  query: SELECT * FROM raw")),
+				func(cfg *serveRouteConfig) {
+					if err := cfg.Session.InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+						t.Skip("httpfs extension unavailable:", err)
+					}
+				})
+			for _, v := range tt.visits {
+				if v.token == "" {
+					if err := server.routeError(v.path); err == nil {
+						t.Errorf("%s has rows without a secret", v.path)
+					}
+				} else if got := server.page(t, v.path, url.Values{"NOTE": {v.note}}); !strings.Contains(got, `"rows-of-`+v.token+`"`) {
+					t.Errorf("%s, NOTE=%s: want the rows of %s in:\n%s", v.path, v.note, v.token, got)
+				}
+			}
+		})
+	}
+}
+
+// TestServeRoutes_NameOfTheRequest has a DataSource with a parameter in its
+// name. Its view must not stay for a route that reads the name another visitor
+// had.
+func TestServeRoutes_NameOfTheRequest(t *testing.T) {
+	unsetServeValueEnv(t)
+	workdir := writeServeRoutes(t, "    /: {artefact: report, queryParams: [{name: NOTE, default: x}]}\n    /pages: {layoutPages: [other]}\n",
+		serveValueDoc("DataSource", "raw_${NOTE:x}", "  type: csv\n  path: ./nord.csv")+
+			serveValueTable("  source: \"raw_${NOTE:x}\"")+
+			serveValueDoc("DataSet", "other", "  query: SELECT * FROM raw_y")+
+			serveValueDoc("LayoutPage", "other", "  children:\n    - {kind: Table, spec: {dataset: other}}"))
+	server := newServeTestServer(t, workdir)
+	for _, note := range []string{"x", "y"} {
+		if got := server.page(t, "/", url.Values{"NOTE": {note}}); !strings.Contains(got, "NORDFILE") {
+			t.Fatalf("NOTE=%s: missing the rows in:\n%s", note, got)
+		}
+		if err := server.routeError("/pages"); err == nil {
+			t.Errorf("after NOTE=%s: the page has the rows of a DataSource that is not in its request", note)
+		}
+	}
+}

@@ -255,15 +255,19 @@ func dropView(ctx context.Context, session *duckdb.Session, name string) error {
 	return err
 }
 
-// DropViews drops the views of the DataSources in docs. A run on a long-lived
-// session that leaves one of them out then has no old rows to read.
-func DropViews(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
+// Unregister drops the views and secrets that RegisterViews made for docs. The
+// next run on a long-lived session then has no old rows or credentials to read.
+func Unregister(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
 	for _, doc := range docs {
-		if doc.Kind != "DataSource" {
-			continue
+		var err error
+		switch doc.Kind {
+		case "DataSource":
+			err = dropView(ctx, session, doc.Name)
+		case "ConnectionSecret":
+			_, err = session.DB().ExecContext(ctx, "DROP TEMPORARY SECRET IF EXISTS "+quoteIdentifier(doc.Name))
 		}
-		if err := dropView(ctx, session, doc.Name); err != nil {
-			return fmt.Errorf("drop view %s: %w", doc.Name, err)
+		if err != nil {
+			return fmt.Errorf("drop %s %s: %w", doc.Kind, doc.Name, err)
 		}
 	}
 	return nil

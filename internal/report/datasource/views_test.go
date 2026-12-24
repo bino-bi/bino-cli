@@ -131,6 +131,46 @@ func TestRegisterViews_DropsOldView(t *testing.T) {
 	}
 }
 
+// TestUnregister registers a ConnectionSecret and a DataSource for each run on
+// one session. Between the runs both are gone, a secret from somewhere else is
+// not. A page registers more than once in a run, that is no error.
+func TestUnregister(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "good.csv"), []byte("region\nBerlin\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "main.yaml")
+	docs := []config.Document{
+		{File: file, Kind: "ConnectionSecret", Name: "@acme/Api", Raw: []byte(`{"spec": {"type": "http", "http": {"bearerToken": "x"}}}`)},
+		{File: file, Kind: "DataSource", Name: "@acme/raw", Raw: []byte(`{"spec": {"type": "csv", "path": "good.csv"}}`)},
+	}
+	session := openTestSession(t, nil)
+	if err := session.InstallAndLoadExtensions(ctx, []string{"httpfs"}); err != nil {
+		t.Skip("httpfs extension unavailable:", err)
+	}
+	if _, err := session.DB().ExecContext(ctx, "CREATE SECRET other (TYPE http, BEARER_TOKEN 'y')"); err != nil {
+		t.Fatal(err)
+	}
+	for run := range 2 {
+		for range 2 {
+			if diags, err := RegisterViews(ctx, session, docs, nil); err != nil || len(diags) != 0 {
+				t.Errorf("run %d: diagnostics = %v, error = %v", run+1, diags, err)
+			}
+		}
+		if err := Unregister(ctx, session, docs); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw"); err == nil {
+			t.Errorf("run %d: the old view answers with %s", run+1, rows)
+		}
+		var secrets string
+		if err := session.DB().QueryRowContext(ctx, "SELECT string_agg(name) FROM duckdb_secrets()").Scan(&secrets); err != nil || secrets != "other" {
+			t.Errorf("run %d: secrets = %s, error = %v, want other", run+1, secrets, err)
+		}
+	}
+}
+
 // TestAttachDatabase attaches databases under one name, as requests with other
 // values of a connection do.
 func TestAttachDatabase(t *testing.T) {

@@ -444,11 +444,15 @@ func (r *serveRequest) optionDocs(ctx context.Context, values config.QueryValues
 
 // runDocs returns the documents of fill for a run on the shared session.
 func (r *serveRequest) runDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
-	// What the constraints leave out of this route can have a view from another one.
-	if err := datasource.DropViews(ctx, r.cfg.Session, r.cfg.BaseDocs); err != nil {
+	// What this request does not have can be there from the last run.
+	if err := datasource.Unregister(ctx, r.cfg.Session, r.cfg.lastRun); err != nil {
 		return nil, err
 	}
-	return r.fill(ctx, values)
+	docs, err := r.fill(ctx, values)
+	if err == nil {
+		r.cfg.lastRun = docs
+	}
+	return docs, err
 }
 
 // fill returns the documents with the values of a request to the route.
@@ -515,6 +519,10 @@ type serveRouteConfig struct {
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
 	PWA *serve.PWAContent
+
+	// lastRun are the documents of the last run on Session. A name in them can
+	// hold a request value.
+	lastRun []config.Document
 }
 
 // serveRouteSetup holds the results of route setup.
@@ -530,6 +538,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.lastRun = cfg.BaseDocs // the run that collects the assets at the start
 	renderCache := newServeRenderCache()
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
