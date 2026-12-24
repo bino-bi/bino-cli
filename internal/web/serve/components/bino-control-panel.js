@@ -426,7 +426,7 @@ class BinoControlPanel extends LitElement {
     return html`
       <div class="param-group ${fromServer ? 'missing' : ''}">
         <label class="param-label" for=${id}>
-          ${param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
+          ${param.label || param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
         </label>
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
@@ -475,14 +475,14 @@ class BinoControlPanel extends LitElement {
             </div>
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
-                id=${id} aria-label="${param.name} minimum"
+                id=${id} aria-label="${param.label || param.name} minimum"
                 name=${param.name}
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMin))}
                 data-required=${param.required} data-param=${param.name}
                 aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
-                id="${id}-max" aria-label="${param.name} maximum"
+                id="${id}-max" aria-label="${param.label || param.name} maximum"
                 name="${param.name}_max"
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMax))}
                 data-required="false" data-param=${param.name}

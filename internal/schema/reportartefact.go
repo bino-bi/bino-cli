@@ -126,6 +126,9 @@ type LiveQueryParamSpec struct {
 	// Name is the query parameter name (required).
 	Name string `yaml:"name" json:"name"`
 
+	// Label is shown in the serve UI instead of Name.
+	Label string `yaml:"label,omitempty" json:"label,omitempty"`
+
 	// Type is the parameter type: string, number, number_range, select, date, date_time.
 	// Defaults to "string" if not specified.
 	Type string `yaml:"type,omitempty" json:"type,omitempty"`

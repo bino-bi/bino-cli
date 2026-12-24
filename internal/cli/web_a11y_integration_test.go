@@ -99,6 +99,7 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 		{Name: "sel", Type: "select", Optional: true, Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "a"}}}},
 		{Name: "d", Type: "date", Optional: true},
 		{Name: "dt", Type: "date_time", Optional: true},
+		{Name: "lr", Label: "Price in EUR", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(10)}},
 	}}
 	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: map[string]config.LiveRouteSpec{
 		"/p": route, "/q": {Title: "Q"},
@@ -136,12 +137,14 @@ func TestIntegration_ControlPanelLabels(t *testing.T) {
 		}
 		const max = root.querySelector('.range-max');
 		out['r_max'] = max.name + '|' + max.getAttribute('aria-label');
+		out['lr_max'] = root.querySelector('[name=lr_max]').getAttribute('aria-label');
 		out['s.required'] = root.getElementById('param-s').getAttribute('aria-required');
 		out['s.desc'] = root.getElementById('param-s').getAttribute('aria-describedby');
 		return out;
 	})()`)
 	want := map[string]string{
 		"s": "s|", "n": "n|", "r": "r|r minimum", "sel": "sel|", "d": "d|", "dt": "dt|",
+		"Price in EUR": "lr|Price in EUR minimum", "lr_max": "Price in EUR maximum",
 		"r_max": "r_max|r maximum", "s.required": "true", "s.desc": "param-s-desc",
 	}
 	for k, v := range want {

@@ -162,6 +162,7 @@ func lookupLiveSelectLabel(items []config.LiveQueryParamOptionItem, value string
 // queryParamInfo holds info about a query parameter for JSON serialization.
 type queryParamInfo struct {
 	Name        string             `json:"name"`
+	Label       string             `json:"label,omitempty"`
 	Type        string             `json:"type"` // string, number, number_range, select, date, date_time
 	Default     *string            `json:"default,omitempty"`
 	Description string             `json:"description,omitempty"`

@@ -1681,6 +1681,10 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "Name of the query parameter. Must be a valid identifier (used as ${name} in documents)."
         },
+        "label": {
+          "type": "string",
+          "description": "Human-readable label shown in the serve UI. If omitted, name is shown."
+        },
         "type": {
           "type": "string",
           "enum": ["string", "number", "number_range", "select", "date", "date_time"],

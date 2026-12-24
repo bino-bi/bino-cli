@@ -1,16 +1,14 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"html"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
-
-	"bino.bi/bino/internal/httpserver"
 )
 
 var (
@@ -44,17 +42,25 @@ func TestServeRoutes_Titles(t *testing.T) {
 
 	server := newServeTestServer(t, workdir)
 	for path, title := range want {
-		raw, _, err := server.routes[path](httpserver.WithRequestInfo(context.Background(), httpserver.RequestInfo{Path: path}))
-		if err != nil {
-			t.Fatalf("request %s: %v", path, err)
-		}
-		titles := serveTitleRe.FindAllStringSubmatch(string(raw), -1)
+		body := server.body(t, path, nil)
+		titles := serveTitleRe.FindAllStringSubmatch(body, -1)
 		if len(titles) != 1 || html.UnescapeString(titles[0][1]) != title+" | Dash <1>" {
 			t.Errorf("%s: titles %q, want one %q", path, titles, title+" | Dash <1>")
 		}
 		var menu map[string]string
-		if m := serveRoutesRe.FindSubmatch(raw); m == nil || json.Unmarshal(m[1], &menu) != nil || !maps.Equal(menu, want) {
+		if m := serveRoutesRe.FindStringSubmatch(body); m == nil || json.Unmarshal([]byte(m[1]), &menu) != nil || !maps.Equal(menu, want) {
 			t.Errorf("%s: menu %v, want %v", path, menu, want)
+		}
+	}
+}
+
+// TestServeRoutes_ParamLabel sends the label of a query parameter to the panel.
+func TestServeRoutes_ParamLabel(t *testing.T) {
+	server := newServeTestServer(t, writeServeValueProject(t, `[{name: NOTE, label: Your note, default: x}, {name: TITLE, default: x}]`, "main", serveValueText("Hello")))
+	body := server.body(t, "/", nil)
+	for _, want := range []string{`{"name":"NOTE","label":"Your note","type"`, `{"name":"TITLE","type"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page has no %s", want)
 		}
 	}
 }

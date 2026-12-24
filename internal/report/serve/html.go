@@ -122,6 +122,7 @@ func buildQueryParamsJSON(routeSpec config.LiveRouteSpec, datasetOptions Dataset
 
 		info := queryParamInfo{
 			Name:        p.Name,
+			Label:       p.Label,
 			Type:        paramType,
 			Default:     p.Default,
 			Description: p.Description,

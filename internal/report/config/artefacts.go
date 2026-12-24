@@ -151,6 +151,7 @@ type StringOrSlice = reportspec.StringOrSlice
 // LiveQueryParamSpec defines an allowed query parameter for live serving.
 type LiveQueryParamSpec struct {
 	Name        string                 `json:"name"`
+	Label       string                 `json:"label,omitempty"`    // shown instead of the name
 	Type        string                 `json:"type,omitempty"`     // string, number, number_range, select, date, date_time (default: string)
 	Default     *string                `json:"default,omitempty"`  // nil means required (HTTP 400 if missing), unless optional is true
 	Optional    bool                   `json:"optional,omitempty"` // if true, parameter is optional even without default
