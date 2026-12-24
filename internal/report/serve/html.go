@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/render"
 )
 
 // BuildHTML combines frame and context HTML with seamless navigation support.
@@ -87,7 +88,7 @@ func buildMissingParamsFrameHTML(engineVersion string) string {
 // injectScript adds the navigation script and embedded context before </head>.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
 func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time) []byte {
-	htmlStr := string(htmlBytes)
+	htmlStr := render.AddBasePathToHTML(liveArtefact.BasePath, string(htmlBytes))
 	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, invalidParams, pageError, readAt)
 
 	headClose := strings.Index(htmlStr, "</head>")
@@ -99,7 +100,7 @@ func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPat
 	b.WriteString(htmlStr[:headClose])
 	b.WriteString("<title>" + html.EscapeString(routeTitle(currentPath, routeSpec)+" | "+liveArtefact.Spec.Title) + "</title>\n")
 	if liveArtefact.Spec.PWA != nil {
-		b.WriteString(buildPWAHeadTags(liveArtefact.Spec.PWA))
+		b.WriteString(buildPWAHeadTags(liveArtefact.Spec.PWA, pwaPrefix(liveArtefact.BasePath)))
 	}
 	b.WriteString(script)
 	b.WriteString(htmlStr[headClose:])
@@ -115,7 +116,7 @@ func routeTitle(path string, route config.LiveRouteSpec) string {
 func buildRoutesJSON(liveArtefact config.LiveArtefact) []byte {
 	routes := make(map[string]string)
 	for path, route := range liveArtefact.Spec.Routes {
-		routes[path] = routeTitle(path, route)
+		routes[liveArtefact.BasePath+path] = routeTitle(path, route)
 	}
 	routesJSON, _ := json.Marshal(routes) //nolint:errcheck // map of strings cannot fail to marshal
 	return routesJSON
@@ -193,6 +194,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	queryParamsJSON := buildQueryParamsJSON(routeSpec, datasetOptions)
 
 	// Build full URL with query string for initial state
+	currentPath = liveArtefact.BasePath + currentPath
 	currentURL := currentPath
 	if rawQuery != "" {
 		currentURL = currentPath + "?" + rawQuery
@@ -234,7 +236,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	sb.WriteString(contextBase64)
 	sb.WriteString(`"};</script>`)
 	sb.WriteString("\n")
-	sb.WriteString(`<script type="module" src="/__bino/static/serve.js"></script>`)
+	sb.WriteString(`<script type="module" src="` + liveArtefact.BasePath + `/__bino/static/serve.js"></script>`)
 	return sb.String()
 }
 

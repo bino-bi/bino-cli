@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -24,6 +25,15 @@ import (
 // multi-segment route like /reports/q1 the manifest link and service worker
 // registration 404. Depth-aware ../ prefixes are not an option: they would
 // escape the <base> prefix behind the proxy.
+// With a base path the URLs are absolute, except in the service worker.
+
+// pwaPrefix goes in front of a relative URL of the app.
+func pwaPrefix(basePath string) string {
+	if basePath == "" {
+		return ""
+	}
+	return basePath + "/"
+}
 
 // PWAContent holds the generated PWA payloads for a LiveReportArtefact and
 // the icon files that must be exposed through the HTTP server.
@@ -45,7 +55,7 @@ func BuildPWAContent(liveArtefact config.LiveArtefact, docs []config.Document, e
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := buildPWAManifest(liveArtefact.Spec.PWA, liveArtefact.Spec.Routes, icons)
+	manifest, err := buildPWAManifest(liveArtefact, icons)
 	if err != nil {
 		return nil, err
 	}
@@ -120,17 +130,19 @@ type manifestShortcut struct {
 	URL  string `json:"url"`
 }
 
-// buildPWAManifest generates the manifest.webmanifest JSON. start_url, scope
-// and id are relative so the manifest works both when served at "/" and
-// behind a reverse-proxy path prefix.
-func buildPWAManifest(pwa *config.PWASpec, routes map[string]config.LiveRouteSpec, icons []pwaIconRef) ([]byte, error) {
+// buildPWAManifest generates the manifest.webmanifest JSON. Without a base
+// path start_url, scope and id are relative so the manifest works both when
+// served at "/" and behind a reverse-proxy path prefix.
+func buildPWAManifest(liveArtefact config.LiveArtefact, icons []pwaIconRef) ([]byte, error) {
+	pwa, prefix := liveArtefact.Spec.PWA, pwaPrefix(liveArtefact.BasePath)
+	root := cmp.Or(prefix, "./")
 	m := webManifest{
 		Name:            pwa.Name,
 		ShortName:       pwa.ShortName,
 		Description:     pwa.Description,
-		StartURL:        "./",
-		Scope:           "./",
-		ID:              "./",
+		StartURL:        root,
+		Scope:           root,
+		ID:              root,
 		Display:         pwa.Display,
 		ThemeColor:      pwa.ThemeColor,
 		BackgroundColor: pwa.BackgroundColor,
@@ -138,22 +150,21 @@ func buildPWAManifest(pwa *config.PWASpec, routes map[string]config.LiveRouteSpe
 	}
 	for _, icon := range icons {
 		m.Icons = append(m.Icons, manifestIcon{
-			Src:     icon.src,
+			Src:     prefix + icon.src,
 			Sizes:   icon.sizes,
 			Type:    icon.mediaType,
 			Purpose: icon.purpose,
 		})
 	}
-	m.Shortcuts = buildManifestShortcuts(routes)
+	m.Shortcuts = buildManifestShortcuts(liveArtefact.Spec.Routes, root)
 	return json.Marshal(m)
 }
 
 // buildManifestShortcuts turns the artefact's titled non-root routes into
 // manifest shortcuts (the long-press/right-click jump list of the installed
-// app). URLs are relative to the manifest so they stay inside a reverse-proxy
-// path prefix, and the slice is sorted by route path because map iteration
-// order would otherwise leak into the manifest bytes.
-func buildManifestShortcuts(routes map[string]config.LiveRouteSpec) []manifestShortcut {
+// app). URLs begin with root. The slice is sorted by route path because map
+// iteration order would otherwise leak into the manifest bytes.
+func buildManifestShortcuts(routes map[string]config.LiveRouteSpec, root string) []manifestShortcut {
 	paths := make([]string, 0, len(routes))
 	for path, route := range routes {
 		if path == "/" || route.Title == "" {
@@ -166,7 +177,7 @@ func buildManifestShortcuts(routes map[string]config.LiveRouteSpec) []manifestSh
 	for _, path := range paths {
 		shortcuts = append(shortcuts, manifestShortcut{
 			Name: routes[path].Title,
-			URL:  "./" + strings.TrimPrefix(path, "/"),
+			URL:  root + strings.TrimPrefix(path, "/"),
 		})
 	}
 	return shortcuts
@@ -266,16 +277,16 @@ func serviceWorkerVersion(engineVersion string) string {
 // buildPWAHeadTags renders the head tags that make the served page an
 // installable PWA: manifest link, optional theme-color, apple-touch-icon for
 // the largest purpose "any" icon, and the service worker registration.
-func buildPWAHeadTags(pwa *config.PWASpec) string {
+func buildPWAHeadTags(pwa *config.PWASpec, prefix string) string {
 	var b strings.Builder
-	b.WriteString("\n" + `<link rel="manifest" href="manifest.webmanifest">`)
+	b.WriteString("\n" + `<link rel="manifest" href="` + prefix + `manifest.webmanifest">`)
 	if pwa.ThemeColor != "" {
 		b.WriteString("\n" + `<meta name="theme-color" content="` + html.EscapeString(pwa.ThemeColor) + `">`)
 	}
 	if icon := largestAnyIcon(pwa.Icons); icon != nil {
-		b.WriteString("\n" + `<link rel="apple-touch-icon" href="assets/files/` + url.PathEscape(icon.Asset) + `">`)
+		b.WriteString("\n" + `<link rel="apple-touch-icon" href="` + prefix + `assets/files/` + url.PathEscape(icon.Asset) + `">`)
 	}
-	b.WriteString("\n" + `<script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); }</script>` + "\n")
+	b.WriteString("\n" + `<script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('` + prefix + `sw.js'); }</script>` + "\n")
 	return b.String()
 }
 

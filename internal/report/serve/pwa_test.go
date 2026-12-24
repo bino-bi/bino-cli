@@ -178,7 +178,7 @@ func TestBuildManifestShortcuts(t *testing.T) {
 		"/b-page":   {Title: "B Page"},
 		"/a-page":   {Title: "A Page"},
 	}
-	shortcuts := buildManifestShortcuts(routes)
+	shortcuts := buildManifestShortcuts(routes, "./")
 	if len(shortcuts) != 2 {
 		t.Fatalf("got %d shortcuts, want 2", len(shortcuts))
 	}
