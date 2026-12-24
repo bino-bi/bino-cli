@@ -18,6 +18,7 @@ var nonRuleFindingIDs = []string{
 	"schema-validation",                               // cli/lint.go schemaFindingsFromErrors
 	"manifest-load",                                   // cli/lint.go schemaFindingsFromErrors
 	"live-artefact-invalid",                           // cli/lint.go liveArtefactFindings
+	"live-artefact-undeclared-param",                  // cli/lint.go undeclaredParamFindings
 	"engine-version-incompatible",                     // cli/engine_compat.go
 	"annotation-point-missing",                        // needs data: AnnotationPointFindings, called by cli/lint.go
 	"annotation-engine-version",                       // cli/engine_compat.go

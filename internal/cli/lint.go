@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,7 +171,11 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 				pluginFindings := lint.RunPluginLinters(ctx, lintDocs, pluginLinters)
 				findings = append(findings, pluginFindings...)
 			}
-			findings = append(findings, liveArtefactFindings(documents)...)
+			var serveEnv map[string]string
+			if cfgErr == nil {
+				serveEnv = projectCfg.Serve.Env.Values
+			}
+			findings = append(findings, liveArtefactFindings(ctx, documents, kindProvider, serveEnv)...)
 			findings = runner.Apply(findings)
 
 			out.StepDone(fmt.Sprintf("Checked %d rule(s)", len(runner.Rules())), time.Since(lintStart))
@@ -336,7 +341,8 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 // liveArtefactFindings reports each LiveReportArtefact that `bino serve` does
 // not start. It is not a lint.Rule because lint often runs without the
 // environment of the server, and a lint.Document does not tell what is missing.
-func liveArtefactFindings(docs []config.Document) []lint.Finding {
+// serveEnv is the [serve.env] table of bino.toml.
+func liveArtefactFindings(ctx context.Context, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
 	finding := func(doc config.Document, err error) lint.Finding {
 		return lint.Finding{RuleID: "live-artefact-invalid", Message: err.Error(), File: doc.File, DocIdx: doc.Position, Severity: "error"}
 	}
@@ -351,6 +357,7 @@ func liveArtefactFindings(docs []config.Document) []lint.Finding {
 
 	var findings []lint.Finding
 	for _, live := range liveArtefacts {
+		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider, serveEnv)...)
 		// The names that have no value yet at the start of serve either.
 		names := live.Spec.QueryParamNames()
 		maps.Copy(names, config.CollectLayoutPageParamNames(docs))
@@ -360,6 +367,30 @@ func liveArtefactFindings(docs []config.Document) []lint.Finding {
 		if err := validateLiveArtefact(live, artifacts, docs); err != nil {
 			findings = append(findings, finding(live.Document, err))
 		}
+	}
+	return findings
+}
+
+// undeclaredParamFindings reports what stops the start of `bino serve` when the
+// environment of the server has no value for it.
+func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
+	undeclared, err := undeclaredParams(ctx, live, docs, provider)
+	if err != nil {
+		return nil //nolint:nilerr // the text of a missing environment variable can be a part of the YAML
+	}
+	var findings []lint.Finding
+	for _, u := range undeclared {
+		if _, ok := serveEnv[u.name]; ok {
+			continue
+		}
+		findings = append(findings, lint.Finding{
+			RuleID: "live-artefact-undeclared-param",
+			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%[3]s} and does not declare it. Add it to the queryParams of the route (the NAME_max of a number_range needs options.max) or give the reference a default like ${%[3]s:x}. "+
+				"An environment variable of the server counts too, but lint does not see it", u.route, live.Document.Name, u.name),
+			File:     u.file,
+			DocIdx:   u.position,
+			Severity: "warning",
+		})
 	}
 	return findings
 }

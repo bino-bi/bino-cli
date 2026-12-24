@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +113,66 @@ func TestLintCommand_LiveArtefactDuplicateName(t *testing.T) {
 	}
 }
 
+// TestLintCommand_LiveArtefactUndeclaredParam has routes that use documents
+// with a ${NAME} that nothing declares. The name can still have a value on the
+// server, so it is a warning.
+func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
+	const (
+		declared = "    /: {artefact: r, queryParams: [{name: REGION, optional: true}]}\n"
+		usesSet  = "    /: {layoutPages: [table]}\n"
+	)
+	table := func(query string) string {
+		return serveValueDoc("LayoutPage", "table", "  children: [{kind: Table, spec: {dataset: rows}}]") + serveValueDoc("DataSet", "rows", "  query: "+query)
+	}
+	filtered := table("SELECT 1 AS ac1 WHERE '${LINT_NAME}' = ''")
+	for _, tt := range []struct {
+		name, toml, env, routes, manifests string
+		want                               []string // route and place of each warning
+	}{
+		{name: "declared", routes: declared + "    /b: {layoutPages: [table], queryParams: [{name: LINT_NAME}]}\n", manifests: filtered},
+		{name: "not used", routes: declared, manifests: filtered},
+		{name: "inline default", routes: usesSet, manifests: table("SELECT 1 AS ac1 WHERE '${LINT_NAME:x}' = 'x'")},
+		{name: "environment", env: "x", routes: usesSet, manifests: filtered},
+		{name: "environment of serve in bino.toml", toml: "[serve.env]\nLINT_NAME = \"x\"\n", routes: usesSet, manifests: filtered},
+		{name: "disabled", toml: "[lint]\ndisable = [\"live-artefact-undeclared-param\"]\n", routes: usesSet, manifests: filtered},
+		{name: "DataSet", routes: usesSet, manifests: filtered, want: []string{`all.yaml #6: route "/" `}},
+		{name: "one of two routes", routes: declared + "    /b: {layoutPages: [table]}\n    /c: {layoutPages: [table], queryParams: [{name: LINT_NAME}]}\n",
+			manifests: filtered, want: []string{`all.yaml #6: route "/b" `}},
+		{name: "two routes", routes: usesSet + "    /b: {layoutPages: [table]}\n", manifests: filtered,
+			want: []string{`all.yaml #6: route "/" `, `all.yaml #6: route "/b" `}},
+		{name: "entry", routes: "    /: {layoutPages: [{page: text, params: {MSG: \"${LINT_NAME}\"}}]}\n",
+			manifests: withParams(serveValueDoc("LayoutPage", "text", "  children: [{kind: Text, spec: {value: \"${MSG}\"}}]"), "[{name: MSG}]"),
+			want:      []string{`all.yaml #4: route "/" `}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("LINT_NAME", tt.env)
+			if tt.env == "" {
+				os.Unsetenv("LINT_NAME")
+			}
+			dir := writeLintProject(t, "report-id = \"t\"\n"+tt.toml, map[string]string{"all.yaml": lintLiveManifests(tt.routes) + tt.manifests})
+			out, err := runLintCommand(t, dir)
+			if err != nil {
+				t.Fatalf("the warning must not fail the command on its own: %v\n%s", err, out)
+			}
+			if len(tt.want) == 0 {
+				if !strings.Contains(out, "No lint warnings found") || strings.Contains(out, "bino.toml:") {
+					t.Errorf("expected no finding, got:\n%s", out)
+				}
+				return
+			}
+			for _, want := range tt.want {
+				want = "[live-artefact-undeclared-param] " + want + `of LiveReportArtefact "live" uses ${LINT_NAME}`
+				if strings.Count(out, want) != 1 {
+					t.Errorf("want one line with %q, got:\n%s", want, out)
+				}
+			}
+			if n := strings.Count(out, "environment variable of the server"); n != len(tt.want) || !strings.Contains(out, fmt.Sprintf("Found %d lint warning(s):", n)) {
+				t.Errorf("want %d warning(s) that name the environment of the server, got:\n%s", len(tt.want), out)
+			}
+		})
+	}
+}
+
 func TestLintCommand_LiveArtefactLintTable(t *testing.T) {
 	files := map[string]string{"all.yaml": lintLiveManifests("    /: {artefact: x}\n")}
 	out, err := runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n\n[lint]\ndisable = [\"live-artefact-invalid\"]\n", files))
@@ -138,7 +199,7 @@ func TestLintCommand_LiveArtefactStandardTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runLintCommand(t, dir)
-	if err != nil || strings.Contains(out, "live-artefact-invalid") {
+	if err != nil || strings.Contains(out, "live-artefact-") {
 		t.Errorf("expected no finding: %v\n%s", err, out)
 	}
 }

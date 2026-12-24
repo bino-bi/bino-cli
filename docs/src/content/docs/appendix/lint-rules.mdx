@@ -51,6 +51,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `annotation-unlisted` | Annotation Unlisted | Info | An annotation with a title or a text should be shown by an AnnotationList on its page. |
 | `annotation-list-in-live` | Annotation List In Live | Warning | A page with an AnnotationList that a LiveReportArtefact serves has an empty slot there. |
 | `live-artefact-invalid` | Live Artefact Invalid | Error | `bino serve` does not start with this LiveReportArtefact. Reported by `bino lint` only. |
+| `live-artefact-undeclared-param` | Live Artefact Undeclared Param | Warning | A route of a LiveReportArtefact uses a `${NAME}` that it does not declare. Reported by `bino lint` only. |
 | `annotation-point-missing` | Annotation Point Missing | Warning | The `point` of an Annotation must exist in the data. Needs the data: `--execute-queries`, build and preview. |
 | `annotation-panel-ambiguous` | Annotation Panel Ambiguous | Warning | The `panel` of an Annotation target must name one panel of the SmallMultiple. A `by` value needs the data: `--execute-queries`, build and preview. |
 | `annotation-engine-version` | Annotation Engine Version | Error | Annotations need template engine v1.0.0-next.30 or newer. Stops `bino lint` and `bino build`. |
@@ -1001,6 +1002,38 @@ queryParams:
     type: number_range
     default: "10"
 ```
+
+### live-artefact-undeclared-param
+
+A route of a `LiveReportArtefact` uses a `${NAME}` that it does not declare. `bino serve` then does not start, unless its environment has a variable with this name. `bino lint` often runs without that environment, so this is a warning. It knows the variables of the shell it runs in and those of `[serve.env]` in `bino.toml`. [Undeclared parameters](/reference/live-report-artefact/#undeclared-parameters) says what counts as declared.
+
+The finding is on the document that uses the name, one for each route.
+
+**Example problem:**
+
+```yaml
+kind: LiveReportArtefact
+metadata:
+  name: dashboard
+spec:
+  title: Dashboard
+  routes:
+    "/":
+      layoutPages: overview # its DataSet has WHERE region = '${REGION}'
+```
+
+**Fix:** declare the parameter on the route, or give the reference a default like `${REGION:EU}`:
+
+```yaml
+routes:
+  "/":
+    layoutPages: overview
+    queryParams:
+      - name: REGION
+        optional: true
+```
+
+When the server sets the variable, disable the rule or give the reference a default.
 
 ### annotation-panel-ambiguous
 

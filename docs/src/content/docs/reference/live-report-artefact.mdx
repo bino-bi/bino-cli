@@ -357,6 +357,7 @@ The check reads the documents before any request, so it has limits:
 - It can stop at a name that the page does not show in the end, for example in a param that nothing reads, or in a page that the `format` of the report leaves out. Give this reference a default, like `${NAME:x}`.
 - It finds a DataSource in the SQL only after `FROM` or `JOIN`, or in `dependencies`.
 - It does not check styles, translations, assets and the title and parameters of the route.
+`bino lint` reports a name that a route uses and does not declare as the warning [`live-artefact-undeclared-param`](/appendix/lint-rules/#live-artefact-undeclared-param).
 
 ### Using labels in display text
 
