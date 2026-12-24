@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html dir='ltr' lang='de'>
+
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>
+  <script type='module' src='/cdn/bn-template-engine/v1.0.0/bn-template-engine.esm.js'></script>
+  <script nomodule src='/cdn/bn-template-engine/v1.0.0/bn-template-engine.esm.js'></script>
+  <style>
+    html,
+    body {
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      padding: 0;
+    }
+  </style>
+  <link rel='stylesheet' href='/assets/fonts/text' type='font/woff2'>
+<script src="/plugins/demo/chart.js"></script>
+<script src="https://example.com/lib.js"></script>
+
+
+<link id="bn-serve-style" rel="stylesheet" href="/__bino/shared/tokens.css">
+<link rel="stylesheet" href="/__bino/shared/fonts.css">
+<link rel="stylesheet" href="/__bino/serve/serve.css">
+<link rel="icon" type="image/png" href="/__bino/assets/favicon.png">
+<title>Regions | Dash</title>
+
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0B5FFF">
+<link rel="apple-touch-icon" href="assets/files/logo">
+<script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); }</script>
+<script id="bino-serve-config">window.__binoServeConfig = {"routes":{"/":"Home","/broken":"Broken","/regions":"Regions","/reports/q1":"Quarter"},"queryParams":[{"name":"REGION","type":"string","default":"EU","required":false,"allowEmpty":true}],"missingParams":[],"currentPath":"/regions","currentURL":"/regions?REGION=US","readAt":"TIME","initialContextBase64":""};</script>
+<script type="module" src="/__bino/static/serve.js"></script></head>
+<body><bino-serve-shell>
+  <bn-context locale='de'>
+    <div class='bn-loading' style='display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#6b7280;'>
+      Loading report…
+    </div>
+  </bn-context>
+</bino-serve-shell></body>
+
+</html>
+<!-- report -->
+<bn-context locale='de'>
+<bn-asset name='logo'>/assets/files/logo</bn-asset>
+<bn-asset name='@acme/kit/logo'>/assets/files/@acme%2Fkit%2Flogo</bn-asset>
+<bn-datasource name='sales' src='/__bino/data/datasource/sales?hash=c613b7dbb4b01a60'>/__bino/data/datasource/sales?hash=c613b7dbb4b01a60</bn-datasource>
+<bn-dataset name='rows' static='true' src='/__bino/data/dataset/rows?hash=9c237786d509345c'>/__bino/data/dataset/rows?hash=9c237786d509345c</bn-dataset>
+<bn-layout-page data-bino-page='main' title-business-unit='&lt;a href=&#34;/regions&#34;&gt;Unit&lt;/a&gt;' page-format='xga' page-orientation='landscape' message-text='See &lt;a href=&#34;/regions?REGION=US&amp;amp;x=1#top&#34;&gt;regions&lt;/a&gt; or &lt;a href=&#39;/&#39;&gt;home&lt;/a&gt;' message-image='/assets/files/logo'>
+  <div slot='slot-0' style='flex: 1 1 0%; height: 100%;' data-bino-kind='Text'>
+    <bn-text value='&lt;p&gt;&lt;a href=&#34;/regions&#34;&gt;Regions&lt;/a&gt; &lt;a href=&#34;https://example.com/regions&#34;&gt;page&lt;/a&gt; &lt;a href=&#34;//example.com/x&#34;&gt;other host&lt;/a&gt; &lt;a href=&#34;#below&#34;&gt;below&lt;/a&gt; &lt;a href=&#34;next&#34;&gt;next&lt;/a&gt;
+    &lt;img src=&#34;/assets/files/logo&#34; alt=&#34;Logo&#34;&gt; &lt;img src=&#34;/assets/files/@acme%2Fkit%2Flogo&#34; alt=&#34;Scoped&#34;&gt;&lt;/p&gt;
+    &lt;p&gt;&lt;img alt=&#34;${data.rows[0].region}&#34; src=&#34;/assets/files/logo&#34;&gt; &lt;a href=&#39;/reports/q1?NEEDED=1&#39;&gt;Quarter&lt;/a&gt;&lt;/p&gt;
+    &lt;p&gt;Write &lt;code&gt;&amp;lt;a href=&amp;quot;/regions&amp;quot;&amp;gt;&lt;/code&gt; for a link.&lt;/p&gt;' datasets='rows'></bn-text>
+  </div>
+  <div slot='slot-1' style='flex: 1 1 0%; height: 100%;' data-bino-kind='Table'>
+    <bn-table datasets='$sales'></bn-table>
+  </div>
+  <div slot='slot-2' style='flex: 1 1 0%; height: 100%;' data-bino-kind='LayoutCard'>
+    <bn-layout-card title-image='/assets/files/logo' title-business-unit='&lt;a href=&#34;/regions&#34;&gt;Card&lt;/a&gt;'>
+      <div slot='card-slot-0' style='flex: 1 1 0%; height: 100%;' data-bino-kind='Image'>
+        <bn-image source='/assets/files/logo'></bn-image>
+      </div>
+    </bn-layout-card>
+  </div>
+  <div slot='slot-3' style='flex: 1 1 0%; height: 100%;' data-bino-kind='Tree'>
+    <bn-tree edges='[{&#34;from&#34;:&#34;a&#34;,&#34;to&#34;:&#34;b&#34;}]'>
+      <div slot='a'><bn-text value='&lt;a href=&#39;/regions&#39;&gt;Label&lt;/a&gt;'></bn-text></div>
+      <div slot='b'><bn-image source='/assets/files/logo'></bn-image></div>
+    </bn-tree>
+  </div>
+</bn-layout-page>
+
+</bn-context>
