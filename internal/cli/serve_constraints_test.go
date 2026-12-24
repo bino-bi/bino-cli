@@ -119,6 +119,50 @@ func TestServeRoutes_ConstraintsOfTheApp(t *testing.T) {
 	}
 }
 
+// TestServeRoutes_LabelOfTheRequest has artefacts with a parameter in a label.
+// The value of the request picks the DataSet on both kinds of route.
+func TestServeRoutes_LabelOfTheRequest(t *testing.T) {
+	unsetServeValueEnv(t)
+	rows := func(customer string) string {
+		return constrained("DataSet", "rows", "[labels.customer=="+customer+"]", "  query: SELECT 'rows-of-"+customer+"' AS region, 1 AS amount")
+	}
+	manifests := rows("a") + rows("b") + serveValueDoc("LayoutPage", "main", "  children:\n"+rowsTable+"    - {kind: Text, spec: {value: \"for ${NOTE}\"}}")
+	project := func(params string, files ...string) *serveTestServer {
+		workdir := writeServeValueProject(t, params, "main", manifests)
+		for _, file := range files {
+			editServeFile(t, workdir, file, "\nspec:\n", "\n  labels: {customer: \"${NOTE}\"}\nspec:\n")
+		}
+		return newServeTestServer(t, workdir)
+	}
+	for name, params := range map[string]string{"default": `[{name: NOTE, default: a}]`, "no default": `[{name: NOTE}]`} {
+		t.Run(name, func(t *testing.T) {
+			server := project(params, "report.yaml", "live.yaml")
+			for _, route := range serveValueRoutes {
+				for customer, other := range map[string]string{"a": "b", "b": "a"} {
+					page := server.page(t, route, url.Values{"NOTE": {customer}})
+					for _, want := range []string{"rows-of-" + customer, "for " + customer} {
+						if !strings.Contains(page, want) || strings.Contains(page, "rows-of-"+other) {
+							t.Errorf("route %s: want %s only in:\n%s", route, want, page)
+						}
+					}
+				}
+			}
+		})
+	}
+
+	// A label takes what a name can be. Only the route that reads it can refuse.
+	t.Run("value that is no name", func(t *testing.T) {
+		manifests = serveValueText("for ${NOTE}")
+		server := project(textParam, "live.yaml")
+		if form, _ := server.get(t, "/pages", url.Values{"NOTE": {"R+D"}}); form != "NOTE" {
+			t.Errorf("/pages: form = %q, want NOTE", form)
+		}
+		if page := server.page(t, "/", url.Values{"NOTE": {"R+D"}}); !strings.Contains(page, "for R+D") {
+			t.Errorf("/: missing the value in:\n%s", page)
+		}
+	})
+}
+
 // editServeFile replaces old by text in a file of the project.
 func editServeFile(t *testing.T, workdir, name, old, text string) {
 	t.Helper()

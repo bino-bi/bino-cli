@@ -400,6 +400,9 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 	var refused, used []string
 	for i := range t.docs {
 		f := &filler{values: values, artefact: constraintCtx}
+		if doc := t.docs[i].doc; doc.Kind == "LiveReportArtefact" && (doc.Kind != kind || doc.Name != name) {
+			f.values.Sent = nil // the route does not read its labels
+		}
 		doc, err := t.fillDocument(&t.docs[i], f, validator)
 		if err != nil && len(f.refused) == 0 {
 			return nil, err
@@ -605,6 +608,7 @@ const (
 	placeDataSource          // a DataSource: a name or an inline definition
 	placeName                // opens or names something
 	placeAuthor              // takes no request value, the author's value stays
+	placeLive                // a LiveReportArtefact or its metadata: only the labels take a request value
 	placeQuery               // query of a DataSet
 	placePRQL                // prql of a DataSet
 	placePostgres            // query of a postgres_query or gateway DataSource
@@ -641,7 +645,9 @@ func documentPlace(kind string, provider KindProvider) specPlace {
 		return specPlace{placeDocument, placeText}
 	case "SmallMultiple":
 		return specPlace{placeDocument, placeSmallMultiple}
-	case "LiveReportArtefact", "DocumentArtefact", "ScreenshotArtefact", "SigningProfile":
+	case "LiveReportArtefact":
+		return specPlace{at: placeLive}
+	case "DocumentArtefact", "ScreenshotArtefact", "SigningProfile":
 		return specPlace{placeAuthor, placeAuthor}
 	default:
 		if provider != nil {
@@ -677,6 +683,15 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeText)
 		default:
 			return in(placeName)
+		}
+	case placeLive:
+		switch key {
+		case "metadata":
+			return p
+		case "labels":
+			return in(placeName)
+		default:
+			return in(placeAuthor)
 		}
 	case placeParams:
 		if key == "value" || key == "label" || key == "description" {

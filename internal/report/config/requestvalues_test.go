@@ -285,6 +285,32 @@ spec:
 	}
 }
 
+// TestRequestTemplates_LiveReportArtefact fills an app. A request changes only
+// its labels, and only on a route that reads them.
+func TestRequestTemplates_LiveReportArtefact(t *testing.T) {
+	templates := newTestTemplates(t, `apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: app-${N:a}
+  labels: {customer: "${N:a}"}
+spec:
+  title: App ${N:a}
+  routes: {/: {layoutPages: [main]}}
+`, "N")
+	for kind, want := range map[string]string{"LiveReportArtefact": "b", "ReportArtefact": "a"} {
+		docs, err := templates.Fill(context.Background(), sentText("N", "b"), kind, "app-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := docs[0].Labels["customer"]; got != want {
+			t.Errorf("route with a %s: label = %q, want %q", kind, got, want)
+		}
+		if name, title := docs[0].Name, specOf(t, docs)["title"]; name != "app-a" || title != "App a" {
+			t.Errorf("route with a %s: name = %q and title = %q, want the default of the author", kind, name, title)
+		}
+	}
+}
+
 func TestQueryParamNames(t *testing.T) {
 	spec := LiveReportArtefactSpec{Routes: map[string]LiveRouteSpec{"/": {QueryParams: []LiveQueryParamSpec{
 		{Name: "TEXT"},

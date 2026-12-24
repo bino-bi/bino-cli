@@ -320,6 +320,7 @@ These fields take only letters, digits, spaces, `_` and `-` as free text:
 
 - all fields of a `DataSource` except `query`, and all fields of a `ConnectionSecret` and an `Asset`. Each route opens every `DataSource` that no constraint leaves out, so this counts also for one that the page does not use,
 - `source`, `dependencies` and the `$file` path of a `DataSet`,
+- the `metadata.labels` of the artefact that the route uses for [constraints](/concepts/constraints-and-scoped-names/#live-reports),
 - the component fields that name or set something, for example `scenarios` or `order`. They also take commas and a decimal number, like `ac1,pp1` or `0.5`.
 
 Fields with text, like `value`, `chartTitle` or `footerText`, fields that name rows of the data, like `thereof`, `partof` or `labels.points`, and the `constants` of a `DataSet` take any text. Only the placeholders of a [`SmallMultiple`](/reference/small-multiple/), like `${panel.label}`, are refused in a text and in a `filter`. A request value in the `label` of a panel must fit every place that `${panel.label}` puts it into.
