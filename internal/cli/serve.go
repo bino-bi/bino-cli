@@ -595,7 +595,6 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.lastRun = cfg.BaseDocs // the run that collects the assets at the start
 	renderCache := newServeRenderCache(cfg.CacheTTL)
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
@@ -746,6 +745,9 @@ func (s *serveRouteSetup) collectAssets(ctx context.Context) []httpserver.LocalA
 		r := s.requests[path]
 		values := serve.ValidateAndMergeQueryParams(r.routeSpec, nil).Values
 		docs, err := r.fill(ctx, values)
+		if err == nil {
+			err = r.startRun(ctx, docs)
+		}
 		var result pipeline.FrameRenderResult
 		if err == nil {
 			result, err = r.draw(ctx, docs, values, pipeline.FrameRenderOptions{

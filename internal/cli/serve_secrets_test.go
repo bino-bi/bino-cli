@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +77,39 @@ func TestServeRoutes_SecretOfTheRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCollectServeAssets_SecretOfEachRoute renders the routes at the start. The
+// one of customer b has no ConnectionSecret and must not read with the one of a.
+func TestCollectServeAssets_SecretOfEachRoute(t *testing.T) {
+	var mu sync.Mutex
+	var tokens []string
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		tokens = append(tokens, r.Header.Get("Authorization"))
+		fmt.Fprint(w, "region,amount\nEU,1\n")
+	}))
+	t.Cleanup(files.Close)
+	reports := ""
+	for _, customer := range []string{"a", "b"} {
+		reports += strings.Replace(serveValueDoc("ReportArtefact", "report-"+customer, "  filename: x.pdf\n  title: X\n  layoutPages: [main]"),
+			"spec:\n", "  labels: {customer: "+customer+"}\nspec:\n", 1)
+	}
+	workdir := writeServeRoutes(t, "    /: {artefact: report-a}\n    /b: {artefact: report-b}\n", reports+
+		constrained("ConnectionSecret", "api", "[labels.customer==a]", "  type: http\n  http: {bearerToken: a}")+
+		serveValueDoc("DataSource", "raw", "  type: csv\n  path: "+files.URL+"/rows.csv")+serveValueTable("  query: SELECT * FROM raw"))
+	newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
+		if err := cfg.Session.InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+			t.Skip("httpfs extension unavailable:", err)
+		}
+	}).setup.collectAssets(t.Context())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := slices.Compact(tokens), []string{"Bearer a", ""}; !slices.Equal(got, want) {
+		t.Errorf("tokens of the requests = %q, want %q", got, want)
 	}
 }
 
