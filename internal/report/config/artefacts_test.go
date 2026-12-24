@@ -243,6 +243,7 @@ func TestCollectLiveArtefactsDefault(t *testing.T) {
 		{"select with the space of an item", "select", `"EU "` + items, "EU "},
 		{"select from a DataSet", "select", `"EU\n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU"},
 		{"select from a DataSet with spaces", "select", `"EU  \n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU  "},
+		{"date with a DataSet, which only a select uses", "date", `2024-12-31` + "\n          options: {dataset: regions, valueColumn: id}", "2024-12-31"},
 		{"string", "string", `" x "`, " x "},
 		{"no type", "", `" x "`, " x "},
 	}

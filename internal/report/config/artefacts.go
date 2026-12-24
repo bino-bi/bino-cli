@@ -375,7 +375,7 @@ func normalizeDefaults(routes map[string]LiveRouteSpec) {
 			if p.Options != nil && slices.ContainsFunc(p.Options.Items, isItem) {
 				continue // the spaces are a part of the option
 			}
-			if p.Options != nil && p.Options.Dataset != "" {
+			if p.Type == "select" && p.Options != nil && p.Options.Dataset != "" {
 				*p.Default = strings.Trim(*p.Default, "\r\n")
 				continue
 			}
