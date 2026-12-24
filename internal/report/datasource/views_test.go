@@ -125,7 +125,7 @@ func TestRegisterViews_DropsOldView(t *testing.T) {
 			if diags := register(broken); len(diags) != 1 || diags[0].Datasource != "@acme/raw" {
 				t.Errorf("diagnostics = %v, want one", diags)
 			}
-			if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw"); err == nil {
+			if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw", 0); err == nil {
 				t.Errorf("the old view answers with %s", rows)
 			}
 		})

@@ -147,7 +147,7 @@ func TestGenerateFrameAndContext_ServeLimitsDatasourceRows(t *testing.T) {
 		// Plugin options are shared by all renders, so they must stay as they are.
 		pluginOpts := &PluginOptions{CollectOptions: &datasource.CollectOptions{}}
 		for _, opts := range []*PluginOptions{nil, {}, pluginOpts} {
-			res, diags, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", tc.mode, nil, nil, "v1.0.0", nil, opts, "", "")
+			res, diags, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", "", tc.mode, nil, nil, "v1.0.0", nil, opts, "", "")
 			if err != nil {
 				t.Fatalf("mode %s: %v", tc.mode, err)
 			}
