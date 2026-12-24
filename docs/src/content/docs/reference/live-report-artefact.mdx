@@ -197,7 +197,7 @@ Each parameter has:
 | -------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `string`       | Text input        | Default type. Free-text input.                                                  |
 | `number`       | Number input      | Numeric input with optional min/max/step.                                       |
-| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. |
+| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. Without `options.min` or `options.max` the panel has two number fields, and an empty one is not sent. |
 | `select`       | Dropdown          | Selection from predefined options (static or from a DataSet).                   |
 | `date`         | Date picker       | Date selection (YYYY-MM-DD format).                                             |
 | `date_time`    | DateTime picker   | Date and time selection (`YYYY-MM-DDTHH:MM`, seconds optional, or RFC 3339).    |

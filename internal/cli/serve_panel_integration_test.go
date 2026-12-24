@@ -52,6 +52,11 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 		"/steps": {Title: "Steps", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(1000), Step: f64(5)}}, region,
 		}},
+		"/open": {Title: "Open", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(0)}},
+			{Name: "SIZE", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Max: f64(1000)}},
+		}},
+		"/bounds": {Title: "Bounds", QueryParams: []config.LiveQueryParamSpec{{Name: "FROM", Type: "number_range"}}},
 		"/fields": {Title: "Fields", QueryParams: []config.LiveQueryParamSpec{
 			field("NOTE", "string", "n0"), field("COUNT", "number", "5"), field("DAY", "date", "2024-01-15"), field("AT", "date_time", "2024-01-15T10:30"),
 			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
@@ -211,6 +216,20 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
 			{set("FROM", "300") + set("FROM_max", "0"), "/range", "EU", "300 to 300, 300, 300, EU"},
 			{redraw + apply, "/range?FROM=300&FROM_max=300&REGION=EU", "EU", "300 to 300, 300, 300, EU"},
+		}},
+		{"range without a min or a max", "/open", []step{
+			{"", "/open", "", ", , 100, "},
+			{apply, "/open?SIZE=100", "", ", , 100, "},
+			{set("FROM", "250") + apply, "/open?FROM=250&SIZE=100", "", "250, , 100, "},
+			{set("FROM_max", "900.5") + set("SIZE", "") + apply, "/open?FROM=250&FROM_max=900.5", "", "250, 900.5, 100, "},
+			{set("FROM", "") + redraw, "/open?FROM=250&FROM_max=900.5", "", ", 900.5, 100, "},
+			{apply, "/open?FROM_max=900.5&SIZE=100", "", ", 900.5, 100, "},
+			{back, "/open?FROM=250&FROM_max=900.5", "", "250, 900.5, 100, "},
+		}},
+		{"required range without a min and a max", "/bounds", []step{
+			{"", "/bounds", "", ", "},
+			{set("FROM_max", "7") + apply, "/bounds", "", ", 7"},
+			{set("FROM", "-5") + apply, "/bounds?FROM=-5&FROM_max=7", "", "-5, 7"},
 		}},
 		{"range that ends above 100", "/range", []step{
 			{"", "/range", "EU", "100 to 1000, 100, 1000, EU"},

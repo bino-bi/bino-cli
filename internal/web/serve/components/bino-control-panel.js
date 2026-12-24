@@ -191,6 +191,15 @@ class BinoControlPanel extends LitElement {
       color: var(--bino-text-secondary);
       font-size: var(--bino-font-size-md);
     }
+    .range-fields {
+      display: flex;
+      align-items: center;
+      gap: var(--bino-space-sm);
+    }
+    .range-fields .param-input {
+      flex: 1;
+      min-width: 0;
+    }
     .dual-range {
       position: relative;
       height: 1.5rem;
@@ -469,10 +478,34 @@ class BinoControlPanel extends LitElement {
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
 
       case 'number_range': {
-        var minVal = opts.min !== undefined ? opts.min : 0;
-        var maxVal = opts.max !== undefined ? opts.max : 100;
-        var stepVal = opts.step !== undefined ? opts.step : 1;
+        var label = param.label || param.name;
         var shownMax = this._edits.get(param.name + '_max') ?? value2;
+        // A slider needs both ends.
+        if (opts.min === undefined || opts.max === undefined) {
+          return html`
+            <div class="range-fields">
+              <input type="number" class="param-input${invalidClass}"
+                id=${id} aria-label="${label} minimum"
+                name=${param.name} .value=${live(shown)}
+                data-required=${param.required} data-param=${param.name}
+                aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
+                placeholder=${param.default ?? ''}
+                min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
+                @keypress=${this._onKeypress} @input=${this._onInputChange}>
+              <span class="range-sep">to</span>
+              <input type="number" class="param-input"
+                id="${id}-max" aria-label="${label} maximum"
+                name="${param.name}_max" .value=${live(shownMax)}
+                data-required="false" data-param=${param.name}
+                aria-describedby=${desc}
+                placeholder=${opts.max ?? ''}
+                min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
+                @keypress=${this._onKeypress} @input=${this._onInputChange}>
+            </div>`;
+        }
+        var minVal = opts.min;
+        var maxVal = opts.max;
+        var stepVal = opts.step !== undefined ? opts.step : 1;
         var curMin = shown !== '' ? parseFloat(shown) : minVal;
         var curMax = shownMax !== '' ? parseFloat(shownMax) : maxVal;
         // lit sets in this order: a value before min and max is cut to the browser default of 0 to 100.
@@ -485,14 +518,14 @@ class BinoControlPanel extends LitElement {
             </div>
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
-                id=${id} aria-label="${param.label || param.name} minimum"
+                id=${id} aria-label="${label} minimum"
                 name=${param.name}
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMin))}
                 data-required=${param.required} data-param=${param.name}
                 aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
-                id="${id}-max" aria-label="${param.label || param.name} maximum"
+                id="${id}-max" aria-label="${label} maximum"
                 name="${param.name}_max"
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMax))}
                 data-required="false" data-param=${param.name}
