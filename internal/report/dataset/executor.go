@@ -100,8 +100,9 @@ type ExecuteOptions struct {
 // of declaring datasets; a variable so tests can bump it.
 var shiftMacroRevision = duckdb.ShiftMacroRevision
 
-// cacheKeyVersion is the layout version of the dataset cache key.
-const cacheKeyVersion = 2
+// cacheKeyVersion is the version of the dataset cache key and of the rows that
+// are stored under it.
+const cacheKeyVersion = 3
 
 // dataSetSpec mirrors the new minimal DataSet spec structure.
 type dataSetSpec struct {
@@ -401,7 +402,8 @@ func computeDigestWithDeps(doc config.Document, spec dataSetSpec, dataSourceInde
 	var warnings []Warning
 
 	h := sha256.New()
-	// Bump when the key layout changes, so keys from older binaries never match.
+	// Bump when the key layout or the stored rows change, so keys from older
+	// binaries never match.
 	fmt.Fprintf(h, "cachekey:%d\x00", cacheKeyVersion)
 	// Include dataset definition in hash
 	h.Write(doc.Raw)
@@ -809,7 +811,7 @@ func scanRows(rows rowScanner, maxRows int) (results []map[string]any, columns [
 		row := make(map[string]any, len(cols))
 		rowStr := make([]string, len(cols))
 		for i, col := range cols {
-			v := duckdb.NormalizeInfinity(values[i])
+			v := duckdb.NormalizeValue(values[i])
 			row[col] = v
 			rowStr[i] = valueToString(v)
 		}

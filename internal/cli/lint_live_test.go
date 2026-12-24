@@ -47,7 +47,6 @@ func TestLintCommand_LiveArtefact(t *testing.T) {
 		{"empty default", lintLiveParam(`{name: DAY, type: date, default: ""}`), clean},
 		{"options from a DataSet", lintLiveParam(`{name: R, type: select, options: {dataset: regions, valueColumn: id}}`), clean},
 		{"default from the environment", lintLiveParam(`{name: DAY, type: date, default: "${LINT_YEAR}-12-31"}`), clean},
-		{"variable that is not set", lintLiveParam(`{name: DAY, type: date, default: "${LINT_UNSET}-12-31"}`), clean},
 		{"wrong default", lintLiveParam(`{name: YEAR, type: number, default: all}`), `wrong default on route "/": param "YEAR" value "all" is not a valid number`},
 		{"wrong range default", lintLiveParam(`{name: PRICE, type: number_range, default: "10-20"}`), `param "PRICE" value "10-20" is not a valid number`},
 		{"default outside the items", lintLiveParam(`{name: R, type: select, default: Europe, options: {items: [{value: EU, label: Europe}]}}`), `param "R" value "Europe" is not a valid option (valid: [EU])`},
@@ -182,18 +181,20 @@ func TestLintCommand_LiveArtefactParseError(t *testing.T) {
 func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 	const (
 		declared = "    /: {artefact: r, queryParams: [{name: REGION, optional: true}]}\n"
-		usesSet  = "    /: {layoutPages: [table]}\n"
+		usesSet  = "    /: {layoutPages: [table], queryParams: [{name: REGION, optional: true}]}\n"
 	)
 	table := func(query string) string {
 		return serveValueDoc("LayoutPage", "table", "  children: [{kind: Table, spec: {dataset: rows}}]") + serveValueDoc("DataSet", "rows", "  query: "+query)
 	}
 	filtered := table("SELECT 1 AS ac1 WHERE '${LINT_NAME}' = ''")
+	named := serveValueDoc("ReportArtefact", "named", "  filename: n.pdf\n  title: Sales ${LINT_NAME}\n  layoutPages: [p]")
 	for _, tt := range []struct {
 		name, toml, env, routes, manifests string
-		want                               []string // route and place of each warning
+		want                               []string // place of each warning
 	}{
 		{name: "declared", routes: declared + "    /b: {layoutPages: [table], queryParams: [{name: LINT_NAME}]}\n", manifests: filtered},
-		{name: "not used", routes: declared, manifests: filtered},
+		{name: "not used", routes: declared, manifests: filtered, want: []string{`all.yaml: a file `}},
+		{name: "not used, declared elsewhere", routes: declared + "    /b: {artefact: r, queryParams: [{name: LINT_NAME, optional: true}]}\n", manifests: filtered},
 		{name: "inline default", routes: usesSet, manifests: table("SELECT 1 AS ac1 WHERE '${LINT_NAME:x}' = 'x'")},
 		{name: "environment", env: "x", routes: usesSet, manifests: filtered},
 		{name: "environment of serve in bino.toml", toml: "[serve.env]\nLINT_NAME = \"x\"\n", routes: usesSet, manifests: filtered},
@@ -203,9 +204,19 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 			manifests: filtered, want: []string{`all.yaml #6: route "/b" `}},
 		{name: "two routes", routes: usesSet + "    /b: {layoutPages: [table]}\n", manifests: filtered,
 			want: []string{`all.yaml #6: route "/" `, `all.yaml #6: route "/b" `}},
-		{name: "entry", routes: "    /: {layoutPages: [{page: text, params: {MSG: \"${LINT_NAME}\"}}]}\n",
+		{name: "entry", routes: "    /: {layoutPages: [{page: text, params: {MSG: \"${LINT_NAME}\"}}], queryParams: [{name: REGION, optional: true}]}\n",
 			manifests: withParams(serveValueDoc("LayoutPage", "text", "  children: [{kind: Text, spec: {value: \"${MSG}\"}}]"), "[{name: MSG}]"),
 			want:      []string{`all.yaml #4: route "/" `}},
+		{name: "comment", routes: declared, manifests: "# ${LINT_NAME}\n", want: []string{`all.yaml: a file `}},
+		{name: "default of a query parameter", routes: "    /: {artefact: r, queryParams: [{name: REGION, type: date, default: \"${LINT_NAME}-12-31\"}]}\n",
+			want: []string{`all.yaml #4: the queryParams of route "/" `}},
+		{name: "label of a query parameter, declared", routes: "    /: {artefact: r, queryParams: [{name: REGION, default: x, label: \"${LINT_NAME}\"}, {name: LINT_NAME, default: x}]}\n",
+			want: []string{`all.yaml #4: the queryParams of route "/" `}},
+		{name: "title of a route", routes: "    /: {artefact: r, title: \"${LINT_NAME}\", queryParams: [{name: REGION, optional: true}]}\n",
+			want: []string{`all.yaml #4: the title of route "/" `}},
+		{name: "title of the ReportArtefact, declared", routes: "    /: {artefact: named, queryParams: [{name: REGION, optional: true}, {name: LINT_NAME, default: x}]}\n",
+			manifests: named, want: []string{`all.yaml #5: the title of route "/" `}},
+		{name: "title of the route in its place", routes: "    /: {artefact: named, title: T, queryParams: [{name: REGION, optional: true}, {name: LINT_NAME, default: x}]}\n", manifests: named},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("LINT_NAME", tt.env)
@@ -229,8 +240,8 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 					t.Errorf("want one line with %q, got:\n%s", want, out)
 				}
 			}
-			if n := strings.Count(out, "NAME_LABEL needs a select with static items) or to the metadata.params"); n != len(tt.want) || !strings.Contains(out, fmt.Sprintf("Found %d lint warning(s):", n)) {
-				t.Errorf("want %d warning(s) with the ways to declare the name, got:\n%s", len(tt.want), out)
+			if n := strings.Count(out, "or set the environment variable. A variable that only the server has"); n != len(tt.want) || !strings.Contains(out, fmt.Sprintf("Found %d lint warning(s):", n)) {
+				t.Errorf("want %d warning(s) with the ways to give the name a value, got:\n%s", len(tt.want), out)
 			}
 		})
 	}

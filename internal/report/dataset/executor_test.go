@@ -1724,6 +1724,35 @@ spec:
 	}
 }
 
+// A component reads a DECIMAL as a number, from the query and from the cache.
+func TestExecute_DecimalIsANumber(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "dataset.yaml", `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  query: SELECT 100.5 * i AS ac1, sum(0.25) OVER () AS total FROM range(1, 3) t(i) ORDER BY i
+`)
+	docs, err := config.LoadDir(ctx, workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	for _, from := range []string{"query", "cache"} {
+		results, _, err := Execute(ctx, workdir, docs, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", from, err)
+		}
+		if got, want := string(results[0].Data), `[{"ac1":100.5,"total":0.5},{"ac1":201,"total":0.5}]`; got != want {
+			t.Errorf("%s: data = %s, want %s", from, got, want)
+		}
+	}
+}
+
 func TestExecute_InfinityInsideMapAndUnion(t *testing.T) {
 	t.Parallel()
 

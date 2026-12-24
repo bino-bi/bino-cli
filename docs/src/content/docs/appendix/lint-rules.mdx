@@ -51,7 +51,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `annotation-unlisted` | Annotation Unlisted | Info | An annotation with a title or a text should be shown by an AnnotationList on its page. |
 | `annotation-list-in-live` | Annotation List In Live | Warning | A page with an AnnotationList that a LiveReportArtefact serves has an empty slot there. |
 | `live-artefact-invalid` | Live Artefact Invalid | Error | `bino serve` does not start with this LiveReportArtefact. Reported by `bino lint` only. |
-| `live-artefact-undeclared-param` | Live Artefact Undeclared Param | Warning | A route of a LiveReportArtefact uses a `${NAME}` that it does not declare. Reported by `bino lint` only. |
+| `live-artefact-undeclared-param` | Live Artefact Undeclared Param | Warning | A LiveReportArtefact or a document of its project uses a `${NAME}` that gets no value in `bino serve`. Reported by `bino lint` only. |
 | `annotation-point-missing` | Annotation Point Missing | Warning | The `point` of an Annotation must exist in the data. Needs the data: `--execute-queries`, build and preview. |
 | `annotation-panel-ambiguous` | Annotation Panel Ambiguous | Warning | The `panel` of an Annotation target must name one panel of the SmallMultiple. A `by` value needs the data: `--execute-queries`, build and preview. |
 | `annotation-engine-version` | Annotation Engine Version | Error | Annotations need template engine v1.0.0-next.30 or newer. Stops `bino lint` and `bino build`. |
@@ -1008,7 +1008,10 @@ queryParams:
 
 A route of a `LiveReportArtefact` uses a `${NAME}` that it does not declare. `bino serve` then does not start, unless its environment has a variable with this name. `bino lint` often runs without that environment, so this is a warning. It knows the variables of the shell it runs in and those of `[serve.env]` in `bino.toml`. [Undeclared parameters](/reference/live-report-artefact/#undeclared-parameters) says what counts as declared.
 
-The finding is on the document that uses the name, one for each route.
+The finding is on the document that uses the name, one for each route. Two more cases have a finding:
+
+- A document that no route uses, a style, a translation, an asset or a comment uses a name that nothing in the app declares. `bino serve` does not start here either. The finding names the file.
+- A title (of the LiveReportArtefact, of a route or of its ReportArtefact) or the `queryParams` of a route, like a `label` or a `default`, use a name. No parameter fills these places, also when the route declares the name. Write the text without it, give it an inline default, or set the environment variable. Without a value the text has a gap or `bino serve` does not start.
 
 **Example problem:**
 

@@ -1,6 +1,7 @@
 package duckdb
 
 import (
+	"encoding/json"
 	"math"
 	"time"
 
@@ -29,35 +30,38 @@ var (
 	}
 )
 
-// NormalizeInfinity returns "infinity" or "-infinity", the text DuckDB
-// prints, when v is an infinite DATE or TIMESTAMP, and v unchanged otherwise.
-// encoding/json cannot write the infinite times because their year is
-// outside [0,9999]. LIST and STRUCT values are rewritten in place; MAP and
-// UNION values are copied, since their contents cannot be set in place.
-func NormalizeInfinity(v any) any {
+// NormalizeValue returns v as a value that encoding/json writes correctly. An
+// infinite DATE or TIMESTAMP becomes "infinity" or "-infinity", the text DuckDB
+// prints, because its year is outside [0,9999]. A DECIMAL becomes a number with
+// all its digits, not the object of the driver. Any other value is unchanged.
+// LIST and STRUCT values are rewritten in place; MAP and UNION values are
+// copied, since their contents cannot be set in place.
+func NormalizeValue(v any) any {
 	var t time.Time
 	switch val := v.(type) {
 	case time.Time:
 		t = val
+	case duckdbdriver.Decimal:
+		return json.Number(val.String())
 	case []any:
 		for i := range val {
-			val[i] = NormalizeInfinity(val[i])
+			val[i] = NormalizeValue(val[i])
 		}
 		return v
 	case map[string]any:
 		for k := range val {
-			val[k] = NormalizeInfinity(val[k])
+			val[k] = NormalizeValue(val[k])
 		}
 		return v
 	case duckdbdriver.OrderedMap:
 		var out duckdbdriver.OrderedMap
 		values := val.Values()
 		for i, k := range val.Keys() {
-			out.Set(NormalizeInfinity(k), NormalizeInfinity(values[i]))
+			out.Set(NormalizeValue(k), NormalizeValue(values[i]))
 		}
 		return out
 	case duckdbdriver.Union:
-		return duckdbdriver.Union{Value: NormalizeInfinity(val.Value), Tag: val.Tag}
+		return duckdbdriver.Union{Value: NormalizeValue(val.Value), Tag: val.Tag}
 	default:
 		return v
 	}

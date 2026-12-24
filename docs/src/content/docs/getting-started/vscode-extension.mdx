@@ -579,8 +579,8 @@ saving a file runs each inline SQL DataSet query with `LIMIT 0` and shows DuckDB
 parse and bind errors on the query lines. It reads no rows, but it may still open
 remote sources.
 
-:::caution[PRQL is currently not available]
-bino runs on DuckDB 2.0, and the prql extension is not published for it yet. A PRQL DataSet fails to run, and the SQL preview below cannot compile PRQL. See [Using PRQL](/reference/dataset/#using-prql).
+:::caution[PRQL works only in bino build at the moment]
+A PRQL DataSet fails in the preview. See [Using PRQL](/reference/dataset/#using-prql).
 :::
 
 For a `prql:` block:

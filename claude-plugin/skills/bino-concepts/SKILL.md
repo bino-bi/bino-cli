@@ -31,8 +31,8 @@ Four stages, each a kind, each referencing the previous one by name:
    `gateway` (a SQL query sent to a named data gateway; its URL and token live in the environment
    or `bino.toml [data]`, never in the manifest).
 2. **DataSet** - a typed table computed from sources. Exactly one of `spec.query` (DuckDB 2.0 SQL,
-   lambdas are `lambda x: ...`, not `x -> ...`), `spec.prql` (currently unavailable: the DuckDB
-   prql extension is not published for 2.0, so write SQL), or `spec.source` (pass-through of one
+   lambdas are `lambda x: ...`, not `x -> ...`), `spec.prql` (works only in `bino build` at the
+   moment, not in preview or serve, so write SQL), or `spec.source` (pass-through of one
    DataSource, no transformation).
 3. **LayoutPage** - `spec.children` arranges the visual components: `Table`, `Text`, `ChartTime`,
    `ChartStructure`, `ChartScatter`, `ChartBubble`, `ChartBullet`, `Tree`, `Grid`, `SmallMultiple`,

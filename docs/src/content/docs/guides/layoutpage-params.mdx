@@ -293,9 +293,6 @@ spec:
         name: header
       spec:
         value: "${REGION_LABEL} Sales Report"
-        style:
-          fontSize: 28
-          fontWeight: bold
     - kind: ChartStructure
       spec:
         dataset: regional-sales
@@ -439,8 +436,6 @@ spec:
         name: title
       spec:
         value: "${PRODUCT_NAME}"
-        style:
-          fontSize: 32
     - kind: Text
       metadata:
         name: category
@@ -577,7 +572,7 @@ layoutPages:
   - page: sales-summary
     params:
       REGION: ${DEFAULT_REGION} # From environment
-      YEAR: ${REPORT_YEAR:2024} # With fallback
+      YEAR: "${REPORT_YEAR:2024}" # With fallback
       MANAGER: ${MANAGER_NAME:Unknown}
 ```
 

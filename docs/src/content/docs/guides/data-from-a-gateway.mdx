@@ -66,10 +66,9 @@ columns. The table bino gets has the column types the gateway reports, so in
 DataSet SQL a `DECIMAL(18,2)` stays a decimal and a `BIGINT` keeps every digit.
 
 The data a component gets in the browser is JSON, encoded the same way as for
-every other source. There a `BIGINT` above 2^53 loses digits, and a `DECIMAL`
-does not arrive as a plain number. For values a component shows, cast in the
-DataSet query: `CAST(amount AS DOUBLE)` for a number, or `CAST(id AS VARCHAR)`
-to keep every digit as text.
+every other source. There a number above 2^53, for example a long `BIGINT` id,
+loses digits. Write `CAST(id AS VARCHAR)` in the DataSet query to keep every
+digit as text.
 
 ## 3. Use it in a DataSet
 

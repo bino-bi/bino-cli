@@ -527,8 +527,7 @@ func TestServeRoutes_RefusedInLeftOutDocument(t *testing.T) {
 // TestServeRoutes_EntryParamsWithoutQuotes has a page and the routes in one
 // file, and the params of the entries are no strings in YAML.
 func TestServeRoutes_EntryParamsWithoutQuotes(t *testing.T) {
-	unsetServeValueEnv(t)
-	manifest := `apiVersion: bino.bi/v1alpha1
+	const manifest = `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
 metadata:
   name: main
@@ -557,21 +556,33 @@ spec:
         - {name: TITLE, type: number, default: "2024"}
         - {name: MSG}
 `
-	workdir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workdir, "report.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write report.yaml: %v", err)
-	}
-	server := newServeTestServer(t, workdir)
-	if form, page := server.get(t, "/", nil); form != "MSG" {
-		t.Errorf("form = %q, want MSG, page:\n%s", form, page)
-	}
-	for want, query := range map[string]url.Values{
-		"TITLE=2024; MSG=EU;": {"MSG": {"EU"}},
-		"TITLE=2025; MSG=5;":  {"TITLE": {"2025"}, "MSG": {"5"}},
+	for _, tt := range []struct{ name, title, env string }{
+		{"reference", "${TITLE}", ""},
+		{"inline default", "${TITLE:2022}", ""},
+		{"environment", "${TITLE}", "2022"},
 	} {
-		if page := server.page(t, "/", query); !strings.Contains(page, want) {
-			t.Errorf("missing %s in:\n%s", want, page)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			unsetServeValueEnv(t)
+			if tt.env != "" {
+				t.Setenv("TITLE", tt.env)
+			}
+			workdir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(workdir, "report.yaml"), []byte(strings.Replace(manifest, "TITLE: ${TITLE}", "TITLE: "+tt.title, 1)), 0o644); err != nil {
+				t.Fatalf("write report.yaml: %v", err)
+			}
+			server := newServeTestServer(t, workdir)
+			if form, page := server.get(t, "/", nil); form != "MSG" {
+				t.Errorf("form = %q, want MSG, page:\n%s", form, page)
+			}
+			for want, query := range map[string]url.Values{
+				"TITLE=2024; MSG=EU;": {"MSG": {"EU"}},
+				"TITLE=2025; MSG=5;":  {"TITLE": {"2025"}, "MSG": {"5"}},
+			} {
+				if page := server.page(t, "/", query); !strings.Contains(page, want) {
+					t.Errorf("missing %s in:\n%s", want, page)
+				}
+			}
+		})
 	}
 }
 

@@ -430,12 +430,12 @@ func normalizeValue(v any) any {
 	case []byte:
 		return string(val)
 	case time.Time:
-		if s, ok := duckdb.NormalizeInfinity(val).(string); ok {
+		if s, ok := duckdb.NormalizeValue(val).(string); ok {
 			return s
 		}
 		return val.Format(time.RFC3339)
 	default:
-		return duckdb.NormalizeInfinity(val)
+		return duckdb.NormalizeValue(val)
 	}
 }
 

@@ -28,14 +28,14 @@ spec:
     - sales_csv
 ```
 
-Instead of `query` you can write the transformation in [PRQL](#using-prql) (`spec.prql`, currently not available) or skip it entirely with a [direct source pass-through](#direct-source-pass-through) (`spec.source`).
+Instead of `query` you can write the transformation in [PRQL](#using-prql) (`spec.prql`, at the moment only for `bino build`) or skip it entirely with a [direct source pass-through](#direct-source-pass-through) (`spec.source`).
 Queries run on DuckDB 2.0. If your SQL was written for an older bino, read [SQL dialect: DuckDB 2.0](#sql-dialect-duckdb-20).
 All attributes are listed in the [Attribute Reference](#attribute-reference) below.
 
 Fields:
 
 - `spec.query` - SQL query, either inline or loaded from an external file. Required if `spec.prql` and `spec.source` are not set.
-- `spec.prql` - [PRQL](https://prql-lang.org) query, either inline or loaded from an external file. When set, takes precedence over `spec.query`. The PRQL is sent directly to the query engine which compiles it via the [prql extension](https://duckdb.org/community_extensions/extensions/prql). **Currently not available**, see [Using PRQL](#using-prql).
+- `spec.prql` - [PRQL](https://prql-lang.org) query, either inline or loaded from an external file. When set, takes precedence over `spec.query`. The PRQL is sent directly to the query engine which compiles it via the [prql extension](https://duckdb.org/community_extensions/extensions/prql). At the moment it works only in `bino build`, see [Using PRQL](#using-prql).
 - `spec.source` - direct pass-through to a DataSource without transformation. Mutually exclusive with `query` and `prql`.
 - `spec.dependencies` - optional list of datasource references. Can be string names or [inline DataSource definitions](#inline-dataset-definitions). Inline definitions are referenced via `@inline(N)` syntax in queries.
 
@@ -178,8 +178,8 @@ Datasets are referenced from layouts via their `metadata.name` using the `datase
 
 When you specify `spec.prql`, bino automatically loads the [PRQL extension](https://duckdb.org/community_extensions/extensions/prql) and sends your PRQL query directly to the query engine for compilation and execution.
 
-:::caution[PRQL is currently not available]
-The prql extension is not published for DuckDB 2.0 yet. Until it is, a DataSet with `spec.prql` fails with the error "PRQL is currently not available", and `bino setup --duckdb-extensions` skips the extension with a warning. Write the query in SQL (`spec.query`) instead. bino loads the extension on demand, so PRQL works again once it is published for DuckDB 2.0. The examples below stay for that time.
+:::caution[PRQL works only in bino build at the moment]
+In DuckDB 2.0 the prql extension does not work next to the postgres extension. The query then fails with the error "PRQL statement source text not found". `bino preview` and `bino serve` always load the postgres extension, so a DataSet with `spec.prql` fails there. `bino build` loads it only for a `postgres_query` DataSource or a `postgres` ConnectionSecret, so a project with one of them cannot use PRQL either. For macOS on Intel the prql extension is not published at all, there the error is "PRQL is currently not available". Write the query in SQL (`spec.query`) in these cases.
 :::
 
 ### Simple PRQL example
@@ -243,10 +243,10 @@ spec:
     join customers (==customer_id)
     derive full_name = f"{customers.first_name} {customers.last_name}"
     select {
-      order_id,
+      orders.order_id,
       full_name,
-      order_date,
-      total
+      orders.order_date,
+      orders.total
     }
     sort {-order_date}
     take 100
@@ -944,7 +944,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | ------------------------ | ---------------- | ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `spec.query`             | string or object | conditional | -       | SQL query executed against DuckDB, inline or from an external file. DataSource and DataSet names are the table names; inline dependencies are addressed as `@inline(N)`. Required if `prql` and `source` are not set.                                                                   | `query: SELECT * FROM sales`                                          |
 | `spec.query.$file`       | string           | conditional | -       | Path to an external `.sql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                                | `$file: ./queries/sales_summary.sql`                                  |
-| `spec.prql`              | string or object | conditional | -       | [PRQL](https://prql-lang.org) query, inline or from an external file, compiled to SQL by DuckDB's prql extension. Required if `query` and `source` are not set. Currently not available, see [Using PRQL](#using-prql).                                                                 | `prql: from sales_csv`                                                |
+| `spec.prql`              | string or object | conditional | -       | [PRQL](https://prql-lang.org) query, inline or from an external file, compiled to SQL by DuckDB's prql extension. Required if `query` and `source` are not set. Works only in `bino build` at the moment, see [Using PRQL](#using-prql).                                                 | `prql: from sales_csv`                                                |
 | `spec.prql.$file`        | string           | conditional | -       | Path to an external `.prql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                               | `$file: ./queries/customer_orders.prql`                               |
 | `spec.source`            | string or object | conditional | -       | Direct DataSource pass-through, equivalent to `SELECT * FROM <name>`. A string name or an inline DataSource definition. Required if `query` and `prql` are not set. See [Direct source pass-through](#direct-source-pass-through).                                                      | `source: sales_csv`                                                   |
 | `spec.dependencies`      | array            | no          | -       | List of DataSource dependencies. Feeds the dependency graph and the cache digest, so a changed input file invalidates the dataset.                                                                                                                                                      | see below                                                             |
