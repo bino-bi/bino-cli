@@ -405,7 +405,8 @@ live = "sales-dashboard"
 base-path = "/dashboard"
 ```
 
-This is nginx in front of the Compose service `dashboard`:
+This is nginx in front of the Compose service `dashboard`. Remove `ports` from that service, or everybody
+can open port 8080 without the login. nginx reaches it in the network of Compose.
 
 ```nginx
 server {
@@ -422,14 +423,14 @@ server {
 
     # Only for spec.pwa: the browser asks for this file without the login.
     location = /dashboard/manifest.webmanifest {
-        proxy_pass http://dashboard:8080;
+        proxy_pass http://dashboard:8080/dashboard/manifest.webmanifest;
     }
 }
 ```
 
-Write `proxy_pass` without a slash at the end, so that nginx sends the path as it is. With a slash nginx
-removes `/dashboard` first. The app works then too, but do not do this when nginx blocks single paths, or
-asks for a login only on some. nginx itself redirects `/dashboard` to `/dashboard/`.
+In the first block write `proxy_pass` without a slash at the end, so that nginx sends the path as it is. With
+a slash nginx removes `/dashboard` first. The app works then too, but do not do this when nginx blocks single
+paths, or asks for a login only on some. nginx itself redirects `/dashboard` to `/dashboard/`.
 
 The manifest has the name, the colors and the icons of the app, and the titles and paths of its routes. Leave
 its block out when the dashboard has no `spec.pwa`, or when these must stay behind the login. Then the

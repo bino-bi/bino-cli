@@ -287,8 +287,9 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/__preview/context", compressionHandlerFunc(cfg.Logger, srv.handleContext))
 	mux.HandleFunc("/__preview/boot-status", compressionHandlerFunc(cfg.Logger, srv.handleBootStatus))
 	mux.HandleFunc("GET /__preview/refresh-state", srv.handleRefreshState)
-	mux.HandleFunc("GET /__bino/data/datasource/{name}", compressionHandlerFunc(cfg.Logger, srv.handleData(DataKindDatasource)))
-	mux.HandleFunc("GET /__bino/data/dataset/{name}", compressionHandlerFunc(cfg.Logger, srv.handleData(DataKindDataset)))
+	// Some proxies send the "/" in the name of a data set without encoding.
+	mux.HandleFunc("GET /__bino/data/datasource/{name...}", compressionHandlerFunc(cfg.Logger, srv.handleData(DataKindDatasource)))
+	mux.HandleFunc("GET /__bino/data/dataset/{name...}", compressionHandlerFunc(cfg.Logger, srv.handleData(DataKindDataset)))
 	mux.HandleFunc("GET /__embedding/{name}", compressionHandlerFunc(cfg.Logger, srv.handleEmbedding))
 	mux.HandleFunc("POST /__bino/embedding/override", srv.handleEmbeddingOverride)
 	mux.HandleFunc("POST /__bino/layout-state", compressionHandlerFunc(cfg.Logger, srv.handleLayoutState))

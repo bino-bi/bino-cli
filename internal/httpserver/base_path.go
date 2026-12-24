@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"path"
 	"strings"
 )
 
@@ -11,19 +12,26 @@ func basePathHandler(basePath string, next http.Handler) http.Handler {
 	if basePath == "" {
 		return next
 	}
-	below := http.StripPrefix(basePath, next)
+	below := func(p string) bool { return p == basePath || strings.HasPrefix(p, basePath+"/") }
+	parts := strings.Count(basePath, "/") + 2
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w = &basePathWriter{ResponseWriter: w, basePath: basePath}
 		switch {
-		case r.URL.Path == basePath:
+		case below(r.URL.Path):
+			w = &basePathWriter{ResponseWriter: w, basePath: basePath}
 			r = r.Clone(r.Context())
-			r.URL.Path, r.URL.RawPath = "/", ""
-			next.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, basePath+"/"):
-			below.ServeHTTP(w, r)
+			r.URL.Path = "/" + strings.TrimPrefix(r.URL.Path[len(basePath):], "/")
+			// The prefix can be encoded in another way, so count its parts.
+			raw := strings.SplitN(r.URL.RawPath, "/", parts)
+			r.URL.RawPath = ""
+			if len(raw) == parts {
+				r.URL.RawPath = "/" + raw[parts-1]
+			}
+		case below(path.Clean(r.URL.Path)):
+			// The router redirects //dash/x to /dash/x, which has the prefix.
 		default:
-			next.ServeHTTP(w, r)
+			w = &basePathWriter{ResponseWriter: w, basePath: basePath}
 		}
+		next.ServeHTTP(w, r)
 	})
 }
 

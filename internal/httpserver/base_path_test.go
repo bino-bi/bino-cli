@@ -44,10 +44,22 @@ func TestServerWithBasePath(t *testing.T) {
 		// The names of data and assets can have an encoded slash.
 		{target: "/dash/__bino/data/dataset/rows%20a%2Fb?hash=h1", status: http.StatusOK, body: "[]"},
 		{target: "/__bino/data/dataset/rows%20a%2Fb?hash=h1", status: http.StatusOK, body: "[]"},
+		{target: "/__bino/data/dataset/rows%20a/b?hash=h1", status: http.StatusOK, body: "[]"},
+		// The prefix can be encoded too.
+		{target: "/%64ash", status: http.StatusOK, body: "/"},
+		{target: "/%64ash/", status: http.StatusOK, body: "/"},
+		{target: "/%64ash/regions", status: http.StatusOK, body: "/regions"},
+		{target: "/%64ash/__bino/data/dataset/rows%20a%2Fb?hash=h1", status: http.StatusOK, body: "[]"},
+		{target: "/%64ash/%64ash/regions", status: http.StatusNotFound},
 		// The router redirects some paths, the browser needs the prefix there.
 		{target: "/dash/assets", status: http.StatusTemporaryRedirect, location: "/dash/assets/"},
 		{target: "/assets", status: http.StatusTemporaryRedirect, location: "/dash/assets/"},
 		{target: "/dash//regions?x=1", status: http.StatusTemporaryRedirect, location: "/dash/regions?x=1"},
+		{target: "//regions", status: http.StatusTemporaryRedirect, location: "/dash/regions"},
+		{target: "//dashboard", status: http.StatusTemporaryRedirect, location: "/dash/dashboard"},
+		{target: "//dash/regions?x=1", status: http.StatusTemporaryRedirect, location: "/dash/regions?x=1"},
+		{target: "//dash?x=1", status: http.StatusTemporaryRedirect, location: "/dash?x=1"},
+		{target: "/dash/dash//regions", status: http.StatusTemporaryRedirect, location: "/dash/dash/regions"},
 	} {
 		w := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, tt.target, http.NoBody))
