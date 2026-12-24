@@ -81,6 +81,9 @@ bn-layout-page {
   font-size: 1.5rem;
   flex-shrink: 0;
 }
+.bino-missing-text {
+  overflow-wrap: anywhere;
+}
 .bino-missing-text strong {
   display: block;
   color: var(--bino-warning-text);

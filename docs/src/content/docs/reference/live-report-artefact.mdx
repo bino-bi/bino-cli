@@ -54,7 +54,7 @@ spec:
 
 ### spec.pwa
 
-Optional. When present, `bino serve` serves the application as an installable [Progressive Web App](/cli/serve/#progressive-web-app): it generates a web app manifest and a service worker, and injects the manifest link, the service-worker registration, and - when configured - a theme-color meta tag and an apple-touch-icon link into every page. Titled non-root routes are additionally exposed as app shortcuts (the jump list on the installed app's icon). When `spec.pwa` is absent, serving behavior is completely unchanged - no extra tags, routes, or defaults.
+Optional. When present, `bino serve` serves the application as an installable [Progressive Web App](/cli/serve/#progressive-web-app): it generates a web app manifest and a service worker, and injects the manifest link, the service-worker registration, and - when configured - a theme-color meta tag and an apple-touch-icon link into every page except the [error pages](/cli/serve/#error-pages). Titled non-root routes are additionally exposed as app shortcuts (the jump list on the installed app's icon). When `spec.pwa` is absent, serving behavior is completely unchanged - no extra tags, routes, or defaults.
 
 - `name` - full application name shown during installation and on splash screens. Defaults to `spec.title`.
 - `shortName` - short name shown under the home screen icon. Defaults to `name`.

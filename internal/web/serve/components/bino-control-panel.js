@@ -453,13 +453,13 @@ class BinoControlPanel extends LitElement {
         </label>
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
-        ${this._buildInput(param, value, value2, isMissing, describedBy)}
+        ${this._buildInput(param, value, value2, isMissing, describedBy, refused)}
         <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${refused ? refused.reason : errorText}</p>
       </div>
     `;
   }
 
-  _buildInput(param, value, value2, isMissing, describedBy) {
+  _buildInput(param, value, value2, isMissing, describedBy, refused) {
     var type = param.type || 'string';
     var opts = param.options || {};
     var invalidClass = isMissing ? ' invalid' : '';
@@ -486,22 +486,25 @@ class BinoControlPanel extends LitElement {
         var shownMax = this._edits.get(param.name + '_max') ?? value2;
         // A slider needs both ends.
         if (opts.min === undefined || opts.max === undefined) {
+          // The server names the refused end, or both as "5 to 3".
+          var badMax = refused && refused.value !== value;
+          var badMin = isMissing && !(badMax && refused.value === value2);
           return html`
             <div class="range-fields">
-              <input type="number" class="param-input${invalidClass}"
+              <input type="number" class="param-input${badMin ? ' invalid' : ''}"
                 id=${id} aria-label="${label} minimum"
                 name=${param.name} .value=${live(shown)}
                 data-required=${param.required} data-param=${param.name}
-                aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
+                aria-required=${required} aria-invalid=${badMin ? 'true' : 'false'} aria-describedby=${desc}
                 placeholder=${param.default ?? ''}
                 min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
                 @keypress=${this._onKeypress} @input=${this._onInputChange}>
               <span class="range-sep">to</span>
-              <input type="number" class="param-input"
+              <input type="number" class="param-input${badMax ? ' invalid' : ''}"
                 id="${id}-max" aria-label="${label} maximum"
                 name="${param.name}_max" .value=${live(shownMax)}
                 data-required="false" data-param=${param.name}
-                aria-describedby=${desc}
+                aria-invalid=${badMax ? 'true' : 'false'} aria-describedby=${desc}
                 placeholder=${opts.max ?? ''}
                 min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
                 @keypress=${this._onKeypress} @input=${this._onInputChange}>
@@ -550,7 +553,7 @@ class BinoControlPanel extends LitElement {
             aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
             <option value="" .selected=${live(shown === '')}>${param.required ? 'Please choose' : '-- Select --'}</option>
-            ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value} (not in the list)</option>` : ''}
+            ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value}${param.optionsFailed ? '' : ' (not in the list)'}</option>` : ''}
             ${items.map(item => html`
               <option value=${item.value} .selected=${live(shown === item.value)}>
                 ${item.label || item.value}

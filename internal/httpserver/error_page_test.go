@@ -30,6 +30,7 @@ func TestHandleRoot_ErrorPage(t *testing.T) {
 	}{
 		{name: "unknown path", path: "/x", wantStatus: http.StatusNotFound, wantType: html, wantBody: "404 of /x ID", wantLog: `"level":"info","msg":"no page at \"/x\", error ID ID"`},
 		{name: "unknown path in the place of an image", path: "/x", accept: "image/avif,image/webp,*/*;q=0.8", wantStatus: http.StatusNotFound, wantType: text, wantBody: "404 page not found\n"},
+		{name: "long unknown path", path: "/" + strings.Repeat("x", 300), wantStatus: http.StatusNotFound, wantType: html, wantBody: "404 of /" + strings.Repeat("x", 300) + " ID", wantLog: `"msg":"no page at \"/` + strings.Repeat("x", 199) + `\", error ID ID"`},
 		{name: "failed page", path: "/broken", wantStatus: http.StatusInternalServerError, wantType: html, wantBody: "500 of /broken ID", wantLog: `"level":"error","msg":"page \"/broken\" failed, error ID ID: read a.csv"`},
 		{name: "failed page, the visitor left", path: "/broken", left: true, wantStatus: http.StatusInternalServerError, wantType: text, wantBody: "failed to render content\n"},
 		{name: "error with a status", path: "/teapot", wantStatus: http.StatusTeapot, wantType: text, wantBody: "teapot\n"},

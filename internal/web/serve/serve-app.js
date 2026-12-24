@@ -378,7 +378,10 @@ class BinoServeShell extends LitElement {
 
       missingParams = newMissingParams;
       invalidParams = newConfig.invalidParams || [];
-      queryParams = newQueryParams;
+      // An error page has no options of a DataSet.
+      if (!newConfig.error || newCurrentPath !== currentPath) {
+        queryParams = newQueryParams;
+      }
       currentPath = newCurrentPath;
 
       var currentContext = document.querySelector('bn-context');
@@ -453,6 +456,7 @@ class BinoServeShell extends LitElement {
       this._clearPage();
       if (this._controlPanel) this._controlPanel.readAt = '';
       this._shownURL = null;
+      document.title = 'The page could not be loaded';
     }
     var below = this.querySelector('bn-context, .bino-missing-params-banner');
     this._loadError = this._addBanner(html`

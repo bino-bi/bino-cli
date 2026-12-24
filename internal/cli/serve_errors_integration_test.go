@@ -36,7 +36,8 @@ var serveProxyAnswers = map[string]struct {
 
 // serveFailingPages serves /home, /form and /broken as bino serve does, and the
 // answers of a proxy. /form needs a REGION and shows the parameter form with
-// status 400 without one. asked counts the requests to a path.
+// status 400 without one. /broken works only with CAT=A. asked counts the
+// requests to a path.
 func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path string) int32) {
 	t.Helper()
 	routes := map[string]config.LiveRouteSpec{
@@ -45,14 +46,19 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 			{Name: "REGION", Label: "Sales region", Type: "select", Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "EU"}, {Value: "US"}}}},
 			{Name: "TOP", Type: "number", Optional: true, Options: &config.LiveQueryParamOptions{Max: f64(10)}},
 			{Name: "SPAN", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(50)}},
+			{Name: "OPEN", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Max: f64(1000)}},
 		}},
-		"/broken": {Title: "Broken", QueryParams: []config.LiveQueryParamSpec{{Name: "FILE", Optional: true}}},
+		"/broken": {Title: "Broken", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FILE", Optional: true},
+			{Name: "CAT", Type: "select", Optional: true, Options: &config.LiveQueryParamOptions{Dataset: "cats"}},
+		}},
 	}
 	for path := range serveProxyAnswers {
 		routes[path] = config.LiveRouteSpec{Title: path}
 	}
 	counts := map[string]*atomic.Int32{}
 	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: routes}}
+	cats := serve.DatasetOptions{Items: map[string][]serve.QueryParamOptionItem{"CAT": {{Value: "A", Label: "Cat A"}, {Value: "B", Label: "Cat B"}}}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	errorPage := func(w http.ResponseWriter, r *http.Request, route config.LiveRouteSpec, status int) {
@@ -68,7 +74,7 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 		counts[path] = count
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			n := count.Add(1)
-			if path == "/broken" {
+			if path == "/broken" && r.URL.Query().Get("CAT") != "A" {
 				errorPage(w, r, route, http.StatusInternalServerError)
 				return
 			}
@@ -91,7 +97,7 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, route.Title, got.Params["REGION"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}))
 		})
 	}
 	srv = httptest.NewServer(mux)
@@ -146,7 +152,7 @@ func TestIntegration_ServeShellForm(t *testing.T) {
 	waitPage(ctx, t, "/form?TOP=11", "Form | App",
 		`This value cannot be used / TOP: "11" is not allowed. Enter a number of at most 10. / Please fill in the required fields marked with * to view the report.`, "")
 	errorTexts := evalJS[string](ctx, t, `[...`+panelJS+`.shadowRoot.querySelectorAll('.param-error')].map(e => e.hidden ? '-' : e.textContent).join(' / ')`)
-	if want := "Enter a valid value. / Enter a number of at most 10. / -"; errorTexts != want {
+	if want := "Enter a valid value. / Enter a number of at most 10. / - / -"; errorTexts != want {
 		t.Errorf("texts at the fields = %q, want %q", errorTexts, want)
 	}
 	evalVoid(ctx, t, `history.back()`)
@@ -218,6 +224,58 @@ func TestIntegration_ServeShellStartsWithErrorPage(t *testing.T) {
 	}
 }
 
+// The error page has no options of a DataSet. The panel keeps the ones it has,
+// so the reader can pick another value.
+func TestIntegration_ServeShellErrorPageOptions(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	const options = `[...` + panelJS + `.shadowRoot.querySelector('#param-CAT').options].map(o => (o.selected ? '*' : '') + o.textContent.trim()).join(', ')`
+	ctx := openServePage(t, srv.URL+"/broken?CAT=A")
+	waitTrue(ctx, t, options+` === '-- Select --, *Cat A, Cat B'`)
+	navigate(ctx, t, "/broken?CAT=B")
+	waitPage(ctx, t, "/broken?CAT=B", "Broken | App", serveBrokenText, "")
+	waitTrue(ctx, t, options+` === '-- Select --, Cat A, *Cat B'`)
+
+	ctx = openServePage(t, srv.URL+"/broken?CAT=B")
+	waitPage(ctx, t, "/broken?CAT=B", "Broken | App", serveBrokenText, "")
+	waitTrue(ctx, t, options+` === '-- Select --, *B'`)
+}
+
+// Only the field with the refused end of a range is marked.
+func TestIntegration_ServeShellRangeFields(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	ctx := openServePage(t, srv.URL+"/home")
+	for _, tt := range []struct{ query, want string }{
+		{"OPEN=10&OPEN_max=5000", "false true"},
+		{"OPEN=2000&OPEN_max=10", "true false"},
+		{"OPEN=5000&OPEN_max=5000", "true false"},
+		{"OPEN=50&OPEN_max=10", "true true"},
+	} {
+		navigate(ctx, t, "/form?REGION=EU&"+tt.query)
+		waitTrue(ctx, t, `location.search.endsWith('`+tt.query+`')`)
+		got := evalJS[string](ctx, t, `['OPEN', 'OPEN_max'].map(n => {
+			const field = `+panelJS+`.shadowRoot.querySelector('[name=' + n + ']');
+			return field.getAttribute('aria-invalid') === String(field.classList.contains('invalid')) ? field.getAttribute('aria-invalid') : 'class and state differ';
+		}).join(' ')`)
+		if got != tt.want {
+			t.Errorf("%s: invalid fields = %s, want %s", tt.query, got, tt.want)
+		}
+	}
+}
+
+// Back changes the address before the page loads.
+func TestIntegration_ServeShellFailedBack(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	ctx := openServePage(t, srv.URL+"/home")
+	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
+	navigate(ctx, t, "/form?REGION=EU")
+	waitPage(ctx, t, "/form?REGION=EU", "Form | App", "", "Form EU")
+	srv.CloseClientConnections()
+	srv.Close()
+	evalVoid(ctx, t, `history.back()`)
+	waitPage(ctx, t, "/home", "The page could not be loaded",
+		"The page could not be loaded / The server did not answer. Try again, or reload this page.", "")
+}
+
 // An answer that is no page of this report does not replace the page that is
 // there. The reader sees one message above it.
 func TestIntegration_ServeShellForeignAnswer(t *testing.T) {
@@ -282,5 +340,12 @@ func TestIntegration_ServeShellMessageOnPhone(t *testing.T) {
 	const bannerTop = `document.querySelector('.bino-missing-params-banner').getBoundingClientRect().top`
 	if button, banner := evalJS[float64](ctx, t, buttonEnd), evalJS[float64](ctx, t, bannerTop); banner < button {
 		t.Errorf("the message starts at %v px, under the menu button that ends at %v px", banner, button)
+	}
+
+	navigate(ctx, t, "/form?REGION="+strings.Repeat("x", 200))
+	waitTrue(ctx, t, `document.querySelector('.bino-missing-text p')?.textContent.includes('xxx')`)
+	const outlet = `document.querySelector('bino-serve-shell').shadowRoot.querySelector('#outlet')`
+	if wide := evalJS[int](ctx, t, outlet+`.scrollWidth - `+outlet+`.clientWidth`); wide > 0 {
+		t.Errorf("a long value makes the page %d px wider than the screen", wide)
 	}
 }

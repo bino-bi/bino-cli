@@ -1038,7 +1038,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id := newErrorID()
-		s.cfg.Logger.Infof("no page at %q, error ID %s", r.URL.Path, id)
+		s.cfg.Logger.Infof("no page at %.200q, error ID %s", r.URL.Path, id)
 		writeContent(w, http.StatusNotFound, htmlContentType, errorPage(reqInfo, http.StatusNotFound, id))
 		return
 	}

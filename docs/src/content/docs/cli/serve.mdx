@@ -126,7 +126,7 @@ Parameters are **required** by default. To make a parameter optional, either:
 - Set a `default` value, or
 - Set `optional: true` (see [Parameters without a request value](/reference/live-report-artefact/#parameters-without-a-request-value))
 
-A page without a required parameter, or with a value that a parameter does not allow, answers with HTTP 400. The answer is an HTML page with the menu and the parameter form. It names each value that cannot be used and says why, for example `YEAR: "1999" is not allowed. Enter a number from 2000 to 2030.`
+A page without a required parameter, or with a value that a parameter does not allow, answers with HTTP 400. The answer is an HTML page with the menu and the parameter form. It names a value that cannot be used and says why, for example `YEAR: "1999" is not allowed. Enter a number from 2000 to 2030.` With several wrong values, some of them can come up only after the first one is corrected.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
