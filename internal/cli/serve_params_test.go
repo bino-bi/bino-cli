@@ -98,6 +98,10 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 		{"comment", "", "main", serveValueText("x # ${NOTE}"), nil},
 		{"document without a use", "", "main", serveValueText("x") + serveValueDoc("Text", "note", "  value: x ${NOTE}") + filtered("rows") + serveValueDoc("DataSource", "raw", source), nil},
 		{"constraint", "", "main", page("    - {kind: Text, ref: note}") + constrained("Text", "note", "[mode==build]", "  value: x ${NOTE}"), nil},
+		{"params for a ref that the constraints leave out", "", "main", page("    - {kind: Text, ref: note, params: {MSG: \"${NOTE}\"}}") + constrained("Text", "note", "[mode==build]", "  value: x"), nil},
+		{"params for an optional ref without a document", "", "main", page("    - {kind: Text, ref: note, optional: true, params: {MSG: \"${NOTE}\"}}"), nil},
+		{"name of an optional ref", "", "main", page("    - {kind: Text, ref: \"note_${NOTE}\", optional: true}"), []string{`LayoutPage "main"`}},
+		{"descriptions", "", "main", strings.Replace(serveValueText("x"), "metadata:\n", "metadata:\n  description: x ${NOTE}\n  params: [{name: TITLE, description: \"x ${NOTE}\"}]\n", 1), nil},
 		{"constraint of a child", "", "main", page(child("mode==build")), nil},
 		{"constraint of a child in a card", "", "main", page("    - kind: LayoutCard\n      spec:\n        children:\n" + strings.ReplaceAll(child("mode==build"), "    - ", "          - ")), nil},
 		{"constraint of a child in a ref", "", "main", page("    - {kind: LayoutCard, ref: card}") + serveValueDoc("LayoutCard", "card", "  children:\n"+child("mode==build")), nil},
@@ -165,12 +169,12 @@ func TestServeStart_ParamOfOneRoute(t *testing.T) {
 }
 
 // TestServeStart_ParamOfAPageAndARoute has a page param and a query parameter of
-// one name. On a layoutPages route the default of the query parameter counts
-// before the one of the page.
+// one name. On a layoutPages route the default of the page counts only when the
+// query parameter can be left out and has none.
 func TestServeStart_ParamOfAPageAndARoute(t *testing.T) {
 	unsetServeValueEnv(t)
 	page := withParams(serveValueText("x ${TITLE}"), `[{name: TITLE, default: "${NOTE}"}]`)
-	for param, wantErr := range map[string]bool{"{name: TITLE, default: y}": false, "{name: TITLE, optional: true}": true} {
+	for param, wantErr := range map[string]bool{"{name: TITLE, default: y}": false, "{name: TITLE}": false, "{name: TITLE, optional: true}": true} {
 		err := startError(t, writeServeRoutes(t, "    /: {layoutPages: [main], title: Main, queryParams: ["+param+"]}\n"+
 			"    /other: {layoutPages: [main], title: Other, queryParams: [{name: NOTE, optional: true}]}\n", page))
 		if wantErr != (err != nil) || wantErr && !strings.Contains(err.Error(), `route "/": LayoutPage "main"`) {

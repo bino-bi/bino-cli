@@ -39,6 +39,9 @@ func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []conf
 // that the route uses.
 func (r *serveRequest) undeclared(ctx context.Context) []string {
 	values := serve.ValidateAndMergeQueryParams(r.routeSpec, nil).Values
+	for _, name := range r.routeSpec.GetRequiredQueryParams() {
+		values.Defaults[name] = "" // each request has a value
+	}
 	docs, err := r.fill(ctx, values)
 	if err != nil {
 		docs = r.cfg.BaseDocs // a default does not fit its place, a request reports it
