@@ -741,7 +741,7 @@ Access patterns:
 - All referenced `artefact` names must correspond to existing `ReportArtefact` manifests.
 - All referenced LayoutPages in `layoutPages` must exist.
 - Query parameter names must be unique within each route.
-- A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed.
+- A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed. Spaces and line breaks around a `default` are removed, but not for a `string` and not when the text is exactly one of the static `items`.
 - `options.dataset` must name an existing `DataSet`, also one of an installed package.
 - Every `spec.pwa.icons[].asset` must name an existing `Asset` manifest with `spec.type: image` and a `source.localPath`.
 

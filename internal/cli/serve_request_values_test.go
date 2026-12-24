@@ -606,13 +606,16 @@ spec:
 }
 
 // TestServeRoutes_DefaultsStart starts a report with a date that YAML reads as
-// a time and with defaults that have no value.
+// a time, with defaults that have no value and with spaces around a default.
 func TestServeRoutes_DefaultsStart(t *testing.T) {
-	params := `[{name: DAY, type: date, default: 2024-12-31}, {name: TOP, type: number, default: ""}, {name: R, type: select, default: "", options: {items: [{value: EU}]}}]`
-	srv := newServeTestServer(t, writeServeValueProject(t, params, "main", serveValueText(`"Day ${DAY}, top [${TOP}], region [${R}]"`)))
+	params := `[{name: DAY, type: date, default: 2024-12-31}, {name: TOP, type: number, default: ""}, {name: R, type: select, default: "", options: {items: [{value: EU}]}}, ` +
+		`{name: MIN, type: number, default: "4 "}, {name: AREA, type: select, default: "EU\n", options: {items: [{value: EU}, {value: US}]}}]`
+	srv := newServeTestServer(t, writeServeValueProject(t, params, "main", serveValueText(`"Day ${DAY}, top [${TOP}], region [${R}], min [${MIN}], area [${AREA}]"`)))
 	for _, route := range serveValueRoutes {
-		if page := srv.page(t, route, nil); !strings.Contains(page, "Day 2024-12-31, top [], region []") {
-			t.Errorf("route %s does not show the defaults:\n%s", route, page)
+		for _, query := range []url.Values{nil, {"MIN": {"4"}, "AREA": {"EU"}}} {
+			if page := srv.page(t, route, query); !strings.Contains(page, "Day 2024-12-31, top [], region [], min [4], area [EU]") {
+				t.Errorf("route %s %v does not show the defaults:\n%s", route, query, page)
+			}
 		}
 	}
 }

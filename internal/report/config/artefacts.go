@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -325,7 +326,7 @@ func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 		}
 		seen[doc.Name] = struct{}{}
 		applyLiveArtefactDefaults(&payload.Spec)
-		normalizeDateDefaults(payload.Spec.Routes)
+		normalizeDefaults(payload.Spec.Routes)
 		var warnings []string
 		artifacts = append(artifacts, LiveArtefact{Document: doc, Spec: payload.Spec, Warnings: warnings})
 	}
@@ -359,12 +360,21 @@ func applyLiveArtefactDefaults(spec *LiveReportArtefactSpec) {
 	}
 }
 
-// normalizeDateDefaults undoes what YAML does to a date without quotes: it
-// reads the default 2024-12-31 as 2024-12-31T00:00:00Z.
-func normalizeDateDefaults(routes map[string]LiveRouteSpec) {
+// normalizeDefaults brings the defaults that are no free text into the form that
+// a request sends. It removes the spaces and line breaks around them, and the time
+// that YAML adds to a date without quotes: 2024-12-31 is 2024-12-31T00:00:00Z.
+func normalizeDefaults(routes map[string]LiveRouteSpec) {
 	for _, route := range routes {
 		for _, p := range route.QueryParams {
-			if p.Type == "date" && p.Default != nil {
+			if p.Default == nil || p.Type == "" || p.Type == "string" {
+				continue
+			}
+			isItem := func(item LiveQueryParamOptionItem) bool { return item.Value == *p.Default }
+			if p.Options != nil && slices.ContainsFunc(p.Options.Items, isItem) {
+				continue // the spaces are a part of the option
+			}
+			*p.Default = strings.TrimSpace(*p.Default)
+			if p.Type == "date" {
 				*p.Default = reportspec.NormalizeDateString(*p.Default)
 			}
 		}
