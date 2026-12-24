@@ -138,6 +138,7 @@ services:
     depends_on:
       - db
     restart: unless-stopped
+    stop_grace_period: 30s
 
   db:
     image: postgres:16
