@@ -1,18 +1,19 @@
 package cli
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/logx"
 )
 
 // tokenServer serves a CSV file whose row names the bearer token of the
-// request. Without a token there is no file.
+// request. Without a token there is no file. The time of the file is the same
+// for all tokens.
 func tokenServer(t *testing.T) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +22,7 @@ func tokenServer(t *testing.T) string {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprintf(w, "region,amount\nrows-of-%s,1\n", token)
+		http.ServeContent(w, r, "rows.csv", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), strings.NewReader("region,amount\nrows-of-"+token+",1\n"))
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
