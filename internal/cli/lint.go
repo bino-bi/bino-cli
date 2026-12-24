@@ -174,7 +174,9 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 			if cfgErr == nil {
 				serveEnv = projectCfg.Serve.Env.Values
 			}
-			findings = append(findings, liveArtefactFindings(ctx, documents, kindProvider, serveEnv)...)
+			if len(loadErrors) == 0 { // a document that did not load is no missing reference
+				findings = append(findings, liveArtefactFindings(ctx, documents, kindProvider, serveEnv)...)
+			}
 			findings = runner.Apply(findings)
 
 			out.StepDone(fmt.Sprintf("Checked %d rule(s)", len(runner.Rules())), time.Since(lintStart))

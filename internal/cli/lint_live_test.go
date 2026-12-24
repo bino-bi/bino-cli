@@ -222,6 +222,29 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 	}
 }
 
+// A document that did not load is missing for the check of a live report, which
+// is no mistake of the live report.
+func TestLintCommand_LiveArtefactAfterLoadError(t *testing.T) {
+	files := map[string]string{
+		"all.yaml": lintLiveManifests(lintLiveParam(`{name: R, type: select, options: {dataset: cities, valueColumn: id}}`) + "    /b: {layoutPages: [table]}\n") +
+			serveValueDoc("LayoutPage", "table", "  children: [{kind: Table, spec: {dataset: regions}}]"),
+		"cities.yaml": strings.TrimPrefix(serveValueDoc("DataSet", "cities", "  query: SELECT 'EU' AS id\n  unknown: 1"), "---\n"),
+	}
+	out, err := runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n", files))
+	if err == nil || !strings.Contains(out, "[schema-validation] cities.yaml") {
+		t.Fatalf("want the schema error, got %v\n%s", err, out)
+	}
+	if strings.Contains(out, "live-artefact-") {
+		t.Errorf("want no finding about the live report, got:\n%s", out)
+	}
+
+	files["cities.yaml"] = strings.Replace(files["cities.yaml"], "  unknown: 1\n", "", 1)
+	out, err = runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n", files))
+	if err != nil || !strings.Contains(out, "live-artefact-undeclared-param") {
+		t.Errorf("want the warning after the fix, got %v\n%s", err, out)
+	}
+}
+
 func TestLintCommand_LiveArtefactLintTable(t *testing.T) {
 	files := map[string]string{"all.yaml": lintLiveManifests("    /: {artefact: x}\n")}
 	out, err := runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n\n[lint]\ndisable = [\"live-artefact-invalid\"]\n", files))
