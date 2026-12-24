@@ -274,10 +274,11 @@ func startServeBelow(t *testing.T, workdir, basePath, dataMode string) *httpserv
 	return srv
 }
 
-// startServeProxy is a host that has the app below basePath and nothing else.
-func startServeProxy(t *testing.T, srv *httpserver.Server, basePath string, removes bool) *httptest.Server {
+// startServeProxy is a host that has the app at address below basePath and
+// nothing else.
+func startServeProxy(t *testing.T, address, basePath string, removes bool) *httptest.Server {
 	t.Helper()
-	target, err := url.Parse(srv.URL())
+	target, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +322,7 @@ func TestServeServer_BasePath(t *testing.T) {
 		{"keeps the path, url mode", render.DataModeURL, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			proxy := startServeProxy(t, startServeBelow(t, workdir, "/dash", tt.dataMode), "/dash", tt.removes)
+			proxy := startServeProxy(t, startServeBelow(t, workdir, "/dash", tt.dataMode).URL(), "/dash", tt.removes)
 			get := func(path string) (status int, body string) {
 				t.Helper()
 				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, proxy.URL+path, http.NoBody)
