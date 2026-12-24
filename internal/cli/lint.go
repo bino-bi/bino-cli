@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -358,11 +357,8 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 	var findings []lint.Finding
 	for _, live := range liveArtefacts {
 		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider, serveEnv)...)
-		// The names that have no value yet at the start of serve either.
-		names := live.Spec.QueryParamNames()
-		maps.Copy(names, config.CollectLayoutPageParamNames(docs))
-		if config.RefersToMissingEnvVar(live.Document, names) {
-			continue // the missing text can be a part of any value
+		if config.LiveCheckNeedsServer(live.Document, serveEnv) {
+			continue
 		}
 		if err := validateLiveArtefact(live, artifacts, docs); err != nil {
 			findings = append(findings, finding(live.Document, err))

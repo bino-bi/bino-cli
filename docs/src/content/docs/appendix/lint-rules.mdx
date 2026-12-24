@@ -983,7 +983,7 @@ A page with an `AnnotationList` is served by a `LiveReportArtefact`, through `ar
 
 [Validation](/reference/live-report-artefact/#validation) lists all of them. The finding names the first mistake of a LiveReportArtefact, so run `bino lint` again after a fix.
 
-`bino lint` often runs without the environment variables of the server. A LiveReportArtefact that uses a `${VAR}` that is not set and has no inline default is not checked.
+`bino lint` often runs without the environment variables of the server. So it does not check a LiveReportArtefact that uses a `${VAR}` that is not set and has no inline default, or a `${VAR}` that is set in `[serve.env]` in `bino.toml` and not in the shell. A `${VAR}` in a `title`, a `description`, a `label` or the `params` of a page does not matter.
 
 **Example problem:**
 

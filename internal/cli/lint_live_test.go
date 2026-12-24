@@ -80,6 +80,55 @@ func TestLintCommand_LiveArtefact(t *testing.T) {
 	}
 }
 
+// TestLintCommand_LiveArtefactUnknownValue has a LiveReportArtefact with values
+// that only the server knows. It is checked only when none of them is in a field
+// that the check reads.
+func TestLintCommand_LiveArtefactUnknownValue(t *testing.T) {
+	const (
+		serveEnv = "[serve.env]\nLINT_NAME = \"r\"\n"
+		wrongAll = `param "DAY" value "all" is not a valid`
+	)
+	pageParam := withParams(serveValueDoc("LayoutPage", "other", "  children: [{kind: Text, spec: {value: \"${LINT_NAME}\"}}]"), "[{name: LINT_NAME, default: x}]")
+	for _, tt := range []struct {
+		name, toml, env, routes string
+		sameFile, otherFile     string // more documents
+		want                    string // the finding, empty for none
+	}{
+		{name: "query parameter of the same name", routes: lintLiveParam(`{name: LINT_NAME, type: number, default: "${LINT_NAME}"}`) + "        - {name: DAY, type: date, default: \"${LINT_NAME}-01-01\"}\n"},
+		{name: "page parameter of the same name", otherFile: pageParam, routes: lintLiveParam(`{name: DAY, type: date, default: "${LINT_NAME}-01-01"}`)},
+		{name: "artefact from bino.toml", toml: serveEnv, routes: "    /: {artefact: \"${LINT_NAME:draft}\"}\n"},
+		{name: "DataSet from bino.toml", toml: "[serve.env]\nLINT_NAME = \"regions\"\n", routes: lintLiveParam(`{name: R, type: select, options: {dataset: "${LINT_NAME:demo}", valueColumn: id}}`)},
+		{name: "path of a route", toml: serveEnv, routes: "    /: {artefact: r}\n    /${LINT_NAME:healthz}: {artefact: r}\n"},
+		{name: "part of the YAML", routes: lintLiveParam(`{name: DAY, type: date, default: all}`) + "    ${LINT_NAME}\n    /b: {artefact: r}\n"},
+
+		{name: "bino.toml and the shell", toml: serveEnv, env: "draft", routes: "    /: {artefact: \"${LINT_NAME:r}\"}\n", want: `unknown ReportArtefact "draft"`},
+		{name: "texts and entry params", toml: serveEnv, want: wrongAll, routes: `    /:
+      title: Sales ${LINT_NAME}
+      layoutPages: [{page: p, params: {X: "${LINT_NAME:x}"}}]
+      queryParams:
+        - {name: LINT_NAME, type: select, description: "${LINT_NAME}", default: a, options: {items: [{value: a, label: "${LINT_NAME}"}]}}
+        - {name: DAY, type: date, default: all}
+`},
+		{name: "inline default, also open in another document", sameFile: serveValueDoc("DataSet", "open", "  query: SELECT '${LINT_NAME}' AS id"), want: wrongAll,
+			routes: lintLiveParam(`{name: DAY, type: number, default: "${LINT_NAME:all}"}`)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("LINT_NAME", tt.env)
+			if tt.env == "" {
+				os.Unsetenv("LINT_NAME")
+			}
+			files := map[string]string{"all.yaml": lintLiveManifests(tt.routes) + tt.sameFile, "other.yaml": tt.otherFile}
+			out, err := runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n"+tt.toml, files))
+			if err != nil {
+				t.Fatalf("lint: %v\n%s", err, out)
+			}
+			if tt.want == "" && strings.Contains(out, "live-artefact-invalid") || !strings.Contains(out, tt.want) {
+				t.Errorf("want the finding %q, got:\n%s", tt.want, out)
+			}
+		})
+	}
+}
+
 // Installed registry packages bring DataSets too.
 func TestLintCommand_LiveArtefactPackageDataSet(t *testing.T) {
 	dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{

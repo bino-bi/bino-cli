@@ -1221,23 +1221,33 @@ func OpenNames(docs []Document) map[string]struct{} {
 // nor do descriptions and what doc.Given replaces. It knows the names that the
 // templates were made for.
 func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.ConstraintContext, path ...string) []string {
+	var names []string
+	t.eachReference(doc, artefact, path, nil, func(ref reference) {
+		if _, ok := EnvLookup()(ref.name); !ok && ref.inline == nil {
+			names = append(names, ref.name)
+		}
+	})
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// eachReference calls visit for the references of doc below the field at path,
+// without the fields in skip and the children that artefact leaves out.
+func (t *RequestTemplates) eachReference(doc Document, artefact *spec.ConstraintContext, path []string, skip map[string]bool, visit func(ref reference)) {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
 		return d.doc.File == doc.File && d.doc.Position == doc.Position
 	})
 	if i < 0 {
-		return nil
+		return
 	}
 	var node any = t.docs[i].tree
 	for _, key := range path {
 		fields, _ := node.(map[string]any)
 		node = fields[key]
 	}
-	var names []string
 	collect := func(s string) {
 		replaceReferences(s, func(ref reference, raw string) string {
-			if _, ok := EnvLookup()(ref.name); !ok && ref.inline == nil {
-				names = append(names, ref.name)
-			}
+			visit(ref)
 			return raw
 		})
 	}
@@ -1258,6 +1268,9 @@ func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.Constrain
 			}
 			name, _ := v["name"].(string)
 			for key, child := range v {
+				if skip[key] {
+					continue
+				}
 				if key == "metadata" {
 					child = usedMetadata(child)
 				}
@@ -1281,8 +1294,31 @@ func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.Constrain
 	var given map[string]any
 	_ = json.Unmarshal(doc.Given.Spec, &given) //nolint:errcheck // nil without a spec
 	walk(node, map[string]any{"spec": given})
-	slices.Sort(names)
-	return slices.Compact(names)
+}
+
+// uncheckedLiveFields are the fields of a LiveReportArtefact that
+// ValidateLiveArtefact does not read: its texts and the params of a page.
+var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "params": true}
+
+// LiveCheckNeedsServer reports whether ValidateLiveArtefact reads a field of the
+// LiveReportArtefact doc that can have another value on the server: a reference
+// without a value here, or one to a name of serveEnv, the [serve.env] table of
+// bino.toml. A value there wins over an inline default.
+func LiveCheckNeedsServer(doc Document, serveEnv map[string]string) bool {
+	fromServe := make(map[string]struct{})
+	for name := range serveEnv {
+		if _, ok := EnvLookup()(name); !ok {
+			fromServe[name] = struct{}{}
+		}
+	}
+	docs := []Document{doc}
+	templates, err := NewRequestTemplates(docs, fromServe, OpenNames(docs), nil)
+	if err != nil {
+		return true // the missing text can be a part of the YAML
+	}
+	needsServer := false
+	templates.eachReference(doc, nil, []string{"spec"}, uncheckedLiveFields, func(reference) { needsServer = true })
+	return needsServer
 }
 
 // leavesOutAll reports whether the constraints leave out each document with kind
