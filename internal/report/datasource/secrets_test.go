@@ -3,7 +3,11 @@ package datasource
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 func TestParseSecretSpec(t *testing.T) {
@@ -553,6 +557,34 @@ func TestIsCommunityExtension(t *testing.T) {
 			got := IsCommunityExtension(tt.name)
 			if got != tt.want {
 				t.Errorf("IsCommunityExtension(%q) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
+// The errors of a ConnectionSecret go to the log and into the build output.
+func TestLoadSecretsErrorsHaveNoValues(t *testing.T) {
+	const value = "example-value"
+	t.Setenv("SECRET_TEST_VALUE", value)
+	session, err := duckdb.OpenSession(t.Context(), duckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for name, spec := range map[string]string{
+		"value from the environment": `{"type": "s3", "provider": "con'fig", "s3": {"keyId": "k", "secretFromEnv": "SECRET_TEST_VALUE"}}`,
+		"inline value":               `{"type": "http", "provider": "a b", "http": {"bearerToken": "` + value + `"}}`,
+		"password as a name":         `{"type": "postgres", "postgres": {"passwordFromEnv": "` + value + `"}}`,
+		"token as a name":            `{"type": "huggingface", "huggingface": {"tokenFromEnv": "` + value + `"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc := config.Document{Kind: "ConnectionSecret", Name: "db", Raw: json.RawMessage(`{"spec": ` + spec + `}`)}
+			_, diags, err := LoadSecrets(t.Context(), session.DB(), []config.Document{doc})
+			if err != nil || len(diags) != 1 {
+				t.Fatalf("LoadSecrets = %v, %v, want one diagnostic", diags, err)
+			}
+			if got := diags[0].Error(); !strings.Contains(got, "db") || strings.Contains(got, value) {
+				t.Errorf("diagnostic = %q, want the name of the ConnectionSecret and no value", got)
 			}
 		})
 	}
