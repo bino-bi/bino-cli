@@ -28,7 +28,7 @@ func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []conf
 		undeclared = append(undeclared, request.undeclared(ctx)...)
 	}
 	if len(undeclared) > 0 {
-		return fmt.Errorf("undeclared parameters. Add each name to the queryParams of the route (the NAME_max of a number_range needs options.max), give the reference a default like ${NAME:x}, or set the environment variable:\n  %s", strings.Join(undeclared, "\n  "))
+		return fmt.Errorf("undeclared parameters. Add each name to the queryParams of the route (NAME_max needs a number_range with options.max, NAME_LABEL needs a select with static items) or to the metadata.params of the page or component that uses it, give the reference a default like ${NAME:x}, or set the environment variable:\n  %s", strings.Join(undeclared, "\n  "))
 	}
 
 	maps.Copy(queryNames, config.CollectLayoutPageParamNames(docs))

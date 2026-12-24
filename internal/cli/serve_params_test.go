@@ -210,7 +210,8 @@ func TestServeStart_NamesTheDocument(t *testing.T) {
 	if err == nil {
 		t.Fatal("the start has no error")
 	}
-	for _, want := range []string{`route "/": Text "second" (`, `main.yaml #3) uses ${NOTE}`} {
+	for _, want := range []string{`route "/": Text "second" (`, `main.yaml #3) uses ${NOTE}`,
+		"queryParams", "NAME_max needs a number_range with options.max", "NAME_LABEL needs a select with static items", "metadata.params", "${NAME:x}", "environment variable"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in:\n%v", want, err)
 		}
