@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"bino.bi/bino/internal/hooks"
@@ -22,6 +23,7 @@ import (
 // "dash" of a project.
 type serveTestServer struct {
 	routes map[string]httpserver.ContentFunc
+	visits sync.WaitGroup // see visit
 }
 
 func newServeTestServer(t *testing.T, workdir string, edits ...func(*serveRouteConfig)) *serveTestServer {
@@ -72,6 +74,7 @@ func newServeTestServer(t *testing.T, workdir string, edits ...func(*serveRouteC
 		BaseDocs:      docs,
 		EngineVersion: "v1.0.0",
 		Session:       session,
+		CacheTTL:      defaultServeCacheTTL,
 	}
 	for _, edit := range edits {
 		edit(&cfg)

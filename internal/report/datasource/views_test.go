@@ -162,7 +162,7 @@ func TestUnregister(t *testing.T) {
 		if err := Unregister(ctx, session, docs); err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw"); err == nil {
+		if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw", 0); err == nil {
 			t.Errorf("run %d: the old view answers with %s", run+1, rows)
 		}
 		var secrets string

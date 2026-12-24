@@ -154,6 +154,7 @@ func TestServeRoutes_SelectOptionsUseRequestParams(t *testing.T) {
 		BaseDocs:      docs,
 		EngineVersion: "v1.0.0",
 		Session:       session,
+		CacheTTL:      defaultServeCacheTTL,
 	})
 	if err != nil {
 		t.Fatalf("setup serve routes: %v", err)

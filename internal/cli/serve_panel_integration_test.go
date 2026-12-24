@@ -66,7 +66,7 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s%s%s</p></bn-context>`, got.Params["REGION"], got.Params["YEAR"], got.Params["NOTE"])
-			_, _ = w.Write(serve.BuildHTML(r.Context(), serve.WithStyles(shellFrame(path)), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, "", nil, nil, nil))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame(path)), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}))
 		})
 	}
 	return httptest.NewServer(mux)

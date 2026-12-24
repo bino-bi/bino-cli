@@ -74,11 +74,11 @@ func (c *cancelAfter) Err() error            { c.asked(); return c.Context.Err()
 func (c *cancelAfter) Done() <-chan struct{} { c.asked(); return c.Context.Done() }
 
 // TestServeRoutes_CanceledRequest cancels the first request of a page at every
-// point. The next visitor must get the full page, from a render of its own:
-// nothing of the canceled request is stored.
+// point, also while its options are read. The next visitor must get the full
+// page, from a render of its own: nothing of the canceled request is stored.
 func TestServeRoutes_CanceledRequest(t *testing.T) {
-	workdir := writeServeValueProject(t, `[{name: VISIT, default: "0"}]`, "main",
-		serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./nord.csv")+serveValueDoc("LayoutPage", "main", "  children:\n"+boundTable))
+	workdir := writeServeValueProject(t, `[{name: VISIT, default: "0"}, {name: AREA, type: select, optional: true, options: {dataset: areas, valueColumn: region}}]`, "main",
+		serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./nord.csv")+serveValueDoc("DataSet", "areas", "  query: SELECT region FROM sales")+serveValueDoc("LayoutPage", "main", "  children:\n"+boundTable))
 	renders := 0
 	server := newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
 		cfg.PostDatasetHook = func(context.Context, []pipeline.DatasetPayload) error {
@@ -101,6 +101,12 @@ func TestServeRoutes_CanceledRequest(t *testing.T) {
 		}
 		if canceled && renders != 1 {
 			t.Errorf("route %s, canceled at %d with error %v: %d renders for the next page, want 1", route, n, err, renders)
+		}
+		if got := server.body(t, route, query); !strings.Contains(got, `"value":"Nord"`) {
+			t.Errorf("route %s, canceled at %d with error %v: the next page has no options", route, n, err)
+		}
+		if canceled != (err != nil) {
+			t.Errorf("route %s, canceled at %d: error = %v", route, n, err)
 		}
 		if !canceled {
 			if err != nil || n < 10 {

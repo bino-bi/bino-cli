@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/render"
@@ -143,11 +144,12 @@ func TestServeCacheKeys_RangeUpperEndCounts(t *testing.T) {
 }
 
 func TestServeRenderCache_LRUBound(t *testing.T) {
-	cache := newServeRenderCache()
+	cache := newServeRenderCache(time.Hour)
+	now := time.Now()
 
 	// Fill past the cap; the oldest entries must be evicted.
 	for i := 0; i < maxServeRenderCacheEntries+10; i++ {
-		cache.Set(fmt.Sprintf("key-%d", i), &serveRenderEntry{frameHTML: []byte{byte(i)}})
+		cache.Set(fmt.Sprintf("key-%d", i), &serveRenderEntry{readAt: now, frameHTML: []byte{byte(i)}})
 	}
 	if got := cache.lru.Len(); got != maxServeRenderCacheEntries {
 		t.Fatalf("lru length = %d, want %d", got, maxServeRenderCacheEntries)
@@ -156,33 +158,33 @@ func TestServeRenderCache_LRUBound(t *testing.T) {
 		t.Fatalf("map length = %d, want %d", len(cache.cache), maxServeRenderCacheEntries)
 	}
 	for i := 0; i < 10; i++ {
-		if _, ok := cache.Get(fmt.Sprintf("key-%d", i)); ok {
+		if _, ok := cache.Get(fmt.Sprintf("key-%d", i), now); ok {
 			t.Fatalf("key-%d should have been evicted", i)
 		}
 	}
-	if _, ok := cache.Get("key-10"); !ok {
+	if _, ok := cache.Get("key-10", now); !ok {
 		t.Fatal("key-10 should still be cached")
 	}
 
 	// Get must refresh recency: touch the oldest entry, add one more, and
 	// verify the touched entry survived while the next-oldest was evicted.
-	if _, ok := cache.Get("key-11"); !ok {
+	if _, ok := cache.Get("key-11", now); !ok {
 		t.Fatal("key-11 should still be cached")
 	}
-	cache.Set("key-new", &serveRenderEntry{})
-	if _, ok := cache.Get("key-11"); !ok {
+	cache.Set("key-new", &serveRenderEntry{readAt: now})
+	if _, ok := cache.Get("key-11", now); !ok {
 		t.Fatal("key-11 was evicted despite being recently used")
 	}
-	if _, ok := cache.Get("key-12"); ok {
+	if _, ok := cache.Get("key-12", now); ok {
 		t.Fatal("key-12 should have been evicted as least recently used")
 	}
 
 	// Set on an existing key must update in place, not grow the cache.
-	cache.Set("key-new", &serveRenderEntry{frameHTML: []byte("updated")})
+	cache.Set("key-new", &serveRenderEntry{readAt: now, frameHTML: []byte("updated")})
 	if got := cache.lru.Len(); got != maxServeRenderCacheEntries {
 		t.Fatalf("lru length after update = %d, want %d", got, maxServeRenderCacheEntries)
 	}
-	entry, ok := cache.Get("key-new")
+	entry, ok := cache.Get("key-new", now)
 	if !ok || string(entry.frameHTML) != "updated" {
 		t.Fatalf("key-new not updated in place: ok=%v entry=%v", ok, entry)
 	}
@@ -191,7 +193,7 @@ func TestServeRenderCache_LRUBound(t *testing.T) {
 // A url-mode data body must be there for as long as the page that points at
 // it is cached, however many newer pages carry a body under the same name.
 func TestServeRenderCache_Data(t *testing.T) {
-	cache := newServeRenderCache()
+	cache := newServeRenderCache(time.Hour)
 	set := func(i int) {
 		cache.Set(fmt.Sprintf("key-%d", i), &serveRenderEntry{emitted: []render.EmittedData{{
 			Kind: render.EmittedKindDataset,

@@ -24,8 +24,9 @@ Common flags:
 - `--log-sql` - log executed SQL queries.
 - `--data-mode` - dataset delivery: `inline` (default) embeds the data gzip+base64 in the HTML, `url` fetches it over HTTP from the serve process.
 - `--data-validation` - check the rows of each DataSet when a page renders: `warn` (default) logs problems, `fail` answers with an error page (HTTP 500), `off` skips the check. See [Data Validation](/cli/build/#data-validation).
+- `--cache-ttl` - how old a rendered page may be to answer another request, for example `30s` or `1h` (default: `5m`). `0` renders the page for every request. See [How old a page can be](#how-old-a-page-can-be).
 
-With `url`, the browser loads each DataSet and DataSource with its own request to `/__bino/data/`. The response is sent with `Cache-Control: private, no-store`. The data is available while its page is among the 100 most recently used pages of the serve process. Behind several replicas the request must reach the process that rendered the page. The data URL does not carry the query parameters of the route, only a hash of the content. So a proxy that sets a parameter for the viewer does not restrict it: whoever knows the URL of a body gets that body. `inline` has no such limits, but the page is larger.
+With `url`, the browser loads each DataSet and DataSource with its own request to `/__bino/data/`. The response is sent with `Cache-Control: private, no-store`. The data of a page can be read for 5 minutes after the page was last sent, while the page is among the 100 pages that the serve process sent last. This does not depend on `--cache-ttl`. Behind several replicas the request must reach the process that rendered the page. The data URL does not carry the query parameters of the route, only a hash of the content. So a proxy that sets a parameter for the viewer does not restrict it: whoever knows the URL of a body gets that body. `inline` has no such limits, but the page is larger.
 
 ## How it works
 
@@ -33,6 +34,10 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 2. **Validates routes** - checks that the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist. serve does not start with a wrong `default`, an `options.dataset` that names no `DataSet`, or a route on a path that the server uses itself. See [Validation](/reference/live-report-artefact/#validation).
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
 4. **Nvigation** - enables smooth client-side navigation without full page reloads.
+
+## How old a page can be
+
+`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last.
 
 ## Data sent to the browser
 
@@ -169,6 +174,7 @@ Set default values for serve flags in your project's `bino.toml`:
 port = 8080
 live = "sales-dashboard"
 log-sql = true
+cache-ttl = "10m"
 ```
 
 ## Environment Variables via bino.toml

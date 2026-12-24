@@ -320,6 +320,7 @@ func serveRaceRouteOn(t *testing.T, workdir string, server *httpserver.Server, p
 		BaseDocs:      docs,
 		EngineVersion: "v1.0.0",
 		Session:       session,
+		CacheTTL:      defaultServeCacheTTL,
 		PluginOptions: pluginOpts,
 		Server:        server,
 	})

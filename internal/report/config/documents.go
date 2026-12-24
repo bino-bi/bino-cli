@@ -126,7 +126,7 @@ func RefersToMissingEnvVar(doc Document, exclude map[string]struct{}) bool {
 	if len(missing) == 0 {
 		return false
 	}
-	trees, err := parseTemplates(doc.source, missing)
+	trees, err := parseTemplates(doc.source, missing, nil)
 	if err != nil || doc.Position > len(trees) {
 		return true
 	}
