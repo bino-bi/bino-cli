@@ -468,7 +468,7 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 // In ModeServe the context carries only the DataSets and DataSources that the
 // rendered components bind, and no other DataSource is read; other modes keep
 // every DataSet.
-func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
+func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderOrientation string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
 	if locale == "" {
 		locale = defaultLocale
 	}
@@ -583,7 +583,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 	for _, doc := range docs {
 		switch doc.Kind {
 		case "LayoutPage":
-			htmlContent, include, err := renderLayoutPage(doc.Raw, doc.Name, targetFormat, "", rc.withSourceDoc(doc))
+			htmlContent, include, err := renderLayoutPage(doc.Raw, doc.Name, targetFormat, strings.TrimSpace(renderOrientation), rc.withSourceDoc(doc))
 			if err != nil {
 				return FrameResult{}, diags, fmt.Errorf("render: layout page %s: %w", doc.Name, err)
 			}

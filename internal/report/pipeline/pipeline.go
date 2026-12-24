@@ -1213,7 +1213,7 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 		}
 	}
 
-	result, renderDiags, err := render.GenerateFrameAndContext(ctx, docs, datasetResults, opts.Language, opts.Format, opts.Mode, diags, opts.ConstraintContext, opts.EngineVersion, opts.AllDocs, opts.PluginOptions, opts.SelectedStyle, opts.I18nNamespace)
+	result, renderDiags, err := render.GenerateFrameAndContext(ctx, docs, datasetResults, opts.Language, opts.Orientation, opts.Format, opts.Mode, diags, opts.ConstraintContext, opts.EngineVersion, opts.AllDocs, opts.PluginOptions, opts.SelectedStyle, opts.I18nNamespace)
 	if err != nil {
 		return FrameRenderResult{Diagnostics: append(diags, renderDiags...)}, err
 	}
@@ -1361,6 +1361,7 @@ func RenderArtefactFrameAndContextWithModeAndOptions(ctx context.Context, workdi
 	return RenderHTMLFrameAndContext(ctx, filtered, RenderOptions{
 		Workdir:                  workdir,
 		Language:                 artifact.Spec.Language,
+		Orientation:              artifact.Spec.Orientation,
 		Format:                   artifact.Spec.Format,
 		Mode:                     renderMode,
 		EngineVersion:            opts.EngineVersion,

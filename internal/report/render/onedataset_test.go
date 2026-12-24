@@ -58,7 +58,7 @@ func TestOneDataset_SeveralFail(t *testing.T) {
 }
 
 func TestOneDataset_PreviewFails(t *testing.T) {
-	_, _, err := GenerateFrameAndContext(context.Background(), []config.Document{tablePage(`{"dataset": ["a", "b"]}`)}, nil, "en", "", ModeServe, nil, nil, "v1.0.0", nil, nil, "", "")
+	_, _, err := GenerateFrameAndContext(context.Background(), []config.Document{tablePage(`{"dataset": ["a", "b"]}`)}, nil, "en", "", "", ModeServe, nil, nil, "v1.0.0", nil, nil, "", "")
 	if err == nil || !strings.Contains(err.Error(), `Table "t": dataset lists 2 datasets (a, b)`) {
 		t.Errorf("error = %v", err)
 	}
