@@ -46,6 +46,9 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
 		}},
+		"/steps": {Title: "Steps", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(1000), Step: f64(5)}}, region,
+		}},
 		"/fields": {Title: "Fields", QueryParams: []config.LiveQueryParamSpec{
 			field("NOTE", "string", "n0"), field("COUNT", "number", "5"), field("DAY", "date", "2024-01-15"), field("AT", "date_time", "2024-01-15T10:30"),
 			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
@@ -193,6 +196,14 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 		{"range that ends above 100", "/range", []step{
 			{"", "/range", "EU", "100 to 1000, 100, 1000, EU"},
 			{set("REGION", "US") + apply, "/range?FROM=100&FROM_max=1000&REGION=US", "US", "100 to 1000, 100, 1000, US"},
+		}},
+		{"range with another min and step after a click in the menu", "/range", []step{
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{back, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{apply, "/steps?FROM=100&FROM_max=1000&REGION=EU", "EU", "100 to 1000, 100, 1000, EU"},
 		}},
 		{"link with a range above 100", "/range?FROM=300&FROM_max=800", []step{
 			{"", "/range?FROM=300&FROM_max=800", "EU", "300 to 800, 300, 800, EU"},

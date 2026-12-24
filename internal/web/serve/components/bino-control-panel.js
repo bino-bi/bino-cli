@@ -447,7 +447,6 @@ class BinoControlPanel extends LitElement {
     var shown = this._edits.get(param.name) ?? value;
 
     // live: the viewer changes the fields too, and lit skips a value that it set before.
-    // A moved range slider is drawn at once and does not need it.
     switch (type) {
       case 'number':
         return html`<input type="number"
@@ -478,14 +477,14 @@ class BinoControlPanel extends LitElement {
               <input type="range" class="param-input range-slider range-min${invalidClass}"
                 id=${id} aria-label="${param.name} minimum"
                 name=${param.name}
-                min=${minVal} max=${maxVal} step=${stepVal} .value=${String(curMin)}
+                min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMin))}
                 data-required=${param.required} data-param=${param.name}
                 aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
                 id="${id}-max" aria-label="${param.name} maximum"
                 name="${param.name}_max"
-                min=${minVal} max=${maxVal} step=${stepVal} .value=${String(curMax)}
+                min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMax))}
                 data-required="false" data-param=${param.name}
                 aria-describedby=${desc}
                 @input=${this._onRangeInput}>
