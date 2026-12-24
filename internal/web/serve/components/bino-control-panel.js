@@ -456,6 +456,7 @@ class BinoControlPanel extends LitElement {
         var curMin = value !== '' ? parseFloat(value) : minVal;
         var curMax = value2 !== '' ? parseFloat(value2) : maxVal;
         // updateDisplay writes textContent, which would remove the node of a child expression.
+        // lit sets in this order: a value before min and max is cut to the browser default of 0 to 100.
         return html`
           <div class="range-slider-container">
             <div class="range-values">
@@ -466,15 +467,15 @@ class BinoControlPanel extends LitElement {
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
                 id=${id} aria-label="${param.name} minimum"
-                name=${param.name} .value=${String(curMin)}
-                min=${minVal} max=${maxVal} step=${stepVal}
+                name=${param.name}
+                min=${minVal} max=${maxVal} step=${stepVal} .value=${String(curMin)}
                 data-required=${param.required} data-param=${param.name}
                 aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
                 id="${id}-max" aria-label="${param.name} maximum"
-                name="${param.name}_max" .value=${String(curMax)}
-                min=${minVal} max=${maxVal} step=${stepVal}
+                name="${param.name}_max"
+                min=${minVal} max=${maxVal} step=${stepVal} .value=${String(curMax)}
                 data-required="false" data-param=${param.name}
                 aria-describedby=${desc}
                 @input=${this._onRangeInput}>

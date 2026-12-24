@@ -331,15 +331,15 @@ var st=Object.defineProperty;var Me=(i,e,t)=>()=>{if(t)throw t[0];try{return i&&
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${m}"
                 id=${y} aria-label="${e.name} minimum"
-                name=${e.name} .value=${String(w)}
-                min=${A} max=${$} step=${E}
+                name=${e.name}
+                min=${A} max=${$} step=${E} .value=${String(w)}
                 data-required=${e.required} data-param=${e.name}
                 aria-invalid=${x} aria-describedby=${_}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
                 id="${y}-max" aria-label="${e.name} maximum"
-                name="${e.name}_max" .value=${String(b)}
-                min=${A} max=${$} step=${E}
+                name="${e.name}_max"
+                min=${A} max=${$} step=${E} .value=${String(b)}
                 data-required="false" data-param=${e.name}
                 aria-describedby=${_}
                 @input=${this._onRangeInput}>

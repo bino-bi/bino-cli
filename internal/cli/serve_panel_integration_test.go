@@ -33,14 +33,14 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 	region := selectParam("REGION", "EU", "EU", "US")
 	years := selectParam("YEAR", "", "2024", "2025")
 	years.Optional = true
-	from := "1"
+	from := "100"
 	routes := map[string]config.LiveRouteSpec{
 		"/a":     {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
 		"/b":     {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
 		"/years": {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
 		"/need":  {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
-			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(10)}}, region,
+			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
 		}},
 	}
 	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: routes}}
@@ -77,8 +77,8 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 		return `[...` + panelJS + `.shadowRoot.querySelectorAll('.route-list a')].find(a => a.textContent === '` + title + `').click();`
 	}
 
-	// selected is the text of the entry that each select shows.
-	type step struct{ do, url, report, selected string }
+	// fields is what each field shows: the text of the selected entry or the value.
+	type step struct{ do, url, report, fields string }
 	tests := []struct {
 		name  string
 		start string
@@ -122,9 +122,17 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{back, "/need", "", "EU, 2024"},
 		}},
 		{"select below a moved range", "/range", []step{
-			{set("FROM", "4") + set("REGION", "US") + apply, "/range?FROM=4&FROM_max=10&REGION=US", "US", "US"},
-			{back, "/range", "EU", "EU"},
-			{forward, "/range?FROM=4&FROM_max=10&REGION=US", "US", "US"},
+			{set("FROM", "400") + set("REGION", "US") + apply, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400, 1000, US"},
+			{back, "/range", "EU", "100, 1000, EU"},
+			{forward, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400, 1000, US"},
+		}},
+		{"range that ends above 100", "/range", []step{
+			{"", "/range", "EU", "100, 1000, EU"},
+			{set("REGION", "US") + apply, "/range?FROM=100&FROM_max=1000&REGION=US", "US", "100, 1000, US"},
+		}},
+		{"link with a range above 100", "/range?FROM=300&FROM_max=800", []step{
+			{"", "/range?FROM=300&FROM_max=800", "EU", "300, 800, EU"},
+			{apply, "/range?FROM=300&FROM_max=800&REGION=EU", "EU", "300, 800, EU"},
 		}},
 	}
 
@@ -139,14 +147,14 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 				if s.do != "" {
 					evalVoid(ctx, t, s.do)
 				}
-				want := fmt.Sprintf("%s | %s | %s | Apply", s.url, s.report, s.selected)
+				want := fmt.Sprintf("%s | %s | %s | Apply", s.url, s.report, s.fields)
 				var got string
 				for deadline := time.Now().Add(5 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 					got = evalJS[string](ctx, t, `(() => {
 						const root = `+panelJS+`.shadowRoot;
-						const selects = [...root.querySelectorAll('select')].map(s => s.selectedOptions[0]?.textContent.trim());
+						const fields = [...root.querySelectorAll('.param-input')].map(f => f.selectedOptions ? f.selectedOptions[0]?.textContent.trim() : f.value);
 						return [location.pathname + location.search, document.querySelector('#r')?.textContent || '',
-							selects.join(', '), root.querySelector('.apply-btn').textContent.trim()].join(' | ');
+							fields.join(', '), root.querySelector('.apply-btn').textContent.trim()].join(' | ');
 					})()`)
 				}
 				if got != want {
