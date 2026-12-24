@@ -264,26 +264,17 @@ func dropView(ctx context.Context, session *duckdb.Session, name string) error {
 // Unregister drops the views and secrets that RegisterViews made for docs. The
 // next run on a long-lived session then has no old rows or credentials to read.
 func Unregister(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
-	secrets := false
 	for _, doc := range docs {
 		var err error
 		switch doc.Kind {
 		case "DataSource":
 			err = dropView(ctx, session, doc.Name)
 		case "ConnectionSecret":
-			secrets = true
 			_, err = session.DB().ExecContext(ctx, "DROP TEMPORARY SECRET IF EXISTS "+quoteIdentifier(doc.Name))
 		}
 		if err != nil {
 			return fmt.Errorf("drop %s %s: %w", doc.Kind, doc.Name, err)
 		}
-	}
-	if !secrets {
-		return nil
-	}
-	// DuckDB keeps remote files by URL, whatever secret read them.
-	if _, err := session.DB().ExecContext(ctx, "SET enable_external_file_cache = false; SET enable_external_file_cache = true"); err != nil {
-		return fmt.Errorf("empty the file cache: %w", err)
 	}
 	return nil
 }

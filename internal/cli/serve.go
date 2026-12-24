@@ -502,7 +502,15 @@ func (r *serveRequest) startRun(ctx context.Context, docs []config.Document) err
 		return err
 	}
 	r.cfg.lastRun = docs
-	return nil
+	if !slices.ContainsFunc(docs, func(doc config.Document) bool {
+		return doc.Kind == "ConnectionSecret" && (doc.VariesByRequest() || len(doc.Constraints) > 0)
+	}) {
+		return nil
+	}
+	// The cache for remote files knows the address and the ETag or date of a
+	// file, but not the secret it was read with.
+	_, err := r.cfg.Session.DB().ExecContext(ctx, "SET enable_external_file_cache = false")
+	return err
 }
 
 // fill returns the documents with the values of a request to the route.

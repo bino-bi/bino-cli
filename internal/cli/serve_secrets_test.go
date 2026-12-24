@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // tokenServer serves a CSV file whose row names the bearer token of the
@@ -75,6 +77,37 @@ func TestServeRoutes_SecretOfTheRequest(t *testing.T) {
 				} else if got := server.page(t, v.path, url.Values{"NOTE": {v.note}}); !strings.Contains(got, `"rows-of-`+v.token+`"`) {
 					t.Errorf("%s, NOTE=%s: want the rows of %s in:\n%s", v.path, v.note, v.token, got)
 				}
+			}
+		})
+	}
+}
+
+// TestServeRoutes_FileCache reads how DuckDB treats remote files. A project
+// whose requests all read with the same secrets keeps the cache.
+func TestServeRoutes_FileCache(t *testing.T) {
+	unsetServeValueEnv(t)
+	const token = "  type: http\n  http: {bearerToken: x}"
+	for _, tt := range []struct {
+		name, manifests string
+		want            bool
+	}{
+		{"no secret", "", true},
+		{"one secret for all", serveValueDoc("ConnectionSecret", "api", token), true},
+		{"constraints on another kind", constrained("DataSet", "other", "[mode==serve]", "  query: SELECT 1 AS a"), true},
+		{"constraints", constrained("ConnectionSecret", "api", "[mode==serve]", token), false},
+		{"parameter", serveValueDoc("ConnectionSecret", "api", strings.Replace(token, "x}", "\"${NOTE:x}\"}", 1)), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var session *duckdb.Session
+			server := newServeTestServer(t, writeServeValueProject(t, textParam, "main", tt.manifests+serveValueQuery("SELECT * FROM sales")),
+				func(cfg *serveRouteConfig) { session = cfg.Session })
+			server.page(t, "/", nil)
+			var got bool
+			if err := session.DB().QueryRowContext(t.Context(), "SELECT current_setting('enable_external_file_cache')").Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("file cache on = %v, want %v", got, tt.want)
 			}
 		})
 	}
