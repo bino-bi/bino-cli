@@ -76,3 +76,12 @@ func TestBuildAttachSQLIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// The MySQL extension of DuckDB knows only " as a quote.
+func TestBuildMySQLConnection(t *testing.T) {
+	got := buildMySQLConnection(sqlConnection{Host: "db.example.com", Port: 3306, User: `o'd "x\`, Database: "analytics"})
+	want := `host="db.example.com" port="3306" user="o'd \"x\\" database="analytics"`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
