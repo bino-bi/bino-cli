@@ -996,6 +996,7 @@ func expandLayoutPageWithParams(doc config.Document, params map[string]string) (
 		Raw:            []byte(expandedContent),
 		MissingEnvVars: nil, // Params should have resolved any missing vars
 		PageParams:     pageParams,
+		Given:          config.Given{Params: slices.Concat(doc.Given.Params, slices.Collect(maps.Keys(params)))},
 	}, nil
 }
 

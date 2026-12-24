@@ -10,6 +10,8 @@ package ref
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
@@ -46,7 +48,8 @@ type Options struct {
 	// IsPage reports whether name identifies a LayoutPage - referencing one
 	// as a child is explicitly disallowed and gets a dedicated error.
 	IsPage func(name string) bool
-	// Found gets each document that a ref resolves to. Optional.
+	// Found gets each document that a ref resolves to, with what the ref
+	// gives it. Optional.
 	Found func(doc config.Document)
 	// Log receives the skip messages (Debug level). Nil means logx.Nop.
 	Log logx.Logger
@@ -112,6 +115,7 @@ func Resolve(r Ref, opt Options) (Result, error) {
 	}
 
 	if opt.Found != nil {
+		refDoc.Given = config.Given{Params: slices.Collect(maps.Keys(r.Params)), Spec: r.Spec}
 		opt.Found(refDoc)
 	}
 

@@ -844,6 +844,7 @@ func withQueryParamDefaults(docs []config.Document, values config.QueryValues) [
 			if sent || hasDefault || isRangeEnd && param.Default == nil {
 				value := config.QueryReference(param.Name)
 				params[j].Default = &value
+				result[i].Given.Params = append(result[i].Given.Params, param.Name)
 			}
 		}
 		result[i].Params = params

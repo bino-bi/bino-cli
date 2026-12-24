@@ -1207,8 +1207,8 @@ func OpenNames(docs []Document) map[string]struct{} {
 
 // OpenReferences returns the names that doc uses below the field at path and
 // that have no environment value, no inline default and no param of doc. A child
-// that artefact leaves out does not count. It knows the names that the templates
-// were made for.
+// that artefact leaves out does not count, nor does what doc.Given replaces. It
+// knows the names that the templates were made for.
 func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.ConstraintContext, path ...string) []string {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
 		return d.doc.File == doc.File && d.doc.Position == doc.Position
@@ -1231,26 +1231,36 @@ func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.Constrain
 		})
 	}
 	f := &filler{artefact: artefact}
-	var walk func(node any)
-	walk = func(node any) {
+	// override is merged over node, with the rule of ref.MergeSpec.
+	var walk func(node any, override map[string]any)
+	walk = func(node any, override map[string]any) {
 		switch v := node.(type) {
 		case map[string]any:
 			if f.leavesOut(v) {
 				return
 			}
+			name, _ := v["name"].(string)
 			for key, child := range v {
 				collect(key)
-				walk(child)
+				value, replaced := override[key]
+				below, isObject := value.(map[string]any)
+				_, wasObject := child.(map[string]any)
+				if replaced && (!isObject || !wasObject) || key == "default" && slices.Contains(doc.Given.Params, name) {
+					continue
+				}
+				walk(child, below)
 			}
 		case []any:
 			for _, child := range v {
-				walk(child)
+				walk(child, nil)
 			}
 		case string:
 			collect(v)
 		}
 	}
-	walk(node)
+	var given map[string]any
+	_ = json.Unmarshal(doc.Given.Spec, &given) //nolint:errcheck // nil without a spec
+	walk(node, map[string]any{"spec": given})
 	slices.Sort(names)
 	return slices.Compact(names)
 }

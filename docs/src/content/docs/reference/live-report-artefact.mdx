@@ -342,7 +342,7 @@ Without any of them it is empty.
 
 ### Undeclared parameters
 
-`bino serve` does not start when a route uses a `${NAME}` that nothing declares. It checks the pages of the route, the `params` of its `layoutPages` entries, the documents that a `ref` names, and the DataSets and DataSources of all these. What the [constraints](/concepts/constraints-and-scoped-names/#live-reports) leave out on the route does not count. The error names the route, the document and the name. A name is declared when one of these is true:
+`bino serve` does not start when a route uses a `${NAME}` that nothing declares. It checks the pages of the route, the `params` of its `layoutPages` entries, the documents that a `ref` names, and the DataSets and DataSources of all these. What the [constraints](/concepts/constraints-and-scoped-names/#live-reports) leave out on the route does not count. The `default` of a param does not count when the `layoutPages` entry or the `ref` gives the param, or when a route with `layoutPages` has a query parameter with the same name and a default. A field that the `ref` replaces does not count either. The error names the route, the document and the name. A name is declared when one of these is true:
 
 - It is in the `queryParams` of this route. A parameter of another route does not count. `{name}_max` needs a `number_range` with `options.max`, and `{name}_LABEL` needs a `select` with static `items`.
 - It is in `metadata.params` of the document that uses it.

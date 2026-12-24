@@ -42,6 +42,11 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 	table := page("    - {kind: Table, spec: {dataset: rows}}")
 	query := func(name, sql string) string { return serveValueDoc("DataSet", name, "  query: "+sql) }
 	filtered := func(name string) string { return query(name, row+" WHERE '${NOTE}' = ''") }
+	titled := withParams(serveValueText("x ${TITLE}"), `[{name: TITLE, default: "${NOTE}"}]`)
+	titledText := withParams(serveValueDoc("Text", "note", "  value: x ${TITLE}"), `[{name: TITLE, default: "${NOTE}"}]`)
+	totals := func(field string) string {
+		return serveValueDoc("ChartTime", "chart", "  dataset: none\n  unitScaling: 1\n  totals: {"+field+"}")
+	}
 	child := func(constraint string) string {
 		return "    - {kind: Text, metadata: {name: inline, constraints: [" + constraint + "]}, spec: {value: \"${NOTE}\"}}"
 	}
@@ -72,6 +77,15 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 		{"DataSource in the SQL", "", "main", table + query("rows", "SELECT * FROM raw") + serveValueDoc("DataSource", "raw", source), []string{`DataSource "raw"`}},
 		{"param of another document", "", "main", page("    - {kind: Text, spec: {value: x}}\n    - {kind: Text, ref: note}\n    - {kind: Text, ref: own}") +
 			serveValueDoc("Text", "note", "  value: x ${RULE}") + withParams(serveValueDoc("Text", "own", "  value: x ${RULE}"), "[{name: RULE}]"), []string{`Text "note"`}},
+
+		{"default of a param that the entry gives", "", "{page: main, params: {TITLE: x}}", titled, nil},
+		{"entry with and without the param", "", "{page: main, params: {TITLE: x}}, main", titled, []string{`LayoutPage "main"`}},
+		{"default of another param", "", "{page: main, params: {TITLE: x}}", withParams(serveValueText("${TITLE} ${RULE}"), `[{name: TITLE}, {name: RULE, default: "${NOTE}"}]`), []string{`LayoutPage "main"`}},
+		{"default of a param that the ref gives", "", "main", page("    - {kind: Text, ref: note, params: {TITLE: x}}") + titledText, nil},
+		{"ref with and without the param", "", "main", page("    - {kind: Text, ref: note, params: {TITLE: x}}\n    - {kind: Text, ref: note}") + titledText, []string{`Text "note"`}},
+		{"field that the ref replaces", "", "main", page("    - {kind: Text, ref: note, spec: {value: x}}") + serveValueDoc("Text", "note", "  value: x ${NOTE}"), nil},
+		{"object that the ref replaces in part", "", "main", page("    - {kind: ChartTime, ref: chart, spec: {totals: {label: x}}}") + totals("label: x ${NOTE}"), nil},
+		{"field next to the one that the ref replaces", "", "main", page("    - {kind: ChartTime, ref: chart, spec: {totals: {by: all}}}") + totals("label: x ${NOTE}"), []string{`ChartTime "chart"`}},
 
 		{"params that need a request", "{name: MSG}", `{page: main, params: {TITLE: "${MSG}"}}`,
 			withParams(page("    - {kind: Table, spec: {dataset: rows, sumTitle: \"x ${TITLE}\"}}"), "[{name: TITLE, type: number, required: true}]") + filtered("rows"), []string{`DataSet "rows"`}},
@@ -143,6 +157,21 @@ func TestServeStart_ParamOfOneRoute(t *testing.T) {
 	err := other(rowsTable)
 	if err == nil || !strings.Contains(err.Error(), `route "/other": DataSet "rows"`) || strings.Contains(err.Error(), `route "/":`) {
 		t.Errorf("error = %v, want the DataSet on /other only", err)
+	}
+}
+
+// TestServeStart_ParamOfAPageAndARoute has a page param and a query parameter of
+// one name. On a layoutPages route the default of the query parameter counts
+// before the one of the page.
+func TestServeStart_ParamOfAPageAndARoute(t *testing.T) {
+	unsetServeValueEnv(t)
+	page := withParams(serveValueText("x ${TITLE}"), `[{name: TITLE, default: "${NOTE}"}]`)
+	for param, wantErr := range map[string]bool{"{name: TITLE, default: y}": false, "{name: TITLE, optional: true}": true} {
+		err := startError(t, writeServeRoutes(t, "    /: {layoutPages: [main], title: Main, queryParams: ["+param+"]}\n"+
+			"    /other: {layoutPages: [main], title: Other, queryParams: [{name: NOTE, optional: true}]}\n", page))
+		if wantErr != (err != nil) || wantErr && !strings.Contains(err.Error(), `route "/": LayoutPage "main"`) {
+			t.Errorf("%s: error = %v, want one: %v", param, err, wantErr)
+		}
 	}
 }
 
