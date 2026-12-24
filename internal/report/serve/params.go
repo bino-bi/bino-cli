@@ -5,6 +5,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -249,7 +250,9 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		// Parse dataset result as array of objects
 		var rows []map[string]any
 		data, ok := datasetResultMap[paramSpec.Options.Dataset]
-		if !ok || json.Unmarshal(data, &rows) != nil {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber() // a float64 prints 4711000001 as 4.711000001e+09
+		if !ok || dec.Decode(&rows) != nil {
 			result.Failed[paramSpec.Name] = true
 			logx.FromContext(ctx).Warnf("serve: options of %s could not be loaded from DataSet %s", paramSpec.Name, paramSpec.Options.Dataset)
 			continue

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,5 +93,29 @@ func TestResolveDatasetOptions_OtherDatasetFails(t *testing.T) {
 	}
 	if items := got.Items["from"]; len(items) != 1 || items[0].Value != "Berlin" {
 		t.Errorf("from options = %v, want [Berlin]", items)
+	}
+}
+
+// An option keeps a number as the query returned it.
+func TestResolveDatasetOptions_Numbers(t *testing.T) {
+	workdir, docs := loadOptionDocs(t, "SELECT id, id AS name, id::DOUBLE AS amount, 0.5::DOUBLE AS share FROM (VALUES (4711000001), (4711000002)) v(id) ORDER BY id")
+	option := func(value, label string) *config.LiveQueryParamOptions {
+		return &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: value, LabelColumn: label}
+	}
+	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{
+		{Name: "customer", Type: "select", Options: option("id", "name")},
+		{Name: "amount", Type: "select", Options: option("amount", "share")},
+	}}
+
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+
+	want := map[string][]QueryParamOptionItem{
+		"customer": {{Value: "4711000001", Label: "4711000001"}, {Value: "4711000002", Label: "4711000002"}},
+		"amount":   {{Value: "4711000001", Label: "0.5"}, {Value: "4711000002", Label: "0.5"}},
+	}
+	for name, items := range want {
+		if !slices.Equal(got.Items[name], items) {
+			t.Errorf("%s options = %v, want %v", name, got.Items[name], items)
+		}
 	}
 }
