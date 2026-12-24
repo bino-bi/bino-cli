@@ -32,6 +32,7 @@ type Manager struct {
 	// Reload runs on the refresh goroutine.
 	mu          sync.Mutex
 	clients     []*goplugin.Client // track for shutdown
+	unbind      []func() bool      // see OutliveContext
 	projectRoot string
 	binoVersion string
 	configStamp fileStamp
@@ -169,7 +170,8 @@ func (m *Manager) Changed() bool {
 
 // Reload stops all plugins, reads [plugins] from bino.toml again and loads
 // them into the same registry and host service, so holders of either need no
-// rewiring. On failure the registry is left empty, not half loaded.
+// rewiring. On failure the registry is left empty, not half loaded. ctx must
+// live as long as the plugins: it ends their processes.
 func (m *Manager) Reload(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -230,10 +232,8 @@ func (m *Manager) loadPlugin(ctx context.Context, name string, decl pathutil.Plu
 		stderr = os.Stderr
 	}
 
-	// ctx ends only the start. A page that still renders after the stop signal
-	// needs the plugin, so ShutdownAll or KillAll ends it.
 	processCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
-	defer context.AfterFunc(ctx, kill)()
+	m.unbind = append(m.unbind, context.AfterFunc(ctx, kill))
 
 	client := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  Handshake,
@@ -370,6 +370,16 @@ func (m *Manager) shutdownAllLocked(ctx context.Context) {
 	m.killAllLocked()
 }
 
+// OutliveContext keeps the loaded plugins when the context of their load ends.
+// ShutdownAll or KillAll must end them then.
+func (m *Manager) OutliveContext() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, unbind := range m.unbind {
+		unbind()
+	}
+}
+
 // KillAll kills all plugin processes in the background and returns immediately.
 // go-plugin's Kill() can block waiting for I/O drain, so we fire-and-forget.
 // When the host process exits, orphaned plugin processes detect it and self-terminate.
@@ -384,6 +394,6 @@ func (m *Manager) killAllLocked() {
 	for _, c := range m.clients {
 		go c.Kill()
 	}
-	m.clients = nil
+	m.clients, m.unbind = nil, nil
 	m.hostService.Close()
 }

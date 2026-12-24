@@ -85,6 +85,8 @@ Environment knobs:
 				return err
 			}
 			if env.PluginManager != nil {
+				// A page that still renders after the stop signal needs them.
+				env.PluginManager.OutliveContext()
 				defer stopServePlugins(ctx, env.PluginManager)
 			}
 

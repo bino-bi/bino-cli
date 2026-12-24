@@ -28,7 +28,8 @@ type previewPlugins struct {
 
 // reloadIfChanged reloads the plugins when they changed. It returns the
 // stored reload error, or whether the next refresh must render every page.
-// Callers hold the refresh mutex.
+// Callers hold the refresh mutex. ctx must be the command ctx: the plugin
+// processes end with it.
 func (p *previewPlugins) reloadIfChanged(ctx context.Context) (fullRefresh bool, err error) {
 	if p == nil {
 		return false, nil

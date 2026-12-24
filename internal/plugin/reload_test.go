@@ -176,9 +176,9 @@ func TestManager_Reload(t *testing.T) {
 	}
 }
 
-// TestManager_PluginOutlivesContext ends the context of the load, as a stop
-// signal does. A page that still renders needs the plugin.
-func TestManager_PluginOutlivesContext(t *testing.T) {
+// TestManager_OutliveContext ends the context of the load, as a stop signal
+// does. It ends the plugin, unless a page can still render with it.
+func TestManager_OutliveContext(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and starts a plugin")
 	}
@@ -187,31 +187,39 @@ func TestManager_PluginOutlivesContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	mgr := NewManager(logx.Nop())
-	t.Cleanup(func() { mgr.ShutdownAll(context.Background()) })
-	if err := mgr.LoadAll(ctx, cfg, root, "1.0.0"); err != nil {
-		t.Fatal(err)
-	}
-	p, ok := mgr.Registry().Get("reloadtest")
-	if !ok {
-		t.Fatal("plugin reloadtest is not in the registry")
-	}
-	cancel()
-	time.Sleep(500 * time.Millisecond) // the time to end a process
-	process := p.(*grpcClient).process
-	if process.Exited() {
-		t.Fatal("the plugin ended with the context")
-	}
-
-	mgr.ShutdownAll(context.Background())
-	deadline := time.Now().Add(10 * time.Second)
-	for !process.Exited() {
-		if time.Now().After(deadline) {
-			t.Fatal("the plugin did not end with ShutdownAll")
-		}
-		time.Sleep(20 * time.Millisecond)
+	for _, outlive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outlive %t", outlive), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			mgr := NewManager(logx.Nop())
+			t.Cleanup(func() { mgr.ShutdownAll(context.Background()) })
+			if err := mgr.LoadAll(ctx, cfg, root, "1.0.0"); err != nil {
+				t.Fatal(err)
+			}
+			if outlive {
+				mgr.OutliveContext()
+			}
+			p, ok := mgr.Registry().Get("reloadtest")
+			if !ok {
+				t.Fatal("plugin reloadtest is not in the registry")
+			}
+			process := p.(*grpcClient).process
+			cancel()
+			if outlive {
+				time.Sleep(500 * time.Millisecond) // the time to end a process
+				if process.Exited() {
+					t.Fatal("the plugin ended with the context")
+				}
+				mgr.ShutdownAll(context.Background())
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for !process.Exited() {
+				if time.Now().After(deadline) {
+					t.Fatal("the plugin did not end")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
 	}
 }
 
