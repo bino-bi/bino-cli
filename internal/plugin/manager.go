@@ -169,8 +169,7 @@ func (m *Manager) Changed() bool {
 
 // Reload stops all plugins, reads [plugins] from bino.toml again and loads
 // them into the same registry and host service, so holders of either need no
-// rewiring. On failure the registry is left empty, not half loaded. ctx must
-// live as long as the plugins: it ends their processes.
+// rewiring. On failure the registry is left empty, not half loaded.
 func (m *Manager) Reload(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -231,10 +230,15 @@ func (m *Manager) loadPlugin(ctx context.Context, name string, decl pathutil.Plu
 		stderr = os.Stderr
 	}
 
+	// ctx ends only the start. A page that still renders after the stop signal
+	// needs the plugin, so ShutdownAll or KillAll ends it.
+	processCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
+	defer context.AfterFunc(ctx, kill)()
+
 	client := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  Handshake,
 		Plugins:          pluginMapWithHost(m.hostService),
-		Cmd:              exec.CommandContext(ctx, binaryPath),
+		Cmd:              exec.CommandContext(processCtx, binaryPath),
 		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
 		Logger:           hcLogger,
 		StartTimeout:     15 * time.Second,

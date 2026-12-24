@@ -175,3 +175,65 @@ func TestManager_Reload(t *testing.T) {
 		t.Fatalf("version after recovery = %q, want 2.0.0", v)
 	}
 }
+
+// TestManager_PluginOutlivesContext ends the context of the load, as a stop
+// signal does. A page that still renders needs the plugin.
+func TestManager_PluginOutlivesContext(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and starts a plugin")
+	}
+	root, _ := reloadTestProject(t)
+	cfg, err := pathutil.LoadProjectConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	mgr := NewManager(logx.Nop())
+	t.Cleanup(func() { mgr.ShutdownAll(context.Background()) })
+	if err := mgr.LoadAll(ctx, cfg, root, "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := mgr.Registry().Get("reloadtest")
+	if !ok {
+		t.Fatal("plugin reloadtest is not in the registry")
+	}
+	cancel()
+	time.Sleep(500 * time.Millisecond) // the time to end a process
+	process := p.(*grpcClient).process
+	if process.Exited() {
+		t.Fatal("the plugin ended with the context")
+	}
+
+	mgr.ShutdownAll(context.Background())
+	deadline := time.Now().Add(10 * time.Second)
+	for !process.Exited() {
+		if time.Now().After(deadline) {
+			t.Fatal("the plugin did not end with ShutdownAll")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestManager_ContextEndsStart has a plugin that never answers. A stop signal
+// ends its start.
+func TestManager_ContextEndsStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the plugin is a shell script")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "hangs")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &pathutil.ProjectConfig{Plugins: map[string]pathutil.PluginDeclaration{"hangs": {Path: bin}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	begin := time.Now()
+	if err := NewManager(logx.Nop()).LoadAll(ctx, cfg, root, "1.0.0"); err == nil {
+		t.Error("the plugin loaded")
+	}
+	if waited := time.Since(begin); waited > 10*time.Second {
+		t.Errorf("the start ended after %s", waited)
+	}
+}

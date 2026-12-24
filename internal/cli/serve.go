@@ -85,7 +85,7 @@ Environment knobs:
 				return err
 			}
 			if env.PluginManager != nil {
-				defer env.PluginManager.ShutdownAll(ctx)
+				defer stopServePlugins(ctx, env.PluginManager)
 			}
 
 			port = env.Resolver.ResolveInt("port", "port", port)
@@ -309,6 +309,15 @@ Environment knobs:
 // serveShutdownTimeout leaves time to end before the 30 seconds that
 // Kubernetes gives a pod by default.
 const serveShutdownTimeout = 25 * time.Second
+
+// stopServePlugins ends the plugins after the last request. The stop signal has
+// ended ctx by then. The time is short, because all of it must fit into the 30
+// seconds of serveShutdownTimeout.
+func stopServePlugins(ctx context.Context, plugins *plugin.Manager) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	plugins.ShutdownAll(ctx)
+}
 
 // serveServerConfig is the HTTP server configuration of serve. Its pages and
 // data bodies are one viewer's result, so no cache may store them.
