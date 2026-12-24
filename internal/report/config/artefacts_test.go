@@ -242,6 +242,7 @@ func TestCollectLiveArtefactsDefault(t *testing.T) {
 		{"select with a line break", "select", `"EU\n"` + items, "EU"},
 		{"select with the space of an item", "select", `"EU "` + items, "EU "},
 		{"select from a DataSet", "select", `"EU\n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU"},
+		{"select from a DataSet with spaces", "select", `"EU  \n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU  "},
 		{"string", "string", `" x "`, " x "},
 		{"no type", "", `" x "`, " x "},
 	}

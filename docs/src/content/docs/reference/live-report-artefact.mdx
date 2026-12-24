@@ -327,7 +327,7 @@ Fields with text, like `value`, `chartTitle` or `footerText`, fields that name r
 
 A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), shows the parameter form with the field highlighted, like a value of a wrong type does.
 
-The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`.
+The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. Only spaces and line breaks around a `default` can go away, see [Validation](#validation). So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`.
 
 ### Parameters without a request value
 
@@ -631,6 +631,27 @@ This shows all three regions on a single page, with the year controlled by the q
 
 ```yaml
 ---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: department_list
+spec:
+  query: |
+    SELECT * FROM (VALUES
+      ('Sales', 'Sales'),
+      ('Marketing', 'Marketing'),
+      ('Engineering', 'Engineering')
+    ) AS t(dept_id, dept_name)
+
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: department-data
+spec:
+  query: SELECT 'Revenue' AS category, 1 AS categoryIndex, 120 AS ac1, 110 AS pp1
+
+---
 # Define a parameterized LayoutPage
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
@@ -741,7 +762,7 @@ Access patterns:
 - All referenced `artefact` names must correspond to existing `ReportArtefact` manifests.
 - All referenced LayoutPages in `layoutPages` must exist.
 - Query parameter names must be unique within each route.
-- A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed. Spaces and line breaks around a `default` are removed, but not for a `string` and not when the text is exactly one of the static `items`.
+- A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed. Spaces and line breaks around a `default` are removed, but not for a `string` and not when the text is exactly one of the static `items`. For a `select` with `options.dataset` only the line breaks are removed.
 - `options.dataset` must name an existing `DataSet`, also one of an installed package.
 - Every `spec.pwa.icons[].asset` must name an existing `Asset` manifest with `spec.type: image` and a `source.localPath`.
 
