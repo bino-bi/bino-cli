@@ -134,7 +134,7 @@ Constraints are evaluated against the target `ReportArtefact`:
 `bino serve` checks constraints with the mode `serve` and the artefact kind `report`. What they are checked against depends on the route of the `LiveReportArtefact`:
 
 - A route with an `artefact` uses the labels and the `spec` of that `ReportArtefact`.
-- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. A label can hold a query parameter, like `customer: "${CUSTOMER}"`, and takes the value of the request. The `spec` keeps the default of the parameter, so a constraint on `spec.*` sees the default on this route.
+- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. A label can hold a query parameter, like `customer: "${CUSTOMER}"`, and takes the value of the request. On a route that does not declare this parameter, or when it has no value, the label is empty and a constraint like `labels.customer==a` does not match. The `spec` keeps the default of the parameter, so a constraint on `spec.*` sees the default on this route.
 
 Two documents of one name can stay in this way on a route with `layoutPages`. To choose one of them, add the label to the `LiveReportArtefact`. Without it, the result depends on the kind:
 

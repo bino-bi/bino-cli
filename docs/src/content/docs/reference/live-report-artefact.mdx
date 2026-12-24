@@ -318,7 +318,7 @@ Bino knows the usual functions that run their text as a query. Do not put a refe
 
 These fields take only letters, digits, spaces, `_` and `-` as free text:
 
-- all fields of a `DataSource` except `query`, and all fields of a `ConnectionSecret` and an `Asset`. Each route opens every `DataSource` that no constraint leaves out, so this counts also for one that the page does not use,
+- all fields of a `DataSource` except `query`, and all fields of a `ConnectionSecret` and an `Asset`. This counts also for a `DataSource` that the page does not use, when no constraint leaves it out,
 - `source`, `dependencies` and the `$file` path of a `DataSet`,
 - the `metadata.labels` of the artefact that the route uses for [constraints](/concepts/constraints-and-scoped-names/#live-reports),
 - the component fields that name or set something, for example `scenarios` or `order`. They also take commas and a decimal number, like `ac1,pp1` or `0.5`.
@@ -350,6 +350,8 @@ Without any of them it is empty.
 - There is an environment variable with this name.
 
 In a document that no route uses, the parameters of all routes and all documents count.
+
+The check uses the default values of the parameters. What a constraint lets in only for another value is not checked.
 
 ### Using labels in display text
 
