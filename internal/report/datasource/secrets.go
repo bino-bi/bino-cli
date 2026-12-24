@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -211,7 +212,7 @@ func buildCreateSecret(name string, spec SecretSpec) (string, error) {
 
 	// Optional provider
 	if spec.Provider != "" {
-		parts = append(parts, fmt.Sprintf("PROVIDER %s", spec.Provider))
+		parts = append(parts, fmt.Sprintf("PROVIDER '%s'", escapeSQLString(spec.Provider)))
 	}
 
 	// Optional scope
@@ -476,17 +477,18 @@ func IsCommunityExtension(name string) bool {
 	}
 }
 
-// resolveEnvVar looks up an environment variable.
+// resolveEnvVar looks up an environment variable. The errors go to the log and
+// do not repeat name, because it can be a password in the wrong field.
 func resolveEnvVar(name string) (string, error) {
 	if name == "" {
 		return "", nil
 	}
 	if config.IsRefusedVar(name) {
-		return "", fmt.Errorf("%s cannot be used in a ConnectionSecret: it holds the data gateway token", name)
+		return "", errors.New("the variable of the data gateway token cannot be used in a ConnectionSecret")
 	}
 	val, ok := os.LookupEnv(name)
 	if !ok || strings.TrimSpace(val) == "" {
-		return "", fmt.Errorf("environment variable %s is not set", name)
+		return "", errors.New("the environment variable that the ConnectionSecret names is not set")
 	}
 	return val, nil
 }
