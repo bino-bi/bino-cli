@@ -231,10 +231,10 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		return result
 	}
 
-	docs = slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
-		if doc.Kind == "DataSet" && !slices.ContainsFunc(params, func(p config.LiveQueryParamSpec) bool { return p.Options.Dataset == doc.Name }) {
-			return true
-		}
+	docs = dataset.RunDocs(docs, func(name string) bool {
+		return slices.ContainsFunc(params, func(p config.LiveQueryParamSpec) bool { return p.Options.Dataset == name })
+	})
+	docs = slices.DeleteFunc(docs, func(doc config.Document) bool {
 		match, err := reportspec.EvaluateParsedConstraints(doc.Constraints, constraintCtx)
 		return err == nil && !match
 	})

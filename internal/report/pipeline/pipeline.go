@@ -1228,7 +1228,7 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 }
 
 // followUses calls run with the DataSets that the pages of docs use, and with
-// all other documents. The rows of a DataSet can bind another one, through a
+// what they can read. The rows of a DataSet can bind another one, through a
 // _spec_ column or a panel, so it looks again until there is nothing new.
 func followUses(ctx context.Context, docs []config.Document, opts RenderOptions, run func(docs []config.Document) ([]dataset.Result, error)) (results []dataset.Result, uses render.Uses, err error) {
 	done := map[string]bool{}
@@ -1245,9 +1245,7 @@ func followUses(ctx context.Context, docs []config.Document, opts RenderOptions,
 			return results, uses, nil
 		}
 		maps.Copy(done, next)
-		more, err := run(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
-			return doc.Kind == "DataSet" && !next[doc.Name]
-		}))
+		more, err := run(dataset.RunDocs(docs, func(name string) bool { return next[name] }))
 		if err != nil {
 			return nil, uses, err
 		}

@@ -473,11 +473,11 @@ func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
 var DataSetTexts func(doc config.Document) ([]string, error)
 
 // gatewayReadBy reports whether a gateway source is read: a DataSet runs SQL
-// that names it, another document has a string that names it (a component
-// binding $name), or it is the inline source of a DataSet. When a DataSet
-// cannot be compiled it answers yes for every source, so a source is never
-// left without a view it needs. A name that merely appears in some text
-// fetches one source too many, which is harmless.
+// that names it, or another document has a string that names it (a component
+// binding $name). An inline source has a generated name, which is in the
+// DataSet that holds it. When a DataSet cannot be compiled it answers yes for
+// every source, so a source is never left without a view it needs. A name that
+// merely appears in some text fetches one source too many, which is harmless.
 func gatewayReadBy(docs []config.Document) func(name string) bool {
 	all := func(string) bool { return true }
 	var texts []string
@@ -502,9 +502,6 @@ func gatewayReadBy(docs []config.Document) func(name string) bool {
 		}
 	}
 	return func(name string) bool {
-		if strings.HasPrefix(name, "_inline_") {
-			return true
-		}
 		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
 		for _, t := range texts {
 			if re.MatchString(t) {

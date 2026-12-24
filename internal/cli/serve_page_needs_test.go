@@ -116,3 +116,41 @@ func TestServeRoutes_UndeclaredDataSource(t *testing.T) {
 		t.Errorf("the DataSet cache is in use: %v", err)
 	}
 }
+
+// TestServeRoutes_BrokenGateway has a gateway DataSource that is not set up.
+// Only the route that reads it is an error. The other pages and the options of
+// their select do not need it.
+func TestServeRoutes_BrokenGateway(t *testing.T) {
+	t.Setenv("BINO_DATA_URL", "")
+	const (
+		gateway = "type: gateway, gateway: nowhere, query: SELECT 1"
+		bound   = "    - {kind: Table, spec: {dataset: $orders}}\n"
+		options = ", queryParams: [{name: CATEGORY, type: select, optional: true, options: {dataset: good, valueColumn: category}}]}\n"
+	)
+	orders := "---\napiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: {name: orders}\nspec: {" + gateway + "}\n"
+	for _, tt := range []struct{ name, children, manifests, main string }{
+		{"child", bound, orders, ""},
+		{"name in a text of the other page", bound, orders, "    - {kind: Text, spec: {value: Our orders of 2025}}\n"},
+		{"ref", "    - {kind: Table, ref: table}\n", orders + serveValueDoc("Table", "table", "  dataset: $orders"), ""},
+		{"DataSet", "    - {kind: Table, spec: {dataset: other}}\n", orders + serveValueDoc("DataSet", "other", "  query: SELECT * FROM orders"), ""},
+		{"inline source", "    - {kind: Table, spec: {dataset: other}}\n", serveValueDoc("DataSet", "other", "  source: {"+gateway+"}"), ""},
+		{"inline DataSet", "    - {kind: Table, spec: {dataset: {source: {" + gateway + "}}}}\n", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newServeTestServer(t, writeServeRoutes(t, "    /: {artefact: report"+options+"    /pages: {layoutPages: [main]"+options+"    /bad: {layoutPages: [bad]}\n",
+				serveValueDoc("DataSet", "good", "  query: SELECT 'a' AS category, 1 AS ac1")+
+					serveValueDoc("LayoutPage", "main", "  children:\n    - {kind: Table, spec: {dataset: good}}\n"+tt.main)+
+					serveValueDoc("LayoutPage", "bad", "  children:\n"+tt.children)+tt.manifests))
+			for _, route := range serveValueRoutes {
+				if err := server.routeError(route); err != nil {
+					t.Errorf("route %s does not read the gateway: %v", route, err)
+				} else if got := server.body(t, route, nil); !strings.Contains(got, `"value":"a"`) {
+					t.Errorf("route %s: missing the option", route)
+				}
+			}
+			if err := server.routeError("/bad"); err == nil || !strings.Contains(err.Error(), "nowhere") {
+				t.Errorf("the route that reads the gateway: error = %v", err)
+			}
+		})
+	}
+}

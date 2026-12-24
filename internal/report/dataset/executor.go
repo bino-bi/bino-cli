@@ -316,6 +316,18 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 	return results, warnings, nil
 }
 
+// RunDocs returns what Execute needs to run the DataSets that runs reports. A
+// gateway source that any other document names would be fetched too, and fail
+// the run when it is broken.
+func RunDocs(docs []config.Document, runs func(name string) bool) []config.Document {
+	return slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		if doc.Kind == "DataSet" {
+			return !runs(doc.Name)
+		}
+		return doc.Kind != "DataSource" && doc.Kind != "ConnectionSecret"
+	})
+}
+
 func probeWritable(dir string) error { return datasource.ProbeWritable(dir, 0o755) }
 
 // DisableProjectCache keeps this process from writing the dataset cache,
