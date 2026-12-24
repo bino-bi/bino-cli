@@ -434,3 +434,23 @@ func TestServeServer_BasePath(t *testing.T) {
 		})
 	}
 }
+
+// The file of an Asset that takes a request value has a generated name.
+func TestServeServer_BasePathOfRequestAssets(t *testing.T) {
+	unsetServeValueEnv(t)
+	workdir := writeCustomerProject(t, serveValueText(`"![](asset:logo) ${NOTE}"`)+serveAsset("logo", "image", "${NOTE}.svg"))
+	srv := startServeBelow(t, workdir, "/dash", render.DataModeInline)
+	for _, note := range []string{"a", "b", "a"} { // the last one from the cache
+		report, err := decodeServeContext(serveGet(t, srv, "/dash/pages?NOTE="+note).body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := "/dash" + serveAssetURLRe.FindString(html.UnescapeString(report))
+		if address == "/dash/assets/files/logo" || strings.Count(report, address) != strings.Count(report, "/assets/files/") {
+			t.Errorf("NOTE=%s: not every image has a generated name below /dash:\n%s", note, report)
+		}
+		if status, _, body := getServeData(t, srv, address); status != http.StatusOK || body != "file "+note+".svg" {
+			t.Errorf("NOTE=%s: GET %s = %d %q", note, address, status, body)
+		}
+	}
+}
