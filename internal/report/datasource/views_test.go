@@ -1,8 +1,13 @@
 package datasource
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 // TestBuildAttachSQLQuotesSpecialNames proves that a DataSource name
@@ -83,5 +88,76 @@ func TestBuildMySQLConnection(t *testing.T) {
 	want := `host="db.example.com" port="3306" user="o'd \"x\\" database="analytics"`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestRegisterViews_DropsOldView registers a DataSource twice on one session.
+// The second version has no view, so the rows of the first one must be gone.
+func TestRegisterViews_DropsOldView(t *testing.T) {
+	ctx := context.Background()
+	for name, broken := range map[string]string{
+		"file":           `{"type": "csv", "path": "missing.csv"}`,
+		"pattern":        `{"type": "parquet", "path": "missing-*.parquet"}`,
+		"sample":         `{"type": "csv", "path": "good.csv", "sample": "x"}`,
+		"type":           `{"type": ""}`,
+		"inline content": `{"type": "inline"}`,
+		"inline rows":    `{"type": "inline", "content": [{"region": {"a": "b"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "good.csv"), []byte("region\nBerlin\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			session := openTestSession(t, nil)
+			register := func(spec string) []Diagnostic {
+				t.Helper()
+				doc := config.Document{File: filepath.Join(dir, "main.yaml"), Kind: "DataSource", Name: "@acme/raw", Raw: []byte(`{"spec": ` + spec + `}`)}
+				diags, err := RegisterViews(ctx, session, []config.Document{doc}, &ViewsOptions{TempDir: dir})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return diags
+			}
+			if diags := register(`{"type": "csv", "path": "good.csv"}`); len(diags) != 0 {
+				t.Fatal(diags)
+			}
+			if diags := register(broken); len(diags) != 1 || diags[0].Datasource != "@acme/raw" {
+				t.Errorf("diagnostics = %v, want one", diags)
+			}
+			if rows, err := QueryView(ctx, session.DB(), session, "@acme/raw"); err == nil {
+				t.Errorf("the old view answers with %s", rows)
+			}
+		})
+	}
+}
+
+// TestAttachDatabase attaches databases under one name, as requests with other
+// values of a connection do.
+func TestAttachDatabase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	session := openTestSession(t, nil)
+	attach := func(city string) error {
+		return attachDatabase(ctx, session, "raw", "_pg_raw", "ATTACH '"+filepath.ToSlash(filepath.Join(dir, city))+`.db' AS "_pg_raw" (READ_ONLY)`)
+	}
+	for _, city := range []string{"Berlin", "Boston"} {
+		for _, stmt := range []string{"ATTACH '" + filepath.ToSlash(filepath.Join(dir, city)) + ".db' AS new", "CREATE TABLE new.t AS SELECT '" + city + "' AS city", "DETACH new"} {
+			if _, err := session.DB().ExecContext(ctx, stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, city := range []string{"Berlin", "Berlin", "Boston", "missing", "Boston", "missing", "Berlin"} {
+		err := attach(city)
+		if (err == nil) != (city != "missing") {
+			t.Errorf("attach %s: error = %v", city, err)
+		}
+		var got string
+		if err := session.DB().QueryRowContext(ctx, `SELECT city FROM "_pg_raw".t`).Scan(&got); err != nil {
+			got = "missing"
+		}
+		if got != city {
+			t.Errorf("attached %s, got the rows of %s", city, got)
+		}
 	}
 }

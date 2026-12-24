@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,6 +68,9 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		inlineViews  []inlineViewDef
 		gatewayViews []gatewayViewDef
 	)
+	fail := func(name, stage string, err error) {
+		diags = append(diags, diagnostic(name, stage, errors.Join(err, dropView(ctx, session, name))))
+	}
 
 	// Determine if we can handle inline sources
 	tempDir := ""
@@ -82,7 +86,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 
 		spec, err := parseSpec(doc.Raw)
 		if err != nil {
-			diags = append(diags, diagnostic(doc.Name, "spec", err))
+			fail(doc.Name, "spec", err)
 			continue
 		}
 
@@ -98,7 +102,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			}
 			payload, err := spec.inlinePayload()
 			if err != nil {
-				diags = append(diags, diagnostic(doc.Name, "inline", err))
+				fail(doc.Name, "inline", err)
 				continue
 			}
 			inlineViews = append(inlineViews, inlineViewDef{
@@ -203,7 +207,6 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 	}
 
 	// Attach external databases (postgres, mysql) before creating views
-	attachedDBs := make(map[string]struct{})
 	for _, v := range views {
 		if err := ctx.Err(); err != nil {
 			return diags, err
@@ -213,41 +216,9 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		if attachSQL == "" {
 			continue
 		}
-
-		// Skip if already attached (within this call or a previous call on the same session)
-		if _, exists := attachedDBs[attachName]; exists {
-			continue
+		if err := attachDatabase(ctx, session, v.name, attachName, attachSQL); err != nil {
+			diags = append(diags, diagnostic(v.name, "datasource", err))
 		}
-		if session.IsDBAttached(attachName) {
-			attachedDBs[attachName] = struct{}{}
-			continue
-		}
-
-		session.LogQuery(attachSQL)
-		attachStart := time.Now()
-		_, execErr := db.ExecContext(ctx, attachSQL)
-		attachDuration := time.Since(attachStart)
-
-		// Emit query execution metadata for ATTACH statement
-		meta := duckdb.QueryExecMeta{
-			Query:      attachSQL,
-			QueryType:  "attach",
-			Datasource: v.name,
-			StartTime:  attachStart,
-			DurationMs: attachDuration.Milliseconds(),
-			RowCount:   0,
-		}
-		if execErr != nil {
-			meta.Error = execErr.Error()
-		}
-		session.LogQueryExec(meta)
-
-		if execErr != nil {
-			diags = append(diags, diagnostic(v.name, "datasource", execErr))
-			continue
-		}
-		attachedDBs[attachName] = struct{}{}
-		session.MarkDBAttached(attachName)
 	}
 
 	// Create views for each DataSource
@@ -257,7 +228,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 
 		if err := createView(ctx, db, session, v); err != nil {
-			diags = append(diags, diagnostic(v.name, "create view", err))
+			fail(v.name, "create view", err)
 			continue
 		}
 	}
@@ -269,12 +240,71 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 
 		if err := createInlineView(ctx, db, session, iv, tempDir); err != nil {
-			diags = append(diags, diagnostic(iv.name, "create view", err))
+			fail(iv.name, "create view", err)
 			continue
 		}
 	}
 
 	return diags, nil
+}
+
+// dropView drops the view that an earlier call on the session made for a
+// DataSource. A DataSet would read its old rows.
+func dropView(ctx context.Context, session *duckdb.Session, name string) error {
+	_, err := session.DB().ExecContext(ctx, "DROP VIEW IF EXISTS "+quoteIdentifier(name))
+	return err
+}
+
+// DropViews drops the views of the DataSources in docs. A run on a long-lived
+// session that leaves one of them out then has no old rows to read.
+func DropViews(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
+	for _, doc := range docs {
+		if doc.Kind != "DataSource" {
+			continue
+		}
+		if err := dropView(ctx, session, doc.Name); err != nil {
+			return fmt.Errorf("drop view %s: %w", doc.Name, err)
+		}
+	}
+	return nil
+}
+
+// attachDatabase attaches the database of the DataSource source under name, in
+// place of one that an earlier call attached there with other values.
+func attachDatabase(ctx context.Context, session *duckdb.Session, source, name, attachSQL string) error {
+	if session.IsDBAttached(name, attachSQL) {
+		return nil
+	}
+	session.MarkDBAttached(name, "") // the old one is gone, also when the new one fails
+	db := session.DB()
+	if _, err := db.ExecContext(ctx, "DETACH DATABASE IF EXISTS "+quoteIdentifier(name)); err != nil {
+		return err
+	}
+
+	session.LogQuery(attachSQL)
+	attachStart := time.Now()
+	_, execErr := db.ExecContext(ctx, attachSQL)
+	attachDuration := time.Since(attachStart)
+
+	// Emit query execution metadata for ATTACH statement
+	meta := duckdb.QueryExecMeta{
+		Query:      attachSQL,
+		QueryType:  "attach",
+		Datasource: source,
+		StartTime:  attachStart,
+		DurationMs: attachDuration.Milliseconds(),
+		RowCount:   0,
+	}
+	if execErr != nil {
+		meta.Error = execErr.Error()
+	}
+	session.LogQueryExec(meta)
+
+	if execErr != nil {
+		return execErr
+	}
+	session.MarkDBAttached(name, attachSQL)
+	return nil
 }
 
 // viewDef holds the information needed to create a DuckDB view.

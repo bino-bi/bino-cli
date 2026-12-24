@@ -522,7 +522,7 @@ func TestSession_ConcurrentBookkeeping(t *testing.T) {
 	// Session mutex.
 	session := &Session{
 		loadedExts:  make(map[string]struct{}),
-		attachedDBs: make(map[string]struct{}),
+		attachedDBs: make(map[string]string),
 	}
 
 	var wg sync.WaitGroup
@@ -530,8 +530,8 @@ func TestSession_ConcurrentBookkeeping(t *testing.T) {
 		wg.Go(func() {
 			for i := range 200 {
 				name := fmt.Sprintf("db_%d", i%10)
-				session.MarkDBAttached(name)
-				session.IsDBAttached(name)
+				session.MarkDBAttached(name, "ATTACH")
+				session.IsDBAttached(name, "ATTACH")
 				session.markExtLoaded(name)
 				session.isExtLoaded(name)
 			}
@@ -539,7 +539,7 @@ func TestSession_ConcurrentBookkeeping(t *testing.T) {
 	}
 	wg.Wait()
 
-	if !session.IsDBAttached("db_0") {
+	if !session.IsDBAttached("db_0", "ATTACH") {
 		t.Error("IsDBAttached(db_0) = false after MarkDBAttached")
 	}
 	if !session.isExtLoaded("db_0") {

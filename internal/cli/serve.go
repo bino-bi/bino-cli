@@ -329,6 +329,10 @@ const serveContentType = "text/html; charset=utf-8"
 // allowed, else the page.
 func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[string]string) string) (body []byte, contentType string, err error) {
 	cfg := r.cfg
+	// What the constraints leave out of this route can have a view from another one.
+	if err := datasource.DropViews(ctx, cfg.Session, cfg.BaseDocs); err != nil {
+		return nil, "", err
+	}
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
 	if !validation.IsValid() {

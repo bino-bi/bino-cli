@@ -93,7 +93,7 @@ type Session struct {
 
 	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed, prqlErr and attached
 	loadedExts  map[string]struct{} // tracks loaded extensions for idempotent reloading
-	attachedDBs map[string]struct{} // tracks ATTACHed databases for session reuse
+	attachedDBs map[string]string   // ATTACH statement by name, for session reuse
 	scratchDir  string              // created on first ScratchDir call, removed by Close
 	closed      bool                // set by Close, so ScratchDir cannot leak a new dir
 	prqlErr     error               // first LoadPRQL failure, returned without another download
@@ -174,7 +174,7 @@ func openSession(ctx context.Context, opts Options, pluginMacros bool) (*Session
 		return nil, fmt.Errorf("ping duckdb: %w", err)
 	}
 
-	s := &Session{db: db, cacheDir: opts.CacheDir, queryLogger: opts.QueryLogger, queryExecLogger: opts.QueryExecLogger, loadedExts: make(map[string]struct{}), attachedDBs: make(map[string]struct{})}
+	s := &Session{db: db, cacheDir: opts.CacheDir, queryLogger: opts.QueryLogger, queryExecLogger: opts.QueryExecLogger, loadedExts: make(map[string]struct{}), attachedDBs: make(map[string]string)}
 	if err := s.configureExtensionDirectory(ctx); err != nil {
 		db.Close() //nolint:errcheck // best-effort teardown on the init error path
 		return nil, err
@@ -293,30 +293,31 @@ func (s *Session) LogQueryExec(meta QueryExecMeta) {
 	}
 }
 
-// IsDBAttached reports whether a database with the given attach-name has
-// already been ATTACHed in this session. Used by datasource.RegisterViews
-// to skip duplicate ATTACH statements when reusing a long-lived session.
-func (s *Session) IsDBAttached(name string) bool {
+// IsDBAttached reports whether the database with the given attach-name has
+// already been ATTACHed in this session with the statement attachSQL. Used by
+// datasource.RegisterViews to skip duplicate ATTACH statements when reusing a
+// long-lived session.
+func (s *Session) IsDBAttached(name, attachSQL string) bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.attachedDBs[name]
-	return ok
+	return s.attachedDBs[name] == attachSQL
 }
 
-// MarkDBAttached records that a database has been ATTACHed in this session.
-func (s *Session) MarkDBAttached(name string) {
+// MarkDBAttached records the statement that has ATTACHed a database in this
+// session, or "" when it is no longer attached.
+func (s *Session) MarkDBAttached(name, attachSQL string) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.attachedDBs == nil {
-		s.attachedDBs = make(map[string]struct{})
+		s.attachedDBs = make(map[string]string)
 	}
-	s.attachedDBs[name] = struct{}{}
+	s.attachedDBs[name] = attachSQL
 }
 
 // isExtLoaded reports whether an extension was already loaded in this session.

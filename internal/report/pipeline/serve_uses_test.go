@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/render"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 func usesDoc(kind, name, spec string) config.Document {
@@ -168,5 +171,44 @@ func TestServe_DataErr(t *testing.T) {
 				t.Errorf("want the page and a diagnostic, got %v and:\n%s", result.Diagnostics, result.ContextHTML)
 			}
 		})
+	}
+}
+
+// TestPreview_DataSourceLosesItsFile renders twice on one session, as preview
+// does after a change. The second page has no rows, and a message says why.
+func TestPreview_DataSourceLosesItsFile(t *testing.T) {
+	ctx := context.Background()
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "good.csv"), []byte("category,ac1\nBerlin,1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := duckdb.DefaultOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := duckdb.OpenSession(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, file := range []string{"good.csv", "missing.csv", "good.csv"} {
+		result, err := RenderHTMLFrameAndContext(ctx, []config.Document{
+			usesDoc("DataSource", "raw", `{"type": "csv", "path": "`+filepath.ToSlash(filepath.Join(workdir, file))+`"}`),
+			usesDoc("DataSet", "rows", `{"query": "SELECT * FROM raw", "dependencies": ["raw"]}`),
+			usesDoc("LayoutPage", "main", `{"children": [{"kind": "Table", "spec": {"dataset": "rows"}}]}`),
+		}, RenderOptions{Workdir: workdir, Mode: RenderModePreview, EngineVersion: "v1.0.0", ContinueOnQueryError: true, Session: session})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(result.ContextHTML), "<bn-table") {
+			t.Errorf("%s: no page:\n%s", file, result.ContextHTML)
+		}
+		good := file == "good.csv"
+		if got := strings.Contains(string(result.ContextHTML), "<bn-dataset name='rows'"); got != good {
+			t.Errorf("%s: the page has rows = %v", file, got)
+		}
+		if got := slices.ContainsFunc(result.Diagnostics, func(d datasource.Diagnostic) bool { return strings.Contains(d.Error(), "missing.csv") }); got == good {
+			t.Errorf("%s: diagnostics = %v", file, result.Diagnostics)
+		}
 	}
 }
