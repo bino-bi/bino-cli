@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -97,12 +98,12 @@ func (v *serveVisit) answer(t *testing.T) string {
 // with a select from a DataSet and a route /ask with a required parameter.
 func writeServeGateProject(t *testing.T) string {
 	t.Helper()
-	return writeServeRoutes(t, `    /: {layoutPages: [main], queryParams: [{name: AREA, type: select, optional: true, options: {dataset: areas, valueColumn: region}}, {name: N, type: number, default: "1"}]}
+	return writeServeRoutes(t, `    /: {layoutPages: [main], queryParams: [{name: AREA, type: select, optional: true, options: {dataset: areas, valueColumn: region}}, {name: N, type: number, default: "1"}, {name: MIN, default: "0"}]}
     /gated: {layoutPages: [gated], queryParams: [{name: VISIT, default: "0"}]}
     /ask: {layoutPages: [main], queryParams: [{name: NAME}]}
 `, serveValueText("shown")+
 		serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./raw.csv")+
-		serveValueDoc("DataSet", "areas", "  query: SELECT region FROM raw WHERE ${N} > 0")+
+		serveValueDoc("DataSet", "areas", "  query: SELECT region FROM raw WHERE ${N} > ${MIN}")+
 		serveValueDoc("DataSet", "gated", "  query: SELECT * FROM sales")+
 		serveValueDoc("LayoutPage", "gated", "  children:\n    - {kind: Table, spec: {dataset: gated}}\n    - {kind: Text, spec: {value: \"visit ${VISIT}\"}}"))
 }
@@ -140,7 +141,8 @@ func TestServeRoutes_CachedAnswersDoNotWait(t *testing.T) {
 		want  string
 	}{
 		{"/", nil, `"value":"Berlin"`},
-		{"/", url.Values{"N": {"abc"}}, `"value":"Berlin"`}, // the parameter form
+		{"/", url.Values{"N": {"abc"}}, `"value":"Berlin"`},   // the parameter form
+		{"/", url.Values{"MIN": {"abc"}}, `"value":"Berlin"`}, // refused by the query
 	}
 	for _, c := range cached {
 		server.body(t, c.path, c.query)
@@ -234,6 +236,51 @@ func TestServeRoutes_FirstVisitorLeaves(t *testing.T) {
 	if got, err := decodeServeContext(second.answer(t)); err != nil || !strings.Contains(got, "<bn-dataset") || !strings.Contains(got, "visit 0") {
 		t.Errorf("the second visitor has gaps in the page (%v):\n%s", err, got)
 	}
+}
+
+// TestServeRoutes_WaitingRequestGetsStoredPage has a visitor who waits for a
+// page behind another one. When the page is there, the visitor gets it at once.
+func TestServeRoutes_WaitingRequestGetsStoredPage(t *testing.T) {
+	server, gate := newServeGateServer(t, writeServeGateProject(t), time.Hour)
+	first := server.visit(t, "/gated", nil)
+	wait(t, gate.entered, "the page does not render")
+	other := server.visit(t, "/gated", url.Values{"VISIT": {"1"}})
+	wait(t, other.waiting, "the request does not wait")
+	second := server.visit(t, "/gated", nil)
+	wait(t, second.waiting, "the request does not wait")
+
+	gate.open <- struct{}{}
+	want := first.answer(t)
+	wait(t, gate.entered, "the other page does not render")
+	if second.answer(t) != want {
+		t.Error("the visitors have different pages")
+	}
+	select {
+	case <-other.done:
+		t.Error("the other page did not wait for the gate")
+	default:
+	}
+	close(gate.open)
+	other.answer(t)
+}
+
+// TestServeRoutes_RendersInOrder asks for different pages. The visitor who came
+// first gets the next render.
+func TestServeRoutes_RendersInOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, gate := newServeGateServer(t, writeServeGateProject(t), time.Hour)
+		visits := make([]*serveVisit, 6)
+		for i := range visits {
+			visits[i] = server.visit(t, "/gated", url.Values{"VISIT": {strconv.Itoa(i)}})
+			synctest.Wait()
+		}
+		for i, v := range visits {
+			gate.open <- struct{}{}
+			if got, err := decodeServeContext(v.answer(t)); err != nil || !strings.Contains(got, "visit "+strconv.Itoa(i)) {
+				t.Errorf("visitor %d has the wrong page (%v):\n%s", i, err, got)
+			}
+		}
+	})
 }
 
 // TestServeRoutes_TooOldForWaitingRequest has a request that comes when the

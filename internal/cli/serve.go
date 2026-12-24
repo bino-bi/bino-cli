@@ -365,16 +365,23 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 
 // load returns the select options for the values of a request, and the page
 // when withPage is set. What the cache has is there at once. For anything else
-// the request waits for its turn and then looks again: the request before it
-// can have loaded the same.
+// the request waits for its turn, or until another request has loaded the same.
 func (r *serveRequest) load(ctx context.Context, key string, values config.QueryValues, withPage bool) (*serveRenderEntry, error) {
 	came := time.Now()
+	stored, leave := r.cache.wait(key, came) // before Get, or a page stored in between is missed
+	defer leave()
 	if entry, ok := r.cache.Get(key, came); ok && len(entry.options.Failed) == 0 {
 		return entry, nil
+	}
+	docs, err := r.fill(ctx, values) // a refused value does not wait
+	if err != nil {
+		return nil, err
 	}
 	select {
 	case r.turn <- struct{}{}:
 		defer func() { <-r.turn }()
+	case entry := <-stored:
+		return entry, nil
 	case <-ctx.Done():
 	}
 	if err := ctx.Err(); err != nil { // the visitor is gone
@@ -386,8 +393,7 @@ func (r *serveRequest) load(ctx context.Context, key string, values config.Query
 	}
 
 	entry := &serveRenderEntry{readAt: time.Now()}
-	docs, err := r.runDocs(ctx, values)
-	if err != nil {
+	if err := r.startRun(ctx, docs); err != nil {
 		return nil, err
 	}
 	if ok {
@@ -489,17 +495,14 @@ func (r *serveRequest) hasOptionSets() bool {
 	})
 }
 
-// runDocs returns the documents of fill for a run on the shared session.
-func (r *serveRequest) runDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+// startRun prepares the shared session for a run with docs, the result of fill.
+func (r *serveRequest) startRun(ctx context.Context, docs []config.Document) error {
 	// What this request does not have can be there from the last run.
 	if err := datasource.Unregister(ctx, r.cfg.Session, r.cfg.lastRun); err != nil {
-		return nil, err
+		return err
 	}
-	docs, err := r.fill(ctx, values)
-	if err == nil {
-		r.cfg.lastRun = docs
-	}
-	return docs, err
+	r.cfg.lastRun = docs
+	return nil
 }
 
 // fill returns the documents with the values of a request to the route.
@@ -783,10 +786,19 @@ const serveDataKeep = 5 * time.Minute
 // than ttl. After that it stays for its data: in url mode a browser reads the
 // data with a second request, and a newer page can be there by then.
 type serveRenderCache struct {
-	ttl   time.Duration
-	mu    sync.Mutex
-	cache map[string]*list.Element // the newest page of each key
-	lru   *list.List               // front=oldest, back=most recently sent
+	ttl     time.Duration
+	mu      sync.Mutex
+	cache   map[string]*list.Element // the newest page of each key
+	lru     *list.List               // front=oldest, back=most recently sent
+	waiting map[*serveWaiter]struct{}
+}
+
+// serveWaiter is a request that waits for a page. A channel for all of them
+// would cost each its place in the queue for the next render.
+type serveWaiter struct {
+	key    string
+	came   time.Time
+	stored chan *serveRenderEntry
 }
 
 // serveRenderCacheItem is the LRU list element value; it stores its own key
@@ -822,24 +834,45 @@ func (e *serveRenderEntry) body(kind, name, hash string) ([]byte, bool) {
 
 func newServeRenderCache(ttl time.Duration) *serveRenderCache {
 	return &serveRenderCache{
-		ttl:   ttl,
-		cache: make(map[string]*list.Element),
-		lru:   list.New(),
+		ttl:     ttl,
+		cache:   make(map[string]*list.Element),
+		lru:     list.New(),
+		waiting: make(map[*serveWaiter]struct{}),
 	}
 }
 
-// Get returns the page for a request that came at the given time. The age
-// counts up to that time and not to the end of the wait for a turn. So requests
-// that come together share one render, also when it takes longer than ttl.
+// answers reports whether the page can answer a request that came at the given
+// time. The age counts up to that time and not to the end of the wait for a
+// turn. So requests that come together share one render, also when it takes
+// longer than ttl.
+func (c *serveRenderCache) answers(entry *serveRenderEntry, came time.Time) bool {
+	return c.ttl > 0 && came.Sub(entry.readAt) <= c.ttl
+}
+
+// wait returns a channel that gets the page of key when another request stores
+// it. The caller calls leave when it does not wait any more.
+func (c *serveRenderCache) wait(key string, came time.Time) (stored <-chan *serveRenderEntry, leave func()) {
+	w := &serveWaiter{key: key, came: came, stored: make(chan *serveRenderEntry, 1)}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting[w] = struct{}{}
+	return w.stored, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.waiting, w)
+	}
+}
+
+// Get returns the page for a request that came at the given time.
 func (c *serveRenderCache) Get(key string, came time.Time) (*serveRenderEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elem, ok := c.cache[key]
-	if !ok || c.ttl == 0 {
+	if !ok {
 		return nil, false
 	}
 	item, _ := elem.Value.(*serveRenderCacheItem)
-	if came.Sub(item.entry.readAt) > c.ttl {
+	if !c.answers(item.entry, came) {
 		return nil, false
 	}
 	item.sentAt = time.Now()
@@ -865,6 +898,12 @@ func (c *serveRenderCache) Set(key string, entry *serveRenderEntry) {
 	}
 	c.cache[key] = c.lru.PushBack(&serveRenderCacheItem{key: key, entry: entry, sentAt: time.Now()})
 	c.drop()
+	for w := range c.waiting {
+		if w.key == key && c.answers(entry, w.came) && len(entry.options.Failed) == 0 {
+			w.stored <- entry
+			delete(c.waiting, w) // the channel has room for one
+		}
+	}
 }
 
 // drop removes the pages over the limit, and those that are too old for another
