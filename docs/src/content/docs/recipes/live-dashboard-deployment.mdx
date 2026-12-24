@@ -405,8 +405,9 @@ live = "sales-dashboard"
 base-path = "/dashboard"
 ```
 
-This is nginx in front of the Compose service `dashboard`. Remove `ports` from that service, or everybody
-can open port 8080 without the login. nginx reaches it in the network of Compose.
+This is the config for nginx as a service in the same Compose file. Remove `ports` from the service
+`dashboard`, or everybody can open port 8080 without the login. When nginx runs on the host itself, write
+`"127.0.0.1:8080:8080"` under `ports`, and `127.0.0.1` in place of `dashboard` in the two `proxy_pass` lines.
 
 ```nginx
 server {
