@@ -39,8 +39,9 @@ Four stages, each a kind, each referencing the previous one by name:
    `LayoutCard`, `Image`. `LayoutCard` and `Grid` nest further children. `SmallMultiple` draws one
    chart or table per value of a dataset column (`panels.by`), all on one dataset and one scale; it
    needs a fixed `scale` and, for ChartTime, ChartStructure and Table, a fixed `unitScaling`.
-4. **Artefact** - `ReportArtefact` (PDF from pages), `LiveReportArtefact` (interactive web app),
-   `DocumentArtefact` (PDF from Markdown), `ScreenshotArtefact` (PNG/JPEG of single components).
+4. **Artefact** - `ReportArtefact` (PDF from pages), `LiveReportArtefact` (interactive web app for
+   `bino serve`; each route shows a `ReportArtefact` or some LayoutPages), `DocumentArtefact`
+   (PDF from Markdown), `ScreenshotArtefact` (PNG/JPEG of single components).
 
 Wire it leaves-first so every reference resolves when you write it.
 Docs: https://cli.bino.bi/getting-started/key-ideas/
@@ -97,7 +98,8 @@ Docs: https://cli.bino.bi/reference/layout-page/ and https://cli.bino.bi/guides/
 An `Annotation` is a non-visual document that points at a component or one data point of it and draws a
 marker, a frame or an arrow over the page. An `AnnotationList` is a layout child that prints the numbered
 texts. The direction is annotation to component: the component does not name it. The CLI gives the
-numbers per page. Live artefacts (`bino serve`) drop both, silently. `metadata.annotations` is an unrelated,
+numbers per page. Live artefacts (`bino serve`) show neither. The slot of a list stays empty there, and
+`bino lint` warns about it (`annotation-list-in-live`). `metadata.annotations` is an unrelated,
 unused map. See `bino-authoring`.
 
 ## Constraints
@@ -106,7 +108,9 @@ unused map. See `bino-authoring`.
 against `mode` (`build` / `preview` / `serve`), `artefactKind`, `labels.<key>` or `spec.<field>`.
 The common case is `constraints: [mode==preview]` on a DataSet that samples rows, so `bino preview`
 stays fast while `bino build` uses the full data. Operators: `==`, `!=`, `in`, `not-in`; AND only.
-`ReportArtefact` itself cannot carry constraints. Names only need to be unique _after_ filtering.
+`ReportArtefact` itself cannot carry constraints, and on a `LiveReportArtefact` they have no effect. In
+`bino serve` a route with `artefact` is checked against that `ReportArtefact`, a route with `layoutPages`
+against the `LiveReportArtefact`. Names only need to be unique _after_ filtering.
 Docs: https://cli.bino.bi/concepts/constraints-and-scoped-names/
 
 ## Inline datasets

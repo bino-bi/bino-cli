@@ -87,8 +87,8 @@ docker run --rm \
 <Aside type="caution">
   `--addr 0.0.0.0:8080` is not optional. `bino serve` binds `127.0.0.1` by
   default, which is the container's own loopback, so `-p 8080:8080` would
-  publish a port with nothing behind it. `--addr` is also the one serve flag
-  that cannot be set from `bino.toml` - it must be on the command line.
+  publish a port with nothing behind it. `--addr` cannot be set from
+  `bino.toml` - it must be on the command line.
 </Aside>
 
 Confirm it is up:
@@ -103,8 +103,8 @@ page - this is not a build-once, ship-static model.
 
 ### Move flags into bino.toml
 
-Everything except `--addr` can move into the project's `bino.toml`, which keeps the container command
-short and puts the configuration under version control:
+All flags of `bino serve` except `--addr` and `--work-dir` can move into the project's `bino.toml`, which
+keeps the container command short and puts the configuration under version control:
 
 ```toml
 [serve.args]
@@ -168,9 +168,11 @@ spec:
 ```
 
 <Aside type="note">
-  The first request after startup is slow: `serve` pre-renders every route once
-  to enumerate the assets it needs. Budget for that with `start_period` in a
-  Compose `healthcheck`, and with a `startupProbe` in Kubernetes.
+  The start takes a while: `serve` renders every route once to find the images
+  and fonts it needs, and answers no request before that. Budget for that with
+  `start_period` in a Compose `healthcheck`, and with a `startupProbe` in
+  Kubernetes. These pages are not kept, so the first request of each page reads
+  the data again.
 </Aside>
 
 ## Kubernetes
@@ -314,8 +316,9 @@ must be in the container environment, not just in the build environment.
 report - it tells you the process is up and the HTTP mux is serving, nothing more. That makes it the
 right target for all three probes and the wrong tool for "is my data pipeline healthy".
 
-- **`startupProbe` - be generous.** On boot, `serve` renders every route once to enumerate assets. A
-  bundle with a dozen routes over a slow warehouse can take minutes. The example allows
+- **`startupProbe` - be generous.** On boot, `serve` renders every route once to find its images and
+  fonts. Until this is done, a request gets no answer, also not one to `/healthz`. A bundle with a dozen
+  routes over a slow warehouse can take minutes. The example allows
   `60 × 5s = 5 minutes`; measure your own boot and add headroom. Liveness and readiness do not run
   until the startup probe passes, so a generous budget costs nothing at steady state.
 - **`livenessProbe` - never point it at a report route.** A slow render would trip the probe and
@@ -381,6 +384,10 @@ spec:
                   name: http
 ```
 
+Give the dashboard a host name of its own, as above. A path prefix like `https://example.com/dashboard/`
+does not work: the pages load their scripts and data from paths like `/cdn/` and `/__bino/`, and the menu
+links to `/region`, without the prefix. A proxy would have to rewrite these paths in each page.
+
 On a single host, Caddy, nginx, or Traefik in front of the Compose service does the same job. Add a
 `NetworkPolicy` so only the ingress controller can reach port 8080 directly.
 
@@ -415,10 +422,7 @@ Hooks run with `BINO_MODE=serve`, `BINO_LISTEN_ADDR`, and `BINO_LIVE_ARTEFACT` s
 
 If the `LiveReportArtefact` defines [`spec.pwa`](/reference/live-report-artefact/#specpwa), the deployed dashboard is installable as a Progressive Web App straight from the browser. Installation requires HTTPS, which the reverse proxy above already provides - see [bino serve: Progressive Web App](/cli/serve/#progressive-web-app) for what is served and how offline behavior works.
 
-Two deployment properties matter:
-
-- **Every PWA URL is relative.** The manifest, the service worker, the icon references, and the tags injected into the HTML all use relative URLs, resolved against the page URL. The same bundle is therefore installable at the domain root (`https://reports.example.com/`) or under a path prefix, with no configuration difference. bino cloud relies on this: it hosts live artefacts under `/l/<slug>/` behind a reverse proxy and injects a `<base href="/l/<slug>/">` into the HTML, which makes the artefact installable from its `/l/<slug>/` URL unchanged. Installed apps stay signed in via device sessions managed by the cloud.
-- **Proxies must preserve the path prefix.** If your own proxy serves the dashboard under a prefix (say `/dashboard/`), it must forward every path under that prefix to the same serve process and must not redirect between prefixed and unprefixed URLs. The installed app's scope is the prefix it was installed from; a proxy that drops or rewrites the browser-visible prefix breaks manifest and service-worker resolution.
+The installed app covers the whole host name. Install it from the root address, like `https://reports.example.com/`.
 
 ## Troubleshooting
 
