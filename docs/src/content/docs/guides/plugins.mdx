@@ -218,6 +218,11 @@ Each asset needs a URL path under `/plugins/<plugin-name>/`, for example
 not served. A path under another plugin's `/plugins/` prefix is skipped, so
 one plugin cannot replace another plugin's files.
 
+`bino serve` can run [below a path of a host](/cli/serve/#run-below-a-path-of-a-host).
+It then puts this path in front of the asset paths, and in front of each `href`
+and `src` in the HTML of a component. It does not change your scripts and
+styles. Use relative URLs there, like `url('back.svg')`.
+
 bino writes the script and style tags in the order the plugin returns its
 assets, plugin by plugin in load order, so a library listed before the code
 that uses it also loads first. If two assets have the same path, the first one
