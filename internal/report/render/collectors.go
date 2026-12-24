@@ -2,6 +2,8 @@ package render
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -355,13 +357,19 @@ func resolveAssetValue(doc config.Document, spec assetSpec, aliasFn func(string)
 		if err != nil {
 			return "", nil, fmt.Errorf("render: asset %s local path %s: %w", doc.Name, source.LocalPath, err)
 		}
-		alias := aliasFn(doc.Name)
 		local := LocalAsset{
-			URLPath:   alias,
+			URLPath:   aliasFn(doc.Name),
 			FilePath:  absPath,
 			MediaType: spec.MediaType,
 		}
-		return alias, &local, nil
+		if doc.VariesByRequest() {
+			// The server hands out one file per address, to all visitors. No
+			// name in it: a request value in the name would add an address each time.
+			sum := sha256.Sum256([]byte(absPath + "\x00" + spec.MediaType))
+			local.NamePath = local.URLPath
+			local.URLPath = aliasFn(hex.EncodeToString(sum[:16]))
+		}
+		return local.URLPath, &local, nil
 	default:
 		return "", nil, fmt.Errorf("render: asset %s must define a source", doc.Name)
 	}

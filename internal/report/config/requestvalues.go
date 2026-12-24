@@ -180,6 +180,10 @@ type documentRequest struct {
 // open are names for OpenReferences, nil when nobody asks for them.
 func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
 	t := &RequestTemplates{provider: provider}
+	sameName := make(map[[2]string]int)
+	for _, doc := range docs {
+		sameName[[2]string{doc.Kind, doc.Name}]++
+	}
 	var file string
 	var trees []map[string]any
 	for _, doc := range docs {
@@ -204,6 +208,7 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 		if !strings.Contains(string(raw), markerStart) {
 			tmpl.raw = raw
 		}
+		tmpl.doc.varies = tmpl.raw == nil || sameName[[2]string{doc.Kind, doc.Name}] > 1
 		t.docs = append(t.docs, tmpl)
 	}
 	return t, nil
@@ -1094,6 +1099,11 @@ func takesText(at place, text string) bool {
 // ForRequest reports whether doc was filled for a request and still holds the
 // markers of its params.
 func (d Document) ForRequest() bool { return d.request != nil }
+
+// VariesByRequest reports whether another request can have another document with
+// the kind and the name of doc: a request value is in doc, or constraints pick
+// one of several. It is false for a document that was not filled for a request.
+func (d Document) VariesByRequest() bool { return d.varies }
 
 // RefusedValues returns the *RefusedValueError of a document that does not take
 // the values of its request, or nil.

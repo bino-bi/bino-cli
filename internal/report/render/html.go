@@ -222,6 +222,9 @@ type LocalAsset struct {
 	URLPath   string
 	FilePath  string
 	MediaType string
+	// NamePath is the address with the name of the Asset when URLPath is
+	// another one, because the name stands for several files.
+	NamePath string
 }
 
 // GenerateHTML walks the workdir manifests and renders HTML markup that can be served to the preview browser.

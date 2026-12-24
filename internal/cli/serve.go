@@ -272,7 +272,7 @@ Environment knobs:
 			if routeSetup.RootContent != nil {
 				server.SetContentFunc(routeSetup.RootContent)
 			}
-			serveAssets := collectServeAssets(ctx, logger, *liveArtefact, artefactMap, env.ProjectRoot, docs, env.EngineVersion, sharedSession, servePluginOpts, servePostRenderHook, servePostDatasetHook)
+			serveAssets := routeSetup.collectAssets(ctx)
 			if pwaContent != nil {
 				// Icons referenced only by the pwa block are not harvested by
 				// the pre-render pass above, so register them explicitly.
@@ -442,7 +442,9 @@ func (r *serveRequest) render(ctx context.Context, docs []config.Document, value
 
 	entry.frameHTML = serve.WithStyles(result.FrameHTML)
 	entry.contextHTML = result.ContextHTML
-	entry.assets = result.LocalAssets
+	if cfg.Server != nil {
+		cfg.Server.AddLocalAssets(pipeline.ConvertLocalAssets(result.LocalAssets))
+	}
 	entry.emitted = result.EmittedData
 	return nil
 }
@@ -558,8 +560,9 @@ type serveRouteConfig struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	PostDatasetHook    func(ctx context.Context, datasets []pipeline.DatasetPayload) error
 	HostService        *plugin.BinoHostServer
-	// Server serves the dataset/datasource payloads of the rendered pages
-	// when the renderer runs in url mode. May be nil in inline mode.
+	// Server serves the asset files of the rendered pages, and their
+	// dataset/datasource payloads when the renderer runs in url mode. May be
+	// nil in inline mode.
 	Server *httpserver.Server
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
@@ -579,6 +582,7 @@ type serveRouteConfig struct {
 type serveRouteSetup struct {
 	RouteMap    map[string]httpserver.ContentFunc
 	RootContent httpserver.ContentFunc // nil if "/" not in routes
+	requests    map[string]*serveRequest
 }
 
 // setupServeRoutes builds the route map and root content function from a LiveReportArtefact.
@@ -594,6 +598,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 		cfg.Server.SetDataFunc(renderCache.data)
 	}
 	routeMap := make(map[string]httpserver.ContentFunc)
+	requests := make(map[string]*serveRequest)
 	turn := make(chan struct{}, 1)
 
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
@@ -605,6 +610,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			}
 			answer = request.artefact
 		}
+		requests[path] = request
 		routeMap[path] = func(reqCtx context.Context) ([]byte, string, error) {
 			reqCtx = logx.WithLogger(reqCtx, cfg.Logger)
 			if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
@@ -623,7 +629,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 		routeMap["/sw.js"] = httpserver.StaticContent(cfg.PWA.ServiceWorker, "text/javascript; charset=utf-8")
 	}
 
-	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"]}, nil
+	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"], requests: requests}, nil
 }
 
 // resolveServeModes reads --data-mode and --data-validation, from the flag or
@@ -728,46 +734,38 @@ func collectAssetInfos(docs []config.Document) (map[string]config.AssetInfo, err
 	return assetInfos, nil
 }
 
-// collectServeAssets pre-renders routes to collect all local assets needed for serving.
-func collectServeAssets(
-	ctx context.Context, logger logx.Logger, liveArtefact config.LiveArtefact,
-	artefactMap map[string]config.Artifact, watchDir string, docs []config.Document,
-	engineVersion string, session *duckdb.Session, pluginOpts *render.PluginOptions,
-	postRenderHook func(context.Context, []byte) ([]byte, error),
-	postDatasetHook func(context.Context, []pipeline.DatasetPayload) error,
-) []httpserver.LocalAsset {
-	allAssets := make([]httpserver.LocalAsset, 0)
-	for _, route := range liveArtefact.Spec.Routes {
-		if route.Artifact != "" {
-			art := artefactMap[route.Artifact]
-			renderResult, err := pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, watchDir, docs, art, spec.ModeServe, pipeline.FrameRenderOptions{
-				EngineVersion:      engineVersion,
-				Session:            session,
-				PluginOptions:      pluginOpts,
-				PostRenderHTMLHook: postRenderHook,
-				PostDatasetHook:    postDatasetHook,
+// collectAssets renders each route once, with the defaults of its query
+// parameters, for the local assets of its page. A page that fails here adds its
+// assets with the first request that works.
+func (s *serveRouteSetup) collectAssets(ctx context.Context) []httpserver.LocalAsset {
+	var named, assets []render.LocalAsset
+	for _, path := range slices.Sorted(maps.Keys(s.requests)) {
+		r := s.requests[path]
+		values := serve.ValidateAndMergeQueryParams(r.routeSpec, nil).Values
+		docs, err := r.fill(ctx, values)
+		var result pipeline.FrameRenderResult
+		if err == nil {
+			result, err = r.draw(ctx, docs, values, pipeline.FrameRenderOptions{
+				EngineVersion:      r.cfg.EngineVersion,
+				Session:            r.cfg.Session,
+				PluginOptions:      r.cfg.PluginOptions,
+				PostRenderHTMLHook: r.cfg.PostRenderHTMLHook,
+				PostDatasetHook:    r.cfg.PostDatasetHook,
 			})
-			if err != nil {
-				logger.Warnf("Could not pre-render artefact %s for asset collection: %v", art.Document.Name, err)
-				continue
+		}
+		if err != nil {
+			r.cfg.Logger.Warnf("Could not pre-render route %s for asset collection: %v", path, err)
+			continue
+		}
+		assets = append(assets, result.LocalAssets...)
+		for _, asset := range result.LocalAssets {
+			if asset.NamePath != "" { // a manifest can have this address written out
+				asset.URLPath = asset.NamePath
+				named = append(named, asset)
 			}
-			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
-		} else {
-			renderResult, err := pipeline.RenderPagesFrameAndContext(ctx, watchDir, docs, liveArtefact.Document, liveArtefact.Spec.Language, route.LayoutPages, pipeline.FrameRenderOptions{
-				EngineVersion:      engineVersion,
-				Session:            session,
-				PluginOptions:      pluginOpts,
-				PostRenderHTMLHook: postRenderHook,
-				PostDatasetHook:    postDatasetHook,
-			})
-			if err != nil {
-				logger.Warnf("Could not pre-render layoutPages route for asset collection: %v", err)
-				continue
-			}
-			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
 		}
 	}
-	return allAssets
+	return pipeline.ConvertLocalAssets(append(named, assets...)) // the last file of an address counts
 }
 
 // maxServeRenderCacheEntries bounds the render cache. Every distinct
@@ -806,7 +804,6 @@ type serveRenderEntry struct {
 	readAt      time.Time // just before the data was read
 	frameHTML   []byte
 	contextHTML []byte
-	assets      []render.LocalAsset
 	options     serve.DatasetOptions
 	// emitted is the set of dataset/datasource bodies the page fetches in url
 	// mode. The data route serves them from here (see data).

@@ -105,6 +105,8 @@ At build time bino resolves `asset:brandLogo` to the actual URL based on the ass
 | `remoteURL`    | The URL as-is             |
 | `inlineBase64` | `data:image/png;base64,…` |
 
+In [`bino serve`](/cli/serve/#images-and-fonts) the address of a `localPath` can have a generated name instead.
+
 If the name does not match any asset the image renders as a broken link (`#asset-not-found:name`). The [`asset-reference-undefined`](/appendix/lint-rules/#asset-reference-undefined) lint rule reports this before you build.
 
 This works in two contexts:

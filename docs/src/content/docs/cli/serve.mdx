@@ -39,6 +39,10 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 
 `bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last.
 
+## Images and fonts
+
+The file of an [Asset](/reference/asset/) is served at `/assets/files/<name>`, a font at `/assets/fonts/<name>`. When an Asset takes a query parameter, for example in its `localPath`, or when constraints pick one of several Assets with the same name, each file has an address of its own with a generated name. So every viewer keeps the images of the own page. The address with the plain name has the file for the defaults of the parameters, for every viewer. So refer to such an Asset by its name and do not write out its address. The files for the defaults are there from the start, if the page renders at startup. A file for another value is there once the serve process has rendered a page with this value. Behind several replicas the request must reach a process that did.
+
 ## Data sent to the browser
 
 A served page carries the rows of the DataSets and DataSources that its rendered components bind with `dataset`. A DataSource is bound as `$name`. This includes components pulled in with `ref` and components inside cards, grids and tree nodes. It is the same for both `--data-mode` values. A route with several LayoutPages carries the data of all of them. Other DataSets and DataSources of the project are not sent to that page.

@@ -23,6 +23,7 @@ import (
 // "dash" of a project.
 type serveTestServer struct {
 	routes map[string]httpserver.ContentFunc
+	setup  *serveRouteSetup
 	visits sync.WaitGroup // see visit
 }
 
@@ -83,7 +84,7 @@ func newServeTestServer(t *testing.T, workdir string, edits ...func(*serveRouteC
 	if err != nil {
 		t.Fatalf("setup serve routes: %v", err)
 	}
-	return &serveTestServer{routes: setup.RouteMap}
+	return &serveTestServer{routes: setup.RouteMap, setup: setup}
 }
 
 var (
