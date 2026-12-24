@@ -42,6 +42,9 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 	table := page("    - {kind: Table, spec: {dataset: rows}}")
 	query := func(name, sql string) string { return serveValueDoc("DataSet", name, "  query: "+sql) }
 	filtered := func(name string) string { return query(name, row+" WHERE '${NOTE}' = ''") }
+	child := func(constraint string) string {
+		return "    - {kind: Text, metadata: {name: inline, constraints: [" + constraint + "]}, spec: {value: \"${NOTE}\"}}"
+	}
 
 	for _, tt := range []struct {
 		name, params, entry, manifests string
@@ -80,6 +83,10 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 		{"comment", "", "main", serveValueText("x # ${NOTE}"), nil},
 		{"document without a use", "", "main", serveValueText("x") + serveValueDoc("Text", "note", "  value: x ${NOTE}") + filtered("rows") + serveValueDoc("DataSource", "raw", source), nil},
 		{"constraint", "", "main", page("    - {kind: Text, ref: note}") + constrained("Text", "note", "[mode==build]", "  value: x ${NOTE}"), nil},
+		{"constraint of a child", "", "main", page(child("mode==build")), nil},
+		{"constraint of a child in a card", "", "main", page("    - kind: LayoutCard\n      spec:\n        children:\n" + strings.ReplaceAll(child("mode==build"), "    - ", "          - ")), nil},
+		{"constraint of a child in a ref", "", "main", page("    - {kind: LayoutCard, ref: card}") + serveValueDoc("LayoutCard", "card", "  children:\n"+child("mode==build")), nil},
+		{"constraint of a child that is drawn", "", "main", page(child("mode==serve")), []string{`LayoutPage "main"`}},
 
 		{"range with a max", "{name: NOTE, type: number_range, default: \"1\", options: {max: 9}}", "main", serveValueText("x ${NOTE_max}"), nil},
 		{"range without a max", "{name: NOTE, type: number_range, default: \"1\", options: {min: 0}}", "main", serveValueText("x ${NOTE_max}"), []string{`LayoutPage "main"`}},
@@ -136,6 +143,31 @@ func TestServeStart_ParamOfOneRoute(t *testing.T) {
 	err := other(rowsTable)
 	if err == nil || !strings.Contains(err.Error(), `route "/other": DataSet "rows"`) || strings.Contains(err.Error(), `route "/":`) {
 		t.Errorf("error = %v, want the DataSet on /other only", err)
+	}
+}
+
+// TestServeStart_ChildOfOneRoute has a child that the label of an artefact lets
+// in. Only the route of that artefact declares its name.
+func TestServeStart_ChildOfOneRoute(t *testing.T) {
+	unsetServeValueEnv(t)
+	report := func(variant string) string {
+		return strings.Replace(serveValueDoc("ReportArtefact", variant, "  filename: x.pdf\n  title: X\n  layoutPages: [main]"),
+			"spec:\n", "  labels: {variant: "+variant+"}\nspec:\n", 1)
+	}
+	page := serveValueDoc("LayoutPage", "main", "  children:\n    - {kind: Text, spec: {value: shown}}\n"+
+		"    - {kind: Text, metadata: {name: inline, constraints: [labels.variant==regional]}, spec: {value: \"for ${NOTE}\"}}")
+	routes := func(declares string) string {
+		return "    /: {artefact: total, title: Total}\n    /regional: {artefact: regional, title: Regional, queryParams: [" + declares + "]}\n" +
+			"    /other: {layoutPages: [other], title: Other, queryParams: [{name: NOTE, optional: true}]}\n"
+	}
+	docs := page + report("total") + report("regional") + serveValueDoc("LayoutPage", "other", "  children: []")
+
+	if err := startError(t, writeServeRoutes(t, routes("{name: NOTE, optional: true}"), docs)); err != nil {
+		t.Errorf("error = %v, want none", err)
+	}
+	err := startError(t, writeServeRoutes(t, routes(""), docs))
+	if err == nil || !strings.Contains(err.Error(), `route "/regional": LayoutPage "main"`) || strings.Contains(err.Error(), `route "/":`) {
+		t.Errorf("error = %v, want the page on /regional only", err)
 	}
 }
 

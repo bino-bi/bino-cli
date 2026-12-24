@@ -49,6 +49,10 @@ func (r *serveRequest) undeclared(ctx context.Context) []string {
 	if err != nil {
 		return nil // the check of the artefact reports it
 	}
+	constraintCtx, err := config.ServeConstraintContext(artefact)
+	if err != nil {
+		return nil // a request reports it
+	}
 	opts := pipeline.FrameRenderOptions{UsesOnly: true}
 	for _, p := range r.routeSpec.QueryParams {
 		if p.Options != nil && p.Options.Dataset != "" {
@@ -72,12 +76,12 @@ func (r *serveRequest) undeclared(ctx context.Context) []string {
 		}
 	}
 	if r.routeSpec.Artifact != "" {
-		add(artefact, r.templates.OpenReferences(artefact, "spec", "layoutPages"))
+		add(artefact, r.templates.OpenReferences(artefact, constraintCtx, "spec", "layoutPages"))
 	} else {
-		add(artefact, r.templates.OpenReferences(artefact, "spec", "routes", r.routePath, "layoutPages"))
+		add(artefact, r.templates.OpenReferences(artefact, constraintCtx, "spec", "routes", r.routePath, "layoutPages"))
 	}
 	for _, doc := range result.Uses {
-		add(doc, r.templates.OpenReferences(doc))
+		add(doc, r.templates.OpenReferences(doc, constraintCtx))
 	}
 	return lines
 }

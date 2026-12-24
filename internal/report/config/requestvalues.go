@@ -1188,9 +1188,10 @@ func OpenNames(docs []Document) map[string]struct{} {
 }
 
 // OpenReferences returns the names that doc uses below the field at path and
-// that have no environment value, no inline default and no param of doc. It
-// knows the names that the templates were made for.
-func (t *RequestTemplates) OpenReferences(doc Document, path ...string) []string {
+// that have no environment value, no inline default and no param of doc. A child
+// that artefact leaves out does not count. It knows the names that the templates
+// were made for.
+func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.ConstraintContext, path ...string) []string {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
 		return d.doc.File == doc.File && d.doc.Position == doc.Position
 	})
@@ -1203,14 +1204,35 @@ func (t *RequestTemplates) OpenReferences(doc Document, path ...string) []string
 		node = fields[key]
 	}
 	var names []string
-	mapStrings(node, func(s string) string {
-		return replaceReferences(s, func(ref reference, raw string) string {
+	collect := func(s string) {
+		replaceReferences(s, func(ref reference, raw string) string {
 			if _, ok := EnvLookup()(ref.name); !ok && ref.inline == nil {
 				names = append(names, ref.name)
 			}
 			return raw
 		})
-	})
+	}
+	f := &filler{artefact: artefact}
+	var walk func(node any)
+	walk = func(node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if f.leavesOut(v) {
+				return
+			}
+			for key, child := range v {
+				collect(key)
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		case string:
+			collect(v)
+		}
+	}
+	walk(node)
 	slices.Sort(names)
 	return slices.Compact(names)
 }
