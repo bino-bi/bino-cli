@@ -21,7 +21,6 @@ import (
 	"slices"
 
 	"bino.bi/bino/internal/report/config"
-	"bino.bi/bino/internal/runtimecfg"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -208,10 +207,7 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	}
 	diags = append(diags, viewDiags...)
 
-	var limits runtimecfg.Config // the zero value has no limits
-	if opts != nil && opts.QueryLimits {
-		limits = runtimecfg.Current()
-	}
+	limits := queryLimits(opts)
 
 	// Query each view to get the data (skip ones that failed to create)
 	db := session.DB()

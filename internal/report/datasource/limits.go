@@ -5,7 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"bino.bi/bino/internal/runtimecfg"
 )
+
+// queryLimits returns the limits of a DataSet query when opts asks for them.
+// The zero value has no limits.
+func queryLimits(opts *CollectOptions) runtimecfg.Config {
+	if opts == nil || !opts.QueryLimits {
+		return runtimecfg.Config{}
+	}
+	return runtimecfg.Current()
+}
 
 // DescribeQueryLimitError attributes a deadline-exceeded error to the
 // configured query duration limit so users learn which knob to turn.
