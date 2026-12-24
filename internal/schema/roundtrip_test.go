@@ -390,6 +390,7 @@ func TestDocumentRoundTrip(t *testing.T) {
 					Routes: map[string]LiveRouteSpec{
 						"/": {
 							LayoutPages: []string{"$dashboard_page"},
+							QueryParams: []LiveQueryParamSpec{{Name: "REGION", Label: "Region"}},
 						},
 					},
 				},

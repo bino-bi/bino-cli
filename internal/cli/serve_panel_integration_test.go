@@ -33,22 +33,30 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 	region := selectParam("REGION", "EU", "EU", "US")
 	years := selectParam("YEAR", "", "2024", "2025")
 	years.Optional = true
+	static := region // without a DataSet only the items are allowed
+	static.Options = &config.LiveQueryParamOptions{Items: region.Options.Items}
 	from := "100"
 	field := func(name, paramType, def string) config.LiveQueryParamSpec {
 		return config.LiveQueryParamSpec{Name: name, Type: paramType, Default: &def}
 	}
 	routes := map[string]config.LiveRouteSpec{
-		"/a":     {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
-		"/b":     {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
-		"/other": {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
-		"/years": {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
-		"/need":  {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
+		"/a":      {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/b":      {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/other":  {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
+		"/static": {Title: "Static", QueryParams: []config.LiveQueryParamSpec{static}},
+		"/years":  {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
+		"/need":   {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
 		}},
 		"/steps": {Title: "Steps", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(1000), Step: f64(5)}}, region,
 		}},
+		"/open": {Title: "Open", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(0)}},
+			{Name: "SIZE", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Max: f64(1000)}},
+		}},
+		"/bounds": {Title: "Bounds", QueryParams: []config.LiveQueryParamSpec{{Name: "FROM", Type: "number_range"}}},
 		"/fields": {Title: "Fields", QueryParams: []config.LiveQueryParamSpec{
 			field("NOTE", "string", "n0"), field("COUNT", "number", "5"), field("DAY", "date", "2024-01-15"), field("AT", "date_time", "2024-01-15T10:30"),
 			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
@@ -62,11 +70,11 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
 			if !got.IsValid() {
-				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, serve.DatasetOptions{}, ""))
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s%s%s</p></bn-context>`, got.Params["REGION"], got.Params["YEAR"], got.Params["NOTE"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame(path)), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}))
 		})
 	}
 	return httptest.NewServer(mux)
@@ -130,13 +138,29 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{menu("A"), "/a", "EU", "EU"},
 			{back, "/a?REGION=XX", "XX", "XX (not in the list)"},
 		}},
+		{"empty value of a select, the page uses the default", "/static?REGION=", []step{
+			{"", "/static?REGION=", "EU", "EU"},
+			{menu("A"), "/a", "EU", "EU"},
+			{back, "/static?REGION=", "EU", "EU"},
+			{apply, "/static?REGION=EU", "EU", "EU"},
+		}},
+		{"empty value of a select with a DataSet, the page uses it", "/other?REGION=", []step{
+			{"", "/other?REGION=", "", "-- Select --"},
+		}},
+		{"empty value in every type of field", "/fields?NOTE=&COUNT=&DAY=&AT=&LIMIT=&UNTIL=", []step{
+			{"", "/fields?NOTE=&COUNT=&DAY=&AT=&LIMIT=&UNTIL=", "", ", 5, 2024-01-15, 2024-01-15T10:30, , "},
+		}},
+		{"empty value of a range", "/range?FROM=&FROM_max=", []step{
+			{"", "/range?FROM=&FROM_max=", "EU", "100 to 1000, 100, 1000, EU"},
+		}},
 		{"a pick stays until a page is loaded", "/need", []step{
-			{"", "/need", "", "EU, 2024"},
-			{set("REGION", "US"), "/need", "", "US, 2024"},
+			{"", "/need", "", "Please choose, Please choose"},
+			{set("REGION", "US"), "/need", "", "US, Please choose"},
+			{apply, "/need", "", "US, Please choose"},
 			{set("YEAR", "2025"), "/need", "", "US, 2025"},
 			{redraw, "/need", "", "US, 2025"},
 			{apply, "/need?REGION=US&YEAR=2025", "US2025", "US, 2025"},
-			{back, "/need", "", "EU, 2024"},
+			{back, "/need", "", "Please choose, Please choose"},
 		}},
 		{"select below a moved range", "/range", []step{
 			{set("FROM", "400") + set("REGION", "US") + apply, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},
@@ -192,6 +216,24 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
 			{set("FROM", "300") + set("FROM_max", "0"), "/range", "EU", "300 to 300, 300, 300, EU"},
 			{redraw + apply, "/range?FROM=300&FROM_max=300&REGION=EU", "EU", "300 to 300, 300, 300, EU"},
+		}},
+		{"range without a min or a max", "/open", []step{
+			{"", "/open", "", ", , 100, "},
+			{apply, "/open?SIZE=100", "", ", , 100, "},
+			{set("FROM", "250") + apply, "/open?FROM=250&SIZE=100", "", "250, , 100, "},
+			{set("FROM_max", "900.5") + set("SIZE", "") + apply, "/open?FROM=250&FROM_max=900.5", "", "250, 900.5, 100, "},
+			{set("FROM", "") + redraw, "/open?FROM=250&FROM_max=900.5", "", ", 900.5, 100, "},
+			{apply, "/open?FROM_max=900.5&SIZE=100", "", ", 900.5, 100, "},
+			{back, "/open?FROM=250&FROM_max=900.5", "", "250, 900.5, 100, "},
+		}},
+		{"required range without a min and a max", "/bounds", []step{
+			{"", "/bounds", "", ", "},
+			{set("FROM_max", "7") + apply, "/bounds", "", ", 7"},
+			{set("FROM", "-5") + apply, "/bounds?FROM=-5&FROM_max=7", "", "-5, 7"},
+		}},
+		{"refused values of a range, no number and too high", "/range?FROM=abc&FROM_max=5000", []step{
+			{"", "/range?FROM=abc&FROM_max=5000", "", "0 to 1000, 0, 1000, EU"},
+			{apply, "/range?FROM=0&FROM_max=1000&REGION=EU", "EU", "0 to 1000, 0, 1000, EU"},
 		}},
 		{"range that ends above 100", "/range", []step{
 			{"", "/range", "EU", "100 to 1000, 100, 1000, EU"},

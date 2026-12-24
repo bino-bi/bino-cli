@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,13 +24,20 @@ import (
 const shellText = "München – 42 €"
 
 // shellFrame is a report page with a stand-in for the engine's bn-context.
-func shellFrame(title string) []byte {
-	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>` + title + `</title>
+func shellFrame() []byte {
+	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8">
 <script>customElements.define('bn-context', class extends HTMLElement {});</script>
 </head><body><bn-context></bn-context></body></html>`)
 }
 
-// serveShell serves /a, /b and /c through the real serve shell. Delays and
+// shellReadAt is when the data of a page was read. /c has no data, like the
+// parameter form.
+var shellReadAt = map[string]time.Time{
+	"/a": time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC),
+	"/b": time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC),
+}
+
+// serveShell serves /a, /b, /c and /ü through the real serve shell. Delays and
 // failures per path are set through the returned controls.
 func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, done func()) {
 	t.Helper()
@@ -44,13 +53,13 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	slow, fail = &atomic.Value{}, &atomic.Value{}
 	slow.Store("")
 	fail.Store("")
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: map[string]config.LiveRouteSpec{
-		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"},
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{
+		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"}, "/ü": {Title: "Ü"},
 	}}}
 
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
-	for _, p := range []string{"/a", "/b", "/c"} {
+	for _, p := range []string{"/a", "/b", "/c", "/ü"} {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Requested-With") != "" {
 				if slow.Load() == p {
@@ -63,7 +72,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(serve.WithStyles(shellFrame("Title "+name)), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{})
+			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{}, shellReadAt[p])
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})
@@ -77,15 +86,11 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	// alert() would block the page; record it instead.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.alert = m => { window.lastAlert = m; }`)); err != nil {
-		t.Fatal(err)
-	}
 	return ctx, slow, fail, func() { timeout(); cancel(); allocCancel(); srv.Close() }
 }
 
 type shellState struct {
-	Path, Title, Report, Error string
+	Path, Title, Report, Error, ReadAt string
 }
 
 func readShell(ctx context.Context, t *testing.T) shellState {
@@ -95,6 +100,7 @@ func readShell(ctx context.Context, t *testing.T) shellState {
 		Title: document.title,
 		Report: document.querySelector('#r')?.textContent || '',
 		Error: document.querySelector('.bino-missing-params-banner')?.textContent || '',
+		ReadAt: `+panelJS+`?.shadowRoot.querySelector('.read-at')?.textContent.trim() || '',
 	})`))
 	if err != nil {
 		t.Fatalf("read shell: %v", err)
@@ -133,6 +139,49 @@ func TestIntegration_ServeShellNonASCII(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
 }
 
+// The list of the Back button shows the title of each entry.
+func TestIntegration_ServeShellTitles(t *testing.T) {
+	ctx, _, _, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" && s.Title == "A | App" })
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Title == "B | App" })
+	history, err := chromedp.Run(ctx, chromedp.NavigationEntries())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, entry := range history.Entries {
+		titles = append(titles, entry.Title)
+	}
+	if want := []string{"", "A | App", "B | App"}; !slices.Equal(titles, want) {
+		t.Errorf("titles in the history = %q, want %q", titles, want)
+	}
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Title == "A | App" })
+}
+
+// The panel shows when the data of the report was read, as long as the report
+// is there.
+func TestIntegration_ServeShellReadAt(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	readAt := func(day string) func(shellState) bool {
+		return func(s shellState) bool { return strings.HasPrefix(s.ReadAt, "Data read on "+day+", ") }
+	}
+	waitShell(ctx, t, readAt("2 Jan 2026"))
+	navigate(ctx, t, "/c")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/c" && s.ReadAt == "" })
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, readAt("4 Mar 2026"))
+
+	fail.Store("/c")
+	navigate(ctx, t, "/c")
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && readAt("4 Mar 2026")(s) })
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && s.ReadAt == "" })
+}
+
 func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
 	ctx, slow, _, done := serveShell(t)
 	defer done()
@@ -145,7 +194,7 @@ func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/c" })
 	time.Sleep(1500 * time.Millisecond)
 	s := readShell(ctx, t)
-	if s.Path != "/c" || s.Title != "Title c" || s.Report != "c "+shellText {
+	if s.Path != "/c" || s.Title != "C | App" || s.Report != "c "+shellText {
 		t.Errorf("after a late older response: %+v, want path, title and report of /c", s)
 	}
 }
@@ -157,16 +206,8 @@ func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
 
 	fail.Store("/b")
 	navigate(ctx, t, "/b")
-	var alerted string
-	deadline := time.Now().Add(15 * time.Second)
-	for alerted == "" && time.Now().Before(deadline) {
-		alerted, _ = chromedp.Run(ctx, chromedp.Evaluate[string](`window.lastAlert || ''`))
-		time.Sleep(50 * time.Millisecond)
-	}
-	if alerted == "" {
-		t.Fatal("no failure shown")
-	}
-	if s := readShell(ctx, t); s.Path != "/a" || s.Report != "a "+shellText {
+	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	if s.Path != "/a" || s.Report != "a "+shellText {
 		t.Errorf("after a failed navigation: %+v, want /a still showing report a", s)
 	}
 }
@@ -185,6 +226,14 @@ func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
 	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
 	if s.Path != "/a" || s.Report != "" {
 		t.Errorf("after a failed back: %+v, want /a with an error and no report", s)
+	}
+
+	// There is no page that a second failure could leave as it was.
+	evalVoid(ctx, t, `document.querySelector('.bino-missing-params-banner').id = 'first'`)
+	navigate(ctx, t, "/a")
+	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner:not(#first)')`)
+	if s := readShell(ctx, t); strings.Contains(s.Error, "below") || evalJS[int](ctx, t, `document.querySelectorAll('.bino-missing-params-banner').length`) != 1 {
+		t.Errorf("after a second failure: %+v, want one message about no page below", s)
 	}
 }
 
@@ -209,4 +258,64 @@ func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
 	if s.Path != "/a" || s.Report != "" || s.Error == "" {
 		t.Errorf("after a failed click during back: %+v, want /a with an error and no report", s)
 	}
+}
+
+// A link to a #place adds an entry to the history that the shell did not make.
+func TestIntegration_ServeShellBackToHash(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	shows := func(name, hash string) {
+		t.Helper()
+		waitShell(ctx, t, func(s shellState) bool {
+			return s.Path == "/"+name && s.Report == name+" "+shellText && s.Title == strings.ToUpper(name)+" | App"
+		})
+		waitTrue(ctx, t, `location.hash === '`+hash+`' && `+panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+strings.ToUpper(name)+`'`)
+	}
+	loads := func() int {
+		t.Helper()
+		return evalJS[int](ctx, t, `performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch').length`)
+	}
+	clickHash := `(() => { const a = document.createElement('a'); a.href = '#place'; document.querySelector('#r').append(a); a.click(); })()`
+
+	shows("a", "")
+	evalVoid(ctx, t, clickHash)
+	shows("a", "#place")
+	navigate(ctx, t, "/b")
+	shows("b", "")
+	evalVoid(ctx, t, `history.back()`)
+	shows("a", "#place")
+	if got := loads(); got != 2 {
+		t.Errorf("%d loads, want one for /b and one for /a", got)
+	}
+	// Between the entries of one page there is nothing to load.
+	evalVoid(ctx, t, `history.back()`)
+	shows("a", "")
+	evalVoid(ctx, t, `history.forward()`)
+	shows("a", "#place")
+	if got := loads(); got != 2 {
+		t.Errorf("%d loads after a move inside the page, want 2", got)
+	}
+	reload := func() {
+		t.Helper()
+		evalVoid(ctx, t, `window.beforeReload = true; location.reload()`)
+		waitTrue(ctx, t, `!window.beforeReload && !!document.querySelector('bino-serve-shell')?.hasUpdated`)
+	}
+	reload()
+	shows("a", "#place")
+
+	// The page that a failed Back removed is loaded again.
+	evalVoid(ctx, t, `history.forward()`)
+	shows("b", "")
+	fail.Store("/a")
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Error != "" })
+	evalVoid(ctx, t, `history.forward()`)
+	shows("b", "")
+
+	// The browser encodes the path, the config of the page does not.
+	navigate(ctx, t, "/ü")
+	waitShell(ctx, t, func(s shellState) bool { return s.Title == "Ü | App" })
+	evalVoid(ctx, t, clickHash)
+	reload()
+	waitTrue(ctx, t, `document.title === 'Ü | App' && location.hash === '#place'`)
 }

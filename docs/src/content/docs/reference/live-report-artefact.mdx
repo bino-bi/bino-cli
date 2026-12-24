@@ -33,7 +33,7 @@ application becomes installable only when [spec.pwa](#specpwa) is set.
 
 ### spec.title (required)
 
-Human-readable title of the live report application.
+Human-readable title of the live report application. The browser shows it after the title of the route, like `Regions | Sales Dashboard`.
 
 ### spec.description
 
@@ -54,7 +54,7 @@ spec:
 
 ### spec.pwa
 
-Optional. When present, `bino serve` serves the application as an installable [Progressive Web App](/cli/serve/#progressive-web-app): it generates a web app manifest and a service worker, and injects the manifest link, the service-worker registration, and - when configured - a theme-color meta tag and an apple-touch-icon link into every page. Titled non-root routes are additionally exposed as app shortcuts (the jump list on the installed app's icon). When `spec.pwa` is absent, serving behavior is completely unchanged - no extra tags, routes, or defaults.
+Optional. When present, `bino serve` serves the application as an installable [Progressive Web App](/cli/serve/#progressive-web-app): it generates a web app manifest and a service worker, and injects the manifest link, the service-worker registration, and - when configured - a theme-color meta tag and an apple-touch-icon link into every page except the [error pages](/cli/serve/#error-pages). Titled non-root routes are additionally exposed as app shortcuts (the jump list on the installed app's icon). When `spec.pwa` is absent, serving behavior is completely unchanged - no extra tags, routes, or defaults.
 
 - `name` - full application name shown during installation and on splash screens. Defaults to `spec.title`.
 - `shortName` - short name shown under the home screen icon. Defaults to `name`.
@@ -139,7 +139,7 @@ Each route must specify **either** `artefact` **or** `layoutPages` (but not both
 
 - `artefact` - name of a `ReportArtefact` to render for this route.
 - `layoutPages` - a single `LayoutPage` name, or an array whose entries are either a name, a glob pattern matching `LayoutPage` names, or an object with `page` and `params`, rendered directly (without a ReportArtefact wrapper).
-- `title` - optional page title override.
+- `title` - title of the route in the menu and in the browser. Without it, a route with an `artefact` has the `spec.title` of its `ReportArtefact`, and a route with `layoutPages` has its path. A title does not take query parameters.
 - `queryParams` - array of query parameters allowed for this route.
 
 Routes are accessible at their defined paths, e.g., `/sales` renders `sales-report`.
@@ -182,13 +182,14 @@ Array of query parameters allowed for this specific route.
 Each parameter has:
 
 - `name` (required) - parameter name, used as `${name}` in documents.
+- `label` - text shown in the serve UI instead of `name`. The address still has the `name`.
 - `type` - input type for the serve UI. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
 - `default` - default value if parameter is not provided. It must be a value that a request could send, see [Validation](#validation).
 - `optional` - if `true`, the parameter is optional even without a default value. See [Parameters without a request value](#parameters-without-a-request-value).
 - `description` - human-readable description.
 - `options` - configuration for `select`, `number`, and `number_range` types: `items` for a static option list (each item requires a `value`, its `label` defaults to that value), `dataset` with `valueColumn` and `labelColumn` for options loaded from a `DataSet`, and `min`, `max`, `step` for numeric inputs.
 
-**Important:** If a parameter has no `default` and `optional` is not `true`, the server returns HTTP 400 with a JSON error listing the missing parameters.
+**Important:** If a parameter has no `default` and `optional` is not `true`, a page without a value for it answers with HTTP 400 and shows the parameter form.
 
 ### Parameter types
 
@@ -196,14 +197,14 @@ Each parameter has:
 | -------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `string`       | Text input        | Default type. Free-text input.                                                  |
 | `number`       | Number input      | Numeric input with optional min/max/step.                                       |
-| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. |
+| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. Without `options.min` or `options.max` the panel has two number fields, and an empty one is not sent. |
 | `select`       | Dropdown          | Selection from predefined options (static or from a DataSet).                   |
 | `date`         | Date picker       | Date selection (YYYY-MM-DD format).                                             |
 | `date_time`    | DateTime picker   | Date and time selection (`YYYY-MM-DDTHH:MM`, seconds optional, or RFC 3339).    |
 
-The server checks each request value against the declared `type` and `options`. A `number` or `number_range` value must be a decimal number within `min` and `max` (for a `number_range`, `{name}` must not be above `{name}_max`), a `select` value must be one of the static `items`, a `date` must be `YYYY-MM-DD`, and a `date_time` must be `YYYY-MM-DDTHH:MM` (seconds optional) or RFC 3339. A value that does not match is not used: the page shows the parameter form with the field highlighted instead of the report. An empty value for one of these types counts as not sent, so the default applies.
+The server checks each request value against the declared `type` and `options`. A `number` or `number_range` value must be a decimal number within `min` and `max` (for a `number_range`, `{name}` must not be above `{name}_max`), a `select` value must be one of the static `items`, a `date` must be `YYYY-MM-DD`, and a `date_time` must be `YYYY-MM-DDTHH:MM` (seconds optional) or RFC 3339. A value that does not match is not used: the page answers with HTTP 400 and shows the parameter form instead of the report. The form names the value and says why it was refused. An empty value for one of these types counts as not sent, so the default applies.
 
-Any other value is free text: a `string` value, or a value of a `select` that has no static `items` or sets `options.dataset`. Which free text is allowed depends on the place of the reference, see [What a request value can be](#what-a-request-value-can-be). In SQL, put a text parameter in quotes (`'${REGION}'`), or give it the type `number`. A date needs quotes too.
+Any other value is free text: a `string` value, or a value of a `select` that has no static `items` or sets `options.dataset`. An empty free text is a value too, so `?NOTES=` does not use the default. Which free text is allowed depends on the place of the reference, see [What a request value can be](#what-a-request-value-can-be). In SQL, put a text parameter in quotes (`'${REGION}'`), or give it the type `number`. A date needs quotes too.
 
 For a path, a URL or a connection field use a `select` with static `items`.
 
@@ -270,6 +271,12 @@ queryParams:
       step: 100
 ```
 
+A `number_range` gives two values. In a query, `${PRICE}` is the lower end and `${PRICE_max}` the upper end:
+
+```sql
+SELECT * FROM products WHERE price BETWEEN ${PRICE} AND ${PRICE_max}
+```
+
 ## Query parameter substitution
 
 Query parameters are substituted into your report documents using the same `${VAR}` syntax as environment variables. This allows dynamic filtering of data. `bino serve` reads the manifests once at startup. A changed manifest needs a restart.
@@ -325,7 +332,7 @@ These fields take only letters, digits, spaces, `_` and `-` as free text:
 
 Fields with text, like `value`, `chartTitle` or `footerText`, fields that name rows of the data, like `thereof`, `partof` or `labels.points`, and the `constants` of a `DataSet` take any text. Only the placeholders of a [`SmallMultiple`](/reference/small-multiple/), like `${panel.label}`, are refused in a text and in a `filter`. A request value in the `label` of a panel must fit every place that `${panel.label}` puts it into.
 
-A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), shows the parameter form with the field highlighted, like a value of a wrong type does.
+A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), answers with HTTP 400 and shows the parameter form, like a value of a wrong type does.
 
 The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. Only spaces and line breaks around a `default` can go away, see [Validation](#validation). So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`.
 
@@ -502,21 +509,24 @@ spec:
             labelColumn: department_name
         - name: START_DATE
           type: date
+          optional: true
           description: "Start date for report period"
         - name: AMOUNT_RANGE
           type: number_range
+          default: "0"
           description: "Filter by amount"
           options:
             min: 0
+            max: 5000
             step: 100
 ```
 
 Access patterns:
 
-- `/` - uses default YEAR=2024, but requires DEPARTMENT
-- `/?DEPARTMENT=sales` - works, uses default YEAR
-- `/?YEAR=2023&DEPARTMENT=marketing` - overrides YEAR
-- `/?YEAR=2023` - returns HTTP 400: missing DEPARTMENT
+- `/` - answers with HTTP 400 and the parameter form, because DEPARTMENT has no value
+- `/?DEPARTMENT=sales` - shows the report with the default YEAR=2024, the full AMOUNT_RANGE and an empty START_DATE
+- `/?DEPARTMENT=marketing&YEAR=2023` - overrides YEAR
+- `/?DEPARTMENT=sales&YEAR=1999` - answers with HTTP 400 and the form, because YEAR is below `min`
 
 ## Navigation
 
@@ -778,7 +788,7 @@ Access patterns:
 | `metadata.labels`      | object | no       | -       | Key-value pairs for categorization and constraint matching.                              |
 | `metadata.annotations` | object | no       | -       | Arbitrary key-value metadata, not used by the system.                                    |
 | `metadata.description` | string | no       | -       | Free-form description.                                                                   |
-| `metadata.constraints` | array  | no       | -       | Conditional inclusion rules. See [Constraints](/concepts/constraints-and-scoped-names/). |
+| `metadata.constraints` | array  | no       | -       | Has no effect: `bino serve` serves the artefact that `--live` names.                     |
 
 ### Spec Attributes
 
@@ -805,11 +815,12 @@ Access patterns:
 | `spec.routes[path].layoutPages[]`                       | string or object  | -                                 | -                  | Array entry: a `LayoutPage` name, a glob pattern matching names, or the object form below.                                                                                                           | `- summary-page`                                                |
 | `spec.routes[path].layoutPages[].page`                  | string            | yes (in object form)              | -                  | Exact `LayoutPage` name, no glob pattern. See [Parameterized LayoutPages in routes](#parameterized-layoutpages-in-routes).                                                                           | `page: regional-sales`                                          |
 | `spec.routes[path].layoutPages[].params`                | object of strings | no                                | -                  | Parameter values passed to the LayoutPage; keys must match its `metadata.params`. Values may be static or `${QUERY_PARAM}` references.                                                               | `params: { REGION: "${REGION}" }`                               |
-| `spec.routes[path].title`                               | string            | no                                | -                  | Page title override for this route. Titled non-root routes also become PWA app shortcuts.                                                                                                            | `title: "Regional Breakdown"`                                   |
+| `spec.routes[path].title`                               | string            | no                                | see description    | Title of the route in the menu and in the browser. The default is the `spec.title` of the `ReportArtefact`, or the path of a route with `layoutPages`. Titled non-root routes also become PWA app shortcuts. | `title: "Regional Breakdown"`                                   |
 | `spec.routes[path].queryParams`                         | array             | no                                | -                  | Query parameters allowed for this route, substituted as `${VAR}` in the documents. Names must be unique per route. See [spec.routes[path].queryParams](#specroutespathqueryparams).                  | `queryParams: [{ name: YEAR, default: "2024" }]`                |
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
+| `spec.routes[path].queryParams[].label`                 | string            | no                                | the `name`         | Text shown in the serve UI instead of the name. Not the same as `${NAME_LABEL}`, the label of the chosen option.                                                                                     | `label: "Sales region"`                                         |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
-| `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default and without `optional: true` the request returns HTTP 400.                                                                       | `default: "2024"`                                               |
+| `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default, without `optional: true` and without a value the page answers with HTTP 400.                                                                       | `default: "2024"`                                               |
 | `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |
 | `spec.routes[path].queryParams[].description`           | string            | no                                | -                  | Human-readable description of what the parameter controls.                                                                                                                                           | `description: "Year to display"`                                |
 | `spec.routes[path].queryParams[].options`               | object            | no                                | -                  | Input configuration for `select`, `number`, and `number_range`. See [Options configuration](#options-configuration).                                                                                 | `options: { min: 2000, max: 2030 }`                             |

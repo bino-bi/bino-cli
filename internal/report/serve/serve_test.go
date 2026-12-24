@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 )
@@ -630,6 +631,45 @@ func TestBuildQueryParamsJSON(t *testing.T) {
 	}
 }
 
+// The panel shows the default for an empty value in the address, unless the
+// page uses the empty value.
+func TestBuildQueryParamsJSON_AllowEmpty(t *testing.T) {
+	items := func(values ...string) *config.LiveQueryParamOptions {
+		options := &config.LiveQueryParamOptions{}
+		for _, v := range values {
+			options.Items = append(options.Items, config.LiveQueryParamOptionItem{Value: v})
+		}
+		return options
+	}
+	tests := []struct {
+		name  string
+		param config.LiveQueryParamSpec
+		want  bool
+	}{
+		{"string", config.LiveQueryParamSpec{}, true},
+		{"number", config.LiveQueryParamSpec{Type: "number"}, false},
+		{"number_range", config.LiveQueryParamSpec{Type: "number_range"}, false},
+		{"date", config.LiveQueryParamSpec{Type: "date"}, false},
+		{"date_time", config.LiveQueryParamSpec{Type: "date_time"}, false},
+		{"select with items", config.LiveQueryParamSpec{Type: "select", Options: items("EU", "US")}, false},
+		{"select with an empty item", config.LiveQueryParamSpec{Type: "select", Options: items("", "EU")}, true},
+		{"select with a DataSet", config.LiveQueryParamSpec{Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "regions"}}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.param.Name, tt.param.Default = "P", ptr("EU")
+			route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{tt.param}}
+			page := ValidateAndMergeQueryParams(route, map[string][]string{"P": {""}})
+			if usesEmpty := page.Params["P"] == ""; usesEmpty != tt.want {
+				t.Errorf("the page uses the empty value = %v, want %v", usesEmpty, tt.want)
+			}
+			if got := strings.Contains(string(buildQueryParamsJSON(route, DatasetOptions{})), `"allowEmpty":true`); got != tt.want {
+				t.Errorf("allowEmpty = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 	liveArtefact := config.LiveArtefact{
 		Spec: config.LiveReportArtefactSpec{
@@ -644,7 +684,7 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		},
 	}
 
-	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}})
+	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}}, nil, PageError{}, time.Time{})
 
 	if !strings.Contains(script, `window.__binoServeConfig = `) {
 		t.Fatalf("script missing config assignment: %s", script)
@@ -738,7 +778,7 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, DatasetOptions{}, "v1.2.3"))
+	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil, DatasetOptions{}, "v1.2.3"))
 
 	if !strings.Contains(got, "window.__binoServeConfig") {
 		t.Errorf("missing serve config script: %s", got)

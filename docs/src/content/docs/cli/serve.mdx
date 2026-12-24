@@ -33,11 +33,11 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 1. **Loads configuration** - reads all manifests from the work directory, once at startup. A changed manifest needs a restart.
 2. **Validates routes** - checks that the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist. serve does not start with a wrong `default`, an `options.dataset` that names no `DataSet`, or a route on a path that the server uses itself. See [Validation](/reference/live-report-artefact/#validation).
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
-4. **Nvigation** - enables smooth client-side navigation without full page reloads.
+4. **Navigation** - enables smooth client-side navigation without full page reloads.
 
 ## How old a page can be
 
-`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last.
+`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last. The panel next to the page shows when the data of the page was read, in the time zone of the viewer.
 
 ## Images and fonts
 
@@ -112,12 +112,12 @@ See [Query parameter substitution](/reference/live-report-artefact/#query-parame
 
 Each route in a `LiveReportArtefact` can define its own query parameters that are substituted into report documents using `${VAR}` syntax. This allows dynamic filtering and customization of reports on a per-route basis.
 
-Query parameters support different input types in the serve UI sidebar:
+The panel next to the page has one field for each parameter. It shows the `label` of the parameter, or its `name` when it has no label. The `type` sets the kind of the field:
 
 - `string` (default) - text input
 - `number` - numeric input with optional min/max/step
-- `number_range` - dual range slider for range filtering
-- `select` - dropdown with static items or options from a DataSet
+- `number_range` - dual range slider for range filtering, or two number fields without `min` or `max`
+- `select` - dropdown with static items or options from a DataSet. A required one starts with "Please choose"
 - `date` - date picker
 - `date_time` - date and time picker
 
@@ -126,7 +126,7 @@ Parameters are **required** by default. To make a parameter optional, either:
 - Set a `default` value, or
 - Set `optional: true` (see [Parameters without a request value](/reference/live-report-artefact/#parameters-without-a-request-value))
 
-If a required parameter is missing, the server returns HTTP 400 with a JSON error listing the missing parameters.
+A page without a required parameter, or with a value that a parameter does not allow, answers with HTTP 400. The answer is an HTML page with the menu and the parameter form. It names a value that cannot be used and says why, for example `YEAR: "1999" is not allowed. Enter a number from 2000 to 2030.` With several wrong values, some of them can come up only after the first one is corrected.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -168,6 +168,18 @@ spec:
 Access with: `http://localhost:8080/region?REGION=EU&YEAR=2024`
 
 See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-types) for full documentation of parameter types and options.
+
+## Error pages
+
+An unknown address answers with HTTP 404, and a page that fails to render with HTTP 500. Both are HTML pages with the menu of the report. They do not say the reason, but show an error ID, for example `1a2b3c4d`. The log of `bino serve` has a line with the same ID. For a failed page it is an error with the reason, for an unknown address an info with the path.
+
+A route also answers with a slash at the end: `/region/` shows the page of `/region`.
+
+A click in the menu can also get an answer that does not come from `bino serve`, for example an HTTP 401 from a proxy in front of it. Then the report stays, and a message above it says what happened. After an HTTP 503 with a `Retry-After` of up to 30 seconds, the page waits for this time and tries once more.
+
+## Printing
+
+Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The panel, and a message above the report, are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
 
 ## Default Arguments via bino.toml
 
@@ -214,8 +226,7 @@ bino serve --live sales-dashboard --addr 0.0.0.0:8080
 ```
 
 The default bind is `127.0.0.1`, which is unreachable from outside a container, so `--addr` is
-mandatory there. It is also the only serve flag that cannot be set from `bino.toml` - pass it on the
-command line.
+mandatory there. `--addr` and `--work-dir` cannot be set from `bino.toml`. Pass them on the command line.
 
 See [Recipe: Deploy a live dashboard](/recipes/live-dashboard-deployment/) for Compose and Kubernetes
 manifests, and [Running bino in Docker](/guides/docker/) for the image itself.
@@ -227,19 +238,19 @@ When the served `LiveReportArtefact` defines [`spec.pwa`](/reference/live-report
 - `GET /manifest.webmanifest` - the web app manifest, generated from `spec.pwa` (names, colors, display mode, icons). Titled non-root routes additionally become manifest `shortcuts` - the jump list shown when long-pressing or right-clicking the installed app's icon.
 - `GET /sw.js` - the service worker.
 - Icon files come from the referenced `Asset` manifests and are served at `assets/files/<name>`.
-- Every page gets the manifest link and the service-worker registration injected into its `<head>` - plus a theme-color meta tag when `themeColor` is set, and an apple-touch-icon link when at least one icon has purpose `any`.
+- Every page except the [error pages](#error-pages) gets the manifest link and the service-worker registration injected into its `<head>` - plus a theme-color meta tag when `themeColor` is set, and an apple-touch-icon link when at least one icon has purpose `any`.
 
 The two paths are reserved: a route at `/manifest.webmanifest` or `/sw.js` fails validation, even when `spec.pwa` is not set. Without `spec.pwa`, serving is unchanged - no extra tags or routes.
 
-The injected tags use relative URLs. When accessing `bino serve` directly, install from a single-segment route such as `/` or `/sales`: on a nested route like `/reports/q1` the browser resolves the relative links into the route's subdirectory, where they are not found. Behind a reverse proxy that injects a `<base>` tag (as bino cloud does) the links resolve on every route.
+The injected tags use relative URLs. When accessing `bino serve` directly, install from a single-segment route such as `/` or `/sales`: on a nested route like `/reports/q1`, and at an address with a slash at the end like `/sales/`, the browser resolves the relative links into the route's subdirectory, where they are not found. Behind a reverse proxy that injects a `<base>` tag (as bino cloud does) the links resolve on every route.
 
 ### Install requirements
 
-Browsers only offer installation on a secure context: **HTTPS or `localhost`**. `http://localhost:8080` is enough to try it out during development; a deployed dashboard must sit behind TLS - see [Recipe: Deploy a live dashboard](/recipes/live-dashboard-deployment/#installing-the-dashboard-as-an-app). All generated URLs are relative, so the app is installable whether it is served at the domain root or behind a path prefix.
+Browsers only offer installation on a secure context: **HTTPS or `localhost`**. `http://localhost:8080` is enough to try it out during development; a deployed dashboard must sit behind TLS - see [Recipe: Deploy a live dashboard](/recipes/live-dashboard-deployment/#installing-the-dashboard-as-an-app). The dashboard needs a host name of its own: behind a [path prefix](/recipes/live-dashboard-deployment/#tls-and-access-control) it does not load, unless the proxy rewrites the paths in each page.
 
 ### Offline behavior
 
-The service worker caches the static engine assets (scripts, styles, fonts) so an installed app starts quickly. Report data is never cached: rendering a route always requires connectivity to the serve process. When the network is unreachable, the app shows an offline fallback page instead of stale data.
+The service worker caches the scripts, styles and fonts of Bino and of the template engine, so an installed app starts quickly. It does not cache report pages, their data, or the images and fonts of your Assets, so each page needs a connection to the serve process. Without one, opening or reloading a page shows an offline page. A click in the menu keeps the page that is shown, with a message above it.
 
 ### Service worker updates
 
@@ -254,6 +265,10 @@ Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: n
 `GET /healthz` returns `200` with the body `ok` and requires no authentication. It reports that the
 process is up and serving HTTP; it does not verify database connectivity or that any route renders.
 Use it for container health checks and Kubernetes probes.
+
+At startup `bino serve` renders every route once, to find the images and fonts of the pages. Until this is
+done it answers no request, also not `/healthz`. A route that fails there writes a warning to the log, and
+the server starts anyway.
 
 ```bash
 curl -fsS http://localhost:8080/healthz

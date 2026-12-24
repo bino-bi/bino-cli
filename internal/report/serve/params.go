@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,14 @@ type QueryParamValidationResult struct {
 	Params       map[string]string  // Merged parameters (request values + defaults)
 	Values       config.QueryValues // The same parameters, with request values and defaults apart
 	MissingNames []string           // Names of missing required parameters and of parameters with a rejected value
+	Invalid      []InvalidParam     // The rejected values
+}
+
+// InvalidParam is a request value that the page cannot use.
+type InvalidParam struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Reason string `json:"reason"` // a sentence for the reader of the page
 }
 
 // IsValid returns true if no required parameter is missing and no value was rejected.
@@ -70,12 +79,15 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 	for _, p := range routeSpec.QueryParams {
 		spec := config.ValueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
+		refused, reason := value, valueRule(p)
 		var maxValue string
 		var maxSent bool
 		if valid && p.Type == "number_range" {
 			// The range slider sends its upper end as NAME_max.
 			maxValue, maxSent, valid = requestValue(requestQuery, p.Name+"_max", spec)
+			refused = maxValue
 			if valid && sent && maxSent {
+				refused, reason = value+" to "+maxValue, "The first number must not be greater than the second one."
 				lo, errLo := strconv.ParseFloat(value, 64)
 				hi, errHi := strconv.ParseFloat(maxValue, 64)
 				valid = errLo == nil && errHi == nil && lo <= hi
@@ -83,6 +95,7 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 		}
 		if !valid {
 			result.MissingNames = append(result.MissingNames, p.Name)
+			result.Invalid = append(result.Invalid, InvalidParam{Name: p.Name, Value: refused, Reason: reason})
 			continue
 		}
 		send := func(name, text string) {
@@ -123,14 +136,62 @@ func requestValue(requestQuery map[string][]string, name string, spec config.Lay
 	err := config.CheckParamValue("query", name, values[0], spec)
 	switch {
 	case !config.ValidRequestText(values[0]):
-		return "", false, false
+		return values[0], true, false
 	case err == nil:
 		return values[0], true, true
 	case values[0] == "":
 		return "", false, true
 	default:
-		return "", false, false
+		return values[0], true, false
 	}
+}
+
+// valueRule says which values p takes.
+func valueRule(p config.LiveQueryParamSpec) string {
+	switch p.Type {
+	case "number", "number_range":
+		var lo, hi string
+		if p.Options != nil && p.Options.Min != nil {
+			lo = strconv.FormatFloat(*p.Options.Min, 'f', -1, 64)
+		}
+		if p.Options != nil && p.Options.Max != nil {
+			hi = strconv.FormatFloat(*p.Options.Max, 'f', -1, 64)
+		}
+		switch {
+		case lo != "" && hi != "":
+			return "Enter a number from " + lo + " to " + hi + "."
+		case lo != "":
+			return "Enter a number of at least " + lo + "."
+		case hi != "":
+			return "Enter a number of at most " + hi + "."
+		}
+		return "Enter a number."
+	case "date":
+		return "Enter a date, for example 2026-12-31."
+	case "date_time":
+		return "Enter a date and a time, for example 2026-12-31T14:30."
+	case "select":
+		return "Choose a value from the list."
+	default:
+		return "The text has a character that is not allowed."
+	}
+}
+
+// RefusedParams returns the params of a route whose value from query a document
+// refuses. names are references that a param provides, like NAME_max.
+func RefusedParams(routeSpec config.LiveRouteSpec, query url.Values, names []string) []InvalidParam {
+	var refused []InvalidParam
+	for _, p := range routeSpec.QueryParams {
+		value := query.Get(p.Name)
+		if !slices.Contains(names, p.Name) && !slices.Contains(names, p.Name+"_LABEL") {
+			if !slices.Contains(names, p.Name+"_max") {
+				continue
+			}
+			value = query.Get(p.Name + "_max")
+		}
+		refused = append(refused, InvalidParam{Name: p.Name, Value: value, Reason: "The report cannot use this value."})
+	}
+	return refused
 }
 
 // isFreeText reports whether neither the type nor a static option list limits the values of p.
@@ -162,6 +223,7 @@ func lookupLiveSelectLabel(items []config.LiveQueryParamOptionItem, value string
 // queryParamInfo holds info about a query parameter for JSON serialization.
 type queryParamInfo struct {
 	Name        string             `json:"name"`
+	Label       string             `json:"label,omitempty"`
 	Type        string             `json:"type"` // string, number, number_range, select, date, date_time
 	Default     *string            `json:"default,omitempty"`
 	Description string             `json:"description,omitempty"`
@@ -169,6 +231,8 @@ type queryParamInfo struct {
 	Options     *queryParamOptions `json:"options,omitempty"`
 	// OptionsFailed is set when the options of a dataset-backed select could not be loaded.
 	OptionsFailed bool `json:"optionsFailed,omitempty"`
+	// AllowEmpty is set when an empty request value is a value. Else the page uses the default.
+	AllowEmpty bool `json:"allowEmpty,omitempty"`
 }
 
 // queryParamOptions holds options for select, number, and number_range type parameters.

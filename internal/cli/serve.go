@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"sort"
@@ -358,20 +359,17 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
 	if !validation.IsValid() {
-		return r.form(ctx, reqInfo, validation.MissingNames)
+		return r.form(ctx, reqInfo, validation.MissingNames, validation.Invalid)
 	}
 	entry, err := r.load(ctx, cacheKey(validation.Params), validation.Values, true)
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
-		return r.form(ctx, reqInfo, refused.Names)
+		return r.form(ctx, reqInfo, nil, serve.RefusedParams(r.routeSpec, reqInfo.Query, refused.Names))
 	}
 	if err != nil {
-		if ctx.Err() == nil { // a canceled render has not failed
-			cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
-		}
 		return nil, "", err
 	}
-	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options), serveContentType, nil
+	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options, entry.readAt), serveContentType, nil
 }
 
 // load returns the select options for the values of a request, and the page
@@ -466,18 +464,17 @@ func (r *serveRequest) render(ctx context.Context, docs []config.Document, value
 	return nil
 }
 
-// form returns the parameter form. names are the params without a usable
-// value, or references that a param provides, like NAME_max.
-func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, names []string) (body []byte, contentType string, err error) {
+// form returns the parameter form. missing are the params without a usable
+// value, invalid those whose value was refused.
+func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, missing []string, invalid []serve.InvalidParam) (body []byte, contentType string, err error) {
 	query := maps.Clone(reqInfo.Query)
-	var missing []string
 	for {
-		for _, p := range r.routeSpec.QueryParams {
-			if slices.Contains(names, p.Name) || slices.Contains(names, p.Name+"_max") || slices.Contains(names, p.Name+"_LABEL") {
-				missing = append(missing, p.Name)
-				delete(query, p.Name)
-				delete(query, p.Name+"_max")
-			}
+		for _, p := range invalid {
+			missing = append(missing, p.Name)
+		}
+		for _, name := range missing {
+			delete(query, name)
+			delete(query, name+"_max")
 		}
 		var options serve.DatasetOptions
 		if r.hasOptionSets() {
@@ -486,7 +483,7 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			entry, err := r.load(ctx, buildCacheKey("form "+r.routePath, left.Params), left.Values, false)
 			var refused *config.RefusedValueError
 			if errors.As(err, &refused) {
-				names = refused.Names
+				invalid = append(invalid, serve.RefusedParams(r.routeSpec, query, refused.Names)...)
 				continue
 			}
 			if err != nil {
@@ -494,7 +491,8 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			}
 			options = entry.options
 		}
-		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, options, r.cfg.EngineVersion), serveContentType, nil
+		httpserver.SetStatus(ctx, http.StatusBadRequest)
+		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, invalid, options, r.cfg.EngineVersion), serveContentType, nil
 	}
 }
 
@@ -622,7 +620,12 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	requests := make(map[string]*serveRequest)
 	turn := make(chan struct{}, 1)
 
+	cfg.LiveArtefact.Spec.Routes = maps.Clone(cfg.LiveArtefact.Spec.Routes) // the caller keeps its titles
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
+		if artefact, ok := cfg.ArtefactMap[route.Artifact]; ok && route.Title == "" {
+			route.Title = artefact.Spec.Title
+			cfg.LiveArtefact.Spec.Routes[path] = route
+		}
 		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, turn: turn, routePath: path, routeSpec: route}
 		answer := request.layoutPages
 		if route.Artifact != "" {
@@ -639,6 +642,27 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			}
 			return answer(reqCtx)
 		}
+	}
+
+	// A route also answers with a slash at the end. No redirect: behind a proxy
+	// that adds a path it would lead away from the proxy.
+	for path := range requests {
+		if slashed := path + "/"; path != "/" && routeMap[slashed] == nil {
+			routeMap[slashed] = routeMap[path]
+		}
+	}
+	if cfg.Server != nil {
+		cfg.Server.SetErrorPageFunc(func(info httpserver.RequestInfo, status int, id string) []byte {
+			path, route := info.Path, config.LiveRouteSpec{Title: "Page not found"}
+			if status != http.StatusNotFound {
+				request, ok := requests[path]
+				if !ok {
+					request = requests[strings.TrimSuffix(path, "/")]
+				}
+				path, route = request.routePath, request.routeSpec
+			}
+			return serve.BuildErrorHTML(cfg.LiveArtefact, path, route, info.RawQuery, serve.PageError{Status: status, ID: id}, cfg.EngineVersion)
+		})
 	}
 
 	// PWA serving paths. These are reserved route paths

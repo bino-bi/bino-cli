@@ -1594,7 +1594,7 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "description": "Human-readable title of the live report application."
+          "description": "Human-readable title of the live report application. The browser shows it after the title of the route."
         },
         "description": {
           "type": "string",
@@ -1659,7 +1659,7 @@
         },
         "title": {
           "type": "string",
-          "description": "Optional page title override for this route."
+          "description": "Title of the route in the menu and in the browser. If omitted, the title of the ReportArtefact is used, or the path of a route with layoutPages."
         },
         "queryParams": {
           "type": "array",
@@ -1680,6 +1680,10 @@
           "minLength": 1,
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "Name of the query parameter. Must be a valid identifier (used as ${name} in documents)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable label shown in the serve UI. If omitted, name is shown."
         },
         "type": {
           "type": "string",

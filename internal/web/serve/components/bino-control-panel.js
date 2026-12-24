@@ -8,7 +8,9 @@ class BinoControlPanel extends LitElement {
     routes: { type: Object },
     queryParams: { type: Array },
     missingParams: { type: Array },
+    invalidParams: { type: Array },
     currentPath: { type: String, attribute: 'current-path' },
+    readAt: { type: String },
     mode: { type: String, reflect: true },
     open: { type: Boolean, reflect: true },
     _loading: { state: true },
@@ -190,6 +192,15 @@ class BinoControlPanel extends LitElement {
       color: var(--bino-text-secondary);
       font-size: var(--bino-font-size-md);
     }
+    .range-fields {
+      display: flex;
+      align-items: center;
+      gap: var(--bino-space-sm);
+    }
+    .range-fields .param-input {
+      flex: 1;
+      min-width: 0;
+    }
     .dual-range {
       position: relative;
       height: 1.5rem;
@@ -276,6 +287,11 @@ class BinoControlPanel extends LitElement {
       border-color: var(--bino-gray-400);
       cursor: not-allowed;
     }
+    .read-at {
+      margin: 0;
+      font-size: var(--bino-font-size-sm);
+      color: var(--bino-text-secondary);
+    }
     @media (pointer: coarse) {
       .param-input,
       .param-select {
@@ -308,7 +324,9 @@ class BinoControlPanel extends LitElement {
     this.routes = {};
     this.queryParams = [];
     this.missingParams = [];
+    this.invalidParams = [];
     this.currentPath = '/';
+    this.readAt = '';
     this.mode = 'pinned';
     this.open = true;
     this._loading = false;
@@ -343,7 +361,9 @@ class BinoControlPanel extends LitElement {
     if (config.routes !== undefined) this.routes = config.routes;
     if (config.queryParams !== undefined) this.queryParams = config.queryParams;
     if (config.missingParams !== undefined) this.missingParams = config.missingParams;
+    if (config.invalidParams !== undefined) this.invalidParams = config.invalidParams;
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
+    this.readAt = config.readAt || '';
     this._edits = new Map();
     this._query = window.location.search;
     // The value of a half typed number or date is '', so live() does not see it.
@@ -367,6 +387,7 @@ class BinoControlPanel extends LitElement {
     var urlParams = new URLSearchParams(this._query);
 
     return html`
+      ${this.readAt ? html`<p class="read-at">Data read on <time datetime=${this.readAt}>${new Date(this.readAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</time></p>` : ''}
       ${hasRoutes ? this._renderNavigation(routeKeys) : ''}
       ${hasParams ? this._renderParams(urlParams) : ''}
     `;
@@ -409,6 +430,7 @@ class BinoControlPanel extends LitElement {
     if (param.type === 'number_range') {
       value2 = urlParams.get(param.name + '_max');
     }
+    if (value === '' && !param.allowEmpty) value = null;
     if (value === null && param.default !== undefined && param.default !== null) {
       value = param.default;
     }
@@ -416,6 +438,7 @@ class BinoControlPanel extends LitElement {
     value2 = value2 || '';
     var isMissing = this._errors.has(param.name);
     var fromServer = isMissing && this._serverMissing.has(param.name);
+    var refused = fromServer && this.invalidParams.find(p => p.name === param.name);
     var id = 'param-' + param.name;
     var describedBy = [
       param.description ? id + '-desc' : '',
@@ -426,17 +449,17 @@ class BinoControlPanel extends LitElement {
     return html`
       <div class="param-group ${fromServer ? 'missing' : ''}">
         <label class="param-label" for=${id}>
-          ${param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
+          ${param.label || param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
         </label>
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
-        ${this._buildInput(param, value, value2, isMissing, describedBy)}
-        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${errorText}</p>
+        ${this._buildInput(param, value, value2, isMissing, describedBy, refused)}
+        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${refused ? refused.reason : errorText}</p>
       </div>
     `;
   }
 
-  _buildInput(param, value, value2, isMissing, describedBy) {
+  _buildInput(param, value, value2, isMissing, describedBy, refused) {
     var type = param.type || 'string';
     var opts = param.options || {};
     var invalidClass = isMissing ? ' invalid' : '';
@@ -459,12 +482,41 @@ class BinoControlPanel extends LitElement {
           @keypress=${this._onKeypress} @input=${this._onInputChange}>`;
 
       case 'number_range': {
-        var minVal = opts.min !== undefined ? opts.min : 0;
-        var maxVal = opts.max !== undefined ? opts.max : 100;
-        var stepVal = opts.step !== undefined ? opts.step : 1;
+        var label = param.label || param.name;
         var shownMax = this._edits.get(param.name + '_max') ?? value2;
-        var curMin = shown !== '' ? parseFloat(shown) : minVal;
-        var curMax = shownMax !== '' ? parseFloat(shownMax) : maxVal;
+        // A slider needs both ends.
+        if (opts.min === undefined || opts.max === undefined) {
+          // The server names the refused end, or both as "5 to 3".
+          var badMax = refused && refused.value !== value;
+          var badMin = isMissing && !(badMax && refused.value === value2);
+          return html`
+            <div class="range-fields">
+              <input type="number" class="param-input${badMin ? ' invalid' : ''}"
+                id=${id} aria-label="${label} minimum"
+                name=${param.name} .value=${live(shown)}
+                data-required=${param.required} data-param=${param.name}
+                aria-required=${required} aria-invalid=${badMin ? 'true' : 'false'} aria-describedby=${desc}
+                placeholder=${param.default ?? ''}
+                min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
+                @keypress=${this._onKeypress} @input=${this._onInputChange}>
+              <span class="range-sep">to</span>
+              <input type="number" class="param-input${badMax ? ' invalid' : ''}"
+                id="${id}-max" aria-label="${label} maximum"
+                name="${param.name}_max" .value=${live(shownMax)}
+                data-required="false" data-param=${param.name}
+                aria-invalid=${badMax ? 'true' : 'false'} aria-describedby=${desc}
+                placeholder=${opts.max ?? ''}
+                min=${opts.min ?? ''} max=${opts.max ?? ''} step=${opts.step ?? ''}
+                @keypress=${this._onKeypress} @input=${this._onInputChange}>
+            </div>`;
+        }
+        var minVal = opts.min;
+        var maxVal = opts.max;
+        var stepVal = opts.step !== undefined ? opts.step : 1;
+        // The labels say what the sliders send, also for a refused value.
+        var position = (text, end) => isNaN(parseFloat(text)) ? end : Math.min(Math.max(parseFloat(text), minVal), maxVal);
+        var curMin = position(shown, minVal);
+        var curMax = position(shownMax, maxVal);
         // lit sets in this order: a value before min and max is cut to the browser default of 0 to 100.
         return html`
           <div class="range-slider-container">
@@ -475,14 +527,14 @@ class BinoControlPanel extends LitElement {
             </div>
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
-                id=${id} aria-label="${param.name} minimum"
+                id=${id} aria-label="${label} minimum"
                 name=${param.name}
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMin))}
                 data-required=${param.required} data-param=${param.name}
                 aria-invalid=${invalid} aria-describedby=${desc}
                 @input=${this._onRangeInput}>
               <input type="range" class="param-input range-slider range-max"
-                id="${id}-max" aria-label="${param.name} maximum"
+                id="${id}-max" aria-label="${label} maximum"
                 name="${param.name}_max"
                 min=${minVal} max=${maxVal} step=${stepVal} .value=${live(String(curMax))}
                 data-required="false" data-param=${param.name}
@@ -500,8 +552,8 @@ class BinoControlPanel extends LitElement {
             name=${param.name} data-required=${param.required} data-param=${param.name}
             aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
-            ${!param.required ? html`<option value="" .selected=${live(shown === '')}>-- Select --</option>` : ''}
-            ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value} (not in the list)</option>` : ''}
+            <option value="" .selected=${live(shown === '')}>${param.required ? 'Please choose' : '-- Select --'}</option>
+            ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value}${param.optionsFailed ? '' : ' (not in the list)'}</option>` : ''}
             ${items.map(item => html`
               <option value=${item.value} .selected=${live(shown === item.value)}>
                 ${item.label || item.value}

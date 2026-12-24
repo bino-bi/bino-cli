@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -383,6 +384,38 @@ func TestServeRoutes_CacheTTL(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// TestServeRoutes_ReadAt has the time when the data of the page was read. A page
+// from the cache keeps its time. The parameter form has none.
+func TestServeRoutes_ReadAt(t *testing.T) {
+	readAtRe := regexp.MustCompile(`"readAt":"([^"]*)"`)
+	for ttl, reused := range map[time.Duration]bool{time.Hour: true, 0: false} {
+		server, _ := newServeGateServer(t, writeServeGateProject(t), ttl)
+		readAt := func() time.Time {
+			m := readAtRe.FindStringSubmatch(server.body(t, "/", nil))
+			if m == nil {
+				t.Fatal("the page has no readAt")
+			}
+			at, err := time.Parse("2006-01-02T15:04:05.999Z", m[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+		start := time.Now().Truncate(time.Millisecond)
+		first := readAt()
+		if first.Before(start) || first.After(time.Now()) {
+			t.Errorf("ttl %s: the data was read at %s, the request came at %s", ttl, first, start)
+		}
+		time.Sleep(5 * time.Millisecond)
+		if second := readAt(); second.Equal(first) != reused {
+			t.Errorf("ttl %s: read at %s, the page before at %s", ttl, second, first)
+		}
+		if form := server.body(t, "/ask", nil); readAtRe.MatchString(form) {
+			t.Errorf("ttl %s: the parameter form has a readAt", ttl)
 		}
 	}
 }

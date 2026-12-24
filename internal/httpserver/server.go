@@ -23,6 +23,8 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +55,8 @@ type RequestInfo struct {
 	Path     string
 	RawQuery string
 	Query    url.Values
+
+	status *int // see SetStatus
 }
 
 // WithRequestInfo returns a new context with the request info attached.
@@ -66,6 +70,14 @@ func GetRequestInfo(ctx context.Context) RequestInfo {
 		return info
 	}
 	return RequestInfo{}
+}
+
+// SetStatus sets the HTTP status of the body that a ContentFunc returns. ctx is
+// the context of its request. The default is 200.
+func SetStatus(ctx context.Context, code int) {
+	if info := GetRequestInfo(ctx); info.status != nil {
+		*info.status = code
+	}
 }
 
 // HTTPError is an error that carries an HTTP status code.
@@ -90,6 +102,10 @@ func NewHTTPError(code int, message string) *HTTPError {
 //   - The request times out
 //   - The server is shutting down
 type ContentFunc func(context.Context) ([]byte, string, error)
+
+// ErrorPageFunc returns the HTML page for a path without content (status 404)
+// or with content that failed (500). The log has the same id.
+type ErrorPageFunc func(info RequestInfo, status int, id string) []byte
 
 // EmbeddingFunc renders a named document as a standalone HTML document with
 // no preview chrome (toolbar, modals, preview stylesheet, preview JS bundle).
@@ -188,9 +204,10 @@ type Server struct {
 	refreshErr     string // its error; empty when it succeeded
 	refreshPending bool   // a file change is queued or being rendered
 
-	contentMu sync.RWMutex
-	contentFn ContentFunc
-	routes    map[string]ContentFunc
+	contentMu   sync.RWMutex
+	contentFn   ContentFunc
+	routes      map[string]ContentFunc
+	errorPageFn ErrorPageFunc
 
 	embeddingMu       sync.RWMutex
 	embeddingFn       EmbeddingFunc
@@ -334,6 +351,14 @@ func (s *Server) SetContentFunc(fn ContentFunc) {
 	s.contentMu.Lock()
 	defer s.contentMu.Unlock()
 	s.contentFn = fn
+}
+
+// SetErrorPageFunc installs the function for the error pages of the root
+// handler. Without one it answers with plain text.
+func (s *Server) SetErrorPageFunc(fn ErrorPageFunc) {
+	s.contentMu.Lock()
+	defer s.contentMu.Unlock()
+	s.errorPageFn = fn
 }
 
 // SetEmbeddingFunc installs the function used to render /__embedding/{name}
@@ -993,18 +1018,32 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		// Set first so a shared cache does not keep an error response either.
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
-	fn, ok := s.lookupContentFunc(r.URL.Path)
-	if !ok || fn == nil {
-		http.NotFound(w, r)
-		return
-	}
-
-	// Inject request info into context for ContentFunc to access query params
+	status := http.StatusOK
 	reqInfo := RequestInfo{
 		Path:     r.URL.Path,
 		RawQuery: r.URL.RawQuery,
 		Query:    r.URL.Query(),
+		status:   &status,
 	}
+	s.contentMu.RLock()
+	errorPage := s.errorPageFn
+	s.contentMu.RUnlock()
+
+	fn, ok := s.lookupContentFunc(r.URL.Path)
+	if !ok || fn == nil {
+		// Nobody sees a page in the place of an image, and a report can ask for
+		// an image by its name before it knows the address.
+		if errorPage == nil || strings.HasPrefix(r.Header.Get("Accept"), "image/") {
+			http.NotFound(w, r)
+			return
+		}
+		id := newErrorID()
+		s.cfg.Logger.Infof("no page at %.200q, error ID %s", r.URL.Path, id)
+		writeContent(w, http.StatusNotFound, htmlContentType, errorPage(reqInfo, http.StatusNotFound, id))
+		return
+	}
+
+	// Inject request info into context for ContentFunc to access query params
 	ctx := WithRequestInfo(r.Context(), reqInfo)
 
 	body, contentType, err := fn(ctx)
@@ -1022,19 +1061,39 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		http.Error(w, "failed to render content", http.StatusInternalServerError)
-		if s.cfg.Public && ctx.Err() != nil { // the visitor is gone
-			s.cfg.Logger.Debugf("content function canceled: %v", err)
+		if errorPage == nil || ctx.Err() != nil {
+			http.Error(w, "failed to render content", http.StatusInternalServerError)
+			if s.cfg.Public && ctx.Err() != nil { // the visitor is gone
+				s.cfg.Logger.Debugf("content function canceled: %v", err)
+				return
+			}
+			s.cfg.Logger.Errorf("content function failed: %v", err)
 			return
 		}
-		s.cfg.Logger.Errorf("content function failed: %v", err)
+		id := newErrorID()
+		s.cfg.Logger.Errorf("page %q failed, error ID %s: %v", r.URL.Path, id, err)
+		writeContent(w, http.StatusInternalServerError, htmlContentType, errorPage(reqInfo, http.StatusInternalServerError, id))
 		return
 	}
 	if contentType == "" {
 		contentType = "text/plain; charset=utf-8"
 	}
+	writeContent(w, status, contentType, body)
+}
+
+const htmlContentType = "text/html; charset=utf-8"
+
+func writeContent(w http.ResponseWriter, status int, contentType string, body []byte) {
 	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+// newErrorID returns 8 random hex characters.
+func newErrorID() string {
+	var id [4]byte
+	_, _ = rand.Read(id[:]) // it never fails
+	return hex.EncodeToString(id[:])
 }
 
 func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
