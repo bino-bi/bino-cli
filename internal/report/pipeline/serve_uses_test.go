@@ -174,6 +174,66 @@ func TestServe_DataErr(t *testing.T) {
 	}
 }
 
+// sqlPlugin is a plugin whose DataSource kind View has its SQL in the spec.
+type sqlPlugin struct{}
+
+func (p sqlPlugin) DataSourcePlugin(kind string) (datasource.PluginCollector, bool) {
+	return p, kind == "View"
+}
+
+func (sqlPlugin) CollectDataSource(_ context.Context, _ string, spec []byte, _ map[string]string, _ string) (*datasource.PluginCollectResult, error) {
+	var view struct{ SQL string }
+	err := json.Unmarshal(spec, &view)
+	return &datasource.PluginCollectResult{DuckDBExpression: view.SQL}, err
+}
+
+// TestServe_PluginExpression has a plugin that answers with SQL, which can read
+// any DataSource of the project. The page that binds it gets the rows, and what
+// the page does not need can be broken.
+func TestServe_PluginExpression(t *testing.T) {
+	t.Setenv("BINO_DATA_URL", "")
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "sales.csv"), []byte("category,ac1\nBerlin,1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for bound, want := range map[string]string{ // the error, "" when the page has the rows
+		"sales":        "",
+		"view":         "",
+		"view_of_view": "",
+		"no_table":     "DataSource no_table (plugin-expression)",
+		"view_orders":  "DataSource orders: gateway nowhere",
+	} {
+		t.Run(bound, func(t *testing.T) {
+			result, err := RenderHTMLFrameAndContext(context.Background(), []config.Document{
+				usesDoc("DataSource", "sales", `{"type": "csv", "path": "`+filepath.ToSlash(filepath.Join(workdir, "sales.csv"))+`"}`),
+				usesDoc("DataSource", "orders", `{"type": "gateway", "gateway": "nowhere", "query": "SELECT 1"}`),
+				usesDoc("DataSet", "unused", `{"query": "SELECT * FROM orders"}`),
+				usesDoc("View", "view", `{"sql": "SELECT * FROM sales"}`),
+				usesDoc("View", "view_of_view", `{"sql": "SELECT * FROM view"}`),
+				usesDoc("View", "view_orders", `{"sql": "SELECT * FROM orders"}`),
+				usesDoc("View", "no_table", `{"sql": "SELECT * FROM missing"}`),
+				usesDoc("LayoutPage", "main", `{"children": [{"kind": "Table", "spec": {"dataset": "$`+bound+`"}}]}`),
+			}, RenderOptions{Workdir: workdir, Mode: RenderModeServe, EngineVersion: "v1.0.0",
+				PluginOptions: &render.PluginOptions{CollectOptions: &datasource.CollectOptions{PluginRouter: sqlPlugin{}}}})
+			if err == nil {
+				err = result.DataErr
+			}
+			if want != "" {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want %q", err, want)
+				}
+				return
+			}
+			if err != nil || len(result.Diagnostics) > 0 {
+				t.Errorf("error = %v, diagnostics = %v", err, result.Diagnostics)
+			}
+			if !strings.Contains(string(result.ContextHTML), "<bn-datasource name='"+bound+"'") {
+				t.Errorf("the page has no rows of %s:\n%s", bound, result.ContextHTML)
+			}
+		})
+	}
+}
+
 // TestPreview_DataSourceLosesItsFile renders twice on one session, as preview
 // does after a change. The second page has no rows, and a message says why.
 func TestPreview_DataSourceLosesItsFile(t *testing.T) {

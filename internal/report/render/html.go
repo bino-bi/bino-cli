@@ -466,8 +466,8 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 // i18n-namespace attribute on <bn-context>, from which the engine resolves it at runtime for
 // every component without a nearer provider.
 // In ModeServe the context carries only the DataSets and DataSources that the
-// rendered components bind, and no other DataSource is read; other modes keep
-// every DataSet.
+// rendered components bind, and no other DataSource is read (see
+// datasource.CollectOptions.Bound); other modes keep every DataSet.
 func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderOrientation string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
 	if locale == "" {
 		locale = defaultLocale
@@ -488,8 +488,8 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 
 	diags := existingDiags
 	var sources []datasource.Result
-	collect := func(docs []config.Document) error {
-		collected, collectDiags, err := datasource.Collect(ctx, docs, collectOpts)
+	collect := func(opts *datasource.CollectOptions) error {
+		collected, collectDiags, err := datasource.Collect(ctx, docs, opts)
 		diags = append(diags, collectDiags...)
 		if err != nil {
 			return fmt.Errorf("render: collect datasources: %w", err)
@@ -498,7 +498,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		return nil
 	}
 	if mode != ModeServe {
-		if err := collect(docs); err != nil {
+		if err := collect(collectOpts); err != nil {
 			return FrameResult{}, diags, err
 		}
 	}
@@ -604,9 +604,12 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 	var dataErr error
 	if rc.dataRefs != nil {
 		before := len(diags)
-		if err := collect(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
-			return doc.Kind == "DataSource" && !rc.dataRefs["$"+doc.Name]
-		})); err != nil {
+		var opts datasource.CollectOptions
+		if collectOpts != nil {
+			opts = *collectOpts // all renders share them
+		}
+		opts.Bound = func(name string) bool { return rc.dataRefs["$"+name] }
+		if err := collect(&opts); err != nil {
 			return FrameResult{}, diags, err
 		}
 		for _, d := range diags[before:] {

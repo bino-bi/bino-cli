@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -501,15 +502,12 @@ func gatewayReadBy(docs []config.Document) func(name string) bool {
 			texts = append(texts, queries...)
 		}
 	}
-	return func(name string) bool {
-		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
-		for _, t := range texts {
-			if re.MatchString(t) {
-				return true
-			}
-		}
-		return false
-	}
+	return func(name string) bool { return namedIn(texts, name) }
+}
+
+func namedIn(texts []string, name string) bool {
+	re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
+	return slices.ContainsFunc(texts, re.MatchString)
 }
 
 // appendStrings appends every string value in a decoded JSON document.

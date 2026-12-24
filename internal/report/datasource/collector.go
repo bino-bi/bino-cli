@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/pkg/duckdb"
@@ -58,6 +59,17 @@ type CollectOptions struct {
 
 	// ProjectRoot is the project root directory, passed to plugins.
 	ProjectRoot string
+
+	// Bound reports which DataSources the caller needs. The others are not
+	// read, but for those that the SQL of a bound plugin source names. Nil
+	// means all.
+	Bound func(name string) bool
+}
+
+// pluginExprResult is a plugin result that needs DuckDB to resolve.
+type pluginExprResult struct {
+	name       string
+	expression string
 }
 
 // Collect evaluates all DataSource documents. Inline sources are returned
@@ -83,17 +95,15 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 		diags        []Diagnostic
 		results      []Result
 		externalDocs []datasourceItem
-		needsDuckDB  bool
 	)
 
-	// Plugin expression results that need DuckDB to resolve.
-	type pluginExprResult struct {
-		name       string
-		expression string
-	}
 	var pluginExprResults []pluginExprResult
 
-	gatewayRead := gatewayReadBy(docs)
+	bound, gatewayRead := func(string) bool { return true }, gatewayReadBy(docs)
+	var viewOpts *ViewsOptions
+	if opts != nil && opts.Bound != nil {
+		bound, gatewayRead, viewOpts = opts.Bound, opts.Bound, &ViewsOptions{GatewayAll: true}
+	}
 
 	// Collect all DataSource documents and separate inline from external
 	for _, doc := range docs {
@@ -108,7 +118,6 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 					}
 					if result.DuckDBExpression != "" {
 						// Plugin returned a SQL expression - needs DuckDB to resolve.
-						needsDuckDB = true
 						pluginExprResults = append(pluginExprResults, pluginExprResult{
 							name:       result.Name,
 							expression: result.DuckDBExpression,
@@ -118,6 +127,9 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 					}
 				}
 			}
+			continue
+		}
+		if !bound(doc.Name) {
 			continue
 		}
 
@@ -148,7 +160,6 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 		}
 
 		// External source - will need DuckDB
-		needsDuckDB = true
 		externalDocs = append(externalDocs, datasourceItem{
 			name: doc.Name,
 			spec: spec,
@@ -156,8 +167,10 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 		})
 	}
 
+	docs, pluginExprResults = readFor(bound, docs, pluginExprResults)
+
 	// If no external sources, we're done
-	if !needsDuckDB {
+	if len(externalDocs) == 0 && len(pluginExprResults) == 0 {
 		return results, diags, nil
 	}
 
@@ -179,7 +192,7 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 
 	// Register external DataSources as views
 	// Note: inline sources are handled directly above and don't need views here
-	viewDiags, err := RegisterViews(ctx, session, docs, nil)
+	viewDiags, err := RegisterViews(ctx, session, docs, viewOpts)
 	if err != nil {
 		return results, append(diags, viewDiags...), err
 	}
@@ -224,6 +237,9 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 			diags = append(diags, diagnostic(pe.name, "plugin-expression", err))
 			continue
 		}
+		if !bound(pe.name) {
+			continue
+		}
 		data, err := QueryView(ctx, db, session, pe.name)
 		if err != nil {
 			diags = append(diags, diagnostic(pe.name, "plugin-expression-query", err))
@@ -233,6 +249,23 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	}
 
 	return results, diags, nil
+}
+
+// readFor returns docs and exprs without the sources that neither are bound nor
+// have their name in the SQL of a plugin source that is needed.
+func readFor(bound func(name string) bool, docs []config.Document, exprs []pluginExprResult) ([]config.Document, []pluginExprResult) {
+	var texts []string
+	read := func(name string) bool { return bound(name) || namedIn(texts, name) }
+	for i, pe := range slices.Backward(exprs) { // the SQL can only read the ones before it
+		if read(pe.name) {
+			texts = append(texts, pe.expression)
+		} else {
+			exprs = slices.Delete(exprs, i, i+1)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		return doc.Kind == "DataSource" && !read(doc.Name)
+	}), exprs
 }
 
 type datasourceItem struct {
