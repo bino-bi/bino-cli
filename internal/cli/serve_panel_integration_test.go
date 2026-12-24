@@ -1,0 +1,263 @@
+//go:build integration
+
+package cli
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
+)
+
+// serveSelectPages serves the routes of the panel tests. The report of a page is the
+// value of REGION, YEAR and NOTE that the server used, so a test can compare it
+// with the value that the panel shows.
+func serveSelectPages(t *testing.T) *httptest.Server {
+	t.Helper()
+	selectParam := func(name, def string, values ...string) config.LiveQueryParamSpec {
+		// The DataSet does not exist. So any value is allowed, and the panel shows the items.
+		p := config.LiveQueryParamSpec{Name: name, Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "none"}}
+		if def != "" {
+			p.Default = &def
+		}
+		for _, v := range values {
+			p.Options.Items = append(p.Options.Items, config.LiveQueryParamOptionItem{Value: v})
+		}
+		return p
+	}
+	region := selectParam("REGION", "EU", "EU", "US")
+	years := selectParam("YEAR", "", "2024", "2025")
+	years.Optional = true
+	from := "100"
+	field := func(name, paramType, def string) config.LiveQueryParamSpec {
+		return config.LiveQueryParamSpec{Name: name, Type: paramType, Default: &def}
+	}
+	routes := map[string]config.LiveRouteSpec{
+		"/a":     {Title: "A", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/b":     {Title: "B", QueryParams: []config.LiveQueryParamSpec{region}},
+		"/other": {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
+		"/years": {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
+		"/need":  {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
+		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
+		}},
+		"/steps": {Title: "Steps", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(1000), Step: f64(5)}}, region,
+		}},
+		"/fields": {Title: "Fields", QueryParams: []config.LiveQueryParamSpec{
+			field("NOTE", "string", "n0"), field("COUNT", "number", "5"), field("DAY", "date", "2024-01-15"), field("AT", "date_time", "2024-01-15T10:30"),
+			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
+		}},
+	}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: routes}}
+	mux := http.NewServeMux()
+	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	for path, route := range routes {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
+			if !got.IsValid() {
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, serve.DatasetOptions{}, ""))
+				return
+			}
+			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s%s%s</p></bn-context>`, got.Params["REGION"], got.Params["YEAR"], got.Params["NOTE"])
+			_, _ = w.Write(serve.BuildHTML(r.Context(), serve.WithStyles(shellFrame(path)), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, "", nil, nil, nil))
+		})
+	}
+	return httptest.NewServer(mux)
+}
+
+func TestIntegration_ControlPanelSelect(t *testing.T) {
+	const (
+		apply   = panelJS + `.shadowRoot.querySelector('.apply-btn').click();`
+		back    = `history.back();`
+		forward = `history.forward();`
+		// Editing another field, a load that starts and the sidebar toggle draw the panel again.
+		redraw = `(async () => { const p = ` + panelJS + `; p.setLoading(true); await p.updateComplete; p.setLoading(false); await p.updateComplete; })();`
+		// The next load waits until endLoad or failLoad is called.
+		holdLoad = `(() => { const f = window.fetch; window.fetch = (...args) => new Promise((ok, fail) => {
+			window.endLoad = () => { window.fetch = f; ok(f(...args)); };
+			window.failLoad = () => { window.fetch = f; fail(new Error('test')); }; }); })();`
+	)
+	set := func(name, value string) string {
+		return `(() => { const el = ` + panelJS + `.shadowRoot.querySelector('[name=` + name + `]'); el.value = '` + value + `';
+			el.dispatchEvent(new Event('input', {bubbles: true, composed: true})); })();`
+	}
+	menu := func(title string) string {
+		return `[...` + panelJS + `.shadowRoot.querySelectorAll('.route-list a')].find(a => a.textContent === '` + title + `').click();`
+	}
+
+	editFields := set("NOTE", "zz") + set("COUNT", "7") + set("DAY", "2025-02-20") + set("AT", "2025-02-20T08:00") + set("LIMIT", "3") + set("UNTIL", "2025-12-31")
+
+	// fields is what each field shows: the text of the selected entry or the value. A range has its two labels first.
+	type step struct{ do, url, report, fields string }
+	tests := []struct {
+		name  string
+		start string
+		steps []step
+	}{
+		{"back and forward", "/a", []step{
+			{"", "/a", "EU", "EU"},
+			{set("REGION", "US") + apply, "/a?REGION=US", "US", "US"},
+			{back, "/a", "EU", "EU"},
+			{forward, "/a?REGION=US", "US", "US"},
+			{back, "/a", "EU", "EU"},
+		}},
+		{"route with another list", "/years?YEAR=2025", []step{
+			{"", "/years?YEAR=2025", "2025", "2025"},
+			{menu("A"), "/a", "EU", "EU"},
+			{set("REGION", "US") + apply, "/a?REGION=US", "US", "US"},
+			{menu("Years"), "/years", "", "-- Select --"},
+			{back, "/a?REGION=US", "US", "US"},
+			{back, "/a", "EU", "EU"},
+			{back, "/years?YEAR=2025", "2025", "2025"},
+		}},
+		{"picked but not applied before a click in the menu", "/a", []step{
+			{set("REGION", "US"), "/a", "EU", "US"},
+			{menu("B"), "/b", "EU", "EU"},
+			{set("REGION", "US"), "/b", "EU", "US"},
+			{menu("B"), "/b", "EU", "EU"},
+		}},
+		{"value that is not in the list", "/a?REGION=XX", []step{
+			{"", "/a?REGION=XX", "XX", "XX (not in the list)"},
+			{set("REGION", "US"), "/a?REGION=XX", "XX", "US"},
+			{set("REGION", "XX") + apply, "/a?REGION=XX", "XX", "XX (not in the list)"},
+			{menu("A"), "/a", "EU", "EU"},
+			{back, "/a?REGION=XX", "XX", "XX (not in the list)"},
+		}},
+		{"a pick stays until a page is loaded", "/need", []step{
+			{"", "/need", "", "EU, 2024"},
+			{set("REGION", "US"), "/need", "", "US, 2024"},
+			{set("YEAR", "2025"), "/need", "", "US, 2025"},
+			{redraw, "/need", "", "US, 2025"},
+			{apply, "/need?REGION=US&YEAR=2025", "US2025", "US, 2025"},
+			{back, "/need", "", "EU, 2024"},
+		}},
+		{"select below a moved range", "/range", []step{
+			{set("FROM", "400") + set("REGION", "US") + apply, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},
+			{back, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{forward, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},
+		}},
+		{"back that loads and then fails", "/a?REGION=US", []step{
+			{menu("Other"), "/other", "A", "A"},
+			{holdLoad + back, "/a?REGION=US", "A", "A (loading)"},
+			{set("REGION", "B"), "/a?REGION=US", "A", "B (loading)"},
+			{`failLoad();`, "/a?REGION=US", "", "B"},
+			{redraw, "/a?REGION=US", "", "B"},
+			{apply, "/other?REGION=B", "B", "B"},
+		}},
+		{"apply after a failed back", "/a?REGION=US", []step{
+			{menu("Other"), "/other", "A", "A"},
+			{holdLoad + back, "/a?REGION=US", "A", "A (loading)"},
+			{`failLoad();`, "/a?REGION=US", "", "A"},
+			{apply, "/other?REGION=A", "A", "A"},
+		}},
+		{"edited but not applied in every type of field", "/fields", []step{
+			{"", "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},
+			{editFields, "/fields", "n0", "zz, 7, 2025-02-20, 2025-02-20T08:00, 3, 2025-12-31"},
+			{redraw, "/fields", "n0", "zz, 7, 2025-02-20, 2025-02-20T08:00, 3, 2025-12-31"},
+			{menu("Fields"), "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},
+			{set("NOTE", "n1") + apply, "/fields?NOTE=n1&COUNT=5&DAY=2024-01-15&AT=2024-01-15T10%3A30", "n1", "n1, 5, 2024-01-15, 2024-01-15T10:30, , "},
+			{editFields, "/fields?NOTE=n1&COUNT=5&DAY=2024-01-15&AT=2024-01-15T10%3A30", "n1", "zz, 7, 2025-02-20, 2025-02-20T08:00, 3, 2025-12-31"},
+			{back, "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},
+			{set("NOTE", "") + apply, "/fields?COUNT=5&DAY=2024-01-15&AT=2024-01-15T10%3A30", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},
+		}},
+		{"edited while the page loads", "/fields", []step{
+			{holdLoad + menu("Fields"), "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, ,  (loading)"},
+			{editFields, "/fields", "n0", "zz, 7, 2025-02-20, 2025-02-20T08:00, 3, 2025-12-31 (loading)"},
+			{`endLoad();`, "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},
+			{holdLoad + menu("Range"), "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, ,  (loading)"},
+			{`endLoad();`, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{holdLoad + menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU (loading)"},
+			{set("FROM", "300") + set("FROM_max", "500") + set("REGION", "US"), "/range", "EU", "300 to 500, 300, 500, US (loading)"},
+			{`endLoad();`, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+		}},
+		{"range that is moved but not applied", "/range", []step{
+			{set("FROM", "700"), "/range", "EU", "700 to 1000, 700, 1000, EU"},
+			{set("FROM_max", "800"), "/range", "EU", "700 to 800, 700, 800, EU"},
+			{redraw, "/range", "EU", "700 to 800, 700, 800, EU"},
+			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{set("FROM_max", "800") + apply, "/range?FROM=100&FROM_max=800&REGION=EU", "EU", "100 to 800, 100, 800, EU"},
+			{set("FROM", "200") + set("FROM_max", "300"), "/range?FROM=100&FROM_max=800&REGION=EU", "EU", "200 to 300, 200, 300, EU"},
+			{back, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+		}},
+		{"range sliders do not cross", "/range", []step{
+			{set("FROM_max", "600") + set("FROM", "900"), "/range", "EU", "600 to 600, 600, 600, EU"},
+			{redraw, "/range", "EU", "600 to 600, 600, 600, EU"},
+			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{set("FROM", "300") + set("FROM_max", "0"), "/range", "EU", "300 to 300, 300, 300, EU"},
+			{redraw + apply, "/range?FROM=300&FROM_max=300&REGION=EU", "EU", "300 to 300, 300, 300, EU"},
+		}},
+		{"range that ends above 100", "/range", []step{
+			{"", "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{set("REGION", "US") + apply, "/range?FROM=100&FROM_max=1000&REGION=US", "US", "100 to 1000, 100, 1000, US"},
+		}},
+		{"range with another min and step after a click in the menu", "/range", []step{
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Range"), "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{back, "/range", "EU", "100 to 1000, 100, 1000, EU"},
+			{menu("Steps"), "/steps", "EU", "100 to 1000, 100, 1000, EU"},
+			{apply, "/steps?FROM=100&FROM_max=1000&REGION=EU", "EU", "100 to 1000, 100, 1000, EU"},
+		}},
+		{"link with a range above 100", "/range?FROM=300&FROM_max=800", []step{
+			{"", "/range?FROM=300&FROM_max=800", "EU", "300 to 800, 300, 800, EU"},
+			{apply, "/range?FROM=300&FROM_max=800&REGION=EU", "EU", "300 to 800, 300, 800, EU"},
+		}},
+	}
+
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, done := a11yBrowser(t, srv.URL+tt.start, 1200)
+			defer done()
+			waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+			for i, s := range tt.steps {
+				if s.do != "" {
+					evalVoid(ctx, t, s.do)
+				}
+				want := fmt.Sprintf("%s | %s | %s", s.url, s.report, s.fields)
+				var got string
+				for deadline := time.Now().Add(5 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					got = evalJS[string](ctx, t, `(() => {
+						const root = `+panelJS+`.shadowRoot;
+						const fields = [...root.querySelectorAll('.range-values, .param-input')].map(f =>
+							f.selectedOptions ? f.selectedOptions[0]?.textContent.trim() : f.value ?? [...f.querySelectorAll('.range-value')].map(l => l.textContent).join(' to '));
+						return [location.pathname + location.search, document.querySelector('#r')?.textContent || '',
+							fields.join(', ') + (root.querySelector('.apply-btn').disabled ? ' (loading)' : '')].join(' | ');
+					})()`)
+				}
+				if got != want {
+					t.Fatalf("step %d:\n got %s\nwant %s", i+1, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A half typed number or date has no value, like a field that the page has no value for.
+func TestIntegration_ControlPanelHalfTypedValue(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx, done := a11yBrowser(t, srv.URL+"/fields", 1200)
+	defer done()
+	waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+	for name, key := range map[string]string{"LIMIT": "-", "UNTIL": "1"} {
+		field := panelJS + `.shadowRoot.getElementById('param-` + name + `')`
+		evalVoid(ctx, t, field+`.focus()`)
+		pressKey(ctx, t, key)
+		waitTrue(ctx, t, field+`.validity.badInput`)
+		rerenderPanel(ctx, t)
+		if !evalJS[bool](ctx, t, field+`.validity.badInput`) {
+			t.Errorf("%s: drawing the panel again removed the half typed value", name)
+		}
+		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._navigateTo('/fields')`)
+		waitTrue(ctx, t, `!`+field+`.validity.badInput`)
+	}
+}

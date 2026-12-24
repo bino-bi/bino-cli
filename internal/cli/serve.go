@@ -150,16 +150,7 @@ Environment knobs:
 				return ConfigErrorf("LiveReportArtefact %q not found; available: %s", live, strings.Join(available, ", "))
 			}
 
-			// Query params have no value yet, so they are no missing env vars.
-			excludeNames := liveArtefact.Spec.QueryParamNames()
-
-			// Also exclude LayoutPage param names (they're resolved at render time)
-			for name := range config.CollectLayoutPageParamNames(docs) {
-				excludeNames[name] = struct{}{}
-			}
-
-			// Check for missing env vars - exclude query params and layout page params
-			if err := config.CheckMissingEnvVarsExcluding(docs, excludeNames); err != nil {
+			if err := checkServeParams(ctx, *liveArtefact, docs, env.PluginRegistry); err != nil {
 				return ConfigError(err)
 			}
 
@@ -335,8 +326,8 @@ type serveRequest struct {
 const serveContentType = "text/html; charset=utf-8"
 
 // handle answers a request: the parameter form when a value is missing or not
-// allowed, else the page. draw renders the page from the documents of the request.
-func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[string]string) string, draw func(docs []config.Document, values config.QueryValues) (pipeline.FrameRenderResult, error)) (body []byte, contentType string, err error) {
+// allowed, else the page.
+func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[string]string) string) (body []byte, contentType string, err error) {
 	cfg := r.cfg
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
@@ -344,7 +335,11 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		return r.form(ctx, reqInfo, validation.MissingNames)
 	}
 	page := func(entry *serveRenderEntry, docs []config.Document) ([]byte, string, error) {
-		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, cfg.Workdir, docs, cfg.Session), serveContentType, nil
+		constraintCtx, err := r.optionContext(docs)
+		if err != nil {
+			return nil, "", err
+		}
+		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, cfg.Workdir, docs, constraintCtx, cfg.Session), serveContentType, nil
 	}
 
 	key := cacheKey(validation.Params)
@@ -356,7 +351,7 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		return page(entry, docs)
 	}
 
-	docs, err := r.templates.Fill(ctx, validation.Values, r.routeSpec.Artifact)
+	docs, err := r.runDocs(ctx, validation.Values)
 	var result pipeline.FrameRenderResult
 	if err == nil {
 		if cfg.HostService != nil {
@@ -366,7 +361,17 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 			}
 			cfg.HostService.SetDocuments(plugin.DocumentsFromConfig(hostDocs))
 		}
-		result, err = draw(docs, validation.Values)
+		result, err = r.draw(ctx, docs, validation.Values, pipeline.FrameRenderOptions{
+			QueryLogger:        cfg.QueryLogger,
+			EngineVersion:      cfg.EngineVersion,
+			Session:            cfg.Session,
+			PluginOptions:      cfg.PluginOptions,
+			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
+			PostDatasetHook:    cfg.PostDatasetHook,
+		})
+		if err == nil {
+			err = result.DataErr
+		}
 	}
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
@@ -388,7 +393,9 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		assets:      result.LocalAssets,
 		emitted:     result.EmittedData,
 	}
-	r.cache.Set(key, entry)
+	if ctx.Err() == nil { // a canceled render can have gaps
+		r.cache.Set(key, entry)
+	}
 	return page(entry, docs)
 }
 
@@ -415,7 +422,11 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 		if err != nil {
 			return nil, "", err
 		}
-		options := serve.ResolveDatasetOptions(ctx, r.cfg.Workdir, docs, r.routeSpec, r.cfg.Session)
+		constraintCtx, err := r.optionContext(docs)
+		if err != nil {
+			return nil, "", err
+		}
+		options := serve.ResolveDatasetOptions(ctx, r.cfg.Workdir, docs, constraintCtx, r.routeSpec, r.cfg.Session)
 		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, options, r.cfg.EngineVersion), serveContentType, nil
 	}
 }
@@ -425,10 +436,64 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 func (r *serveRequest) optionDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
 	for _, p := range r.routeSpec.QueryParams {
 		if p.Options != nil && p.Options.Dataset != "" {
-			return r.templates.Fill(ctx, values, r.routeSpec.Artifact)
+			return r.runDocs(ctx, values)
 		}
 	}
 	return r.cfg.BaseDocs, nil
+}
+
+// runDocs returns the documents of fill for a run on the shared session.
+func (r *serveRequest) runDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+	// What this request does not have can be there from the last run.
+	if err := datasource.Unregister(ctx, r.cfg.Session, r.cfg.lastRun); err != nil {
+		return nil, err
+	}
+	docs, err := r.fill(ctx, values)
+	if err == nil {
+		r.cfg.lastRun = docs
+	}
+	return docs, err
+}
+
+// fill returns the documents with the values of a request to the route.
+func (r *serveRequest) fill(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+	kind, name := r.artefactName()
+	return r.templates.Fill(ctx, values, kind, name)
+}
+
+// artefactName names the document that the constraints on the route are checked
+// against.
+func (r *serveRequest) artefactName() (kind, name string) {
+	if r.routeSpec.Artifact != "" {
+		return "ReportArtefact", r.routeSpec.Artifact
+	}
+	return "LiveReportArtefact", r.cfg.LiveArtefact.Document.Name
+}
+
+// artefactDoc returns the document of artefactName from docs.
+func (r *serveRequest) artefactDoc(docs []config.Document) (config.Document, error) {
+	kind, name := r.artefactName()
+	i := slices.IndexFunc(docs, func(doc config.Document) bool { return doc.Kind == kind && doc.Name == name })
+	if i < 0 {
+		return config.Document{}, fmt.Errorf("%s %s not found", kind, name)
+	}
+	return docs[i], nil
+}
+
+// optionContext returns what the constraints of docs are checked against for
+// the options of a select. A constraint that cannot be evaluated is an error of
+// the page, not of its options.
+func (r *serveRequest) optionContext(docs []config.Document) (*spec.ConstraintContext, error) {
+	doc, err := r.artefactDoc(docs)
+	if err != nil {
+		return nil, err
+	}
+	constraintCtx, err := config.ServeConstraintContext(doc)
+	if err != nil {
+		return nil, err
+	}
+	constraintCtx.KeepUnknown = true
+	return constraintCtx, nil
 }
 
 // serveRouteConfig holds configuration for setting up serve routes.
@@ -454,6 +519,10 @@ type serveRouteConfig struct {
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
 	PWA *serve.PWAContent
+
+	// lastRun are the documents of the last run on Session. A name in them can
+	// hold a request value.
+	lastRun []config.Document
 }
 
 // serveRouteSetup holds the results of route setup.
@@ -465,10 +534,11 @@ type serveRouteSetup struct {
 // setupServeRoutes builds the route map and root content function from a LiveReportArtefact.
 func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	// The manifests are parsed once. Requests only fill in their values.
-	templates, err := config.NewRequestTemplates(cfg.BaseDocs, cfg.LiveArtefact.Spec.QueryParamNames(), cfg.KindProvider)
+	templates, err := config.NewRequestTemplates(cfg.BaseDocs, cfg.LiveArtefact.Spec.QueryParamNames(), nil, cfg.KindProvider)
 	if err != nil {
 		return nil, err
 	}
+	cfg.lastRun = cfg.BaseDocs // the run that collects the assets at the start
 	renderCache := newServeRenderCache()
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
@@ -491,6 +561,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			answer = request.artefact
 		}
 		routeMap[path] = func(reqCtx context.Context) ([]byte, string, error) {
+			reqCtx = logx.WithLogger(reqCtx, cfg.Logger)
 			if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
 				return nil, "", err
 			}
@@ -594,9 +665,7 @@ func collectServeAssets(
 			}
 			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
 		} else {
-			renderResult, err := pipeline.RenderHTMLFrameAndContext(ctx, docs, pipeline.RenderOptions{
-				Workdir:            watchDir,
-				Mode:               pipeline.RenderModeServe,
+			renderResult, err := pipeline.RenderPagesFrameAndContext(ctx, watchDir, docs, liveArtefact.Document, liveArtefact.Spec.Language, route.LayoutPages, pipeline.FrameRenderOptions{
 				EngineVersion:      engineVersion,
 				Session:            session,
 				PluginOptions:      pluginOpts,
@@ -703,25 +772,7 @@ func (r *serveRequest) artefact(ctx context.Context) (body []byte, contentType s
 	name := r.routeSpec.Artifact
 	// The default of one route can be a request value on another one.
 	cacheKey := func(params map[string]string) string { return r.routePath + " " + buildCacheKey(name, params) }
-	return r.handle(ctx, cacheKey, func(docs []config.Document, _ config.QueryValues) (pipeline.FrameRenderResult, error) {
-		artefacts, err := config.CollectArtefacts(docs)
-		if err != nil {
-			return pipeline.FrameRenderResult{}, err
-		}
-		i := slices.IndexFunc(artefacts, func(a config.Artifact) bool { return a.Document.Name == name })
-		if i < 0 {
-			return pipeline.FrameRenderResult{}, fmt.Errorf("artefact %s not found", name)
-		}
-		cfg := r.cfg
-		return pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, cfg.Workdir, docs, artefacts[i], spec.ModeServe, pipeline.FrameRenderOptions{
-			QueryLogger:        cfg.QueryLogger,
-			EngineVersion:      cfg.EngineVersion,
-			Session:            cfg.Session,
-			PluginOptions:      cfg.PluginOptions,
-			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
-			PostDatasetHook:    cfg.PostDatasetHook,
-		})
-	})
+	return r.handle(ctx, cacheKey)
 }
 
 // layoutPages answers a request to a route with layoutPages.
@@ -731,36 +782,37 @@ func (r *serveRequest) layoutPages(ctx context.Context) (body []byte, contentTyp
 	cacheKey := func(params map[string]string) string {
 		return r.routePath + " " + buildLayoutPagesCacheKey(r.routeSpec.LayoutPages, params)
 	}
-	return r.handle(ctx, cacheKey, func(docs []config.Document, values config.QueryValues) (pipeline.FrameRenderResult, error) {
-		cfg := r.cfg
-		// Select the route's pages like a ReportArtefact does: globs, entry
-		// params, a page listed more than once, and route order.
-		refs := r.templates.LayoutPages(cfg.LiveArtefact.Document.Name, r.routePath, r.routeSpec.LayoutPages, values)
-		selected, err := pipeline.SelectLayoutPages(withQueryParamDefaults(selectablePages(docs, cfg.BaseDocs), values), refs)
+	return r.handle(ctx, cacheKey)
+}
+
+// draw renders the route from docs, the documents with values.
+func (r *serveRequest) draw(ctx context.Context, docs []config.Document, values config.QueryValues, opts pipeline.FrameRenderOptions) (pipeline.FrameRenderResult, error) {
+	cfg := r.cfg
+	if name := r.routeSpec.Artifact; name != "" {
+		artefacts, err := config.CollectArtefacts(docs)
 		if err != nil {
 			return pipeline.FrameRenderResult{}, err
 		}
-		return pipeline.RenderHTMLFrameAndContext(ctx, selected, pipeline.RenderOptions{
-			Workdir:            cfg.Workdir,
-			Mode:               pipeline.RenderModeServe,
-			EngineVersion:      cfg.EngineVersion,
-			QueryLogger:        cfg.QueryLogger,
-			Session:            cfg.Session,
-			PluginOptions:      cfg.PluginOptions,
-			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
-			PostDatasetHook:    cfg.PostDatasetHook,
-		})
-	})
+		i := slices.IndexFunc(artefacts, func(a config.Artifact) bool { return a.Document.Name == name })
+		if i < 0 {
+			return pipeline.FrameRenderResult{}, fmt.Errorf("artefact %s not found", name)
+		}
+		return pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, cfg.Workdir, docs, artefacts[i], spec.ModeServe, opts)
+	}
+	live, err := r.artefactDoc(docs)
+	if err != nil {
+		return pipeline.FrameRenderResult{}, err
+	}
+	// Select the route's pages like a ReportArtefact does: globs, entry
+	// params, a page listed more than once, and route order.
+	refs := r.templates.LayoutPages(live.Name, r.routePath, r.routeSpec.LayoutPages, values)
+	docs = withQueryParamDefaults(selectablePages(docs, cfg.BaseDocs), values)
+	return pipeline.RenderPagesFrameAndContext(ctx, cfg.Workdir, docs, live, cfg.LiveArtefact.Spec.Language, refs, opts)
 }
 
-// selectablePages returns docs without the LayoutPages that a route must not
-// select.
-// A page that the startup load does not have: its name takes a query param.
-// Such a page must not match a glob of the route.
-// A page whose constraints rule out serve mode: pages may share a name when
-// their constraints differ, and the selector keeps one page per name. A
-// constraint on labels or spec cannot be evaluated, a route has neither, so
-// such a page stays.
+// selectablePages returns docs without the LayoutPages that the startup load
+// does not have: their name takes a query param. Such a page must not match a
+// glob of the route.
 func selectablePages(docs, baseDocs []config.Document) []config.Document {
 	known := make(map[string]struct{})
 	for _, doc := range baseDocs {
@@ -768,22 +820,16 @@ func selectablePages(docs, baseDocs []config.Document) []config.Document {
 			known[doc.Name] = struct{}{}
 		}
 	}
-	serveMode := &spec.ConstraintContext{Mode: spec.ModeServe}
 	return slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
-		if doc.Kind != "LayoutPage" {
-			return false
-		}
-		if _, ok := known[doc.Name]; !ok {
-			return true
-		}
-		match, err := spec.EvaluateParsedConstraints(doc.Constraints, serveMode)
-		return err == nil && !match
+		_, ok := known[doc.Name]
+		return doc.Kind == "LayoutPage" && !ok
 	})
 }
 
 // withQueryParamDefaults makes each query param the default of the LayoutPage
 // param with the same name. The page selector then uses it wherever a
-// layoutPages entry does not set that param itself.
+// layoutPages entry does not set that param itself. The end of a range counts
+// only for a param without a default.
 func withQueryParamDefaults(docs []config.Document, values config.QueryValues) []config.Document {
 	result := slices.Clone(docs)
 	for i, doc := range result {
@@ -794,9 +840,11 @@ func withQueryParamDefaults(docs []config.Document, values config.QueryValues) [
 		for j, param := range params {
 			_, sent := values.Sent[param.Name]
 			_, hasDefault := values.Defaults[param.Name]
-			if sent || hasDefault {
+			_, isRangeEnd := values.RangeEnds[param.Name]
+			if sent || hasDefault || isRangeEnd && param.Default == nil {
 				value := config.QueryReference(param.Name)
 				params[j].Default = &value
+				result[i].Given.Params = append(result[i].Given.Params, param.Name)
 			}
 		}
 		result[i].Params = params

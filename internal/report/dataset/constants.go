@@ -1,11 +1,14 @@
 package dataset
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 // Constant columns
@@ -117,6 +120,27 @@ func joinScalars(list []any) string {
 		parts[i] = valueToString(item)
 	}
 	return strings.Join(parts, ",")
+}
+
+// ConstantDefaults returns the defaults that the constants of a DataSet set. It
+// does not run the DataSet.
+func ConstantDefaults(doc config.Document) Defaults {
+	s, err := parseDataSetSpec(doc.Raw)
+	if err != nil {
+		return nil // running the DataSet reports it
+	}
+	constants, err := FlattenConstants(s.Constants)
+	if err != nil {
+		return nil
+	}
+	row := map[string]any{}
+	StampConstants([]map[string]any{row}, nil, constants)
+	data, err := json.Marshal([]map[string]any{row})
+	if err != nil {
+		return nil
+	}
+	defaults, _ := FoldDefaults(doc.Name, data)
+	return defaults
 }
 
 // StampConstants writes every constant onto every row and appends the new

@@ -37,7 +37,7 @@ func datasetResults(names ...string) []dataset.Result {
 
 func frame(t *testing.T, docs []config.Document, results []dataset.Result, format string, mode Mode, dataMode string) FrameResult {
 	t.Helper()
-	res, _, err := GenerateFrameAndContext(context.Background(), docs, results, "en", format, mode, nil, nil, "v1.0.0", nil,
+	res, _, err := GenerateFrameAndContext(context.Background(), docs, results, "en", "", format, mode, nil, nil, "v1.0.0", nil,
 		&PluginOptions{DataMode: dataMode, ComponentRenderer: fakePlugin{}}, "", "")
 	if err != nil {
 		t.Fatalf("GenerateFrameAndContext failed: %v", err)

@@ -187,6 +187,10 @@ func renderSmallMultipleComponent(s smallMultipleSpec, name string, rc *renderCt
 	if err != nil {
 		return "", err
 	}
+	if len(panels) == 0 && rc.uses != nil {
+		// Without the rows there is no panel yet that binds the data of the base.
+		return "", rc.recordBaseData(s, name, baseSpec)
+	}
 	if len(panels) == 0 {
 		rc.warn(fmt.Sprintf("SmallMultiple %q: no panels", name))
 		return "", nil
@@ -652,6 +656,18 @@ func resolveSmallMultipleBase(s smallMultipleSpec, rc *renderCtx) (spec json.Raw
 	return res.Spec, false, nil
 }
 
+// recordBaseData notes the data that the base binds in each panel.
+func (rc *renderCtx) recordBaseData(s smallMultipleSpec, name string, baseSpec json.RawMessage) error {
+	panelSpec, err := ref.MergeSpec(baseSpec, json.RawMessage(`{"dataset":`+string(s.Dataset)+`}`))
+	if err == nil {
+		panelSpec, err = applyDatasetDefaults(panelSpec, s.Base.Kind, name, rc)
+	}
+	if err != nil {
+		return err
+	}
+	return rc.recordDataRefs(s.Base.Kind, panelSpec)
+}
+
 // fillPanelLabel puts a label with request values into the specs of its panel.
 // Unlike a label of the author, each place there checks it.
 func fillPanelLabel(p panel, specs ...*json.RawMessage) error {
@@ -979,7 +995,9 @@ func renderSharedSmallMultiple(s smallMultipleSpec, name string, baseSpec json.R
 	if merged, err = applyDatasetDefaults(merged, s.Base.Kind, name, rc); err != nil {
 		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
 	}
-	rc.recordDataRefs(merged)
+	if err := rc.recordDataRefs(s.Base.Kind, merged); err != nil {
+		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
+	}
 
 	if s.Base.Kind == "ChartBubble" {
 		var chart chartBubbleSpec

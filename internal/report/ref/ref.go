@@ -10,6 +10,8 @@ package ref
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
@@ -40,9 +42,15 @@ type Options struct {
 	// present here but absent from Index was filtered by constraints and is
 	// skipped gracefully. Callers without constraint filtering pass Index.
 	GlobalIndex map[string]config.Document
+	// Undecided has an error for each "Kind:Name" that stands for several
+	// documents, of which Index holds only one. Optional.
+	Undecided map[string]error
 	// IsPage reports whether name identifies a LayoutPage - referencing one
 	// as a child is explicitly disallowed and gets a dedicated error.
 	IsPage func(name string) bool
+	// Found gets each document that a ref resolves to, with what the ref
+	// gives it. Optional.
+	Found func(doc config.Document)
 	// Log receives the skip messages (Debug level). Nil means logx.Nop.
 	Log logx.Logger
 	// Where prefixes error messages with the resolution site, e.g.
@@ -79,6 +87,9 @@ func Resolve(r Ref, opt Options) (Result, error) {
 	}
 
 	key := r.Kind + ":" + r.Name
+	if err := opt.Undecided[key]; err != nil {
+		return Result{}, opt.errorf("ref %q: %w", r.Name, err)
+	}
 	refDoc, found := opt.Index[key]
 	if !found {
 		// Referencing a LayoutPage is explicitly disallowed, in every context.
@@ -101,6 +112,11 @@ func Resolve(r Ref, opt Options) (Result, error) {
 		}
 
 		return Result{}, opt.errorf("required reference %q of kind %q not found (use optional: true to allow missing refs)", r.Name, r.Kind)
+	}
+
+	if opt.Found != nil {
+		refDoc.Given = config.Given{Params: slices.Collect(maps.Keys(r.Params)), Spec: r.Spec}
+		opt.Found(refDoc)
 	}
 
 	// Expand params into the referenced document before extracting its spec.

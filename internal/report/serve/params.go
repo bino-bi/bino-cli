@@ -5,6 +5,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -40,7 +42,7 @@ func (r QueryParamValidationResult) IsValid() bool {
 func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery map[string][]string) QueryParamValidationResult {
 	result := QueryParamValidationResult{
 		Params:       make(map[string]string),
-		Values:       config.QueryValues{Sent: make(map[string]config.QueryValue), Defaults: make(map[string]string)},
+		Values:       config.QueryValues{Sent: make(map[string]config.QueryValue), Defaults: make(map[string]string), RangeEnds: make(map[string]string)},
 		MissingNames: nil,
 	}
 
@@ -48,6 +50,9 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 	paramSpecs := make(map[string]config.LiveQueryParamSpec)
 	for _, p := range routeSpec.QueryParams {
 		paramSpecs[p.Name] = p
+		if p.Type == "number_range" && p.Options != nil && p.Options.Max != nil {
+			result.Values.RangeEnds[p.Name+"_max"] = strconv.FormatFloat(*p.Options.Max, 'f', -1, 64)
+		}
 	}
 
 	// Apply defaults first
@@ -208,10 +213,10 @@ type DatasetOptions struct {
 // ResolveDatasetOptions resolves select options from datasets for a route's query parameters.
 // Each DataSet runs once, even when several parameters read it. A DataSet that
 // fails is logged and its parameters are marked in Failed, so the panel can tell
-// it apart from a query that returned no rows. Other DataSets of the project may
-// fail too (on the missing-params page a report query often lacks its params);
-// that does not affect the options.
-func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
+// it apart from a query that returned no rows. No other DataSet runs.
+// constraintCtx is what the page checks the constraints of docs against. A
+// DataSet that they leave undecided fails.
+func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, constraintCtx *reportspec.ConstraintContext, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
 	result := DatasetOptions{Items: make(map[string][]QueryParamOptionItem), Failed: make(map[string]bool)}
 
 	// Find parameters that need dataset resolution
@@ -226,8 +231,18 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		return result
 	}
 
+	docs = dataset.RunDocs(docs, func(name string) bool {
+		return slices.ContainsFunc(params, func(p config.LiveQueryParamSpec) bool { return p.Options.Dataset == name })
+	})
+	docs = slices.DeleteFunc(docs, func(doc config.Document) bool {
+		match, err := reportspec.EvaluateParsedConstraints(doc.Constraints, constraintCtx)
+		return err == nil && !match
+	})
+	undecided := dataset.UndecidedNames(docs, constraintCtx)
+	docs = dataset.WithoutUndecidedSecrets(ctx, docs, undecided)
+
 	// Execute datasets
-	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true}
+	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true, NoCache: true}
 	datasetResults, _, err := dataset.Execute(ctx, workdir, docs, execOpts)
 	// The errors are not logged: they can carry DataSource connection details.
 	if err != nil {
@@ -249,7 +264,9 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		// Parse dataset result as array of objects
 		var rows []map[string]any
 		data, ok := datasetResultMap[paramSpec.Options.Dataset]
-		if !ok || json.Unmarshal(data, &rows) != nil {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber() // a float64 prints 4711000001 as 4.711000001e+09
+		if !ok || undecided["DataSet:"+paramSpec.Options.Dataset] != nil || dec.Decode(&rows) != nil {
 			result.Failed[paramSpec.Name] = true
 			logx.FromContext(ctx).Warnf("serve: options of %s could not be loaded from DataSet %s", paramSpec.Name, paramSpec.Options.Dataset)
 			continue

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -80,5 +82,33 @@ func TestGatewayReadByFailsSafe(t *testing.T) {
 	}))
 	if !read("unused") {
 		t.Error("an uncompilable DataSet should make every source count as read")
+	}
+}
+
+// TestGatewayReadByInlineSource has an inline gateway source. It counts as read
+// where the DataSet that holds it runs, and only there.
+func TestGatewayReadByInlineSource(t *testing.T) {
+	const inline = "{type: gateway, gateway: finance, query: SELECT 1}"
+	for name, manifest := range map[string]string{
+		"source":                      dataSet("  source: " + inline + "\n"),
+		"in the query":                dataSet("  dependencies: [" + inline + "]\n  query: SELECT * FROM @inline(0)\n"),
+		"of a DataSet in a component": "---\napiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata:\n  name: t\nspec:\n  dataset: {source: " + inline + "}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs := loadProject(t, map[string]string{"bino.toml": "", "data.yaml": sources + manifest})
+			i := slices.IndexFunc(docs, func(doc config.Document) bool {
+				return doc.Kind == "DataSource" && strings.HasPrefix(doc.Name, "_inline_")
+			})
+			if i < 0 {
+				t.Fatal("no inline source")
+			}
+			if !datasource.GatewayReadBy(docs)(docs[i].Name) {
+				t.Error("the source of the DataSet should count as read")
+			}
+			others := slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool { return doc.Kind == "DataSet" })
+			if datasource.GatewayReadBy(others)(docs[i].Name) {
+				t.Error("without the DataSet the source should not count as read")
+			}
+		})
 	}
 }

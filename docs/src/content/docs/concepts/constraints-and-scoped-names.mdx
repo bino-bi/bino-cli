@@ -86,7 +86,7 @@ The left side (or `field` property) determines what is being checked:
 | Field Path     | Description                        | Example Values           |
 | -------------- | ---------------------------------- | ------------------------ |
 | `mode`         | Current execution mode             | `build`, `preview`, `serve` |
-| `artefactKind` | Type of artefact being built       | `report`, `screenshot`, `document`, `livereport` |
+| `artefactKind` | Type of artefact being built       | `report`, `screenshot`, `document` |
 | `labels.<key>` | Artefact's `metadata.labels.<key>` | Any string value         |
 | `spec.<field>` | Artefact's `spec.<field>`          | Format, orientation, etc. |
 
@@ -128,7 +128,21 @@ Constraints are evaluated against the target `ReportArtefact`:
 | `report`     | Standard data-driven PDF reports               | `ReportArtefact`     |
 | `screenshot` | Component screenshots for testing              | `ScreenshotArtefact` |
 | `document`   | Markdown-based documents                       | `DocumentArtefact`   |
-| `livereport` | Interactive web reports with routes            | `LiveReportArtefact` |
+
+### Live reports
+
+`bino serve` checks constraints with the mode `serve` and the artefact kind `report`. What they are checked against depends on the route of the `LiveReportArtefact`:
+
+- A route with an `artefact` uses the labels and the `spec` of that `ReportArtefact`.
+- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. A label can hold a query parameter, like `customer: "${CUSTOMER}"`, and takes the value of the request. On a route that does not declare this parameter, or when it has no value, the label is empty and a constraint like `labels.customer==a` does not match. The `spec` keeps the default of the parameter, so a constraint on `spec.*` sees the default on this route.
+
+Two documents of one name can stay in this way on a route with `layoutPages`. To choose one of them, add the label to the `LiveReportArtefact`. Without it, the result depends on the kind:
+
+- `LayoutPage`, `DataSet`, `DataSource`, `ComponentStyle`, `RuleSet`, `ScalingGroup`, `Asset` and the components that a `ref` names: a page that uses the name fails with an error. Every page uses a `ComponentStyle` named `_default`. A table, a chart and a title with scenarios or variances use a `RuleSet` named `_default`.
+- `ConnectionSecret`: none of the two is used. A source that needs the secret fails, and the log gives the reason.
+- Other kinds, such as `Internationalization`, are not checked.
+
+Two documents of one kind and name whose constraints both match are always an error on a route with `layoutPages`, also when no page uses them.
 
 ### Example artefact with labels
 

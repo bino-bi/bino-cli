@@ -3,12 +3,15 @@ package datasource
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +39,9 @@ type ViewsOptions struct {
 	// source is fetched only when another document names it (see
 	// gatewayReadBy); the others get no view and send no request.
 	GatewayAll bool
+
+	// Secrets loads the secrets also when no view needs them.
+	Secrets bool
 
 	// GatewayFiles is filled with the rows files the gateway views read, so
 	// a locked session can allow exactly those.
@@ -67,6 +73,9 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		inlineViews  []inlineViewDef
 		gatewayViews []gatewayViewDef
 	)
+	fail := func(name, stage string, err error) {
+		diags = append(diags, diagnostic(name, stage, errors.Join(err, dropView(ctx, session, name))))
+	}
 
 	// Determine if we can handle inline sources
 	tempDir := ""
@@ -82,7 +91,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 
 		spec, err := parseSpec(doc.Raw)
 		if err != nil {
-			diags = append(diags, diagnostic(doc.Name, "spec", err))
+			fail(doc.Name, "spec", err)
 			continue
 		}
 
@@ -98,7 +107,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 			}
 			payload, err := spec.inlinePayload()
 			if err != nil {
-				diags = append(diags, diagnostic(doc.Name, "inline", err))
+				fail(doc.Name, "inline", err)
 				continue
 			}
 			inlineViews = append(inlineViews, inlineViewDef{
@@ -153,7 +162,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 	}
 
-	if len(views) == 0 && len(inlineViews) == 0 {
+	if len(views) == 0 && len(inlineViews) == 0 && (opts == nil || !opts.Secrets) {
 		return diags, nil
 	}
 
@@ -203,7 +212,6 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 	}
 
 	// Attach external databases (postgres, mysql) before creating views
-	attachedDBs := make(map[string]struct{})
 	for _, v := range views {
 		if err := ctx.Err(); err != nil {
 			return diags, err
@@ -213,41 +221,9 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		if attachSQL == "" {
 			continue
 		}
-
-		// Skip if already attached (within this call or a previous call on the same session)
-		if _, exists := attachedDBs[attachName]; exists {
-			continue
+		if err := attachDatabase(ctx, session, v.name, attachName, attachSQL, attachKey(attachSQL, v.spec.Connection.Secret, docs)); err != nil {
+			diags = append(diags, diagnostic(v.name, "datasource", err))
 		}
-		if session.IsDBAttached(attachName) {
-			attachedDBs[attachName] = struct{}{}
-			continue
-		}
-
-		session.LogQuery(attachSQL)
-		attachStart := time.Now()
-		_, execErr := db.ExecContext(ctx, attachSQL)
-		attachDuration := time.Since(attachStart)
-
-		// Emit query execution metadata for ATTACH statement
-		meta := duckdb.QueryExecMeta{
-			Query:      attachSQL,
-			QueryType:  "attach",
-			Datasource: v.name,
-			StartTime:  attachStart,
-			DurationMs: attachDuration.Milliseconds(),
-			RowCount:   0,
-		}
-		if execErr != nil {
-			meta.Error = execErr.Error()
-		}
-		session.LogQueryExec(meta)
-
-		if execErr != nil {
-			diags = append(diags, diagnostic(v.name, "datasource", execErr))
-			continue
-		}
-		attachedDBs[attachName] = struct{}{}
-		session.MarkDBAttached(attachName)
 	}
 
 	// Create views for each DataSource
@@ -257,7 +233,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 
 		if err := createView(ctx, db, session, v); err != nil {
-			diags = append(diags, diagnostic(v.name, "create view", err))
+			fail(v.name, "create view", err)
 			continue
 		}
 	}
@@ -269,12 +245,103 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 
 		if err := createInlineView(ctx, db, session, iv, tempDir); err != nil {
-			diags = append(diags, diagnostic(iv.name, "create view", err))
+			fail(iv.name, "create view", err)
 			continue
 		}
 	}
 
 	return diags, nil
+}
+
+// dropView drops the view that an earlier call on the session made for a
+// DataSource. A DataSet would read its old rows.
+func dropView(ctx context.Context, session *duckdb.Session, name string) error {
+	_, err := session.DB().ExecContext(ctx, "DROP VIEW IF EXISTS "+quoteIdentifier(name))
+	return err
+}
+
+// Unregister drops the views and secrets that RegisterViews made for docs. The
+// next run on a long-lived session then has no old rows or credentials to read.
+func Unregister(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
+	secrets := false
+	for _, doc := range docs {
+		var err error
+		switch doc.Kind {
+		case "DataSource":
+			err = dropView(ctx, session, doc.Name)
+		case "ConnectionSecret":
+			secrets = true
+			_, err = session.DB().ExecContext(ctx, "DROP TEMPORARY SECRET IF EXISTS "+quoteIdentifier(doc.Name))
+		}
+		if err != nil {
+			return fmt.Errorf("drop %s %s: %w", doc.Kind, doc.Name, err)
+		}
+	}
+	if !secrets {
+		return nil
+	}
+	// DuckDB keeps remote files by URL, whatever secret read them.
+	if _, err := session.DB().ExecContext(ctx, "SET enable_external_file_cache = false; SET enable_external_file_cache = true"); err != nil {
+		return fmt.Errorf("empty the file cache: %w", err)
+	}
+	return nil
+}
+
+// attachKey identifies a database that attachSQL attaches with the
+// ConnectionSecret secret of docs. It has only a hash of the credentials.
+func attachKey(attachSQL, secret string, docs []config.Document) string {
+	key := attachSQL
+	for _, doc := range docs {
+		if doc.Kind != "ConnectionSecret" || !strings.EqualFold(doc.Name, strings.TrimSpace(secret)) {
+			continue
+		}
+		spec, err := parseSecretSpec(doc.Raw)
+		if err != nil {
+			continue // LoadSecrets reports it
+		}
+		if stmt, err := buildCreateSecret(doc.Name, spec); err == nil {
+			key = fmt.Sprintf("%s\n%x", attachSQL, sha256.Sum256([]byte(stmt)))
+		}
+	}
+	return key
+}
+
+// attachDatabase attaches the database of the DataSource source under name, in
+// place of one that an earlier call attached there with another key.
+func attachDatabase(ctx context.Context, session *duckdb.Session, source, name, attachSQL, key string) error {
+	if session.IsDBAttached(name, key) {
+		return nil
+	}
+	session.MarkDBAttached(name, "") // the old one is gone, also when the new one fails
+	db := session.DB()
+	if _, err := db.ExecContext(ctx, "DETACH DATABASE IF EXISTS "+quoteIdentifier(name)); err != nil {
+		return err
+	}
+
+	session.LogQuery(attachSQL)
+	attachStart := time.Now()
+	_, execErr := db.ExecContext(ctx, attachSQL)
+	attachDuration := time.Since(attachStart)
+
+	// Emit query execution metadata for ATTACH statement
+	meta := duckdb.QueryExecMeta{
+		Query:      attachSQL,
+		QueryType:  "attach",
+		Datasource: source,
+		StartTime:  attachStart,
+		DurationMs: attachDuration.Milliseconds(),
+		RowCount:   0,
+	}
+	if execErr != nil {
+		meta.Error = execErr.Error()
+	}
+	session.LogQueryExec(meta)
+
+	if execErr != nil {
+		return execErr
+	}
+	session.MarkDBAttached(name, key)
+	return nil
 }
 
 // viewDef holds the information needed to create a DuckDB view.
@@ -419,11 +486,12 @@ func SyncGatewayViews(ctx context.Context, session *duckdb.Session) {
 var DataSetTexts func(doc config.Document) ([]string, error)
 
 // gatewayReadBy reports whether a gateway source is read: a DataSet runs SQL
-// that names it, another document has a string that names it (a component
-// binding $name), or it is the inline source of a DataSet. When a DataSet
-// cannot be compiled it answers yes for every source, so a source is never
-// left without a view it needs. A name that merely appears in some text
-// fetches one source too many, which is harmless.
+// that names it, or another document has a string that names it (a component
+// binding $name). An inline source has a generated name, which is in the
+// DataSet that holds it. When a DataSet cannot be compiled it answers yes for
+// every source, so a source is never left without a view it needs. A name that
+// merely appears in some text fetches one source too many. When its gateway
+// does not answer, the run fails.
 func gatewayReadBy(docs []config.Document) func(name string) bool {
 	all := func(string) bool { return true }
 	var texts []string
@@ -447,18 +515,12 @@ func gatewayReadBy(docs []config.Document) func(name string) bool {
 			texts = append(texts, queries...)
 		}
 	}
-	return func(name string) bool {
-		if strings.HasPrefix(name, "_inline_") {
-			return true
-		}
-		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
-		for _, t := range texts {
-			if re.MatchString(t) {
-				return true
-			}
-		}
-		return false
-	}
+	return func(name string) bool { return namedIn(texts, name) }
+}
+
+func namedIn(texts []string, name string) bool {
+	re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`)
+	return slices.ContainsFunc(texts, re.MatchString)
 }
 
 // appendStrings appends every string value in a decoded JSON document.

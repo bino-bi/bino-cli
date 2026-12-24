@@ -13,7 +13,6 @@ import (
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
-	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -535,14 +534,7 @@ func TestServeRoutes_LayoutPagesSelection(t *testing.T) {
 
 // TestSelectablePages checks which LayoutPages of a request a route may select.
 func TestSelectablePages(t *testing.T) {
-	buildOnly, err := spec.ParseConstraint("mode==build")
-	if err != nil {
-		t.Fatalf("parse constraint: %v", err)
-	}
-	baseDocs := []config.Document{
-		{Kind: "LayoutPage", Name: "a"},
-		{Kind: "LayoutPage", Name: "b", Constraints: []*spec.Constraint{buildOnly}},
-	}
+	baseDocs := []config.Document{{Kind: "LayoutPage", Name: "a"}}
 	docs := append(slices.Clone(baseDocs),
 		config.Document{Kind: "LayoutPage", Name: "added"},
 		config.Document{Kind: "Text", Name: "added"},

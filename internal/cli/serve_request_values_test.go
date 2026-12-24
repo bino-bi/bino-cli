@@ -24,7 +24,7 @@ type serveTestServer struct {
 	routes map[string]httpserver.ContentFunc
 }
 
-func newServeTestServer(t *testing.T, workdir string) *serveTestServer {
+func newServeTestServer(t *testing.T, workdir string, edits ...func(*serveRouteConfig)) *serveTestServer {
 	t.Helper()
 	ctx := context.Background()
 	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
@@ -59,7 +59,7 @@ func newServeTestServer(t *testing.T, workdir string) *serveTestServer {
 	t.Cleanup(func() { session.Close() })
 
 	logger := logx.Nop()
-	setup, err := setupServeRoutes(serveRouteConfig{
+	cfg := serveRouteConfig{
 		LiveArtefact:  *live,
 		ArtefactMap:   artefactMap,
 		HookRunner:    hooks.NewRunner(hooks.Resolve(nil, nil, logger), logger, workdir),
@@ -69,7 +69,11 @@ func newServeTestServer(t *testing.T, workdir string) *serveTestServer {
 		BaseDocs:      docs,
 		EngineVersion: "v1.0.0",
 		Session:       session,
-	})
+	}
+	for _, edit := range edits {
+		edit(&cfg)
+	}
+	setup, err := setupServeRoutes(cfg)
 	if err != nil {
 		t.Fatalf("setup serve routes: %v", err)
 	}
@@ -78,12 +82,12 @@ func newServeTestServer(t *testing.T, workdir string) *serveTestServer {
 
 var (
 	serveMissingParamsRe = regexp.MustCompile(`"missingParams":\[([^\]]*)\]`)
-	serveAnyDatasetRe    = regexp.MustCompile(`<bn-dataset[^>]*>([^<]*)</bn-dataset>`)
+	serveAnyDatasetRe    = regexp.MustCompile(`<bn-data(?:set|source)[^>]*>([^<]*)</bn-data(?:set|source)>`)
 )
 
 // get requests a route. form lists the params that the parameter form asks
 // for, and is empty when the page renders. page is the content of the page as
-// the browser reads it, with the rows of its datasets at the end.
+// the browser reads it, with the rows of its data at the end.
 func (s *serveTestServer) get(t *testing.T, path string, query url.Values) (form, page string) {
 	t.Helper()
 	route := s.routes[path]

@@ -30,8 +30,11 @@ type ConstraintContext struct {
 	Spec map[string]any
 	// Mode is the current execution mode (build or preview)
 	Mode Mode
-	// ArtefactKind is the kind of artifact being evaluated: "report", "screenshot", "document", or "livereport"
+	// ArtefactKind is the kind of artifact being evaluated: "report", "screenshot", or "document"
 	ArtefactKind string
+	// KeepUnknown counts a constraint as met when this context cannot evaluate
+	// it, for example on a label that is not there.
+	KeepUnknown bool
 }
 
 // ConstraintError represents a constraint evaluation error with helpful details.
@@ -357,8 +360,17 @@ func valueToString(v any) (string, error) {
 
 // Evaluate evaluates a single constraint against the provided context.
 // Returns true if the constraint matches, false otherwise.
-// Returns an error for invalid constraints or missing paths.
+// Returns an error for invalid constraints or missing paths, unless the context
+// keeps what it cannot evaluate.
 func (c *Constraint) Evaluate(ctx *ConstraintContext) (bool, error) {
+	match, err := c.evaluate(ctx)
+	if err != nil && ctx != nil && ctx.KeepUnknown {
+		return true, nil
+	}
+	return match, err
+}
+
+func (c *Constraint) evaluate(ctx *ConstraintContext) (bool, error) {
 	if ctx == nil {
 		return false, &ConstraintError{
 			Constraint: c.Raw,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 
 	"bino.bi/bino/internal/report/config"
@@ -123,6 +124,10 @@ type PluginOptions struct {
 	// kind. Only then do PDF and screenshot renders wait for plugin elements.
 	HasComponentKinds bool
 
+	// ReadsDatasets is true when a loaded plugin gets the rows of the DataSets
+	// after they ran. Then bino serve runs also those that no page uses.
+	ReadsDatasets bool
+
 	// DataMode selects how dataset/datasource payloads are delivered to the
 	// browser. "" or "inline" embeds gzip+base64 in the HTML (default for
 	// backward compatibility). "url" emits an HTTP URL pointing at the
@@ -181,6 +186,9 @@ type FrameResult struct {
 	// EmittedData is non-nil only when PluginOptions.DataMode == "url". The
 	// caller must register these on httpserver.Server before serving HTML.
 	EmittedData []EmittedData
+	// DataErr is set in ModeServe when a DataSource that a component binds
+	// could not be read. The page has no rows for it.
+	DataErr error
 }
 
 // InvalidRootError indicates that a manifest attempted to render a root component other than LayoutPage.
@@ -458,8 +466,9 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 // i18n-namespace attribute on <bn-context>, from which the engine resolves it at runtime for
 // every component without a nearer provider.
 // In ModeServe the context carries only the DataSets and DataSources that the
-// rendered components bind; other modes keep every DataSet.
-func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
+// rendered components bind, and no other DataSource is read (see
+// datasource.CollectOptions.Bound); other modes keep every DataSet.
+func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderOrientation string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
 	if locale == "" {
 		locale = defaultLocale
 	}
@@ -477,11 +486,22 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		dataBaseURL = pluginOpts.DataBaseURL
 	}
 
-	sources, diags, err := datasource.Collect(ctx, docs, collectOpts)
-	if err != nil {
-		return FrameResult{}, append(existingDiags, diags...), fmt.Errorf("render: collect datasources: %w", err)
+	diags := existingDiags
+	var sources []datasource.Result
+	collect := func(opts *datasource.CollectOptions) error {
+		collected, collectDiags, err := datasource.Collect(ctx, docs, opts)
+		diags = append(diags, collectDiags...)
+		if err != nil {
+			return fmt.Errorf("render: collect datasources: %w", err)
+		}
+		sources = collected
+		return nil
 	}
-	diags = append(existingDiags, diags...)
+	if mode != ModeServe {
+		if err := collect(collectOpts); err != nil {
+			return FrameResult{}, diags, err
+		}
+	}
 
 	internationalizations, err := collectInternationalizations(docs, locale)
 	if err != nil {
@@ -563,7 +583,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 	for _, doc := range docs {
 		switch doc.Kind {
 		case "LayoutPage":
-			htmlContent, include, err := renderLayoutPage(doc.Raw, doc.Name, targetFormat, "", rc.withSourceDoc(doc))
+			htmlContent, include, err := renderLayoutPage(doc.Raw, doc.Name, targetFormat, strings.TrimSpace(renderOrientation), rc.withSourceDoc(doc))
 			if err != nil {
 				return FrameResult{}, diags, fmt.Errorf("render: layout page %s: %w", doc.Name, err)
 			}
@@ -581,8 +601,25 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 
 	sets := datasetResults
 	hadData := false
+	var dataErr error
 	if rc.dataRefs != nil {
-		hadData = len(datasetResults) > 0 || len(sources) > 0
+		before := len(diags)
+		var opts datasource.CollectOptions
+		if collectOpts != nil {
+			opts = *collectOpts // all renders share them
+		}
+		opts.Bound = func(name string) bool { return rc.dataRefs["$"+name] }
+		if err := collect(&opts); err != nil {
+			return FrameResult{}, diags, err
+		}
+		for _, d := range diags[before:] {
+			if rc.dataRefs["$"+d.Datasource] {
+				dataErr = errors.Join(dataErr, fmt.Errorf("render: DataSource %w", d))
+			}
+		}
+		hadData = len(datasetResults) > 0 || len(sources) > 0 || slices.ContainsFunc(docs, func(doc config.Document) bool {
+			return doc.Kind == "DataSet" || doc.Kind == "DataSource"
+		})
 		sets, sources = keepBoundData(rc.dataRefs, datasetResults, sources)
 	} else {
 		// Filter datasources to only include those directly referenced by components via $ prefix.
@@ -627,5 +664,6 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		ContextHTML: []byte(contextMarkup),
 		LocalAssets: localAssets,
 		EmittedData: emitted,
+		DataErr:     dataErr,
 	}, diags, nil
 }

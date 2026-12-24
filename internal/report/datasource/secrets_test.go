@@ -253,7 +253,7 @@ func TestBuildCreateSecret(t *testing.T) {
 			},
 			wantErr: false,
 			contains: []string{
-				`CREATE SECRET "test-pg"`,
+				`CREATE OR REPLACE SECRET "test-pg"`,
 				"TYPE postgres",
 				"PASSWORD 'secret123'",
 			},
@@ -269,7 +269,7 @@ func TestBuildCreateSecret(t *testing.T) {
 			},
 			wantErr: false,
 			contains: []string{
-				`CREATE SECRET "test-mysql"`,
+				`CREATE OR REPLACE SECRET "test-mysql"`,
 				"TYPE mysql",
 				"PASSWORD 'mysql123'",
 			},
@@ -367,7 +367,7 @@ func TestBuildCreateSecret(t *testing.T) {
 			},
 			wantErr: false,
 			contains: []string{
-				`CREATE SECRET "test-webdav"`,
+				`CREATE OR REPLACE SECRET "test-webdav"`,
 				"TYPE webdav",
 				"SCOPE 'webdav://server.example.com/'",
 				"USERNAME 'user123'",
@@ -387,7 +387,7 @@ func TestBuildCreateSecret(t *testing.T) {
 			},
 			wantErr: false,
 			contains: []string{
-				`CREATE SECRET "my-storagebox"`,
+				`CREATE OR REPLACE SECRET "my-storagebox"`,
 				"TYPE webdav",
 				"SCOPE 'storagebox://u123456'",
 				"USERNAME 'u123456'",

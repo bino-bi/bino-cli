@@ -325,6 +325,12 @@ func findNameUses(text, name string, prql bool) []int {
 	return uses
 }
 
+// ReadsTable reports whether query uses name as a table. DuckDB ignores the
+// case of a table name.
+func ReadsTable(query, name string, prql bool) bool {
+	return len(findNameUses(strings.ToLower(query), strings.ToLower(name), prql)) > 0
+}
+
 // cteAfter reports whether toks[i] starts a SQL CTE definition: a name, an
 // optional column list, then AS (.
 func cteAfter(toks []queryToken, i int) bool {

@@ -113,6 +113,11 @@ type renderCtx struct {
 	// ("$" marks a DataSource); nil means no recording. A map, so the copies
 	// made by withInheritedStyle share it.
 	dataRefs map[string]bool
+	// uses collects what the pages use, see FindUses; nil in a render.
+	uses *Uses
+	// undecided has an error for each "Kind:Name" that stands for more than
+	// one document, see dataset.UndecidedNames.
+	undecided map[string]error
 	// annotations are the Annotation documents in manifest order; empty when
 	// the mode shows none.
 	annotations []annotationDoc
@@ -155,6 +160,7 @@ func newRenderCtx(ctx context.Context, docs []config.Document, constraintCtx *sp
 		assetURLs:      assetURLs,
 		pluginRenderer: pluginRenderer,
 		renderMode:     renderMode,
+		undecided:      dataset.UndecidedNames(docs, constraintCtx),
 	}
 	if renderMode == "preview" {
 		rc.srcLines = newSourceLines()
@@ -233,6 +239,10 @@ func (rc *renderCtx) warn(msg string) {
 // keeps its warnings. where names the container in the error for a missing
 // renderer ("child", "tree node", "grid child").
 func (rc *renderCtx) renderPluginComponent(kind, name string, specRaw json.RawMessage, where string) (string, error) {
+	if rc.uses != nil {
+		rc.uses.AnyData = true
+		return "", nil
+	}
 	if rc.pluginRenderer == nil {
 		return "", fmt.Errorf("unsupported %s kind %q", where, kind)
 	}
@@ -286,10 +296,11 @@ func (rc *renderCtx) pluginDatasets(specRaw json.RawMessage) []PluginDataset {
 }
 
 // recordDataRefs notes the data a rendered component binds. It splits the
-// joined list the way the engine splits the datasets attribute.
-func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) {
+// joined list the way the engine splits the datasets attribute. A name that
+// stands for more than one document is an error.
+func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error {
 	if rc.dataRefs == nil {
-		return
+		return nil
 	}
 	var p struct {
 		Dataset spec.DatasetList `json:"dataset"`
@@ -299,15 +310,85 @@ func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) {
 			Dataset string `json:"dataset"`
 		} `json:"totals"`
 	}
-	if json.Unmarshal(specRaw, &p) != nil {
-		return
+	if err := json.Unmarshal(specRaw, &p); err != nil {
+		return nil //nolint:nilerr // the kind's own parser reports a broken spec
 	}
+	var used []string
 	names := append(strings.Split(p.Dataset.Join(","), ","), p.SumDataset, p.Totals.Dataset)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
 			rc.dataRefs[name] = true
+			source, isSource := strings.CutPrefix(name, "$")
+			if isSource {
+				used = append(used, "DataSource:"+source)
+			}
+			used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
 		}
 	}
+	// A field of a plugin kind can have another type here.
+	var look struct {
+		SelectedStyle     string             `json:"selectedStyle"`
+		Ruleset           string             `json:"ruleset"`
+		UnitScaling       spec.StringOrFloat `json:"unitScaling"`
+		PercentageScaling spec.StringOrFloat `json:"percentageScaling"`
+	}
+	if json.Unmarshal(specRaw, &look) == nil {
+		used = append(used, "ComponentStyle:"+look.SelectedStyle, "RuleSet:"+look.Ruleset,
+			"ScalingGroup:"+look.UnitScaling.String(), "ScalingGroup:"+look.PercentageScaling.String())
+	}
+	var bubble struct {
+		Size struct {
+			Group string `json:"group"`
+		} `json:"size"`
+	}
+	if json.Unmarshal(specRaw, &bubble) == nil {
+		used = append(used, "ScalingGroup:"+bubble.Size.Group)
+	}
+	switch kind {
+	case "Table", "ChartStructure", "ChartTime", "ChartScatter", "ChartBubble", "ChartBullet":
+		used = append(used, "RuleSet:_default") // a rule set of its own is merged on top
+	case "Text", "Image":
+		var s struct {
+			Source string `json:"source"`
+			Value  string `json:"value"`
+		}
+		if json.Unmarshal(specRaw, &s) == nil {
+			used = append(used, usedAssets(s.Source, s.Value)...)
+		}
+	}
+	return rc.checkDecided(used...)
+}
+
+// usedAssets returns the "Asset:Name" of an image field and of the images in
+// Markdown texts.
+func usedAssets(image string, texts ...string) []string {
+	used := []string{"Asset:" + strings.TrimPrefix(image, assetURLPrefix)}
+	for _, text := range texts {
+		for _, name := range CollectAssetRefs(text) {
+			used = append(used, "Asset:"+name)
+		}
+	}
+	return used
+}
+
+// checkDecidedTitle is checkDecided for what the title of a page or a card uses.
+func (rc *renderCtx) checkDecidedTitle(image, businessUnit string, scenarios, variances spec.StringOrSlice) error {
+	used := usedAssets(image, businessUnit)
+	if len(scenarios)+len(variances) > 0 {
+		used = append(used, "RuleSet:_default")
+	}
+	return rc.checkDecided(used...)
+}
+
+// checkDecided returns the error of the first "Kind:Name" that stands for more
+// than one document.
+func (rc *renderCtx) checkDecided(keys ...string) error {
+	for _, key := range keys {
+		if err := rc.undecided[key]; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applyDatasetDefaults merges the dataset defaults of a component's primary
@@ -585,11 +666,10 @@ func filterDatasourcesByRefs(results []datasource.Result, referenced map[string]
 	return filtered
 }
 
-// keepBoundData returns the results the rendered components bind. The engine
-// reads "$x" and "x" from one table namespace, so "$x" also keeps a DataSet x.
+// keepBoundData returns the results the rendered components bind.
 func keepBoundData(refs map[string]bool, sets []dataset.Result, sources []datasource.Result) (keptSets []dataset.Result, keptSources []datasource.Result) {
 	for _, r := range sets {
-		if refs[r.Name] || refs["$"+r.Name] {
+		if (Uses{Data: refs}).BindsDataSet(r.Name) {
 			keptSets = append(keptSets, r)
 		}
 	}
@@ -925,6 +1005,15 @@ func renderLayoutPage(raw json.RawMessage, docName string, targetFormat string, 
 	if payload.Spec.SelectedStyle == "" {
 		payload.Spec.SelectedStyle = rc.inheritedStyle
 	}
+	// Every style is merged on top of _default, so each page uses it.
+	used := append(usedAssets(payload.Spec.MessageImage, payload.Spec.MessageText),
+		"ComponentStyle:_default", "ComponentStyle:"+payload.Spec.SelectedStyle, "RuleSet:"+payload.Spec.Ruleset)
+	if err := rc.checkDecided(used...); err != nil {
+		return "", false, err
+	}
+	if err := rc.checkDecidedTitle("", payload.Spec.TitleBusinessUnit, payload.Spec.TitleScenarios, payload.Spec.TitleVariances); err != nil {
+		return "", false, err
+	}
 	if rc.facts != nil {
 		c := *rc
 		c.factScope = rc.recordPage(docName, raw, payload.Spec)
@@ -989,6 +1078,9 @@ func renderLayoutContainer(tag string, pageSpec layoutPageSpec, docName string, 
 
 // renderLayoutCardContainer renders a LayoutCard container as HTML.
 func renderLayoutCardContainer(cardSpec layoutCardSpec, rc *renderCtx) (string, error) {
+	if err := rc.checkDecidedTitle(cardSpec.TitleImage, cardSpec.TitleBusinessUnit, cardSpec.TitleScenarios, cardSpec.TitleVariances); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("<bn-layout-card")
 	cardSpec.writeAttrs(&b, rc.assetURLs)
@@ -1064,6 +1156,9 @@ func childPassesConstraints(kind string, meta layoutChildMeta, rc *renderCtx) (b
 	}
 	// Parse constraints (supports both string and structured formats)
 	constraints, err := spec.ParseMixedConstraints(meta.Constraints)
+	if err != nil && rc.constraintCtx.KeepUnknown {
+		return true, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("invalid constraint in child %q: %w", meta.Name, err)
 	}
@@ -1082,6 +1177,7 @@ var builtinLayoutChildKinds = map[string]bool{
 // renderLayoutChild renders a child component within a layout.
 // Returns (html, skip, error) where skip=true means the child should be skipped (missing ref).
 func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip bool, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// A list needs no spec: without one it shows all annotations of the page.
 	if child.Kind == "AnnotationList" && child.Ref == "" && len(child.Spec) == 0 {
 		child.Spec = json.RawMessage("{}")
@@ -1111,7 +1207,9 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", false, err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(child.Kind, effectiveSpec); err != nil {
+		return "", false, err
+	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeChild)
 	rc.noteAnnotationSpec(child, effectiveSpec)
 	rc = rc.withRefSourceDoc(child)
@@ -1257,12 +1355,17 @@ func resolveChildSpec(child layoutChild, rc *renderCtx) (json.RawMessage, error)
 
 // refOptions builds the shared resolution context for this render.
 func (rc *renderCtx) refOptions() ref.Options {
-	return ref.Options{
+	opt := ref.Options{
 		Index:       rc.docIndex,
 		GlobalIndex: rc.globalIndex,
+		Undecided:   rc.undecided,
 		IsPage:      rc.isLayoutPage,
 		Log:         logx.FromContext(rc.ctx).Channel("render"),
 	}
+	if rc.uses != nil {
+		opt.Found = func(doc config.Document) { rc.uses.Docs = append(rc.uses.Docs, doc) }
+	}
+	return opt
 }
 
 // isLayoutPage reports whether name identifies a LayoutPage document -
@@ -1457,7 +1560,8 @@ func renderTreeComponent(s treeSpec, rc *renderCtx) (string, error) {
 
 // renderTreeNode renders a single node in a tree chart.
 // It handles Label, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Image, LayoutCard and plugin component kinds with ref or inline spec.
-func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
+func renderTreeNode(node treeNode, rc *renderCtx) (htmlOut string, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// Resolve spec (handle ref if present)
 	effectiveSpec, err := resolveTreeNodeSpec(node, rc)
 	if err != nil {
@@ -1482,7 +1586,9 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 	if err := CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
 		return "", err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(node.Kind, effectiveSpec); err != nil {
+		return "", err
+	}
 	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, placeTree)
 	rc.noteTreeAnnotationSpec(node, effectiveSpec)
 
@@ -1701,7 +1807,8 @@ func renderGridComponent(s gridSpec, rc *renderCtx) (string, error) {
 
 // renderGridChild renders a single child (cell) in a grid.
 // It handles Text, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Tree, Image and plugin component kinds with ref or inline spec.
-func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
+func renderGridChild(child gridChild, rc *renderCtx) (htmlOut string, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// Resolve spec (handle ref if present)
 	effectiveSpec, err := resolveGridChildSpec(child, rc)
 	if err != nil {
@@ -1726,7 +1833,9 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(child.Kind, effectiveSpec); err != nil {
+		return "", err
+	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeGrid)
 	rc.noteGridAnnotationSpec(child, effectiveSpec)
 

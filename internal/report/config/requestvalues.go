@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -36,6 +37,9 @@ type QueryValue struct {
 type QueryValues struct {
 	Sent     map[string]QueryValue
 	Defaults map[string]string // the author's defaults, also of the sent ones
+	// RangeEnds are the options.max of the number_range parameters, by NAME_max.
+	// They count when nothing else has a value.
+	RangeEnds map[string]string
 }
 
 // RefusedValueError reports request values that their place in a manifest
@@ -112,7 +116,7 @@ type resolvedValue struct {
 }
 
 // resolve returns the value of ref: the request, the default of the query
-// parameter, the environment, the inline default, empty.
+// parameter, the environment, the inline default, the end of the range, empty.
 func (v QueryValues) resolve(ref reference) resolvedValue {
 	if sent, ok := v.Sent[ref.name]; ok {
 		return resolvedValue{QueryValue: sent, sent: true, found: true}
@@ -125,6 +129,9 @@ func (v QueryValues) resolveAuthor(ref reference) resolvedValue {
 	text, found := ChainLookup(MapLookup(v.Defaults), EnvLookup())(ref.name)
 	if !found && ref.inline != nil {
 		text, found = *ref.inline, true
+	}
+	if !found {
+		text, found = v.RangeEnds[ref.name]
 	}
 	if ref.isYAML {
 		var unquoted string
@@ -170,7 +177,8 @@ type documentRequest struct {
 
 // NewRequestTemplates parses the manifests of docs, the startup load, again
 // from the text that load has read. names are the references to query parameters.
-func NewRequestTemplates(docs []Document, names map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
+// open are names for OpenReferences, nil when nobody asks for them.
+func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
 	t := &RequestTemplates{provider: provider}
 	var file string
 	var trees []map[string]any
@@ -180,7 +188,7 @@ func NewRequestTemplates(docs []Document, names map[string]struct{}, provider Ki
 		}
 		if doc.File != file {
 			var err error
-			if trees, err = parseTemplates(doc.source, names); err != nil {
+			if trees, err = parseTemplates(doc.source, names, open); err != nil {
 				return nil, &DocumentError{Op: "decode", File: doc.File, Err: fmt.Errorf("with references to query parameters: %w", err)}
 			}
 			file = doc.File
@@ -202,10 +210,10 @@ func NewRequestTemplates(docs []Document, names map[string]struct{}, provider Ki
 }
 
 // parseTemplates decodes the documents of a manifest file as the loader does,
-// with markers for the references to names.
-func parseTemplates(source string, names map[string]struct{}) ([]map[string]any, error) {
+// with markers for the references to names and to open.
+func parseTemplates(source string, names, open map[string]struct{}) ([]map[string]any, error) {
 	fileParams := collectParamNamesFromYAML(source)
-	text, _ := ExpandVars(markReferences(source, names), func(name string) (string, bool) {
+	text, _ := ExpandVars(markReferences(source, names, open), func(name string) (string, bool) {
 		if _, ok := fileParams[name]; ok {
 			return "${" + name + "}", true
 		}
@@ -237,13 +245,15 @@ func parseTemplates(source string, names map[string]struct{}) ([]map[string]any,
 	}
 }
 
-// markReferences replaces each ${NAME} and ${NAME:default} of names by its marker.
-func markReferences(text string, names map[string]struct{}) string {
+// markReferences replaces each ${NAME} and ${NAME:default} of names by its marker,
+// and each ${NAME} of open. An inline default there can be YAML, with keys.
+func markReferences(text string, names, open map[string]struct{}) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range VarRefs(text) {
 		name := text[m[2]:m[3]]
-		if _, ok := names[name]; !ok {
+		_, isName := names[name]
+		if _, isOpen := open[name]; !isName && (!isOpen || m[4] >= 0) {
 			continue
 		}
 		b.WriteString(text[last:m[0]] + markerStart + name)
@@ -372,9 +382,10 @@ func (t *RequestTemplates) LayoutPages(live, route string, pages LayoutPagesOrRe
 // Fill returns the documents with the values of a request. It returns a
 // *RefusedValueError when a place does not take a request value. A page or a
 // component may not be a part of the response, so its error comes later, from
-// ExpandDocument or RefusedValues. artefact is the ReportArtefact of the route,
-// or empty: what its constraints leave out does not refuse a value.
-func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefact string) ([]Document, error) {
+// ExpandDocument or RefusedValues. kind and name are the artefact of the route,
+// see ServeConstraintContext, or empty: what the constraints leave out does not
+// refuse a value.
+func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, name string) ([]Document, error) {
 	var validator *schema.Validator
 	if vp, ok := t.provider.(DocumentValidatorProvider); ok {
 		v, err := vp.DocumentValidator(ctx)
@@ -385,10 +396,13 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefac
 	}
 
 	docs := make([]Document, 0, len(t.docs))
-	constraintCtx := t.constraintContext(artefact, values, validator)
+	constraintCtx := t.constraintContext(kind, name, values, validator)
 	var refused, used []string
 	for i := range t.docs {
 		f := &filler{values: values, artefact: constraintCtx}
+		if doc := t.docs[i].doc; doc.Kind == "LiveReportArtefact" && (doc.Kind != kind || doc.Name != name) {
+			f.values.Sent = nil // the route does not read its labels
+		}
 		doc, err := t.fillDocument(&t.docs[i], f, validator)
 		if err != nil && len(f.refused) == 0 {
 			return nil, err
@@ -425,11 +439,29 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefac
 	return docs, nil
 }
 
+// ServeConstraintContext returns what serve checks constraints against on a
+// route of doc: its ReportArtefact, or the LiveReportArtefact when the route has
+// layoutPages. The LiveReportArtefact is not what the constraints were written
+// for, so what it cannot decide stays in.
+func ServeConstraintContext(doc Document) (*spec.ConstraintContext, error) {
+	fields, err := spec.ToMap(doc.Raw)
+	if err != nil {
+		return nil, err
+	}
+	return &spec.ConstraintContext{
+		Labels:       doc.Labels,
+		Spec:         fields,
+		Mode:         spec.ModeServe,
+		ArtefactKind: "report",
+		KeepUnknown:  doc.Kind == "LiveReportArtefact",
+	}, nil
+}
+
 // constraintContext returns what the pipeline checks constraints against when
-// it renders the ReportArtefact name, or nil without one.
-func (t *RequestTemplates) constraintContext(name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
+// it renders a route of the artefact, or nil without one.
+func (t *RequestTemplates) constraintContext(kind, name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
-		return d.doc.Kind == "ReportArtefact" && d.doc.Name == name
+		return d.doc.Kind == kind && d.doc.Name == name
 	})
 	if i < 0 {
 		return nil
@@ -438,11 +470,11 @@ func (t *RequestTemplates) constraintContext(name string, values QueryValues, va
 	if err != nil {
 		return nil // Fill reports it
 	}
-	fields, err := spec.ToMap(doc.Raw)
+	constraintCtx, err := ServeConstraintContext(doc)
 	if err != nil {
 		return nil
 	}
-	return &spec.ConstraintContext{Labels: doc.Labels, Spec: fields, Mode: spec.ModeServe, ArtefactKind: "report"}
+	return constraintCtx
 }
 
 // fillDocument fills one document. Refused values are in f afterwards.
@@ -576,6 +608,7 @@ const (
 	placeDataSource          // a DataSource: a name or an inline definition
 	placeName                // opens or names something
 	placeAuthor              // takes no request value, the author's value stays
+	placeLive                // a LiveReportArtefact or its metadata: only the labels take a request value
 	placeQuery               // query of a DataSet
 	placePRQL                // prql of a DataSet
 	placePostgres            // query of a postgres_query or gateway DataSource
@@ -612,7 +645,9 @@ func documentPlace(kind string, provider KindProvider) specPlace {
 		return specPlace{placeDocument, placeText}
 	case "SmallMultiple":
 		return specPlace{placeDocument, placeSmallMultiple}
-	case "LiveReportArtefact", "DocumentArtefact", "ScreenshotArtefact", "SigningProfile":
+	case "LiveReportArtefact":
+		return specPlace{at: placeLive}
+	case "DocumentArtefact", "ScreenshotArtefact", "SigningProfile":
 		return specPlace{placeAuthor, placeAuthor}
 	default:
 		if provider != nil {
@@ -648,6 +683,15 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeText)
 		default:
 			return in(placeName)
+		}
+	case placeLive:
+		switch key {
+		case "metadata":
+			return p
+		case "labels":
+			return in(placeName)
+		default:
+			return in(placeAuthor)
 		}
 	case placeParams:
 		if key == "value" || key == "label" || key == "description" {
@@ -1111,15 +1155,155 @@ func unescapeJSON(text string) string {
 func (s LiveReportArtefactSpec) QueryParamNames() map[string]struct{} {
 	names := make(map[string]struct{})
 	for _, route := range s.Routes {
+		maps.Copy(names, route.DeclaredNames())
 		for _, p := range route.QueryParams {
-			names[p.Name] = struct{}{}
 			if p.Type == "number_range" {
 				names[p.Name+"_max"] = struct{}{}
-			}
-			if p.Type == "select" && p.Options != nil && len(p.Options.Items) > 0 {
-				names[p.Name+"_LABEL"] = struct{}{}
 			}
 		}
 	}
 	return names
+}
+
+// DeclaredNames returns the references that the documents of the route can use
+// without a value of their own. NAME_max of a number_range is one only with an
+// options.max: a request does not have to send it.
+func (r LiveRouteSpec) DeclaredNames() map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, p := range r.QueryParams {
+		names[p.Name] = struct{}{}
+		if p.Options == nil {
+			continue
+		}
+		if p.Type == "number_range" && p.Options.Max != nil {
+			names[p.Name+"_max"] = struct{}{}
+		}
+		if p.Type == "select" && len(p.Options.Items) > 0 {
+			names[p.Name+"_LABEL"] = struct{}{}
+		}
+	}
+	return names
+}
+
+// OpenNames returns each NAME of a ${NAME} in the files of docs that the
+// environment has no value for.
+func OpenNames(docs []Document) map[string]struct{} {
+	names := make(map[string]struct{})
+	var file string
+	for _, doc := range docs {
+		if doc.File == file {
+			continue
+		}
+		file = doc.File
+		for _, m := range VarRefs(doc.source) {
+			name := doc.source[m[2]:m[3]]
+			if _, ok := EnvLookup()(name); !ok {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	return names
+}
+
+// OpenReferences returns the names that doc uses below the field at path and
+// that have no environment value, no inline default and no param of doc. A child,
+// a ref or a layoutPages entry whose document artefact leaves out does not count,
+// nor do descriptions and what doc.Given replaces. It knows the names that the
+// templates were made for.
+func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.ConstraintContext, path ...string) []string {
+	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
+		return d.doc.File == doc.File && d.doc.Position == doc.Position
+	})
+	if i < 0 {
+		return nil
+	}
+	var node any = t.docs[i].tree
+	for _, key := range path {
+		fields, _ := node.(map[string]any)
+		node = fields[key]
+	}
+	var names []string
+	collect := func(s string) {
+		replaceReferences(s, func(ref reference, raw string) string {
+			if _, ok := EnvLookup()(ref.name); !ok && ref.inline == nil {
+				names = append(names, ref.name)
+			}
+			return raw
+		})
+	}
+	f := &filler{artefact: artefact}
+	if entries, ok := node.([]any); ok { // layoutPages
+		node = slices.DeleteFunc(slices.Clone(entries), func(entry any) bool {
+			fields, _ := entry.(map[string]any)
+			return t.leavesOutAll(f, "LayoutPage", fields["page"], false)
+		})
+	}
+	// override is merged over node, with the rule of ref.MergeSpec.
+	var walk func(node any, override map[string]any)
+	walk = func(node any, override map[string]any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if f.leavesOut(v) || v["ref"] != nil && t.leavesOutAll(f, v["kind"], v["ref"], v["optional"] == true) {
+				return
+			}
+			name, _ := v["name"].(string)
+			for key, child := range v {
+				if key == "metadata" {
+					child = usedMetadata(child)
+				}
+				collect(key)
+				value, replaced := override[key]
+				below, isObject := value.(map[string]any)
+				_, wasObject := child.(map[string]any)
+				if replaced && (!isObject || !wasObject) || key == "default" && slices.Contains(doc.Given.Params, name) {
+					continue
+				}
+				walk(child, below)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child, nil)
+			}
+		case string:
+			collect(v)
+		}
+	}
+	var given map[string]any
+	_ = json.Unmarshal(doc.Given.Spec, &given) //nolint:errcheck // nil without a spec
+	walk(node, map[string]any{"spec": given})
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// leavesOutAll reports whether the constraints leave out each document with kind
+// and name. Without such a document it returns optional.
+func (t *RequestTemplates) leavesOutAll(f *filler, kind, name any, optional bool) bool {
+	if s, _ := name.(string); strings.Contains(s, markerStart) || strings.Contains(s, "${") {
+		return false
+	}
+	found := false
+	for _, d := range t.docs {
+		if d.doc.Kind != kind || d.doc.Name != name {
+			continue
+		}
+		if !f.leavesOut(d.tree) {
+			return false
+		}
+		found = true
+	}
+	return found || optional
+}
+
+// usedMetadata returns the fields of metadata that can change a page.
+func usedMetadata(metadata any) any {
+	fields, _ := metadata.(map[string]any)
+	all, _ := fields["params"].([]any)
+	params := slices.Clone(all)
+	for i, param := range params {
+		used, _ := param.(map[string]any)
+		used = maps.Clone(used)
+		delete(used, "description")
+		params[i] = used
+	}
+	return map[string]any{"name": fields["name"], "params": params, "constraints": fields["constraints"]}
 }

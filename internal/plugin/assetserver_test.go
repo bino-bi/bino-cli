@@ -286,6 +286,16 @@ func TestBuildRenderOptions_HasComponentKinds(t *testing.T) {
 	}
 }
 
+func TestBuildRenderOptions_ReadsDatasets(t *testing.T) {
+	for hook, want := range map[string]bool{"post-dataset-execute": true, "post-render-html": false} {
+		reg := NewRegistry()
+		reg.Register(newMock("p", withHooks(hook)))
+		if opts := BuildRenderOptions(context.Background(), reg, t.TempDir(), "preview"); opts.ReadsDatasets != want {
+			t.Errorf("%s: ReadsDatasets = %v, want %v", hook, opts.ReadsDatasets, want)
+		}
+	}
+}
+
 func TestRefreshAssets_AfterReset(t *testing.T) {
 	ctx := context.Background()
 	reg := NewRegistry()

@@ -329,7 +329,7 @@ func TestAnnotations_ServeModeDropsEverythingAndKeepsTheSlot(t *testing.T) {
 	page := annotationTestPage(chartRefChild + "," + annotationsAll + "," + `{"kind":"Text","metadata":{"name":"after"},"spec":{"value":"x"}}`)
 	docs := []config.Document{chartDoc, marker2024, missingPoint, page}
 
-	frame, _, err := GenerateFrameAndContext(context.Background(), docs, salesData, "en", "", ModeServe, nil, nil, "v1.0.0-next.30", nil, nil, "", "")
+	frame, _, err := GenerateFrameAndContext(context.Background(), docs, salesData, "en", "", "", ModeServe, nil, nil, "v1.0.0-next.30", nil, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestAnnotations_ServeModeDropsEverythingAndKeepsTheSlot(t *testing.T) {
 
 func TestAnnotations_PreviewPathShowsThem(t *testing.T) {
 	docs := []config.Document{chartDoc, marker2024, annotationTestPage(chartRefChild + "," + annotationsAll)}
-	frame, _, err := GenerateFrameAndContext(context.Background(), docs, salesData, "en", "", ModePreview, nil, nil, "v1.0.0-next.30", nil, nil, "", "")
+	frame, _, err := GenerateFrameAndContext(context.Background(), docs, salesData, "en", "", "", ModePreview, nil, nil, "v1.0.0-next.30", nil, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestAnnotations_EngineGate(t *testing.T) {
 	if _, _, err := GenerateHTMLFromDocuments(context.Background(), docs[:1], "en", "", "", ModeBuild, "v1.0.0-next.29"); err != nil {
 		t.Fatalf("no annotations: %v", err)
 	}
-	if _, _, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", ModeServe, nil, nil, "v1.0.0-next.29", nil, nil, "", ""); err != nil {
+	if _, _, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", "", ModeServe, nil, nil, "v1.0.0-next.29", nil, nil, "", ""); err != nil {
 		t.Fatalf("serve: %v", err)
 	}
 }

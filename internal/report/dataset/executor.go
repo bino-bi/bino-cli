@@ -89,6 +89,11 @@ type ExecuteOptions struct {
 	// for inline DataSource files; closing it removes the dir.
 	// Extension loading and view registration are idempotent on a reused session.
 	Session *duckdb.Session
+
+	// NoCache runs every DataSet and stores no rows. The cache key has only the
+	// declared dependencies and no age, so serve does not use it: a DataSource
+	// that only the SQL names can take a request value.
+	NoCache bool
 }
 
 // shiftMacroRevision is the bino_shift revision hashed into the cache digest
@@ -148,7 +153,9 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 	}
 
 	cacheDir := filepath.Join(workdir, ".bino", "cache", "datasets")
-	if err := probeWritable(cacheDir); err != nil {
+	if opts != nil && opts.NoCache {
+		cacheDir = ""
+	} else if err := probeWritable(cacheDir); err != nil {
 		logx.FromContext(ctx).Channel("dataset").Infof("cache off, cannot write cache dir: %v", err)
 		cacheDir = ""
 	}
@@ -307,6 +314,18 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 	results = append(results, execResults...)
 	warnings = append(warnings, execWarnings...)
 	return results, warnings, nil
+}
+
+// RunDocs returns what Execute needs to run the DataSets that runs reports. A
+// gateway source that any other document names would be fetched too, and fail
+// the run when it is broken.
+func RunDocs(docs []config.Document, runs func(name string) bool) []config.Document {
+	return slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		if doc.Kind == "DataSet" {
+			return !runs(doc.Name)
+		}
+		return doc.Kind != "DataSource" && doc.Kind != "ConnectionSecret"
+	})
 }
 
 func probeWritable(dir string) error { return datasource.ProbeWritable(dir, 0o755) }

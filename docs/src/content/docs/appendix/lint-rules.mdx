@@ -1313,7 +1313,7 @@ The rule reads a chart that names both lists in its own `spec`. It does not foll
 
 A name only has to be unique per kind within one `ReportArtefact`, after its `metadata.constraints` are applied. The rule checks every `ReportArtefact` in `build` and `preview` mode and reports the later of two documents that are both included. Documents of different kinds may share a name.
 
-This is a build error at render time: `bino build` fails, and `bino preview` and `bino serve` show a `duplicate ... name` error instead of the artefact. The rule surfaces it while you are still editing.
+This is a build error at render time: `bino build` fails, and `bino preview` and `bino serve` show a `duplicate ... name` error instead of the artefact. The rule surfaces it while you are still editing. A `LiveReportArtefact` route with `layoutPages` also refuses two documents of one kind and name that its constraints both let in, also when no page uses them.
 
 **Example problem:**
 
@@ -1355,7 +1355,7 @@ spec:
 
 ### i18n-code-unused
 
-Locale lookup is an exact string match against the artefact's `spec.language`. An `Internationalization` document whose `spec.code` matches no artefact language is loaded into the browser store and then never read - most often because the code carries a region subtag.
+Locale lookup is an exact string match against the artefact's `spec.language`. An `Internationalization` document whose `spec.code` matches no artefact language is loaded into the browser store and then never read - most often because the code carries a region subtag. The language of a `LiveReportArtefact` counts when one of its routes uses `layoutPages`.
 
 **Example problem:**
 

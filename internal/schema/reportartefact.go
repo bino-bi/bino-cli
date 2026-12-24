@@ -53,6 +53,9 @@ type LiveReportArtefactSpec struct {
 	// Description is a description of the live report application.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 
+	// Language is the language of the layoutPages routes ("de" or "en").
+	Language string `yaml:"language,omitempty" json:"language,omitempty"`
+
 	// Routes maps URL paths to report configurations.
 	// A root route "/" is required.
 	Routes map[string]LiveRouteSpec `yaml:"routes" json:"routes"`

@@ -22,9 +22,17 @@ type Document struct {
 	OriginalRaw    json.RawMessage       // Original JSON before param expansion (for LayoutPages with params).
 	MissingEnvVars []string              // Environment variables referenced but not set (no default).
 	PageParams     map[string]string     // Effective param values of a LayoutPage expanded with params.
+	Given          Given                 // What the use of the document gives it, for OpenReferences.
 
 	source  string           // Text of File as the loader read it, shared by its documents.
 	request *documentRequest // Set on a document that takes params and was filled for a request.
+}
+
+// Given is what a layoutPages entry, a query parameter of the route or a ref
+// gives to a document.
+type Given struct {
+	Params []string        // Names of params that get a value, so their default does not count.
+	Spec   json.RawMessage // The spec of a ref, merged over the spec of the document.
 }
 
 type documentHeader struct {

@@ -352,7 +352,10 @@ class BinoServeShell extends LitElement {
         document.title = newTitle.textContent;
       }
 
-      // Update the control panel with new config
+      // Update the control panel with new config. It reads the query of the page from the URL.
+      if (push) {
+        history.pushState({ url: url }, '', url);
+      }
       if (self._controlPanel) {
         self._controlPanel.updateConfig({
           routes: routes,
@@ -363,9 +366,6 @@ class BinoServeShell extends LitElement {
         self._controlPanel.setLoading(false);
       }
       self._syncChrome();
-      if (push) {
-        history.pushState({ url: url }, '', url);
-      }
       self._urlAhead = false;
     })
     .catch(function(err) {
