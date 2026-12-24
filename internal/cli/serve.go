@@ -650,7 +650,7 @@ func collectServeAssets(
 			}
 			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
 		} else {
-			renderResult, err := pipeline.RenderPagesFrameAndContext(ctx, watchDir, docs, liveArtefact.Document, route.LayoutPages, pipeline.FrameRenderOptions{
+			renderResult, err := pipeline.RenderPagesFrameAndContext(ctx, watchDir, docs, liveArtefact.Document, liveArtefact.Spec.Language, route.LayoutPages, pipeline.FrameRenderOptions{
 				EngineVersion:      engineVersion,
 				Session:            session,
 				PluginOptions:      pluginOpts,
@@ -792,7 +792,7 @@ func (r *serveRequest) draw(ctx context.Context, docs []config.Document, values 
 	// params, a page listed more than once, and route order.
 	refs := r.templates.LayoutPages(live.Name, r.routePath, r.routeSpec.LayoutPages, values)
 	docs = withQueryParamDefaults(selectablePages(docs, cfg.BaseDocs), values)
-	return pipeline.RenderPagesFrameAndContext(ctx, cfg.Workdir, docs, live, refs, opts)
+	return pipeline.RenderPagesFrameAndContext(ctx, cfg.Workdir, docs, live, cfg.LiveArtefact.Spec.Language, refs, opts)
 }
 
 // selectablePages returns docs without the LayoutPages that the startup load

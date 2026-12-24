@@ -112,6 +112,7 @@ type LiveArtefact struct {
 type LiveReportArtefactSpec struct {
 	Title       string                   `json:"title"`
 	Description string                   `json:"description,omitempty"`
+	Language    string                   `json:"language,omitempty"` // of the layoutPages routes, empty is "de"
 	Routes      map[string]LiveRouteSpec `json:"routes"`
 	PWA         *PWASpec                 `json:"pwa,omitempty"`
 }

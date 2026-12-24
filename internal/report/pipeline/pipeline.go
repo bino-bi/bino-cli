@@ -1385,7 +1385,7 @@ func RenderArtefactFrameAndContextWithModeAndOptions(ctx context.Context, workdi
 // RenderPagesFrameAndContext renders the LayoutPages that refs select for bino
 // serve, on a route without a ReportArtefact. The constraints are checked
 // against live, its LiveReportArtefact.
-func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []config.Document, live config.Document, refs config.LayoutPagesOrRefs, opts FrameRenderOptions) (FrameRenderResult, error) {
+func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []config.Document, live config.Document, language string, refs config.LayoutPagesOrRefs, opts FrameRenderOptions) (FrameRenderResult, error) {
 	constraintCtx, err := config.ServeConstraintContext(live)
 	if err != nil {
 		return FrameRenderResult{}, err
@@ -1418,6 +1418,7 @@ func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []conf
 	}
 	return RenderHTMLFrameAndContext(ctx, filtered, RenderOptions{
 		Workdir:                  workdir,
+		Language:                 language,
 		Mode:                     RenderModeServe,
 		EngineVersion:            opts.EngineVersion,
 		QueryLogger:              opts.QueryLogger,

@@ -1381,6 +1381,26 @@ spec:
 	}
 }
 
+func TestValidate_LiveReportArtefactLanguage(t *testing.T) {
+	for language, valid := range map[string]bool{"de": true, "en": true, "fr": false} {
+		err := Validate([]byte(`
+apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: live_dashboard
+spec:
+  title: Dashboard
+  language: ` + language + `
+  routes:
+    "/":
+      layoutPages: home
+`))
+		if (err == nil) != valid {
+			t.Errorf("language %s: got error %v, want valid = %v", language, err, valid)
+		}
+	}
+}
+
 func TestValidate_DataSetConstants(t *testing.T) {
 	accepted := []struct {
 		name string

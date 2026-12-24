@@ -50,11 +50,13 @@ func runRule(t *testing.T, rule Rule, docs []Document) []Finding {
 	return findings
 }
 
-// liveArtefactDoc builds a LiveReportArtefact document. Its spec has no
-// language property (the schema forbids one), so it must not count as a
-// language-carrying artefact for i18n-code-unused.
-func liveArtefactDoc() Document {
-	spec := map[string]any{"title": "Live"}
+// liveArtefactDoc builds a LiveReportArtefact document with the given route
+// and language.
+func liveArtefactDoc(language string, route map[string]any) Document {
+	spec := map[string]any{"title": "Live", "routes": map[string]any{"/": route}}
+	if language != "" {
+		spec["language"] = language
+	}
 	return Document{
 		File:     "/project/live.yaml",
 		Position: 1,
@@ -65,13 +67,53 @@ func liveArtefactDoc() Document {
 }
 
 func TestI18nCodeUnusedIgnoresLiveReportArtefact(t *testing.T) {
-	// A bundle with only a LiveReportArtefact has no artefact language to
+	// Without a layoutPages route a LiveReportArtefact has no language to
 	// compare against, so the rule must stay silent instead of matching the
 	// i18n code against a phantom default locale.
-	docs := []Document{liveArtefactDoc(), i18nDoc("fr", "fr", "")}
+	docs := []Document{liveArtefactDoc("", map[string]any{"artefact": "report"}), i18nDoc("fr", "fr", "")}
 	findings := runRule(t, i18nCodeUnused, docs)
 	if len(findings) != 0 {
 		t.Errorf("expected no findings for LiveReportArtefact-only bundle, got %d: %v", len(findings), findings)
+	}
+}
+
+func TestI18nCodeUnusedLiveReportArtefact(t *testing.T) {
+	pages := map[string]any{"layoutPages": "page"}
+
+	tests := []struct {
+		name     string
+		docs     []Document
+		expected int
+	}{
+		{
+			name:     "language of a layoutPages route",
+			docs:     []Document{artefactDoc("de"), liveArtefactDoc("en", pages), i18nDoc("en", "en", "")},
+			expected: 0,
+		},
+		{
+			name:     "unset language defaults to de",
+			docs:     []Document{artefactDoc("en"), liveArtefactDoc("", pages), i18nDoc("de", "de", "")},
+			expected: 0,
+		},
+		{
+			name:     "code for another language",
+			docs:     []Document{liveArtefactDoc("en", pages), i18nDoc("de", "de", "")},
+			expected: 1,
+		},
+		{
+			// The route renders in the language of its artefact.
+			name:     "language without a layoutPages route does not count",
+			docs:     []Document{artefactDoc("de"), liveArtefactDoc("en", map[string]any{"artefact": "report"}), i18nDoc("en", "en", "")},
+			expected: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings := runRule(t, i18nCodeUnused, tt.docs)
+			if len(findings) != tt.expected {
+				t.Fatalf("got %d findings %v, want %d", len(findings), findings, tt.expected)
+			}
+		})
 	}
 }
 

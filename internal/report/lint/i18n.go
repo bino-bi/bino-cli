@@ -18,6 +18,7 @@ const i18nDefaultNamespace = "_system"
 var artefactKindsWithLanguage = map[string]bool{
 	"ReportArtefact":     true,
 	"ScreenshotArtefact": true,
+	"LiveReportArtefact": true, // only for its layoutPages routes
 }
 
 // i18nCodeUnused warns when an Internationalization document's locale code
@@ -39,13 +40,24 @@ var i18nCodeUnused = Rule{
 			if !artefactKindsWithLanguage[doc.Kind] {
 				continue
 			}
-			haveArtefact = true
 			var payload struct {
 				Spec struct {
 					Language string `json:"language"`
+					Routes   map[string]struct {
+						LayoutPages any `json:"layoutPages"`
+					} `json:"routes"`
 				} `json:"spec"`
 			}
-			if err := json.Unmarshal(doc.Raw, &payload); err != nil {
+			err := json.Unmarshal(doc.Raw, &payload)
+			usesLanguage := doc.Kind != "LiveReportArtefact"
+			for _, route := range payload.Spec.Routes {
+				usesLanguage = usesLanguage || route.LayoutPages != nil
+			}
+			if !usesLanguage {
+				continue
+			}
+			haveArtefact = true
+			if err != nil {
 				continue // Schema validation reports malformed documents.
 			}
 			language := strings.TrimSpace(payload.Spec.Language)

@@ -1600,6 +1600,12 @@
           "type": "string",
           "description": "Optional description of the live report application."
         },
+        "language": {
+          "type": "string",
+          "enum": ["de", "en"],
+          "default": "de",
+          "description": "Language of the routes with layoutPages (currently 'de' or 'en'). A route with an artefact uses the language of its ReportArtefact."
+        },
         "routes": {
           "type": "object",
           "required": ["/"],

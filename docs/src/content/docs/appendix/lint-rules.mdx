@@ -1355,7 +1355,7 @@ spec:
 
 ### i18n-code-unused
 
-Locale lookup is an exact string match against the artefact's `spec.language`. An `Internationalization` document whose `spec.code` matches no artefact language is loaded into the browser store and then never read - most often because the code carries a region subtag.
+Locale lookup is an exact string match against the artefact's `spec.language`. An `Internationalization` document whose `spec.code` matches no artefact language is loaded into the browser store and then never read - most often because the code carries a region subtag. The language of a `LiveReportArtefact` counts when one of its routes uses `layoutPages`.
 
 **Example problem:**
 

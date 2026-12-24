@@ -39,6 +39,19 @@ Human-readable title of the live report application.
 
 Optional description of the application.
 
+### spec.language
+
+Optional language of the routes that use `layoutPages`: `de` (default) or `en`. It sets the locale of the page, so it selects the built-in labels and your [translations](/reference/internationalization/). A route with an `artefact` always uses the `spec.language` of its `ReportArtefact`.
+
+```yaml
+spec:
+  title: "Sales Dashboard"
+  language: en
+  routes:
+    "/":
+      layoutPages: overview-page
+```
+
 ### spec.pwa
 
 Optional. When present, `bino serve` serves the application as an installable [Progressive Web App](/cli/serve/#progressive-web-app): it generates a web app manifest and a service worker, and injects the manifest link, the service-worker registration, and - when configured - a theme-color meta tag and an apple-touch-icon link into every page. Titled non-root routes are additionally exposed as app shortcuts (the jump list on the installed app's icon). When `spec.pwa` is absent, serving behavior is completely unchanged - no extra tags, routes, or defaults.
@@ -741,6 +754,7 @@ Validation errors are reported before the server starts.
 | ------------------------------------------------------- | ----------------- | --------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `spec.title`                                            | string            | yes                               | -                  | Human-readable title of the live report application. Must not be empty.                                                                                                                              | `title: "Sales Dashboard"`                                      |
 | `spec.description`                                      | string            | no                                | -                  | Description of the application. Also the fallback for `spec.pwa.description`.                                                                                                                        | `description: "Interactive sales reporting application"`        |
+| `spec.language`                                         | string            | no                                | `de`               | Language of the routes with `layoutPages`. Values: `de`, `en`. A route with an `artefact` uses the language of its `ReportArtefact`. See [spec.language](#speclanguage).                             | `language: en`                                                  |
 | `spec.pwa`                                              | object            | no                                | -                  | Progressive Web App configuration. When present, `bino serve` adds a web app manifest, a service worker, and the related tags; when absent, serving behavior is unchanged. See [spec.pwa](#specpwa). | `pwa: { shortName: Sales, icons: [...] }`                       |
 | `spec.pwa.name`                                         | string            | no                                | `spec.title`       | Full application name shown during installation and on splash screens.                                                                                                                               | `name: "Sales Dashboard"`                                       |
 | `spec.pwa.shortName`                                    | string            | no                                | `pwa.name`         | Short name shown under the home screen icon.                                                                                                                                                         | `shortName: Sales`                                              |
