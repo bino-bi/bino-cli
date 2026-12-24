@@ -90,6 +90,8 @@ type renderCtx struct {
 	globalIndex map[string]config.Document
 	// assetURLs maps asset name to resolved URL for asset: image references in markdown.
 	assetURLs map[string]string
+	// basePath is PluginOptions.BasePath.
+	basePath string
 	// pluginRenderer delegates rendering of plugin component kinds.
 	pluginRenderer PluginComponentRenderer
 	// renderMode is "build" or "preview".
@@ -260,7 +262,7 @@ func (rc *renderCtx) renderPluginComponent(kind, name string, specRaw json.RawMe
 	if err != nil {
 		return "", fmt.Errorf("plugin render %s: %w", kind, err)
 	}
-	return htmlOut, nil
+	return AddBasePathToHTML(rc.basePath, htmlOut), nil
 }
 
 // pluginDatasets returns the rows of the DataSets named in spec.dataset, in
@@ -1036,7 +1038,7 @@ func renderLayoutContainer(tag string, pageSpec layoutPageSpec, docName string, 
 	if docName != "" {
 		writeAttr(&b, "data-bino-page", docName)
 	}
-	pageSpec.writeAttrs(&b, rc.assetURLs)
+	pageSpec.writeAttrs(&b, rc.assetURLs, rc.basePath)
 	b.WriteString(">\n")
 
 	// Filter children by constraints
@@ -1083,7 +1085,7 @@ func renderLayoutCardContainer(cardSpec layoutCardSpec, rc *renderCtx) (string, 
 	}
 	var b strings.Builder
 	b.WriteString("<bn-layout-card")
-	cardSpec.writeAttrs(&b, rc.assetURLs)
+	cardSpec.writeAttrs(&b, rc.assetURLs, rc.basePath)
 	b.WriteString(">\n")
 
 	// Filter children by constraints
@@ -1227,7 +1229,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", false, fmt.Errorf("render text child: %w", err)
 		}
-		component = renderTextComponent(s, rc.assetURLs)
+		component = renderTextComponent(s, rc.assetURLs, rc.basePath)
 	case "Table":
 		var s tableSpec
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
@@ -1314,7 +1316,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", false, fmt.Errorf("render image child: %w", err)
 		}
-		component = renderImageComponent(s)
+		component = renderImageComponent(s, rc.basePath)
 	default:
 		name := child.Ref
 		if name == "" {
@@ -1380,10 +1382,10 @@ func (rc *renderCtx) isLayoutPage(name string) bool {
 }
 
 // renderTextComponent renders a Text component as HTML.
-func renderTextComponent(s textSpec, assetURLs map[string]string) string {
+func renderTextComponent(s textSpec, assetURLs map[string]string, basePath string) string {
 	var b strings.Builder
 	b.WriteString("<bn-text")
-	writeAttr(&b, "value", renderMarkdown(s.Value, assetURLs))
+	writeAttr(&b, "value", AddBasePathToHTML(basePath, renderMarkdown(s.Value, assetURLs)))
 	if value := s.Dataset.Join(","); value != "" {
 		writeAttr(&b, "datasets", value)
 	}
@@ -1598,7 +1600,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (htmlOut string, err error) {
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", fmt.Errorf("unmarshal label spec: %w", err)
 		}
-		return renderTreeLabelComponent(s), nil
+		return renderTreeLabelComponent(s, rc.basePath), nil
 	case "Table":
 		var s tableSpec
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
@@ -1641,7 +1643,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (htmlOut string, err error) {
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", fmt.Errorf("unmarshal image spec: %w", err)
 		}
-		return renderImageComponent(s), nil
+		return renderImageComponent(s, rc.basePath), nil
 	case "LayoutCard":
 		var s layoutCardSpec
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
@@ -1681,10 +1683,10 @@ func resolveTreeNodeSpec(node treeNode, rc *renderCtx) (json.RawMessage, error) 
 }
 
 // renderTreeLabelComponent renders a Label component for tree nodes.
-func renderTreeLabelComponent(s treeLabelSpec) string {
+func renderTreeLabelComponent(s treeLabelSpec, basePath string) string {
 	var b strings.Builder
 	b.WriteString("<bn-text")
-	writeAttr(&b, "value", s.Value)
+	writeAttr(&b, "value", AddBasePathToHTML(basePath, s.Value))
 	if value := s.Dataset.Join(","); value != "" {
 		writeAttr(&b, "datasets", value)
 	}
@@ -1704,7 +1706,8 @@ func renderTableComponent(s tableSpec) string {
 }
 
 // renderImageComponent renders an Image component as HTML.
-func renderImageComponent(s imageSpec) string {
+func renderImageComponent(s imageSpec, basePath string) string {
+	s.Source = AddBasePath(basePath, s.Source)
 	var b strings.Builder
 	b.WriteString("<bn-image")
 	s.writeAttrs(&b)
@@ -1845,7 +1848,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (htmlOut string, err error)
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", fmt.Errorf("unmarshal text spec: %w", err)
 		}
-		return renderTextComponent(s, rc.assetURLs), nil
+		return renderTextComponent(s, rc.assetURLs, rc.basePath), nil
 	case "Table":
 		var s tableSpec
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
@@ -1894,7 +1897,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (htmlOut string, err error)
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
 			return "", fmt.Errorf("unmarshal image spec: %w", err)
 		}
-		return renderImageComponent(s), nil
+		return renderImageComponent(s, rc.basePath), nil
 	case "LayoutCard": // only from a SmallMultiple with a card; the Grid schema has no LayoutCard cell
 		var s layoutCardSpec
 		if err := json.Unmarshal(effectiveSpec, &s); err != nil {
@@ -2041,7 +2044,7 @@ func ComponentFromSpec(kind string, specRaw json.RawMessage, assetURLs map[strin
 		if err := json.Unmarshal(specRaw, &s); err != nil {
 			return "", fmt.Errorf("parse text spec: %w", err)
 		}
-		return renderTextComponent(s, assetURLs), nil
+		return renderTextComponent(s, assetURLs, ""), nil
 	case "Table":
 		var s tableSpec
 		if err := json.Unmarshal(specRaw, &s); err != nil {
@@ -2083,7 +2086,7 @@ func ComponentFromSpec(kind string, specRaw json.RawMessage, assetURLs map[strin
 		if err := json.Unmarshal(specRaw, &s); err != nil {
 			return "", fmt.Errorf("parse image spec: %w", err)
 		}
-		return renderImageComponent(s), nil
+		return renderImageComponent(s, ""), nil
 	default:
 		return "", fmt.Errorf("unsupported component kind %q for inline rendering", kind)
 	}

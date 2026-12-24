@@ -411,7 +411,7 @@ func TestGroupSeparatorAttr(t *testing.T) {
 
 func TestLayoutCard_OverlayArea(t *testing.T) {
 	var b strings.Builder
-	layoutCardSpec{CardLayout: "full", CardOverlayArea: "3 / 3 / 5 / 4"}.writeAttrs(&b, nil)
+	layoutCardSpec{CardLayout: "full", CardOverlayArea: "3 / 3 / 5 / 4"}.writeAttrs(&b, nil, "")
 	if !strings.Contains(b.String(), " card-overlay-area='3 / 3 / 5 / 4'") {
 		t.Errorf("got %s", b.String())
 	}

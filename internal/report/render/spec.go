@@ -44,8 +44,8 @@ type layoutPageSpec struct {
 	Children            []layoutChild            `json:"children"`
 }
 
-func (s layoutPageSpec) writeAttrs(b *strings.Builder, assetURLs map[string]string) {
-	writeAttr(b, "title-business-unit", renderInlineMarkdown(s.TitleBusinessUnit, assetURLs))
+func (s layoutPageSpec) writeAttrs(b *strings.Builder, assetURLs map[string]string, basePath string) {
+	writeAttr(b, "title-business-unit", AddBasePathToHTML(basePath, renderInlineMarkdown(s.TitleBusinessUnit, assetURLs)))
 	writeAttr(b, "title-namespace", s.TitleNamespace)
 	writeAttr(b, "i18n-namespace", s.I18nNamespace)
 	writeAttr(b, "title-date-start", s.TitleDateStart.String())
@@ -63,8 +63,8 @@ func (s layoutPageSpec) writeAttrs(b *strings.Builder, assetURLs map[string]stri
 	writeAttr(b, "page-format", s.PageFormat)
 	writeAttr(b, "page-orientation", s.PageOrientation)
 	writeAttr(b, "page-number", s.PageNumber)
-	writeAttr(b, "message-text", renderInlineMarkdown(s.MessageText, assetURLs))
-	writeAttr(b, "message-image", s.MessageImage)
+	writeAttr(b, "message-text", AddBasePathToHTML(basePath, renderInlineMarkdown(s.MessageText, assetURLs)))
+	writeAttr(b, "message-image", AddBasePath(basePath, s.MessageImage))
 	writeAttr(b, "message-position", s.MessagePosition)
 	writeAttr(b, "footer-text", s.FooterText)
 	if s.PageFitToContent != nil {
@@ -105,9 +105,9 @@ type layoutCardSpec struct {
 	Children            []layoutChild            `json:"children"`
 }
 
-func (s layoutCardSpec) writeAttrs(b *strings.Builder, assetURLs map[string]string) {
-	writeAttr(b, "title-image", s.TitleImage)
-	writeAttr(b, "title-business-unit", renderInlineMarkdown(s.TitleBusinessUnit, assetURLs))
+func (s layoutCardSpec) writeAttrs(b *strings.Builder, assetURLs map[string]string, basePath string) {
+	writeAttr(b, "title-image", AddBasePath(basePath, s.TitleImage))
+	writeAttr(b, "title-business-unit", AddBasePathToHTML(basePath, renderInlineMarkdown(s.TitleBusinessUnit, assetURLs)))
 	writeAttr(b, "title-scenarios", s.TitleScenarios.String())
 	writeAttr(b, "title-variances", s.TitleVariances.String())
 	writeAttr(b, "title-order", s.TitleOrder)

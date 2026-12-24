@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -139,6 +140,11 @@ type PluginOptions struct {
 	// DataBaseURL is the absolute base URL used when DataMode is "url" (e.g.
 	// "http://127.0.0.1:45678"). Required for url mode; ignored otherwise.
 	DataBaseURL string
+
+	// BasePath goes in front of every address in FrameResult.ContextHTML that
+	// is a path on the server, like /dash. The caller adds it to FrameHTML with
+	// AddBasePathToHTML. FrameResult.LocalAssets do not have it.
+	BasePath string
 }
 
 // EmittedData is the payload that must be registered on httpserver.Server
@@ -480,13 +486,14 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 	var collectOpts *datasource.CollectOptions
 	var extraHeadMarkup string
 	var pluginRenderer PluginComponentRenderer
-	var dataMode, dataBaseURL string
+	var dataMode, dataBaseURL, basePath string
 	if pluginOpts != nil {
 		collectOpts = pluginOpts.CollectOptions
 		extraHeadMarkup = pluginOpts.ExtraHeadMarkup
 		pluginRenderer = pluginOpts.ComponentRenderer
 		dataMode = pluginOpts.DataMode
-		dataBaseURL = pluginOpts.DataBaseURL
+		basePath = pluginOpts.BasePath
+		dataBaseURL = cmp.Or(pluginOpts.DataBaseURL, basePath)
 	}
 
 	if mode == ModeServe {
@@ -536,6 +543,10 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		return FrameResult{}, diags, err
 	}
 
+	for i := range assetComponents {
+		assetComponents[i].value = AddBasePath(basePath, assetComponents[i].value)
+	}
+
 	scalingGroups, err := collectScalingGroups(docs)
 	if err != nil {
 		return FrameResult{}, diags, err
@@ -564,6 +575,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 
 	// Create render context for layout children ref resolution.
 	rc := newRenderCtx(ctx, docs, constraintCtx, allDocs, assetURLMap, pluginRenderer, "preview")
+	rc.basePath = basePath
 	rc.inheritedStyle = strings.TrimSpace(artefactStyle)
 	rc.withDatasetResults(datasetResults)
 	if mode == ModeServe {
