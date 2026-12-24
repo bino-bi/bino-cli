@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
 
 var errorText = 'Enter a valid value.';
 
@@ -313,6 +314,8 @@ class BinoControlPanel extends LitElement {
     this._loading = false;
     this._errors = new Set();
     this._serverMissing = new Set();
+    // Picked select values that are not applied yet. The URL does not have them.
+    this._picked = new Map();
   }
 
   // inert must be gone before focusFirst moves focus in.
@@ -339,6 +342,7 @@ class BinoControlPanel extends LitElement {
     if (config.queryParams !== undefined) this.queryParams = config.queryParams;
     if (config.missingParams !== undefined) this.missingParams = config.missingParams;
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
+    this._picked = new Map();
   }
 
   setLoading(loading) {
@@ -451,12 +455,13 @@ class BinoControlPanel extends LitElement {
         var stepVal = opts.step !== undefined ? opts.step : 1;
         var curMin = value !== '' ? parseFloat(value) : minVal;
         var curMax = value2 !== '' ? parseFloat(value2) : maxVal;
+        // updateDisplay writes textContent, which would remove the node of a child expression.
         return html`
           <div class="range-slider-container">
             <div class="range-values">
-              <span class="range-value" id="range-min-${param.name}">${curMin}</span>
+              <span class="range-value" id="range-min-${param.name}" .textContent=${String(curMin)}></span>
               <span class="range-sep">\u2013</span>
-              <span class="range-value" id="range-max-${param.name}">${curMax}</span>
+              <span class="range-value" id="range-max-${param.name}" .textContent=${String(curMax)}></span>
             </div>
             <div class="dual-range">
               <input type="range" class="param-input range-slider range-min${invalidClass}"
@@ -477,19 +482,25 @@ class BinoControlPanel extends LitElement {
           </div>`;
       }
 
-      case 'select':
+      case 'select': {
+        var items = opts.items || [];
+        var listed = value === '' || items.some(item => item.value === value);
+        var shown = this._picked.get(param.name) ?? value;
+        // live: the browser changes the selected option too, and lit skips a value that it set before.
         return html`
           <select class="param-input param-select${invalidClass}" id=${id}
             name=${param.name} data-required=${param.required} data-param=${param.name}
             aria-required=${required} aria-invalid=${invalid} aria-describedby=${desc}
             @keypress=${this._onKeypress} @input=${this._onInputChange}>
-            ${!param.required ? html`<option value="">-- Select --</option>` : ''}
-            ${(opts.items || []).map(item => html`
-              <option value=${item.value} ?selected=${value === item.value}>
+            ${!param.required ? html`<option value="" .selected=${live(shown === '')}>-- Select --</option>` : ''}
+            ${!listed ? html`<option value=${value} .selected=${live(shown === value)}>${value} (not in the list)</option>` : ''}
+            ${items.map(item => html`
+              <option value=${item.value} .selected=${live(shown === item.value)}>
                 ${item.label || item.value}
               </option>
             `)}
           </select>`;
+      }
 
       case 'date':
         return html`<input type="date" class="param-input${invalidClass}" id=${id}
@@ -566,6 +577,7 @@ class BinoControlPanel extends LitElement {
 
   _onInputChange(e) {
     var name = e.target.dataset.param;
+    if (e.target.tagName === 'SELECT') this._picked.set(name, e.target.value);
     if (this._serverMissing.has(name)) {
       var server = new Set(this._serverMissing);
       server.delete(name);
