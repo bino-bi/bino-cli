@@ -367,9 +367,6 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		return r.form(ctx, reqInfo, nil, serve.RefusedParams(r.routeSpec, reqInfo.Query, refused.Names))
 	}
 	if err != nil {
-		if ctx.Err() == nil { // a canceled render has not failed
-			cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
-		}
 		return nil, "", err
 	}
 	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options, entry.readAt), serveContentType, nil
@@ -645,6 +642,27 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			}
 			return answer(reqCtx)
 		}
+	}
+
+	// A route also answers with a slash at the end. No redirect: behind a proxy
+	// that adds a path it would lead away from the proxy.
+	for path := range requests {
+		if slashed := path + "/"; path != "/" && routeMap[slashed] == nil {
+			routeMap[slashed] = routeMap[path]
+		}
+	}
+	if cfg.Server != nil {
+		cfg.Server.SetErrorPageFunc(func(info httpserver.RequestInfo, status int, id string) []byte {
+			path, route := info.Path, config.LiveRouteSpec{Title: "Page not found"}
+			if status != http.StatusNotFound {
+				request, ok := requests[path]
+				if !ok {
+					request = requests[strings.TrimSuffix(path, "/")]
+				}
+				path, route = request.routePath, request.routeSpec
+			}
+			return serve.BuildErrorHTML(cfg.LiveArtefact, path, route, info.RawQuery, serve.PageError{Status: status, ID: id}, cfg.EngineVersion)
+		})
 	}
 
 	// PWA serving paths. These are reserved route paths

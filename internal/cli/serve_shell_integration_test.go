@@ -86,10 +86,6 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/a")); err != nil {
 		t.Fatalf("navigate: %v", err)
 	}
-	// alert() would block the page; record it instead.
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`window.alert = m => { window.lastAlert = m; }`)); err != nil {
-		t.Fatal(err)
-	}
 	return ctx, slow, fail, func() { timeout(); cancel(); allocCancel(); srv.Close() }
 }
 
@@ -181,8 +177,7 @@ func TestIntegration_ServeShellReadAt(t *testing.T) {
 
 	fail.Store("/c")
 	navigate(ctx, t, "/c")
-	waitTrue(ctx, t, `!!window.lastAlert`)
-	waitShell(ctx, t, readAt("4 Mar 2026"))
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && readAt("4 Mar 2026")(s) })
 	evalVoid(ctx, t, `history.back()`)
 	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && s.ReadAt == "" })
 }
@@ -211,16 +206,8 @@ func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
 
 	fail.Store("/b")
 	navigate(ctx, t, "/b")
-	var alerted string
-	deadline := time.Now().Add(15 * time.Second)
-	for alerted == "" && time.Now().Before(deadline) {
-		alerted, _ = chromedp.Run(ctx, chromedp.Evaluate[string](`window.lastAlert || ''`))
-		time.Sleep(50 * time.Millisecond)
-	}
-	if alerted == "" {
-		t.Fatal("no failure shown")
-	}
-	if s := readShell(ctx, t); s.Path != "/a" || s.Report != "a "+shellText {
+	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	if s.Path != "/a" || s.Report != "a "+shellText {
 		t.Errorf("after a failed navigation: %+v, want /a still showing report a", s)
 	}
 }
@@ -239,6 +226,14 @@ func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
 	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
 	if s.Path != "/a" || s.Report != "" {
 		t.Errorf("after a failed back: %+v, want /a with an error and no report", s)
+	}
+
+	// There is no page that a second failure could leave as it was.
+	evalVoid(ctx, t, `document.querySelector('.bino-missing-params-banner').id = 'first'`)
+	navigate(ctx, t, "/a")
+	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner:not(#first)')`)
+	if s := readShell(ctx, t); strings.Contains(s.Error, "below") || evalJS[int](ctx, t, `document.querySelectorAll('.bino-missing-params-banner').length`) != 1 {
+		t.Errorf("after a second failure: %+v, want one message about no page below", s)
 	}
 }
 

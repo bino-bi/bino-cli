@@ -25,7 +25,7 @@ func BuildHTML(frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, 
 	contextBase64 := base64.StdEncoding.EncodeToString(contextHTML)
 
 	// Inject the navigation script and embedded context before </head>
-	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil, nil, readAt)
+	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil, nil, PageError{}, readAt)
 }
 
 // BuildMissingParamsHTML generates a full HTML page with sidebar showing error indicators
@@ -45,10 +45,28 @@ func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string
 
 	// Apply serve styles to the frame HTML first, then inject script
 	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
-	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet, invalidParams, time.Time{})
+	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet, invalidParams, PageError{}, time.Time{})
 }
 
-// buildMissingParamsFrameHTML generates a minimal HTML frame for the missing params page.
+// PageError is what a page shows when it has no report.
+type PageError struct {
+	Status int    `json:"status"`
+	ID     string `json:"id"` // the log has it too
+}
+
+// BuildErrorHTML generates a page with the menu and pageError. The panel has
+// the parameters of routeSpec, but not the options that come from a DataSet.
+func BuildErrorHTML(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, pageError PageError, engineVersion string) []byte {
+	options := DatasetOptions{Failed: map[string]bool{}}
+	for _, p := range routeSpec.QueryParams {
+		options.Failed[p.Name] = p.Options != nil && p.Options.Dataset != ""
+	}
+	liveArtefact.Spec.PWA = nil // its tags have relative addresses, at an unknown path they lead to more unknown paths
+	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
+	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, "", options, nil, nil, pageError, time.Time{})
+}
+
+// buildMissingParamsFrameHTML generates a minimal HTML frame for the missing params page and the error pages.
 // It includes the template engine so that navigation to other routes works properly.
 // After the form is filled the shell swaps only the content, so the head must
 // load the same engine version as the report page.
@@ -68,9 +86,9 @@ func buildMissingParamsFrameHTML(engineVersion string) string {
 
 // injectScript adds the navigation script and embedded context before </head>.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, readAt time.Time) []byte {
+func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time) []byte {
 	htmlStr := string(htmlBytes)
-	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, invalidParams, readAt)
+	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, invalidParams, pageError, readAt)
 
 	headClose := strings.Index(htmlStr, "</head>")
 	if headClose == -1 {
@@ -169,7 +187,7 @@ func buildQueryParamsJSON(routeSpec config.LiveRouteSpec, datasetOptions Dataset
 
 // buildScript generates an inline config script and a reference to the external serve runtime.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, readAt time.Time) string {
+func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time) string {
 	routesJSON := buildRoutesJSON(liveArtefact)
 	missingParamsJSON := buildMissingParamsJSON(missingParams)
 	queryParamsJSON := buildQueryParamsJSON(routeSpec, datasetOptions)
@@ -188,6 +206,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		QueryParams   json.RawMessage `json:"queryParams"`
 		MissingParams json.RawMessage `json:"missingParams"`
 		InvalidParams []InvalidParam  `json:"invalidParams,omitempty"`
+		Error         PageError       `json:"error,omitzero"`
 		CurrentPath   string          `json:"currentPath"`
 		CurrentURL    string          `json:"currentURL"`
 		ReadAt        time.Time       `json:"readAt,omitzero"`
@@ -197,6 +216,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		QueryParams:   queryParamsJSON,
 		MissingParams: missingParamsJSON,
 		InvalidParams: invalidParams,
+		Error:         pageError,
 		CurrentPath:   currentPath,
 		CurrentURL:    currentURL,
 		ReadAt:        readAt.UTC().Truncate(time.Millisecond), // JavaScript knows no shorter time

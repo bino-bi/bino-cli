@@ -169,6 +169,14 @@ Access with: `http://localhost:8080/region?REGION=EU&YEAR=2024`
 
 See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-types) for full documentation of parameter types and options.
 
+## Error pages
+
+An unknown address answers with HTTP 404, and a page that fails to render with HTTP 500. Both are HTML pages with the menu of the report. They do not say the reason, but show an error ID, for example `1a2b3c4d`. The log of `bino serve` has a line with the same ID. For a failed page it is an error with the reason, for an unknown address an info with the path.
+
+A route also answers with a slash at the end: `/region/` shows the page of `/region`.
+
+A click in the menu can also get an answer that does not come from `bino serve`, for example an HTTP 401 from a proxy in front of it. Then the report stays, and a message above it says what happened. After an HTTP 503 with a `Retry-After` of up to 30 seconds, the page waits for this time and tries once more.
+
 ## Default Arguments via bino.toml
 
 Set default values for serve flags in your project's `bino.toml`:
@@ -227,7 +235,7 @@ When the served `LiveReportArtefact` defines [`spec.pwa`](/reference/live-report
 - `GET /manifest.webmanifest` - the web app manifest, generated from `spec.pwa` (names, colors, display mode, icons). Titled non-root routes additionally become manifest `shortcuts` - the jump list shown when long-pressing or right-clicking the installed app's icon.
 - `GET /sw.js` - the service worker.
 - Icon files come from the referenced `Asset` manifests and are served at `assets/files/<name>`.
-- Every page gets the manifest link and the service-worker registration injected into its `<head>` - plus a theme-color meta tag when `themeColor` is set, and an apple-touch-icon link when at least one icon has purpose `any`.
+- Every page except the [error pages](#error-pages) gets the manifest link and the service-worker registration injected into its `<head>` - plus a theme-color meta tag when `themeColor` is set, and an apple-touch-icon link when at least one icon has purpose `any`.
 
 The two paths are reserved: a route at `/manifest.webmanifest` or `/sw.js` fails validation, even when `spec.pwa` is not set. Without `spec.pwa`, serving is unchanged - no extra tags or routes.
 

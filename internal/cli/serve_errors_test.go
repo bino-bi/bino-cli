@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -39,7 +41,7 @@ func (l *serveLog) take() []string {
 }
 
 // startServeProject runs the server of serve with the routes of workdir.
-func startServeProject(t *testing.T, workdir string) (*httpserver.Server, *serveLog) {
+func startServeProject(t *testing.T, workdir string, change ...func(*serveRouteConfig)) (*httpserver.Server, *serveLog) {
 	t.Helper()
 	log := &serveLog{}
 	logger := logx.NewJSON(log, log, false)
@@ -47,10 +49,10 @@ func startServeProject(t *testing.T, workdir string) (*httpserver.Server, *serve
 	if err != nil {
 		t.Fatalf("httpserver.New: %v", err)
 	}
-	srv.SetContentRoutes(newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
+	srv.SetContentRoutes(newServeTestServer(t, workdir, append(change, func(cfg *serveRouteConfig) {
 		cfg.Logger = logger
 		cfg.Server = srv
-	}).routes)
+	})...).routes)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = srv.Start(ctx) }()
@@ -71,6 +73,7 @@ type serveAnswer struct {
 		}
 		MissingParams []string
 		InvalidParams []serve.InvalidParam
+		Error         serve.PageError
 	}
 }
 
@@ -165,5 +168,80 @@ func TestServeServer_ParameterForm(t *testing.T) {
 	}
 	if lines := log.take(); len(lines) != 0 {
 		t.Errorf("a form is no failure, the log has:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// An unknown path and a page that fails answer with the frame and the menu. The
+// reader gets an id, the log has the same id with the reason.
+func TestServeServer_ErrorPages(t *testing.T) {
+	unsetServeValueEnv(t)
+	params := `[{name: NOTE, type: select, default: sales, options: {items: [{value: sales}, {value: gone}]}}, {name: CITY, type: select, optional: true, options: {dataset: cities, valueColumn: region}}]`
+	workdir := writeServeValueProject(t, params, "main", serveValueTable("  query: SELECT region AS category, amount AS ac1 FROM raw")+
+		serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./${NOTE}.csv")+serveValueDoc("DataSet", "cities", "  query: SELECT region FROM sales"))
+	srv, log := startServeProject(t, workdir)
+	log.take() // the start
+	menu := map[string]string{"/": "Report", "/pages": "/pages"}
+	idRe := regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+	ids := map[string]bool{}
+	for _, tt := range []struct {
+		target, level, logText, title string
+		status                        int
+		path, url                     string
+	}{
+		{"/?NOTE=gone", "error", "gone.csv", "Report | Dash", http.StatusInternalServerError, "/", "/?NOTE=gone"},
+		{"/pages?NOTE=gone", "error", "gone.csv", "/pages | Dash", http.StatusInternalServerError, "/pages", "/pages?NOTE=gone"},
+		{"/pages/?NOTE=gone", "error", "gone.csv", "/pages | Dash", http.StatusInternalServerError, "/pages", "/pages?NOTE=gone"},
+		{"/unknown?NOTE=gone", "info", `no page at \"/unknown\"`, "Page not found | Dash", http.StatusNotFound, "/unknown", "/unknown?NOTE=gone"},
+		{"/unknown/", "info", `no page at \"/unknown/\"`, "Page not found | Dash", http.StatusNotFound, "/unknown/", "/unknown/"},
+	} {
+		t.Run(tt.target, func(t *testing.T) {
+			got := serveGet(t, srv, tt.target)
+			id := got.config.Error.ID
+			if got.status != tt.status || got.config.Error.Status != tt.status || !idRe.MatchString(id) || ids[id] {
+				t.Errorf("status = %d, error = %+v, want %d and a new id", got.status, got.config.Error, tt.status)
+			}
+			ids[id] = true
+			lines := log.take()
+			if len(lines) != 1 || !strings.Contains(lines[0], `"level":"`+tt.level+`"`) || !strings.Contains(lines[0], id) || !strings.Contains(lines[0], tt.logText) {
+				t.Errorf("log = %q, want one %s line with %q and %q", lines, tt.level, id, tt.logText)
+			}
+			for _, text := range []string{".csv", "SELECT", workdir} {
+				if strings.Contains(got.body, text) {
+					t.Errorf("the page has %q", text)
+				}
+			}
+			if !strings.Contains(got.body, "<title>"+tt.title+"</title>") || !strings.Contains(got.body, `<html lang="en">`) {
+				t.Errorf("want the title %q and English in:\n%s", tt.title, got.body)
+			}
+			if !maps.Equal(got.config.Routes, menu) || got.config.CurrentPath != tt.path || got.config.CurrentURL != tt.url {
+				t.Errorf("menu %q at %q, %q, want %q at %q, %q", got.config.Routes, got.config.CurrentPath, got.config.CurrentURL, menu, tt.path, tt.url)
+			}
+			// The reader can choose another value for a page that failed.
+			var fields []string
+			for _, p := range got.config.QueryParams {
+				fields = append(fields, fmt.Sprint(p.Name, " ", p.OptionsFailed))
+			}
+			if want := []string{"NOTE false", "CITY true"}; tt.status == http.StatusInternalServerError && !slices.Equal(fields, want) ||
+				tt.status == http.StatusNotFound && fields != nil {
+				t.Errorf("fields = %q", fields)
+			}
+		})
+	}
+}
+
+// A route also answers with a slash at the end, and without a redirect: behind
+// a proxy that adds a path, a redirect would lead away from it.
+func TestServeServer_SlashAtTheEnd(t *testing.T) {
+	unsetServeValueEnv(t)
+	srv, log := startServeProject(t, writeServeValueProject(t, `[{name: NOTE, default: "x"}]`, "main", serveValueTable("  source: sales")))
+	log.take()
+	want := serveGet(t, srv, "/pages?NOTE=a")
+	got := serveGet(t, srv, "/pages/?NOTE=a")
+	if got.status != http.StatusOK || got.body != want.body {
+		t.Errorf("status %d, want the page of /pages, got:\n%s", got.status, got.body)
+	}
+	if lines := log.take(); len(lines) != 0 {
+		t.Errorf("log = %q, want nothing", lines)
 	}
 }

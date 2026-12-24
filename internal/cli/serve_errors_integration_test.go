@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,9 +18,26 @@ import (
 	"bino.bi/bino/internal/web"
 )
 
-// serveFailingPages serves /home and /form as bino serve does. /form needs a
-// REGION and shows the parameter form with status 400 without one.
-func serveFailingPages(t *testing.T) *httptest.Server {
+// serveProxyAnswers are answers without a config, as a proxy sends them.
+var serveProxyAnswers = map[string]struct {
+	status     int
+	retryAfter string
+	times      int32 // after so many answers the page is there, 0 is never
+}{
+	"/login":  {status: http.StatusUnauthorized},
+	"/down":   {status: http.StatusServiceUnavailable},
+	"/portal": {status: http.StatusOK},
+	"/cut":    {}, // no answer at all
+	"/soon":   {http.StatusServiceUnavailable, "1", 1},
+	"/closed": {http.StatusServiceUnavailable, "1", 0},
+	"/later":  {http.StatusServiceUnavailable, "120", 1},
+	"/limit":  {http.StatusTooManyRequests, "1", 1},
+}
+
+// serveFailingPages serves /home, /form and /broken as bino serve does, and the
+// answers of a proxy. /form needs a REGION and shows the parameter form with
+// status 400 without one. asked counts the requests to a path.
+func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path string) int32) {
 	t.Helper()
 	routes := map[string]config.LiveRouteSpec{
 		"/home": {Title: "Home"},
@@ -28,12 +46,43 @@ func serveFailingPages(t *testing.T) *httptest.Server {
 			{Name: "TOP", Type: "number", Optional: true, Options: &config.LiveQueryParamOptions{Max: f64(10)}},
 			{Name: "SPAN", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(5), Max: f64(50)}},
 		}},
+		"/broken": {Title: "Broken", QueryParams: []config.LiveQueryParamSpec{{Name: "FILE", Optional: true}}},
 	}
+	for path := range serveProxyAnswers {
+		routes[path] = config.LiveRouteSpec{Title: path}
+	}
+	counts := map[string]*atomic.Int32{}
 	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: routes}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	errorPage := func(w http.ResponseWriter, r *http.Request, route config.LiveRouteSpec, status int) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write(serve.BuildErrorHTML(artefact, r.URL.Path, route, r.URL.RawQuery, serve.PageError{Status: status, ID: "1a2b3c4d"}, ""))
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		errorPage(w, r, config.LiveRouteSpec{Title: "Page not found"}, http.StatusNotFound)
+	})
 	for path, route := range routes {
+		count := &atomic.Int32{}
+		counts[path] = count
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			n := count.Add(1)
+			if path == "/broken" {
+				errorPage(w, r, route, http.StatusInternalServerError)
+				return
+			}
+			if answer, ok := serveProxyAnswers[path]; ok && (answer.times == 0 || n <= answer.times) {
+				if answer.status == 0 {
+					panic(http.ErrAbortHandler)
+				}
+				if answer.retryAfter != "" {
+					w.Header().Set("Retry-After", answer.retryAfter)
+				}
+				w.WriteHeader(answer.status)
+				_, _ = w.Write([]byte("text of the proxy"))
+				return
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
 			if !got.IsValid() {
@@ -45,9 +94,9 @@ func serveFailingPages(t *testing.T) *httptest.Server {
 			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}))
 		})
 	}
-	srv := httptest.NewServer(mux)
+	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, func(path string) int32 { return counts[path].Load() }
 }
 
 // openServePage opens a page in the browser and counts its dialogs in
@@ -83,12 +132,11 @@ func waitPage(ctx context.Context, t *testing.T, want ...string) {
 
 // The form comes with status 400. A click in the menu shows it like any page.
 func TestIntegration_ServeShellForm(t *testing.T) {
-	srv := serveFailingPages(t)
-	const missing = "Required parameters missing / Please fill in the required fields marked with * to view the report."
+	srv, _ := serveFailingPages(t)
 	ctx := openServePage(t, srv.URL+"/home")
 	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
 	clickRoute(ctx, t, "Form")
-	waitPage(ctx, t, "/form", "Form | App", missing, "")
+	waitPage(ctx, t, "/form", "Form | App", serveMissingText, "")
 	navigate(ctx, t, "/form?REGION=MARS&TOP=11")
 	waitPage(ctx, t, "/form?REGION=MARS&TOP=11", "Form | App",
 		`These values cannot be used / Sales region: "MARS" is not allowed. Choose a value from the list. / TOP: "11" is not allowed. Enter a number of at most 10.`, "")
@@ -110,7 +158,7 @@ func TestIntegration_ServeShellForm(t *testing.T) {
 
 // A refused value comes from the address. The page shows it as text.
 func TestIntegration_ServeShellRefusedValueIsText(t *testing.T) {
-	srv := serveFailingPages(t)
+	srv, _ := serveFailingPages(t)
 	const value = `<b id="x">1</b>`
 	query := "/form?REGION=" + url.QueryEscape(value)
 	ctx := openServePage(t, srv.URL+query)
@@ -122,5 +170,105 @@ func TestIntegration_ServeShellRefusedValueIsText(t *testing.T) {
 		navigate(ctx, t, "/home")
 		waitPage(ctx, t, "/home", "Home | App", "", "Home ")
 		navigate(ctx, t, query)
+	}
+}
+
+const (
+	serveMissingText = "Required parameters missing / Please fill in the required fields marked with * to view the report."
+	serveBrokenText  = "This page could not be loaded / Something went wrong on the server. Try again later. / Error ID: 1a2b3c4d. Please add it when you report this problem."
+	serveUnknownText = "Page not found / There is no page at this address. Choose a page in the menu. / Error ID: 1a2b3c4d. Please add it when you report this problem."
+)
+
+// A failed page and an unknown one are pages with an address, a title and the
+// menu.
+func TestIntegration_ServeShellErrorPage(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	ctx := openServePage(t, srv.URL+"/home")
+	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
+	clickRoute(ctx, t, "Broken")
+	waitPage(ctx, t, "/broken", "Broken | App", serveBrokenText, "")
+	waitTrue(ctx, t, panelJS+`.shadowRoot.querySelector('.active a').textContent === 'Broken' && !!`+panelJS+`.shadowRoot.querySelector('#param-FILE')`)
+	clickRoute(ctx, t, "Home")
+	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
+	navigate(ctx, t, "/unknown")
+	waitPage(ctx, t, "/unknown", "Page not found | App", serveUnknownText, "")
+	clickRoute(ctx, t, "Form")
+	waitPage(ctx, t, "/form", "Form | App", serveMissingText, "")
+	evalVoid(ctx, t, `history.back()`)
+	waitPage(ctx, t, "/unknown", "Page not found | App", serveUnknownText, "")
+	if n := evalJS[int](ctx, t, `window.dialogs`); n != 0 {
+		t.Errorf("%d dialogs, want none", n)
+	}
+}
+
+// The head of an error page has no fonts and no scripts of the report. So a
+// click there loads the next page as a whole.
+func TestIntegration_ServeShellStartsWithErrorPage(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	for _, tt := range []struct{ path, title, text string }{
+		{"/broken?FILE=a", "Broken | App", serveBrokenText},
+		{"/un%3Fknown?FILE=a%20b", "Page not found | App", serveUnknownText},
+	} {
+		t.Run(tt.title, func(t *testing.T) {
+			ctx := openServePage(t, srv.URL+tt.path)
+			waitPage(ctx, t, tt.path, tt.title, tt.text, "")
+			clickRoute(ctx, t, "Home")
+			waitTrue(ctx, t, `window.dialogs === undefined && location.pathname === '/home' && document.title === 'Home | App'`)
+		})
+	}
+}
+
+// An answer that is no page of this report does not replace the page that is
+// there. The reader sees one message above it.
+func TestIntegration_ServeShellForeignAnswer(t *testing.T) {
+	srv, asked := serveFailingPages(t)
+	ctx := openServePage(t, srv.URL+"/form?REGION=EU")
+	waitPage(ctx, t, "/form?REGION=EU", "Form | App", "", "Form EU")
+	message := func(reason string) string {
+		return "The page could not be loaded / " + reason + " Try again, or reload this page. / The page below has not changed."
+	}
+	const http503 = "The server answered with HTTP 503."
+	for _, tt := range []struct { // each reason differs from the one before it
+		route, reason string
+		asked         int32
+	}{
+		{"/login", "The server answered with HTTP 401.", 1},
+		{"/down", http503, 1},
+		{"/portal", "The answer is no page of this report.", 1},
+		{"/closed", http503, 2}, // Retry-After: one more request, not more
+		{"/cut", "The server did not answer.", 0},
+		{"/later", http503, 1}, // two minutes are too long to wait
+		{"/limit", "The server answered with HTTP 429.", 1},
+	} {
+		clickRoute(ctx, t, tt.route)
+		waitPage(ctx, t, "/form?REGION=EU", "Form | App", message(tt.reason), "Form EU")
+		if n := asked(tt.route); tt.asked != 0 && n != tt.asked {
+			t.Errorf("%s: %d requests, want %d", tt.route, n, tt.asked)
+		}
+		waitTrue(ctx, t, `document.querySelector('[role=alert]')?.textContent.includes('could not be loaded') &&
+			getComputedStyle(document.querySelector('bn-context')).opacity === '1' && `+panelJS+`.shadowRoot.querySelector('#param-REGION').value === 'EU'`)
+	}
+	clickRoute(ctx, t, "/soon")
+	waitPage(ctx, t, "/soon", "/soon | App", "", "/soon ")
+	if n := asked("/soon"); n != 2 {
+		t.Errorf("/soon: %d requests, want 2", n)
+	}
+	if n := evalJS[int](ctx, t, `window.dialogs`); n != 0 {
+		t.Errorf("%d dialogs, want none", n)
+	}
+}
+
+// The wait for the second request ends when the reader goes to another page.
+func TestIntegration_ServeShellRetryIsReplaced(t *testing.T) {
+	srv, asked := serveFailingPages(t)
+	ctx := openServePage(t, srv.URL+"/home")
+	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
+	clickRoute(ctx, t, "/soon")
+	navigate(ctx, t, "/form?REGION=EU")
+	waitPage(ctx, t, "/form?REGION=EU", "Form | App", "", "Form EU")
+	time.Sleep(1500 * time.Millisecond)
+	waitPage(ctx, t, "/form?REGION=EU", "Form | App", "", "Form EU")
+	if n := asked("/soon"); n != 1 {
+		t.Errorf("/soon: %d requests, want 1", n)
 	}
 }
