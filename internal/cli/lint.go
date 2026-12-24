@@ -349,7 +349,8 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 	}
 	liveArtefacts, err := config.CollectLiveArtefacts(docs)
 	if err != nil {
-		return []lint.Finding{finding(config.Document{}, err)}
+		file, position := errorSource(err)
+		return []lint.Finding{finding(config.Document{File: file, Position: position}, err)}
 	}
 	artifacts, err := config.CollectArtefacts(docs)
 	if err != nil {

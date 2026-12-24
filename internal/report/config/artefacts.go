@@ -307,7 +307,7 @@ func (a LiveArtefactByName) Less(i, j int) bool { return a[i].Document.Name < a[
 // metadata.name uniqueness.
 func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 	artifacts := make([]LiveArtefact, 0, len(docs))
-	seen := make(map[string]struct{})
+	seen := make(map[string]Document)
 	for _, doc := range docs {
 		if doc.Kind != "LiveReportArtefact" {
 			continue
@@ -316,15 +316,16 @@ func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 			Spec LiveReportArtefactSpec `json:"spec"`
 		}
 		if err := json.Unmarshal(doc.Raw, &payload); err != nil {
-			return nil, fmt.Errorf("parse LiveReportArtefact %s: %w", doc.Name, err)
+			return nil, WithSource(doc, fmt.Errorf("parse LiveReportArtefact %s: %w", doc.Name, err))
 		}
 		if doc.Name == "" {
 			return nil, fmt.Errorf("live report artefact missing metadata.name")
 		}
-		if _, ok := seen[doc.Name]; ok {
-			return nil, fmt.Errorf("multiple LiveReportArtefact documents share metadata.name %q", doc.Name)
+		if first, ok := seen[doc.Name]; ok {
+			return nil, WithSource(doc, fmt.Errorf("multiple LiveReportArtefact documents share metadata.name %q: %s #%d and %s #%d",
+				doc.Name, first.File, first.Position, doc.File, doc.Position))
 		}
-		seen[doc.Name] = struct{}{}
+		seen[doc.Name] = doc
 		applyLiveArtefactDefaults(&payload.Spec)
 		normalizeDefaults(payload.Spec.Routes)
 		var warnings []string

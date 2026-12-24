@@ -157,8 +157,19 @@ func TestLintCommand_LiveArtefactDuplicateName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lint: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, `share metadata.name "live"`) {
-		t.Errorf("expected the shared name to be reported, got:\n%s", out)
+	want := fmt.Sprintf(`[live-artefact-invalid] b.yaml #1: multiple LiveReportArtefact documents share metadata.name "live": %s #1 and %s #1`,
+		filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml"))
+	if !strings.Contains(out, want) {
+		t.Errorf("want %q, got:\n%s", want, out)
+	}
+}
+
+// The schema allows this entry, but serve cannot read it.
+func TestLintCommand_LiveArtefactParseError(t *testing.T) {
+	dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{"all.yaml": lintLiveManifests("    /: {layoutPages: [{page: \"p*\", params: {A: x}}]}\n")})
+	out, err := runLintCommand(t, dir)
+	if err != nil || !strings.Contains(out, `[live-artefact-invalid] all.yaml #4: parse LiveReportArtefact live: `) {
+		t.Errorf("want the finding with its place, got %v\n%s", err, out)
 	}
 }
 
@@ -226,7 +237,7 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 // is no mistake of the live report.
 func TestLintCommand_LiveArtefactAfterLoadError(t *testing.T) {
 	files := map[string]string{
-		"all.yaml": lintLiveManifests(lintLiveParam(`{name: R, type: select, options: {dataset: cities, valueColumn: id}}`) + "    /b: {layoutPages: [table]}\n") +
+		"all.yaml": lintLiveManifests(lintLiveParam(`{name: R, type: select, options: {dataset: cities, valueColumn: id}}`)+"    /b: {layoutPages: [table]}\n") +
 			serveValueDoc("LayoutPage", "table", "  children: [{kind: Table, spec: {dataset: regions}}]"),
 		"cities.yaml": strings.TrimPrefix(serveValueDoc("DataSet", "cities", "  query: SELECT 'EU' AS id\n  unknown: 1"), "---\n"),
 	}
