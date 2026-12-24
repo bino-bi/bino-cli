@@ -89,6 +89,11 @@ type ExecuteOptions struct {
 	// for inline DataSource files; closing it removes the dir.
 	// Extension loading and view registration are idempotent on a reused session.
 	Session *duckdb.Session
+
+	// NoCache runs every DataSet and stores no rows. The cache key has only the
+	// declared dependencies and no age, so serve does not use it: a DataSource
+	// that only the SQL names can take a request value.
+	NoCache bool
 }
 
 // shiftMacroRevision is the bino_shift revision hashed into the cache digest
@@ -148,7 +153,9 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 	}
 
 	cacheDir := filepath.Join(workdir, ".bino", "cache", "datasets")
-	if err := probeWritable(cacheDir); err != nil {
+	if opts != nil && opts.NoCache {
+		cacheDir = ""
+	} else if err := probeWritable(cacheDir); err != nil {
 		logx.FromContext(ctx).Channel("dataset").Infof("cache off, cannot write cache dir: %v", err)
 		cacheDir = ""
 	}

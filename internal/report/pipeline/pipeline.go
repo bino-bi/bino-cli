@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1159,12 +1161,26 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 			DataValidationSampleSize: opts.DataValidationSampleSize,
 			ContinueOnQueryError:     opts.ContinueOnQueryError,
 			Session:                  opts.Session,
+			NoCache:                  opts.Mode == RenderModeServe,
 		}
-		results, warnings, err := dataset.Execute(ctx, opts.Workdir, docs, execOpts)
+		var warnings []dataset.Warning
+		var err error
+		if opts.Mode == RenderModeServe {
+			datasetResults, err = followUses(ctx, docs, opts, func(docs []config.Document) ([]dataset.Result, error) {
+				results, more, err := dataset.Execute(ctx, opts.Workdir, docs, execOpts)
+				for _, w := range more {
+					if !slices.Contains(warnings, w) { // each run opens the DataSources again
+						warnings = append(warnings, w)
+					}
+				}
+				return results, err
+			})
+		} else {
+			datasetResults, warnings, err = dataset.Execute(ctx, opts.Workdir, docs, execOpts)
+		}
 		if err != nil {
 			return FrameRenderResult{}, fmt.Errorf("pipeline: execute datasets: %w", err)
 		}
-		datasetResults = results
 		for _, w := range warnings {
 			diags = append(diags, datasource.Diagnostic{
 				Datasource: w.DataSet,
@@ -1196,6 +1212,35 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 		Diagnostics: renderDiags,
 		EmittedData: result.EmittedData,
 	}, nil
+}
+
+// followUses calls run with the DataSets that the pages of docs use, and with
+// all other documents. The rows of a DataSet can bind another one, through a
+// _spec_ column or a panel, so it looks again until there is nothing new.
+func followUses(ctx context.Context, docs []config.Document, opts RenderOptions, run func(docs []config.Document) ([]dataset.Result, error)) ([]dataset.Result, error) {
+	var results []dataset.Result
+	done := map[string]bool{}
+	all := opts.PluginOptions != nil && opts.PluginOptions.ReadsDatasets
+	for {
+		uses := render.FindUses(ctx, docs, results, opts.Format, opts.ConstraintContext, opts.AllDocs)
+		next := map[string]bool{}
+		for _, doc := range docs {
+			if doc.Kind == "DataSet" && !done[doc.Name] && (all || uses.AnyData || uses.BindsDataSet(doc.Name)) {
+				next[doc.Name] = true
+			}
+		}
+		if len(next) == 0 {
+			return results, nil
+		}
+		maps.Copy(done, next)
+		more, err := run(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+			return doc.Kind == "DataSet" && !next[doc.Name]
+		}))
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, more...)
+	}
 }
 
 // FrameRenderOptions configures frame rendering for preview mode.

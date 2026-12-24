@@ -210,10 +210,9 @@ type DatasetOptions struct {
 // ResolveDatasetOptions resolves select options from datasets for a route's query parameters.
 // Each DataSet runs once, even when several parameters read it. A DataSet that
 // fails is logged and its parameters are marked in Failed, so the panel can tell
-// it apart from a query that returned no rows. Other DataSets of the project may
-// fail too (on the missing-params page a report query often lacks its params);
-// that does not affect the options. constraintCtx is what the page checks the
-// constraints of docs against. A DataSet that they leave undecided fails.
+// it apart from a query that returned no rows. No other DataSet runs.
+// constraintCtx is what the page checks the constraints of docs against. A
+// DataSet that they leave undecided fails.
 func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, constraintCtx *reportspec.ConstraintContext, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
 	result := DatasetOptions{Items: make(map[string][]QueryParamOptionItem), Failed: make(map[string]bool)}
 
@@ -230,13 +229,16 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 	}
 
 	docs = slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		if doc.Kind == "DataSet" && !slices.ContainsFunc(params, func(p config.LiveQueryParamSpec) bool { return p.Options.Dataset == doc.Name }) {
+			return true
+		}
 		match, err := reportspec.EvaluateParsedConstraints(doc.Constraints, constraintCtx)
 		return err == nil && !match
 	})
 	undecided := dataset.UndecidedNames(docs, constraintCtx)
 
 	// Execute datasets
-	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true}
+	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true, NoCache: true}
 	datasetResults, _, err := dataset.Execute(ctx, workdir, docs, execOpts)
 	// The errors are not logged: they can carry DataSource connection details.
 	if err != nil {

@@ -113,6 +113,8 @@ type renderCtx struct {
 	// ("$" marks a DataSource); nil means no recording. A map, so the copies
 	// made by withInheritedStyle share it.
 	dataRefs map[string]bool
+	// uses collects what the pages use, see FindUses; nil in a render.
+	uses *Uses
 	// undecided has an error for each "Kind:Name" that stands for more than
 	// one document, see dataset.UndecidedNames.
 	undecided map[string]error
@@ -237,6 +239,10 @@ func (rc *renderCtx) warn(msg string) {
 // keeps its warnings. where names the container in the error for a missing
 // renderer ("child", "tree node", "grid child").
 func (rc *renderCtx) renderPluginComponent(kind, name string, specRaw json.RawMessage, where string) (string, error) {
+	if rc.uses != nil {
+		rc.uses.AnyData = true
+		return "", nil
+	}
 	if rc.pluginRenderer == nil {
 		return "", fmt.Errorf("unsupported %s kind %q", where, kind)
 	}
@@ -316,7 +322,7 @@ func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) error {
 			if isSource {
 				used = append(used, "DataSource:"+source)
 			}
-			used = append(used, "DataSet:"+source) // see keepBoundData
+			used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
 		}
 	}
 	// A field of a plugin kind can have another type here.
@@ -627,11 +633,10 @@ func filterDatasourcesByRefs(results []datasource.Result, referenced map[string]
 	return filtered
 }
 
-// keepBoundData returns the results the rendered components bind. The engine
-// reads "$x" and "x" from one table namespace, so "$x" also keeps a DataSet x.
+// keepBoundData returns the results the rendered components bind.
 func keepBoundData(refs map[string]bool, sets []dataset.Result, sources []datasource.Result) (keptSets []dataset.Result, keptSources []datasource.Result) {
 	for _, r := range sets {
-		if refs[r.Name] || refs["$"+r.Name] {
+		if (Uses{Data: refs}).BindsDataSet(r.Name) {
 			keptSets = append(keptSets, r)
 		}
 	}
@@ -1130,6 +1135,7 @@ var builtinLayoutChildKinds = map[string]bool{
 // renderLayoutChild renders a child component within a layout.
 // Returns (html, skip, error) where skip=true means the child should be skipped (missing ref).
 func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip bool, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// A list needs no spec: without one it shows all annotations of the page.
 	if child.Kind == "AnnotationList" && child.Ref == "" && len(child.Spec) == 0 {
 		child.Spec = json.RawMessage("{}")
@@ -1508,7 +1514,8 @@ func renderTreeComponent(s treeSpec, rc *renderCtx) (string, error) {
 
 // renderTreeNode renders a single node in a tree chart.
 // It handles Label, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Image, LayoutCard and plugin component kinds with ref or inline spec.
-func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
+func renderTreeNode(node treeNode, rc *renderCtx) (htmlOut string, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// Resolve spec (handle ref if present)
 	effectiveSpec, err := resolveTreeNodeSpec(node, rc)
 	if err != nil {
@@ -1754,7 +1761,8 @@ func renderGridComponent(s gridSpec, rc *renderCtx) (string, error) {
 
 // renderGridChild renders a single child (cell) in a grid.
 // It handles Text, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Tree, Image and plugin component kinds with ref or inline spec.
-func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
+func renderGridChild(child gridChild, rc *renderCtx) (htmlOut string, err error) {
+	defer func() { err = rc.skipBroken(err) }()
 	// Resolve spec (handle ref if present)
 	effectiveSpec, err := resolveGridChildSpec(child, rc)
 	if err != nil {

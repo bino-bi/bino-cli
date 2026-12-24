@@ -29,6 +29,7 @@ func RefreshAssets(ctx context.Context, opts *render.PluginOptions, registry *Pl
 	opts.ExtraHeadMarkup = RenderAssetTags(assetCache)
 	opts.AssetHandler = NewAssetHandler(assetCache)
 	opts.HasComponentKinds = hasComponentKinds(registry)
+	opts.ReadsDatasets = len(registry.PluginsForHook("post-dataset-execute")) > 0
 	// A new renderer also forgets the fragment warnings already given, so a
 	// reloaded plugin is checked again.
 	opts.ComponentRenderer = NewComponentRenderer(registry)

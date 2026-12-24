@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 
 	"bino.bi/bino/internal/report/config"
@@ -122,6 +123,10 @@ type PluginOptions struct {
 	// HasComponentKinds is true when a loaded plugin provides a component
 	// kind. Only then do PDF and screenshot renders wait for plugin elements.
 	HasComponentKinds bool
+
+	// ReadsDatasets is true when a loaded plugin gets the rows of the DataSets
+	// after they ran. Then bino serve runs also those that no page uses.
+	ReadsDatasets bool
 
 	// DataMode selects how dataset/datasource payloads are delivered to the
 	// browser. "" or "inline" embeds gzip+base64 in the HTML (default for
@@ -458,7 +463,8 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 // i18n-namespace attribute on <bn-context>, from which the engine resolves it at runtime for
 // every component without a nearer provider.
 // In ModeServe the context carries only the DataSets and DataSources that the
-// rendered components bind; other modes keep every DataSet.
+// rendered components bind, and no other DataSource is read; other modes keep
+// every DataSet.
 func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datasetResults []dataset.Result, locale string, renderFormat string, mode Mode, existingDiags []datasource.Diagnostic, constraintCtx *spec.ConstraintContext, engineVersion string, allDocs []config.Document, pluginOpts *PluginOptions, artefactStyle string, artefactNamespace string) (FrameResult, []datasource.Diagnostic, error) {
 	if locale == "" {
 		locale = defaultLocale
@@ -477,11 +483,22 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		dataBaseURL = pluginOpts.DataBaseURL
 	}
 
-	sources, diags, err := datasource.Collect(ctx, docs, collectOpts)
-	if err != nil {
-		return FrameResult{}, append(existingDiags, diags...), fmt.Errorf("render: collect datasources: %w", err)
+	diags := existingDiags
+	var sources []datasource.Result
+	collect := func(docs []config.Document) error {
+		collected, collectDiags, err := datasource.Collect(ctx, docs, collectOpts)
+		diags = append(diags, collectDiags...)
+		if err != nil {
+			return fmt.Errorf("render: collect datasources: %w", err)
+		}
+		sources = collected
+		return nil
 	}
-	diags = append(existingDiags, diags...)
+	if mode != ModeServe {
+		if err := collect(docs); err != nil {
+			return FrameResult{}, diags, err
+		}
+	}
 
 	internationalizations, err := collectInternationalizations(docs, locale)
 	if err != nil {
@@ -582,7 +599,14 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 	sets := datasetResults
 	hadData := false
 	if rc.dataRefs != nil {
-		hadData = len(datasetResults) > 0 || len(sources) > 0
+		if err := collect(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+			return doc.Kind == "DataSource" && !rc.dataRefs["$"+doc.Name]
+		})); err != nil {
+			return FrameResult{}, diags, err
+		}
+		hadData = len(datasetResults) > 0 || len(sources) > 0 || slices.ContainsFunc(docs, func(doc config.Document) bool {
+			return doc.Kind == "DataSet" || doc.Kind == "DataSource"
+		})
 		sets, sources = keepBoundData(rc.dataRefs, datasetResults, sources)
 	} else {
 		// Filter datasources to only include those directly referenced by components via $ prefix.
