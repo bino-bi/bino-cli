@@ -170,12 +170,12 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 				pluginFindings := lint.RunPluginLinters(ctx, lintDocs, pluginLinters)
 				findings = append(findings, pluginFindings...)
 			}
-			var serveEnv map[string]string
-			if cfgErr == nil {
-				serveEnv = projectCfg.Serve.Env.Values
-			}
 			if len(loadErrors) == 0 { // a document that did not load is no missing reference
-				findings = append(findings, liveArtefactFindings(ctx, documents, kindProvider, serveEnv)...)
+				var serveEnv map[string]string
+				if cfgErr == nil {
+					serveEnv = projectCfg.Serve.Env.Values
+				}
+				findings = append(findings, serveFindings(ctx, projectRoot, documents, kindProvider, serveEnv)...)
 			}
 			findings = runner.Apply(findings)
 
@@ -339,11 +339,35 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 	return findings
 }
 
+// serveFindings returns the liveArtefactFindings of a project with the variables
+// that `bino serve` gets from serveEnv, the [serve.env] table of bino.toml. docs
+// was loaded without them.
+func serveFindings(ctx context.Context, projectRoot string, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
+	if len(serveEnv) > 0 {
+		var added []string
+		for name := range serveEnv {
+			if _, ok := os.LookupEnv(name); !ok {
+				added = append(added, name)
+			}
+		}
+		pathutil.CommandEnv{Values: serveEnv}.Apply(nil)
+		defer func() {
+			for _, name := range added {
+				os.Unsetenv(name) //nolint:errcheck // best effort, like Apply
+			}
+		}()
+		var err error
+		if docs, err = config.LoadDirWithOptions(ctx, projectRoot, config.LoadOptions{KindProvider: provider}); err != nil {
+			return nil
+		}
+	}
+	return liveArtefactFindings(ctx, docs, provider)
+}
+
 // liveArtefactFindings reports each LiveReportArtefact that `bino serve` does
 // not start. It is not a lint.Rule because lint often runs without the
 // environment of the server, and a lint.Document does not tell what is missing.
-// serveEnv is the [serve.env] table of bino.toml.
-func liveArtefactFindings(ctx context.Context, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
+func liveArtefactFindings(ctx context.Context, docs []config.Document, provider config.KindProvider) []lint.Finding {
 	finding := func(doc config.Document, err error) lint.Finding {
 		return lint.Finding{RuleID: "live-artefact-invalid", Message: err.Error(), File: doc.File, DocIdx: doc.Position, Severity: "error"}
 	}
@@ -359,8 +383,8 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 
 	var findings []lint.Finding
 	for _, live := range liveArtefacts {
-		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider, serveEnv)...)
-		if config.LiveCheckNeedsServer(live.Document, serveEnv) {
+		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider)...)
+		if config.LiveCheckNeedsServer(live.Document) {
 			continue
 		}
 		if err := validateLiveArtefact(live, artifacts, docs); err != nil {
@@ -372,16 +396,13 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 
 // undeclaredParamFindings reports what stops the start of `bino serve` when the
 // environment of the server has no value for it.
-func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
+func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) []lint.Finding {
 	undeclared, err := undeclaredParams(ctx, live, docs, provider)
 	if err != nil {
 		return nil //nolint:nilerr // the text of a missing environment variable can be a part of the YAML
 	}
 	var findings []lint.Finding
 	for _, u := range undeclared {
-		if _, ok := serveEnv[u.name]; ok {
-			continue
-		}
 		findings = append(findings, lint.Finding{
 			RuleID: "live-artefact-undeclared-param",
 			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%s} and does not declare it. %s. "+

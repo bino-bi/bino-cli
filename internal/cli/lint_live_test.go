@@ -101,6 +101,9 @@ func TestLintCommand_LiveArtefactUnknownValue(t *testing.T) {
 		{name: "path of a route", toml: serveEnv, routes: "    /: {artefact: r}\n    /${LINT_NAME:healthz}: {artefact: r}\n"},
 		{name: "part of the YAML", routes: lintLiveParam(`{name: DAY, type: date, default: all}`) + "    ${LINT_NAME}\n    /b: {artefact: r}\n"},
 
+		{name: "name of a DataSet from bino.toml", toml: serveEnv, sameFile: serveValueDoc("DataSet", "regions-${LINT_NAME:x}", "  query: SELECT 'EU' AS id"),
+			routes: lintLiveParam(`{name: R, type: select, options: {dataset: regions-r, valueColumn: id}}`)},
+		{name: "wrong value from bino.toml", toml: serveEnv, routes: lintLiveParam(`{name: DAY, type: date, default: "${LINT_NAME:2024-01-01}"}`), want: `param "DAY" value "r" is not a valid`},
 		{name: "bino.toml and the shell", toml: serveEnv, env: "draft", routes: "    /: {artefact: \"${LINT_NAME:r}\"}\n", want: `unknown ReportArtefact "draft"`},
 		{name: "texts and entry params", toml: serveEnv, want: wrongAll, routes: `    /:
       title: Sales ${LINT_NAME}

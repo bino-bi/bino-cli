@@ -1301,18 +1301,11 @@ func (t *RequestTemplates) eachReference(doc Document, artefact *spec.Constraint
 var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "params": true}
 
 // LiveCheckNeedsServer reports whether ValidateLiveArtefact reads a field of the
-// LiveReportArtefact doc that can have another value on the server: a reference
-// without a value here, or one to a name of serveEnv, the [serve.env] table of
-// bino.toml. A value there wins over an inline default.
-func LiveCheckNeedsServer(doc Document, serveEnv map[string]string) bool {
-	fromServe := make(map[string]struct{})
-	for name := range serveEnv {
-		if _, ok := EnvLookup()(name); !ok {
-			fromServe[name] = struct{}{}
-		}
-	}
+// LiveReportArtefact doc with a reference that has no value here. The server can
+// have one.
+func LiveCheckNeedsServer(doc Document) bool {
 	docs := []Document{doc}
-	templates, err := NewRequestTemplates(docs, fromServe, OpenNames(docs), nil)
+	templates, err := NewRequestTemplates(docs, nil, OpenNames(docs), nil)
 	if err != nil {
 		return true // the missing text can be a part of the YAML
 	}
