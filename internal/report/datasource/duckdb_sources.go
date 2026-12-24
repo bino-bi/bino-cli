@@ -36,10 +36,10 @@ func buildPostgresConnection(conn sqlConnection) string {
 func buildMySQLConnection(conn sqlConnection) string {
 	parts := make([]string, 0, 4)
 	parts = append(parts,
-		formatConnKV("host", conn.Host),
-		formatConnKV("port", fmt.Sprintf("%d", conn.Port)),
-		formatConnKV("user", conn.User),
-		formatConnKV("database", conn.Database),
+		formatMySQLConnKV("host", conn.Host),
+		formatMySQLConnKV("port", fmt.Sprintf("%d", conn.Port)),
+		formatMySQLConnKV("user", conn.User),
+		formatMySQLConnKV("database", conn.Database),
 	)
 	return strings.Join(parts, " ")
 }
@@ -48,6 +48,12 @@ func formatConnKV(key, value string) string {
 	escaped := strings.ReplaceAll(value, "\\", "\\\\")
 	escaped = strings.ReplaceAll(escaped, "'", "\\'")
 	return fmt.Sprintf("%s='%s'", key, escaped)
+}
+
+// formatMySQLConnKV quotes with ", because the MySQL extension of DuckDB reads a '
+// as a part of the value.
+func formatMySQLConnKV(key, value string) string {
+	return key + `="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
 func normalizeValue(v any) any {
