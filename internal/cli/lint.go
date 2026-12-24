@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -343,7 +344,8 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 // that `bino serve` gets from serveEnv, the [serve.env] table of bino.toml. docs
 // was loaded without them.
 func serveFindings(ctx context.Context, projectRoot string, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
-	if len(serveEnv) > 0 {
+	hasLive := slices.ContainsFunc(docs, func(doc config.Document) bool { return doc.Kind == "LiveReportArtefact" })
+	if len(serveEnv) > 0 && hasLive {
 		var added []string
 		for name := range serveEnv {
 			if _, ok := os.LookupEnv(name); !ok {
@@ -358,7 +360,16 @@ func serveFindings(ctx context.Context, projectRoot string, docs []config.Docume
 		}()
 		var err error
 		if docs, err = config.LoadDirWithOptions(ctx, projectRoot, config.LoadOptions{KindProvider: provider}); err != nil {
-			return nil
+			findings := schemaFindingsFromErrors([]error{err})
+			for i := range findings {
+				f := &findings[i]
+				f.RuleID, f.Severity = "live-artefact-invalid", "error"
+				f.Message = "the project does not load with the values of [serve.env]: " + f.Message
+				if f.File == "" {
+					f.File, f.DocIdx = errorSource(err)
+				}
+			}
+			return findings
 		}
 	}
 	return liveArtefactFindings(ctx, docs, provider)

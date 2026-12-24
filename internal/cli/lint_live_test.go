@@ -259,6 +259,25 @@ func TestLintCommand_LiveArtefactAfterLoadError(t *testing.T) {
 	}
 }
 
+// bino serve does not start when the project loads only without [serve.env].
+func TestLintCommand_LiveArtefactLoadErrorFromServeEnv(t *testing.T) {
+	const toml = "report-id = \"t\"\n[serve.env]\nLINT_LIMIT = \"all\"\n"
+	files := map[string]string{
+		"all.yaml":  lintLiveManifests("    /: {artefact: r}\n"),
+		"page.yaml": strings.TrimPrefix(serveValueDoc("LayoutPage", "other", "  children:\n    - kind: Table\n      spec:\n        dataset: demo\n        limit: ${LINT_LIMIT:10}"), "---\n"),
+	}
+	out, err := runLintCommand(t, writeLintProject(t, toml, files))
+	if err != nil || !strings.Contains(out, "[live-artefact-invalid] page.yaml") || !strings.Contains(out, "[serve.env]") {
+		t.Errorf("want a finding about page.yaml, got %v\n%s", err, out)
+	}
+
+	files["all.yaml"] = strings.TrimPrefix(serveValueDoc("LayoutPage", "p", "  children: []"), "---\n")
+	out, err = runLintCommand(t, writeLintProject(t, toml, files))
+	if err != nil || strings.Contains(out, "live-artefact-") {
+		t.Errorf("want no finding without a live report, got %v\n%s", err, out)
+	}
+}
+
 func TestLintCommand_LiveArtefactLintTable(t *testing.T) {
 	files := map[string]string{"all.yaml": lintLiveManifests("    /: {artefact: x}\n")}
 	out, err := runLintCommand(t, writeLintProject(t, "report-id = \"t\"\n\n[lint]\ndisable = [\"live-artefact-invalid\"]\n", files))

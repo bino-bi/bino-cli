@@ -979,7 +979,8 @@ A page with an `AnnotationList` is served by a `LiveReportArtefact`, through `ar
 - a `default` that does not match the `type`, the `min` and `max` or the static `items` of its parameter,
 - an `options.dataset` that names no `DataSet`,
 - a route on a path that the server uses itself, like `/healthz` or `/assets/logo`,
-- a route that names a `ReportArtefact` or a `LayoutPage` that does not exist.
+- a route that names a `ReportArtefact` or a `LayoutPage` that does not exist,
+- a value in `[serve.env]` that does not fit its place in a document, so that the project does not load.
 
 [Validation](/reference/live-report-artefact/#validation) lists all of them. The finding names the first mistake of a LiveReportArtefact, so run `bino lint` again after a fix. This finding and `live-artefact-undeclared-param` come only when all documents of the project load.
 
