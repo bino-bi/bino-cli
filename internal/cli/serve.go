@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -303,15 +304,21 @@ Environment knobs:
 	return cmd
 }
 
+// serveShutdownTimeout leaves time to end before the 30 seconds that
+// Kubernetes gives a pod by default.
+const serveShutdownTimeout = 25 * time.Second
+
 // serveServerConfig is the HTTP server configuration of serve. Its pages and
 // data bodies are one viewer's result, so no cache may store them.
 func serveServerConfig(addr, cacheDir string, logger logx.Logger) httpserver.Config {
 	return httpserver.Config{
-		ListenAddr: addr,
-		CacheDir:   cacheDir,
-		Logger:     logger,
-		NoStore:    true,
-		Public:     true,
+		ListenAddr:      addr,
+		CacheDir:        cacheDir,
+		Logger:          logger,
+		NoStore:         true,
+		Public:          true,
+		Command:         "serve",
+		ShutdownTimeout: serveShutdownTimeout,
 	}
 }
 
@@ -379,7 +386,9 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		return r.form(ctx, reqInfo, refused.Names)
 	}
 	if err != nil {
-		cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
+		if ctx.Err() == nil { // a canceled render has not failed
+			cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
+		}
 		return nil, "", err
 	}
 	diagnostics := cfg.Logger.Channel("datasource")

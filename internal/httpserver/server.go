@@ -6,13 +6,14 @@
 //
 // The server respects context cancellation at the following points:
 //   - Server.Start() blocks until the context is canceled, then initiates shutdown
-//   - Graceful shutdown waits up to 5 seconds for in-flight requests
+//   - Graceful shutdown waits up to 5 seconds for in-flight requests, or
+//     Config.ShutdownTimeout when it is set
 //   - ContentFunc receives request context for per-request cancellation
 //   - SSE event handlers respect their request context for cleanup
 //   - CDN proxy requests use the request context for upstream fetches
 //
 // When the parent context is canceled:
-//   - httpServer.Shutdown() is called with a 5-second timeout
+//   - httpServer.Shutdown() is called with that timeout
 //   - New requests are rejected
 //   - In-flight requests are allowed to complete within the timeout
 //   - SSE connections are closed when their request context is canceled
@@ -146,6 +147,13 @@ type Config struct {
 	// Public puts publicHandler in front of every route. Only `bino serve`
 	// sets it.
 	Public bool
+	// Command is the command that runs the server. The errors of New and Start
+	// begin with it. Empty means "preview".
+	Command string
+	// ShutdownTimeout is how long Start waits for running requests when its
+	// context ends. After that it cancels them, logs a warning and returns nil.
+	// Zero waits 5 seconds and then returns an error.
+	ShutdownTimeout time.Duration
 }
 
 // maxContextCacheEntries limits the number of cached context entries to prevent
@@ -217,6 +225,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = logx.Nop()
 	}
+	if cfg.Command == "" {
+		cfg.Command = "preview"
+	}
 	if cfg.CDNBaseURL == "" {
 		cfg.CDNBaseURL = "https://pub-5000c2eb6ba64ece971b69ce37fed581.r2.dev/"
 	}
@@ -226,7 +237,7 @@ func New(cfg Config) (*Server, error) {
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr) //nolint:noctx // server startup, no context needed for listen
 	if err != nil {
-		return nil, fmt.Errorf("preview: listen on %s: %w", cfg.ListenAddr, err)
+		return nil, fmt.Errorf("%s: listen on %s: %w", cfg.Command, cfg.ListenAddr, err)
 	}
 
 	runtimeCfg := runtimecfg.Current()
@@ -883,15 +894,23 @@ func (s *Server) evictOldestCacheEntries() {
 	}
 }
 
+// errStopped is the cause of the contexts of requests that Start cancels.
+var errStopped = errors.New("server is stopping")
+
+// canceledRequestWait is how long Start waits for canceled requests to end.
+const canceledRequestWait = 2 * time.Second
+
 // Start begins serving requests until the context is done or an error occurs.
 // When the context is canceled:
 //  1. The server stops accepting new connections
-//  2. A graceful shutdown is initiated with a 5-second timeout
-//  3. In-flight requests are allowed to complete within the timeout
-//  4. If requests don't complete within 5 seconds, they are forcibly terminated
-//
-// Returns nil on graceful shutdown, or an error if shutdown fails.
+//  2. In-flight requests get 5 seconds, or Config.ShutdownTimeout, to complete
+//  3. If they don't, Start returns an error. With Config.ShutdownTimeout it
+//     cancels them, logs a warning and returns nil instead
 func (s *Server) Start(ctx context.Context) error {
+	requestCtx, cancelRequests := context.WithCancelCause(context.Background())
+	defer cancelRequests(errStopped)
+	s.httpServer.BaseContext = func(net.Listener) context.Context { return requestCtx }
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- s.httpServer.Serve(s.listener)
@@ -904,18 +923,34 @@ func (s *Server) Start(ctx context.Context) error {
 		if s.sse != nil {
 			s.sse.Close()
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("preview: shutdown failed: %w", err)
+		wait := s.cfg.ShutdownTimeout
+		if wait == 0 {
+			wait = 5 * time.Second
 		}
+		err := s.shutdown(wait)
+		if err == nil {
+			return nil
+		}
+		if s.cfg.ShutdownTimeout == 0 {
+			return fmt.Errorf("%s: shutdown failed: %w", s.cfg.Command, err)
+		}
+		s.cfg.Logger.Warnf("requests still running %s after the stop signal, canceled", wait)
+		cancelRequests(errStopped)
+		_ = s.shutdown(canceledRequestWait) //nolint:errcheck // the caller exits now, with or without them
 		return nil
 	case err := <-errCh:
 		if err == nil || errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("preview: server error: %w", err)
+		return fmt.Errorf("%s: server error: %w", s.cfg.Command, err)
 	}
+}
+
+// shutdown stops accepting connections and waits for the running requests.
+func (s *Server) shutdown(wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	return s.httpServer.Shutdown(ctx)
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -939,6 +974,10 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 	body, contentType, err := fn(ctx)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errStopped) {
+			http.Error(w, errStopped.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		// Check if it's an HTTPError with a specific status code
 		var httpErr *HTTPError
 		if errors.As(err, &httpErr) {

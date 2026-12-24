@@ -246,6 +246,10 @@ Use it for container health checks and Kubernetes probes.
 curl -fsS http://localhost:8080/healthz
 ```
 
+## Stopping the server
+
+On `SIGTERM` or Ctrl+C, `bino serve` takes no new requests and gives running ones 25 seconds to finish. Then it cancels them, logs a warning and exits with code 0. Kubernetes waits 30 seconds by default, which is enough. `docker stop` and Compose wait only 10: use `docker stop -t 30`, or `stop_grace_period: 30s` in the Compose file.
+
 ## Comparison with preview
 
 | Feature                  | `bino preview` | `bino serve` |

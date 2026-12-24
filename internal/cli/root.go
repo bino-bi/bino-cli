@@ -36,7 +36,7 @@
 //
 // ### internal/httpserver
 // - Server.Start() blocks until context is canceled
-// - Graceful shutdown with 5-second timeout for in-flight requests
+// - Graceful shutdown with 5-second timeout for in-flight requests, 25 seconds in serve
 // - SSE connections respect request context for cleanup
 //
 // ### internal/chrome
