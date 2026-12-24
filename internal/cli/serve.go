@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"sort"
@@ -358,12 +359,12 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
 	if !validation.IsValid() {
-		return r.form(ctx, reqInfo, validation.MissingNames)
+		return r.form(ctx, reqInfo, validation.MissingNames, validation.Invalid)
 	}
 	entry, err := r.load(ctx, cacheKey(validation.Params), validation.Values, true)
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
-		return r.form(ctx, reqInfo, refused.Names)
+		return r.form(ctx, reqInfo, nil, serve.RefusedParams(r.routeSpec, reqInfo.Query, refused.Names))
 	}
 	if err != nil {
 		if ctx.Err() == nil { // a canceled render has not failed
@@ -466,18 +467,17 @@ func (r *serveRequest) render(ctx context.Context, docs []config.Document, value
 	return nil
 }
 
-// form returns the parameter form. names are the params without a usable
-// value, or references that a param provides, like NAME_max.
-func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, names []string) (body []byte, contentType string, err error) {
+// form returns the parameter form. missing are the params without a usable
+// value, invalid those whose value was refused.
+func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, missing []string, invalid []serve.InvalidParam) (body []byte, contentType string, err error) {
 	query := maps.Clone(reqInfo.Query)
-	var missing []string
 	for {
-		for _, p := range r.routeSpec.QueryParams {
-			if slices.Contains(names, p.Name) || slices.Contains(names, p.Name+"_max") || slices.Contains(names, p.Name+"_LABEL") {
-				missing = append(missing, p.Name)
-				delete(query, p.Name)
-				delete(query, p.Name+"_max")
-			}
+		for _, p := range invalid {
+			missing = append(missing, p.Name)
+		}
+		for _, name := range missing {
+			delete(query, name)
+			delete(query, name+"_max")
 		}
 		var options serve.DatasetOptions
 		if r.hasOptionSets() {
@@ -486,7 +486,7 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			entry, err := r.load(ctx, buildCacheKey("form "+r.routePath, left.Params), left.Values, false)
 			var refused *config.RefusedValueError
 			if errors.As(err, &refused) {
-				names = refused.Names
+				invalid = append(invalid, serve.RefusedParams(r.routeSpec, query, refused.Names)...)
 				continue
 			}
 			if err != nil {
@@ -494,7 +494,8 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			}
 			options = entry.options
 		}
-		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, options, r.cfg.EngineVersion), serveContentType, nil
+		httpserver.SetStatus(ctx, http.StatusBadRequest)
+		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, invalid, options, r.cfg.EngineVersion), serveContentType, nil
 	}
 }
 

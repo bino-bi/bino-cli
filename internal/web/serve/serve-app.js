@@ -1,4 +1,4 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, render } from 'lit';
 import { decodeBase64, swapContext } from '../shared/dom-utils.js';
 import { createFitScaler } from './fit-scale.js';
 import './components/bino-control-panel.js';
@@ -7,6 +7,7 @@ var config = window.__binoServeConfig || {};
 var routes = config.routes || {};
 var queryParams = config.queryParams || [];
 var missingParams = config.missingParams || [];
+var invalidParams = config.invalidParams || [];
 var currentPath = config.currentPath || '/';
 var currentURL = config.currentURL || '/';
 var initialContextBase64 = config.initialContextBase64 || '';
@@ -132,6 +133,7 @@ class BinoServeShell extends LitElement {
         routes: routes,
         queryParams: queryParams,
         missingParams: missingParams,
+        invalidParams: invalidParams,
         currentPath: currentPath,
         readAt: config.readAt
       });
@@ -236,12 +238,19 @@ class BinoServeShell extends LitElement {
     // Create banner as light DOM child of the shell so it slots into the outlet
     var banner = document.createElement('div');
     banner.className = 'bino-missing-params-banner';
-    banner.innerHTML =
-      '<div class="bino-missing-icon">⚠</div>' +
-      '<div class="bino-missing-text">' +
-      '<strong>Required parameters missing</strong>' +
-      '<p>Please fill in the required fields marked with <span class="required">*</span> to view the report.</p>' +
-      '</div>';
+    // The refused values come from the address. lit writes them as text.
+    var title = invalidParams.length === 0 ? 'Required parameters missing'
+      : invalidParams.length === 1 ? 'This value cannot be used' : 'These values cannot be used';
+    render(html`
+      <div class="bino-missing-icon">⚠</div>
+      <div class="bino-missing-text">
+        <strong>${title}</strong>
+        ${invalidParams.map(function(invalid) {
+          var param = queryParams.find(function(p) { return p.name === invalid.name; });
+          return html`<p>${param.label || param.name}: "${invalid.value}" is not allowed. ${invalid.reason}</p>`;
+        })}
+        ${missingParams.length > invalidParams.length ? html`<p>Please fill in the required fields marked with <span class="required">*</span> to view the report.</p>` : ''}
+      </div>`, banner);
     this.appendChild(banner);
   }
 
@@ -292,19 +301,17 @@ class BinoServeShell extends LitElement {
       headers: { 'X-Requested-With': 'bino-serve' }
     })
     .then(function(response) {
-      if (!response.ok) {
-        throw new Error('HTTP ' + response.status);
-      }
-      return response.text();
+      return response.text().then(function(text) { return { response: response, text: text }; });
     })
-    .then(function(responseHtml) {
+    .then(function(answer) {
       if (seq !== self._loadSeq) return;
-      var doc = parser.parseFromString(responseHtml, 'text/html');
+      var doc = parser.parseFromString(answer.text, 'text/html');
 
-      // Extract the config script data from the new page
+      // Extract the config script data from the new page. The parameter form
+      // has one too, and its status is 400.
       var configEl = doc.getElementById('bino-serve-config');
       if (!configEl) {
-        throw new Error('no config script in response');
+        throw new Error('HTTP ' + answer.response.status);
       }
 
       var configText = configEl.textContent;
@@ -325,6 +332,7 @@ class BinoServeShell extends LitElement {
       var newContextBase64 = newConfig.initialContextBase64 || '';
 
       missingParams = newMissingParams;
+      invalidParams = newConfig.invalidParams || [];
       queryParams = newQueryParams;
       currentPath = newCurrentPath;
 
@@ -368,6 +376,7 @@ class BinoServeShell extends LitElement {
           routes: routes,
           queryParams: queryParams,
           missingParams: missingParams,
+          invalidParams: invalidParams,
           currentPath: currentPath,
           readAt: newConfig.readAt
         });

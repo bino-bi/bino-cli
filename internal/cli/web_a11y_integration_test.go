@@ -113,7 +113,7 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("/m", func(w http.ResponseWriter, r *http.Request) {
-		page := serve.BuildMissingParamsHTML(artefact, "/m", route, "", []string{"s"}, serve.DatasetOptions{}, "")
+		page := serve.BuildMissingParamsHTML(artefact, "/m", route, "", []string{"s"}, nil, serve.DatasetOptions{}, "")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})

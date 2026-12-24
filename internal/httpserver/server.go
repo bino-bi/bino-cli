@@ -53,6 +53,8 @@ type RequestInfo struct {
 	Path     string
 	RawQuery string
 	Query    url.Values
+
+	status *int // see SetStatus
 }
 
 // WithRequestInfo returns a new context with the request info attached.
@@ -66,6 +68,14 @@ func GetRequestInfo(ctx context.Context) RequestInfo {
 		return info
 	}
 	return RequestInfo{}
+}
+
+// SetStatus sets the HTTP status of the body that a ContentFunc returns. ctx is
+// the context of its request. The default is 200.
+func SetStatus(ctx context.Context, code int) {
+	if info := GetRequestInfo(ctx); info.status != nil {
+		*info.status = code
+	}
 }
 
 // HTTPError is an error that carries an HTTP status code.
@@ -1000,10 +1010,12 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Inject request info into context for ContentFunc to access query params
+	status := http.StatusOK
 	reqInfo := RequestInfo{
 		Path:     r.URL.Path,
 		RawQuery: r.URL.RawQuery,
 		Query:    r.URL.Query(),
+		status:   &status,
 	}
 	ctx := WithRequestInfo(r.Context(), reqInfo)
 
@@ -1034,6 +1046,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		contentType = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 

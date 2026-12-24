@@ -8,6 +8,7 @@ class BinoControlPanel extends LitElement {
     routes: { type: Object },
     queryParams: { type: Array },
     missingParams: { type: Array },
+    invalidParams: { type: Array },
     currentPath: { type: String, attribute: 'current-path' },
     readAt: { type: String },
     mode: { type: String, reflect: true },
@@ -323,6 +324,7 @@ class BinoControlPanel extends LitElement {
     this.routes = {};
     this.queryParams = [];
     this.missingParams = [];
+    this.invalidParams = [];
     this.currentPath = '/';
     this.readAt = '';
     this.mode = 'pinned';
@@ -359,6 +361,7 @@ class BinoControlPanel extends LitElement {
     if (config.routes !== undefined) this.routes = config.routes;
     if (config.queryParams !== undefined) this.queryParams = config.queryParams;
     if (config.missingParams !== undefined) this.missingParams = config.missingParams;
+    if (config.invalidParams !== undefined) this.invalidParams = config.invalidParams;
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
     this.readAt = config.readAt || '';
     this._edits = new Map();
@@ -435,6 +438,7 @@ class BinoControlPanel extends LitElement {
     value2 = value2 || '';
     var isMissing = this._errors.has(param.name);
     var fromServer = isMissing && this._serverMissing.has(param.name);
+    var refused = fromServer && this.invalidParams.find(p => p.name === param.name);
     var id = 'param-' + param.name;
     var describedBy = [
       param.description ? id + '-desc' : '',
@@ -450,7 +454,7 @@ class BinoControlPanel extends LitElement {
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
         ${this._buildInput(param, value, value2, isMissing, describedBy)}
-        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${errorText}</p>
+        <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${refused ? refused.reason : errorText}</p>
       </div>
     `;
   }
@@ -506,8 +510,10 @@ class BinoControlPanel extends LitElement {
         var minVal = opts.min;
         var maxVal = opts.max;
         var stepVal = opts.step !== undefined ? opts.step : 1;
-        var curMin = shown !== '' ? parseFloat(shown) : minVal;
-        var curMax = shownMax !== '' ? parseFloat(shownMax) : maxVal;
+        // The labels say what the sliders send, also for a refused value.
+        var position = (text, end) => isNaN(parseFloat(text)) ? end : Math.min(Math.max(parseFloat(text), minVal), maxVal);
+        var curMin = position(shown, minVal);
+        var curMax = position(shownMax, maxVal);
         // lit sets in this order: a value before min and max is cut to the browser default of 0 to 100.
         return html`
           <div class="range-slider-container">

@@ -70,7 +70,7 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
 			if !got.IsValid() {
-				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, serve.DatasetOptions{}, ""))
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s%s%s</p></bn-context>`, got.Params["REGION"], got.Params["YEAR"], got.Params["NOTE"])
@@ -230,6 +230,10 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{"", "/bounds", "", ", "},
 			{set("FROM_max", "7") + apply, "/bounds", "", ", 7"},
 			{set("FROM", "-5") + apply, "/bounds?FROM=-5&FROM_max=7", "", "-5, 7"},
+		}},
+		{"refused values of a range, no number and too high", "/range?FROM=abc&FROM_max=5000", []step{
+			{"", "/range?FROM=abc&FROM_max=5000", "", "0 to 1000, 0, 1000, EU"},
+			{apply, "/range?FROM=0&FROM_max=1000&REGION=EU", "EU", "0 to 1000, 0, 1000, EU"},
 		}},
 		{"range that ends above 100", "/range", []step{
 			{"", "/range", "EU", "100 to 1000, 100, 1000, EU"},
