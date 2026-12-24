@@ -918,11 +918,10 @@ func queryViewWithin(ctx context.Context, db *sql.DB, session *duckdb.Session, n
 		defer cancel()
 	}
 	data, err := QueryView(ctx, db, session, name, limits.MaxQueryRows)
-	// DuckDB can report the timeout as a plain interrupt, so ctx decides.
-	if err != nil && limits.MaxQueryDuration > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("exceeded max query duration %s (BNR_MAX_QUERY_DURATION_MS): %w", limits.MaxQueryDuration, err)
+	if err != nil {
+		return nil, DescribeQueryLimitError(ctx, err, limits.MaxQueryDuration)
 	}
-	return data, err
+	return data, nil
 }
 
 // QueryView executes SELECT * FROM "<name>" and returns the result as JSON.
@@ -959,8 +958,8 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 
 	var result []map[string]any
 	for rows.Next() {
-		if maxRows > 0 && len(result) >= maxRows {
-			return nil, fmt.Errorf("query returned more than %d rows (BNR_MAX_QUERY_ROWS)", maxRows)
+		if err := CheckRowLimit(len(result), maxRows); err != nil {
+			return nil, err
 		}
 		scanTargets := make([]any, len(columns))
 		holders := make([]any, len(columns))
