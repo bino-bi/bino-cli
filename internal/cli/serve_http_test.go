@@ -103,6 +103,9 @@ func TestServeServer_ShutdownStopsLongRender(t *testing.T) {
 	if cfg.ShutdownTimeout != 25*time.Second {
 		t.Errorf("serve waits %s for running requests, want 25s", cfg.ShutdownTimeout)
 	}
+	if cfg.Command != "serve" {
+		t.Errorf("log lines start with %q, want serve", cfg.Command)
+	}
 	cfg.ShutdownTimeout = 500 * time.Millisecond
 	srv, err := httpserver.New(cfg)
 	if err != nil {
