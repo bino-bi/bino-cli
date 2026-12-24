@@ -20,8 +20,10 @@ import (
 	"bino.bi/bino/internal/hooks"
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
@@ -44,12 +46,13 @@ const defaultServeDataMode = render.DataModeInline
 //   - Serves a single LiveReportArtefact with navigation
 func newServeCommand() *cobra.Command { //nolint:gocognit // grandfathered complexity - refactor before extending
 	var (
-		port     int
-		workdir  string
-		live     string
-		logSQL   bool
-		addr     string
-		dataMode string
+		port           int
+		workdir        string
+		live           string
+		logSQL         bool
+		addr           string
+		dataMode       string
+		dataValidation string
 	)
 
 	cmd := &cobra.Command{
@@ -84,10 +87,9 @@ Environment knobs:
 			port = env.Resolver.ResolveInt("port", "port", port)
 			logSQL = env.Resolver.ResolveBool("log-sql", "log-sql", logSQL)
 			live = env.Resolver.ResolveString("live", "live", live)
-			dataMode = env.Resolver.ResolveString("data-mode", "data-mode", dataMode)
-			resolvedDataMode, err := resolveServeDataMode(dataMode)
+			resolvedDataMode, dataValidationMode, err := resolveServeModes(env.Resolver, dataMode, dataValidation)
 			if err != nil {
-				return RuntimeError(err)
+				return err
 			}
 
 			// Determine listen address
@@ -266,6 +268,7 @@ Environment knobs:
 				HostService:        serveHostSvcRef,
 				Server:             server,
 				PWA:                pwaContent,
+				DataValidation:     dataValidationMode,
 			})
 			if err != nil {
 				return ConfigError(err)
@@ -300,6 +303,8 @@ Environment knobs:
 	cmd.Flags().StringVar(&addr, "addr", "", "Full listen address (overrides --port, e.g. 0.0.0.0:8080)")
 	cmd.Flags().StringVar(&dataMode, "data-mode", defaultServeDataMode,
 		"Dataset/datasource delivery: 'inline' embeds gzip+base64 in the HTML (default), 'url' fetches data via HTTP from the bino server")
+	cmd.Flags().StringVar(&dataValidation, "data-validation", "warn",
+		"Data validation mode: 'fail' answers with an error page, 'warn' logs and continues, 'off' skips validation")
 
 	return cmd
 }
@@ -372,6 +377,7 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		result, err = r.draw(ctx, docs, validation.Values, pipeline.FrameRenderOptions{
 			QueryLogger:        cfg.QueryLogger,
 			EngineVersion:      cfg.EngineVersion,
+			DataValidation:     cfg.DataValidation,
 			Session:            cfg.Session,
 			PluginOptions:      cfg.PluginOptions,
 			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
@@ -529,6 +535,8 @@ type serveRouteConfig struct {
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
 	PWA *serve.PWAContent
+	// DataValidation is the --data-validation mode.
+	DataValidation dataset.DataValidationMode
 
 	// lastRun are the documents of the last run on Session. A name in them can
 	// hold a request value.
@@ -591,6 +599,20 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	}
 
 	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"]}, nil
+}
+
+// resolveServeModes reads --data-mode and --data-validation, from the flag or
+// from bino.toml.
+func resolveServeModes(r *pathutil.ArgResolver, dataMode, dataValidation string) (string, dataset.DataValidationMode, error) {
+	data, err := resolveServeDataMode(r.ResolveString("data-mode", "data-mode", dataMode))
+	if err != nil {
+		return "", "", RuntimeError(err)
+	}
+	validation, err := resolveDataValidationMode(r.ResolveString("data-validation", "data-validation", dataValidation))
+	if err != nil {
+		return "", "", ConfigError(err)
+	}
+	return data, validation, nil
 }
 
 // resolveServeDataMode validates the --data-mode value of serve. An empty
