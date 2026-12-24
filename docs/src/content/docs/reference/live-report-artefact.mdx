@@ -183,7 +183,7 @@ Each parameter has:
 
 - `name` (required) - parameter name, used as `${name}` in documents.
 - `type` - input type for the serve UI. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
-- `default` - default value if parameter is not provided.
+- `default` - default value if parameter is not provided. It must be a value that a request could send, see [Validation](#validation).
 - `optional` - if `true`, the parameter is optional even without a default value. See [Parameters without a request value](#parameters-without-a-request-value).
 - `description` - human-readable description.
 - `options` - configuration for `select`, `number`, and `number_range` types: `items` for a static option list (each item requires a `value`, its `label` defaults to that value), `dataset` with `valueColumn` and `labelColumn` for options loaded from a `DataSet`, and `min`, `max`, `step` for numeric inputs.
@@ -730,17 +730,18 @@ Access patterns:
 
 ## Validation
 
-The CLI validates LiveReportArtefact manifests at load time:
+`bino serve` validates the LiveReportArtefact before the server starts, and does not start with a mistake in it. `bino lint` reports the same mistakes as [`live-artefact-invalid`](/appendix/lint-rules/#live-artefact-invalid). Both name the first mistake of a LiveReportArtefact:
 
 - Root route `/` must be present.
 - All route paths must start with `/`.
 - The paths `/manifest.webmanifest` and `/sw.js` are **reserved for PWA serving** and are rejected as route paths - even when `spec.pwa` is not set.
+- The server uses `/healthz` and all paths that start with `/assets/`, `/cdn/`, `/plugins/` or `/__` itself. They are rejected as route paths, also `/assets`, `/cdn` and `/plugins` alone.
 - All referenced `artefact` names must correspond to existing `ReportArtefact` manifests.
 - All referenced LayoutPages in `layoutPages` must exist.
 - Query parameter names must be unique within each route.
+- A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed.
+- `options.dataset` must name an existing `DataSet`, also one of an installed package.
 - Every `spec.pwa.icons[].asset` must name an existing `Asset` manifest with `spec.type: image` and a `source.localPath`.
-
-Validation errors are reported before the server starts.
 
 ## Attribute Reference
 
@@ -774,7 +775,7 @@ Validation errors are reported before the server starts.
 | `spec.pwa.icons[].asset`                                | string            | yes                               | -                  | `metadata.name` of an [`Asset`](/reference/asset/) with `spec.type: image` and a `source.localPath`. Remote or inline asset sources are rejected.                                                    | `asset: app-icon-512`                                           |
 | `spec.pwa.icons[].sizes`                                | string            | yes                               | -                  | Pixel dimensions as `WIDTHxHEIGHT`.                                                                                                                                                                  | `sizes: 512x512`                                                |
 | `spec.pwa.icons[].purpose`                              | string            | no                                | `any`              | Icon purpose. Values: `any` for a regular icon, `maskable` for an icon with a safe zone the OS may mask.                                                                                             | `purpose: maskable`                                             |
-| `spec.routes`                                           | object            | yes                               | -                  | Map of URL paths to route configurations. The key `/` is mandatory; every path must start with `/`; `/manifest.webmanifest` and `/sw.js` are reserved. See [spec.routes](#specroutes-required).      | `routes: { "/": { artefact: overview-report } }`                |
+| `spec.routes`                                           | object            | yes                               | -                  | Map of URL paths to route configurations. The key `/` is mandatory; every path must start with `/`; some paths are reserved, see [Validation](#validation).      | `routes: { "/": { artefact: overview-report } }`                |
 | `spec.routes[path]`                                     | object            | -                                 | -                  | One route. Must set exactly one of `artefact` or `layoutPages`.                                                                                                                                      | `"/sales": { artefact: sales-report, title: "Sales Analysis" }` |
 | `spec.routes[path].artefact`                            | string            | one of `artefact` / `layoutPages` | -                  | `metadata.name` of the `ReportArtefact` rendered for this route. Cannot be combined with `layoutPages`.                                                                                              | `artefact: overview-report`                                     |
 | `spec.routes[path].layoutPages`                         | string or array   | one of `artefact` / `layoutPages` | -                  | One or more `LayoutPage` documents rendered directly, without a ReportArtefact wrapper. Cannot be combined with `artefact`.                                                                          | `layoutPages: overview-page`                                    |
@@ -785,7 +786,7 @@ Validation errors are reported before the server starts.
 | `spec.routes[path].queryParams`                         | array             | no                                | -                  | Query parameters allowed for this route, substituted as `${VAR}` in the documents. Names must be unique per route. See [spec.routes[path].queryParams](#specroutespathqueryparams).                  | `queryParams: [{ name: YEAR, default: "2024" }]`                |
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
-| `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Without a default and without `optional: true` the request returns HTTP 400.                                                                       | `default: "2024"`                                               |
+| `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default and without `optional: true` the request returns HTTP 400.                                                                       | `default: "2024"`                                               |
 | `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |
 | `spec.routes[path].queryParams[].description`           | string            | no                                | -                  | Human-readable description of what the parameter controls.                                                                                                                                           | `description: "Year to display"`                                |
 | `spec.routes[path].queryParams[].options`               | object            | no                                | -                  | Input configuration for `select`, `number`, and `number_range`. See [Options configuration](#options-configuration).                                                                                 | `options: { min: 2000, max: 2030 }`                             |

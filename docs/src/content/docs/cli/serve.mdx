@@ -30,7 +30,7 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 ## How it works
 
 1. **Loads configuration** - reads all manifests from the work directory, once at startup. A changed manifest needs a restart.
-2. **Validates routes** - ensures the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist.
+2. **Validates routes** - checks that the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist. serve does not start with a wrong `default`, an `options.dataset` that names no `DataSet`, or a route on a path that the server uses itself. See [Validation](/reference/live-report-artefact/#validation).
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
 4. **Nvigation** - enables smooth client-side navigation without full page reloads.
 

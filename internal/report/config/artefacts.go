@@ -325,6 +325,7 @@ func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 		}
 		seen[doc.Name] = struct{}{}
 		applyLiveArtefactDefaults(&payload.Spec)
+		normalizeDateDefaults(payload.Spec.Routes)
 		var warnings []string
 		artifacts = append(artifacts, LiveArtefact{Document: doc, Spec: payload.Spec, Warnings: warnings})
 	}
@@ -354,6 +355,18 @@ func applyLiveArtefactDefaults(spec *LiveReportArtefactSpec) {
 	for i := range pwa.Icons {
 		if strings.TrimSpace(pwa.Icons[i].Purpose) == "" {
 			pwa.Icons[i].Purpose = "any"
+		}
+	}
+}
+
+// normalizeDateDefaults undoes what YAML does to a date without quotes: it
+// reads the default 2024-12-31 as 2024-12-31T00:00:00Z.
+func normalizeDateDefaults(routes map[string]LiveRouteSpec) {
+	for _, route := range routes {
+		for _, p := range route.QueryParams {
+			if p.Type == "date" && p.Default != nil {
+				*p.Default = reportspec.NormalizeDateString(*p.Default)
+			}
 		}
 	}
 }

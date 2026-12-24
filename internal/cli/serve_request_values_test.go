@@ -43,6 +43,9 @@ func newServeTestServer(t *testing.T, workdir string, edits ...func(*serveRouteC
 	if err != nil {
 		t.Fatalf("collect artefacts: %v", err)
 	}
+	if err := validateLiveArtefact(*live, artefacts, docs); err != nil {
+		t.Fatalf("serve does not start: %v", err)
+	}
 	artefactMap := make(map[string]config.Artifact, len(artefacts))
 	for _, a := range artefacts {
 		artefactMap[a.Document.Name] = a
@@ -595,6 +598,18 @@ spec:
 	server.page(t, "/", nil)
 	if form, page := server.get(t, "/b", url.Values{"NOTE": {"region DESC"}}); form != "NOTE" {
 		t.Errorf("form = %q, want NOTE, page:\n%s", form, page)
+	}
+}
+
+// TestServeRoutes_DefaultsStart starts a report with a date that YAML reads as
+// a time and with defaults that have no value.
+func TestServeRoutes_DefaultsStart(t *testing.T) {
+	params := `[{name: DAY, type: date, default: 2024-12-31}, {name: TOP, type: number, default: ""}, {name: R, type: select, default: "", options: {items: [{value: EU}]}}]`
+	srv := newServeTestServer(t, writeServeValueProject(t, params, "main", serveValueText(`"Day ${DAY}, top [${TOP}], region [${R}]"`)))
+	for _, route := range serveValueRoutes {
+		if page := srv.page(t, route, nil); !strings.Contains(page, "Day 2024-12-31, top [], region []") {
+			t.Errorf("route %s does not show the defaults:\n%s", route, page)
+		}
 	}
 }
 

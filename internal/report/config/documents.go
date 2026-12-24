@@ -113,6 +113,27 @@ func CheckMissingEnvVarsExcluding(docs []Document, exclude map[string]struct{}) 
 	return fmt.Errorf("unresolved environment variables: %s", strings.Join(parts, ", "))
 }
 
+// RefersToMissingEnvVar reports whether the text of doc has a reference to an
+// environment variable that is not set, other than the names in exclude.
+// MissingEnvVars alone is not enough: it is about all documents of the file.
+func RefersToMissingEnvVar(doc Document, exclude map[string]struct{}) bool {
+	missing := make(map[string]struct{})
+	for _, name := range doc.MissingEnvVars {
+		if _, ok := exclude[name]; !ok {
+			missing[name] = struct{}{}
+		}
+	}
+	if len(missing) == 0 {
+		return false
+	}
+	trees, err := parseTemplates(doc.source, missing)
+	if err != nil || doc.Position > len(trees) {
+		return true
+	}
+	raw, err := json.Marshal(trees[doc.Position-1])
+	return err != nil || strings.Contains(string(raw), markerStart)
+}
+
 // CollectMissingEnvVars returns all missing environment variables across documents.
 // Unlike CheckMissingEnvVars, it returns the list instead of an error.
 func CollectMissingEnvVars(docs []Document) []MissingEnvVar {

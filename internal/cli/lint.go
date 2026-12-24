@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +170,7 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 				pluginFindings := lint.RunPluginLinters(ctx, lintDocs, pluginLinters)
 				findings = append(findings, pluginFindings...)
 			}
+			findings = append(findings, liveArtefactFindings(documents)...)
 			findings = runner.Apply(findings)
 
 			out.StepDone(fmt.Sprintf("Checked %d rule(s)", len(runner.Rules())), time.Since(lintStart))
@@ -327,6 +329,37 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 			RuleID:  "manifest-load",
 			Message: err.Error(),
 		})
+	}
+	return findings
+}
+
+// liveArtefactFindings reports each LiveReportArtefact that `bino serve` does
+// not start. It is not a lint.Rule because lint often runs without the
+// environment of the server, and a lint.Document does not tell what is missing.
+func liveArtefactFindings(docs []config.Document) []lint.Finding {
+	finding := func(doc config.Document, err error) lint.Finding {
+		return lint.Finding{RuleID: "live-artefact-invalid", Message: err.Error(), File: doc.File, DocIdx: doc.Position, Severity: "error"}
+	}
+	liveArtefacts, err := config.CollectLiveArtefacts(docs)
+	if err != nil {
+		return []lint.Finding{finding(config.Document{}, err)}
+	}
+	artifacts, err := config.CollectArtefacts(docs)
+	if err != nil {
+		return nil //nolint:nilerr // two of the same name, a load error already
+	}
+
+	var findings []lint.Finding
+	for _, live := range liveArtefacts {
+		// The names that have no value yet at the start of serve either.
+		names := live.Spec.QueryParamNames()
+		maps.Copy(names, config.CollectLayoutPageParamNames(docs))
+		if config.RefersToMissingEnvVar(live.Document, names) {
+			continue // the missing text can be a part of any value
+		}
+		if err := validateLiveArtefact(live, artifacts, docs); err != nil {
+			findings = append(findings, finding(live.Document, err))
+		}
 	}
 	return findings
 }

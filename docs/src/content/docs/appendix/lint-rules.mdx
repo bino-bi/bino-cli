@@ -50,6 +50,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `annotation-list-off-page` | Annotation List Off Page | Error | An AnnotationList must only name annotations whose target is on its page. |
 | `annotation-unlisted` | Annotation Unlisted | Info | An annotation with a title or a text should be shown by an AnnotationList on its page. |
 | `annotation-list-in-live` | Annotation List In Live | Warning | A page with an AnnotationList that a LiveReportArtefact serves has an empty slot there. |
+| `live-artefact-invalid` | Live Artefact Invalid | Error | `bino serve` does not start with this LiveReportArtefact. Reported by `bino lint` only. |
 | `annotation-point-missing` | Annotation Point Missing | Warning | The `point` of an Annotation must exist in the data. Needs the data: `--execute-queries`, build and preview. |
 | `annotation-panel-ambiguous` | Annotation Panel Ambiguous | Warning | The `panel` of an Annotation target must name one panel of the SmallMultiple. A `by` value needs the data: `--execute-queries`, build and preview. |
 | `annotation-engine-version` | Annotation Engine Version | Error | Annotations need template engine v1.0.0-next.30 or newer. Stops `bino lint` and `bino build`. |
@@ -969,6 +970,37 @@ An annotation with a `title` or a `text` is on a page where no `AnnotationList` 
 A page with an `AnnotationList` is served by a `LiveReportArtefact`, through `artefact` or `layoutPages` of a route. Live artefacts never show annotations, so the slot of the list stays empty there.
 
 **Fix:** use a page without the list for the live route, or accept the empty slot.
+
+### live-artefact-invalid
+
+`bino serve` does not start with this `LiveReportArtefact`. The message is the one of `bino serve`, for example:
+
+- a `default` that does not match the `type`, the `min` and `max` or the static `items` of its parameter,
+- an `options.dataset` that names no `DataSet`,
+- a route on a path that the server uses itself, like `/healthz` or `/assets/logo`,
+- a route that names a `ReportArtefact` or a `LayoutPage` that does not exist.
+
+[Validation](/reference/live-report-artefact/#validation) lists all of them. The finding names the first mistake of a LiveReportArtefact, so run `bino lint` again after a fix.
+
+`bino lint` often runs without the environment variables of the server. A LiveReportArtefact that uses a `${VAR}` that is not set and has no inline default is not checked.
+
+**Example problem:**
+
+```yaml
+queryParams:
+  - name: PRICE
+    type: number_range
+    default: "10-20" # not a number
+```
+
+**Fix:** a `number_range` takes one number as its default, the lower end:
+
+```yaml
+queryParams:
+  - name: PRICE
+    type: number_range
+    default: "10"
+```
 
 ### annotation-panel-ambiguous
 

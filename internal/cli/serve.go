@@ -163,22 +163,8 @@ Environment knobs:
 				return ConfigError(err)
 			}
 
-			// Collect LayoutPage names for validation
-			layoutPageNames := make(map[string]struct{})
-			for _, doc := range docs {
-				if doc.Kind == "LayoutPage" {
-					layoutPageNames[doc.Name] = struct{}{}
-				}
-			}
-
-			// Collect Asset info for PWA icon validation
-			assetInfos, err := collectAssetInfos(docs)
-			if err != nil {
-				return ConfigError(err)
-			}
-
 			// Validate the live artifact
-			if err := config.ValidateLiveArtefact(*liveArtefact, artifacts, layoutPageNames, assetInfos); err != nil {
+			if err := validateLiveArtefact(*liveArtefact, artifacts, docs); err != nil {
 				return ConfigError(err)
 			}
 
@@ -642,6 +628,25 @@ func applyServeDataMode(opts *render.PluginOptions, resolvedDataMode string) *re
 	}
 	opts.DataMode = render.DataModeURL
 	return opts
+}
+
+// validateLiveArtefact checks live against docs, the documents of the project.
+// serve does not start when it fails, and lint reports it.
+func validateLiveArtefact(live config.LiveArtefact, artifacts []config.Artifact, docs []config.Document) error {
+	layoutPageNames, dataSetNames := make(map[string]struct{}), make(map[string]struct{})
+	for _, doc := range docs {
+		switch doc.Kind {
+		case "LayoutPage":
+			layoutPageNames[doc.Name] = struct{}{}
+		case "DataSet":
+			dataSetNames[doc.Name] = struct{}{}
+		}
+	}
+	assetInfos, err := collectAssetInfos(docs)
+	if err != nil {
+		return err
+	}
+	return config.ValidateLiveArtefact(live, artifacts, layoutPageNames, dataSetNames, assetInfos)
 }
 
 // collectAssetInfos summarizes the project's Asset documents for
