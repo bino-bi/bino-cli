@@ -1207,8 +1207,9 @@ func OpenNames(docs []Document) map[string]struct{} {
 
 // OpenReferences returns the names that doc uses below the field at path and
 // that have no environment value, no inline default and no param of doc. A child
-// that artefact leaves out does not count, nor does what doc.Given replaces. It
-// knows the names that the templates were made for.
+// or the page of a layoutPages entry that artefact leaves out does not count, nor
+// does what doc.Given replaces. It knows the names that the templates were made
+// for.
 func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.ConstraintContext, path ...string) []string {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
 		return d.doc.File == doc.File && d.doc.Position == doc.Position
@@ -1231,6 +1232,9 @@ func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.Constrain
 		})
 	}
 	f := &filler{artefact: artefact}
+	if entries, ok := node.([]any); ok { // layoutPages
+		node = slices.DeleteFunc(slices.Clone(entries), func(entry any) bool { return t.leavesOutPage(f, entry) })
+	}
 	// override is merged over node, with the rule of ref.MergeSpec.
 	var walk func(node any, override map[string]any)
 	walk = func(node any, override map[string]any) {
@@ -1263,4 +1267,21 @@ func (t *RequestTemplates) OpenReferences(doc Document, artefact *spec.Constrain
 	walk(node, map[string]any{"spec": given})
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// leavesOutPage reports whether the constraints leave out each page that entry,
+// one of layoutPages, names.
+func (t *RequestTemplates) leavesOutPage(f *filler, entry any) bool {
+	fields, _ := entry.(map[string]any)
+	found := false
+	for _, d := range t.docs {
+		if d.doc.Kind != "LayoutPage" || d.doc.Name != fields["page"] {
+			continue
+		}
+		if !f.leavesOut(d.tree) {
+			return false
+		}
+		found = true
+	}
+	return found
 }

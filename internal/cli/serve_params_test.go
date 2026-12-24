@@ -37,6 +37,7 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 		declares = `queryParams: [{name: NOTE, optional: true}]`
 		row      = "SELECT 'a' AS category, 1 AS ac1"
 		source   = "  type: csv\n  path: ./${NOTE}.csv"
+		hidden   = `main, {page: hidden, params: {TITLE: "${NOTE}"}}`
 	)
 	page := func(children string) string { return serveValueDoc("LayoutPage", "main", "  children:\n"+children) }
 	table := page("    - {kind: Table, spec: {dataset: rows}}")
@@ -101,6 +102,9 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 		{"constraint of a child in a card", "", "main", page("    - kind: LayoutCard\n      spec:\n        children:\n" + strings.ReplaceAll(child("mode==build"), "    - ", "          - ")), nil},
 		{"constraint of a child in a ref", "", "main", page("    - {kind: LayoutCard, ref: card}") + serveValueDoc("LayoutCard", "card", "  children:\n"+child("mode==build")), nil},
 		{"constraint of a child that is drawn", "", "main", page(child("mode==serve")), []string{`LayoutPage "main"`}},
+		{"entry of a page that the constraints leave out", "", hidden, serveValueText("x") + withParams(constrained("LayoutPage", "hidden", "[mode==build]", "  children: []"), "[{name: TITLE}]"), nil},
+		{"entry of a page with a variant that is drawn", "", hidden, serveValueText("x") + withParams(constrained("LayoutPage", "hidden", "[mode==build]", "  children: []"), "[{name: TITLE}]") +
+			withParams(constrained("LayoutPage", "hidden", "[mode==serve]", "  children: []"), "[{name: TITLE}]"), []string{`ReportArtefact "report"`, `LiveReportArtefact "dash"`}},
 
 		{"range with a max", "{name: NOTE, type: number_range, default: \"1\", options: {max: 9}}", "main", serveValueText("x ${NOTE_max}"), nil},
 		{"range without a max", "{name: NOTE, type: number_range, default: \"1\", options: {min: 0}}", "main", serveValueText("x ${NOTE_max}"), []string{`LayoutPage "main"`}},
