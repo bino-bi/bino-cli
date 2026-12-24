@@ -100,9 +100,8 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	var pluginExprResults []pluginExprResult
 
 	bound, gatewayRead := func(string) bool { return true }, gatewayReadBy(docs)
-	var viewOpts *ViewsOptions
 	if opts != nil && opts.Bound != nil {
-		bound, gatewayRead, viewOpts = opts.Bound, opts.Bound, &ViewsOptions{GatewayAll: true}
+		bound, gatewayRead = opts.Bound, opts.Bound
 	}
 
 	// Collect all DataSource documents and separate inline from external
@@ -192,7 +191,7 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 
 	// Register external DataSources as views
 	// Note: inline sources are handled directly above and don't need views here
-	viewDiags, err := RegisterViews(ctx, session, docs, viewOpts)
+	viewDiags, err := RegisterViews(ctx, session, docs, viewOptions(opts, pluginExprResults))
 	if err != nil {
 		return results, append(diags, viewDiags...), err
 	}
@@ -249,6 +248,15 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	}
 
 	return results, diags, nil
+}
+
+// viewOptions returns the options for the views of a Collect call. exprs is the
+// SQL of the plugin sources that run after them.
+func viewOptions(opts *CollectOptions, exprs []pluginExprResult) *ViewsOptions {
+	if opts == nil || opts.Bound == nil {
+		return nil
+	}
+	return &ViewsOptions{GatewayAll: true, Secrets: len(exprs) > 0}
 }
 
 // readFor returns docs and exprs without the sources that neither are bound nor

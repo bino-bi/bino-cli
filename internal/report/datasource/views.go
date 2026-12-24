@@ -40,6 +40,9 @@ type ViewsOptions struct {
 	// gatewayReadBy); the others get no view and send no request.
 	GatewayAll bool
 
+	// Secrets loads the secrets also when no view needs them.
+	Secrets bool
+
 	// GatewayFiles is filled with the rows files the gateway views read, so
 	// a locked session can allow exactly those.
 	GatewayFiles []string
@@ -159,7 +162,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		}
 	}
 
-	if len(views) == 0 && len(inlineViews) == 0 {
+	if len(views) == 0 && len(inlineViews) == 0 && (opts == nil || !opts.Secrets) {
 		return diags, nil
 	}
 

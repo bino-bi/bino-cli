@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // countingGateway answers POST /v1/query with answers[sql] and counts the
@@ -192,6 +194,45 @@ spec:
 	}
 	if n, other := calls(revenueQuery), calls(otherQuery); n != 1 || other != 0 {
 		t.Errorf("gateway requests = %d and %d for the unused one, want 1 and 0", n, other)
+	}
+}
+
+// TestCollectBound_PluginSecret has a plugin source whose SQL reads a file that
+// needs a ConnectionSecret. No other source is bound.
+func TestCollectBound_PluginSecret(t *testing.T) {
+	session, err := duckdb.OpenSession(t.Context(), duckdb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close() //nolint:errcheck // test cleanup
+	if err := session.InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+		t.Skip("httpfs extension unavailable:", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, "region\nNorth\n") //nolint:errcheck // test server
+	}))
+	defer srv.Close()
+	doc := func(kind, name, spec string) config.Document {
+		return config.Document{Kind: kind, Name: name, Raw: json.RawMessage(`{"kind": "` + kind + `", "spec": ` + spec + `}`)}
+	}
+
+	sources, diags, err := datasource.Collect(t.Context(), []config.Document{
+		doc("ConnectionSecret", "api", `{"type": "http", "http": {"bearerToken": "tok"}}`),
+		doc("DataSource", "raw", `{"type": "csv", "path": "`+srv.URL+`/raw.csv"}`),
+		doc("View", "bound", `{"sql": "SELECT * FROM read_csv_auto('`+srv.URL+`/rows.csv')"}`),
+	}, &datasource.CollectOptions{
+		PluginRouter: sqlPlugin{},
+		Bound:        func(name string) bool { return name == "bound" },
+	})
+	if err != nil || len(diags) > 0 {
+		t.Fatalf("collect: %v %v", err, diags)
+	}
+	if len(sources) != 1 || !strings.Contains(string(sources[0].Data), `"region":"North"`) {
+		t.Errorf("collected = %v, want the rows of bound", sources)
 	}
 }
 
