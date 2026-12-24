@@ -37,7 +37,7 @@ var shellReadAt = map[string]time.Time{
 	"/b": time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC),
 }
 
-// serveShell serves /a, /b and /c through the real serve shell. Delays and
+// serveShell serves /a, /b, /c and /ü through the real serve shell. Delays and
 // failures per path are set through the returned controls.
 func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, done func()) {
 	t.Helper()
@@ -54,12 +54,12 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	slow.Store("")
 	fail.Store("")
 	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{
-		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"},
+		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"}, "/ü": {Title: "Ü"},
 	}}}
 
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
-	for _, p := range []string{"/a", "/b", "/c"} {
+	for _, p := range []string{"/a", "/b", "/c", "/ü"} {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("X-Requested-With") != "" {
 				if slow.Load() == p {
@@ -263,4 +263,64 @@ func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
 	if s.Path != "/a" || s.Report != "" || s.Error == "" {
 		t.Errorf("after a failed click during back: %+v, want /a with an error and no report", s)
 	}
+}
+
+// A link to a #place adds an entry to the history that the shell did not make.
+func TestIntegration_ServeShellBackToHash(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	shows := func(name, hash string) {
+		t.Helper()
+		waitShell(ctx, t, func(s shellState) bool {
+			return s.Path == "/"+name && s.Report == name+" "+shellText && s.Title == strings.ToUpper(name)+" | App"
+		})
+		waitTrue(ctx, t, `location.hash === '`+hash+`' && `+panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+strings.ToUpper(name)+`'`)
+	}
+	loads := func() int {
+		t.Helper()
+		return evalJS[int](ctx, t, `performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch').length`)
+	}
+	clickHash := `(() => { const a = document.createElement('a'); a.href = '#place'; document.querySelector('#r').append(a); a.click(); })()`
+
+	shows("a", "")
+	evalVoid(ctx, t, clickHash)
+	shows("a", "#place")
+	navigate(ctx, t, "/b")
+	shows("b", "")
+	evalVoid(ctx, t, `history.back()`)
+	shows("a", "#place")
+	if got := loads(); got != 2 {
+		t.Errorf("%d loads, want one for /b and one for /a", got)
+	}
+	// Between the entries of one page there is nothing to load.
+	evalVoid(ctx, t, `history.back()`)
+	shows("a", "")
+	evalVoid(ctx, t, `history.forward()`)
+	shows("a", "#place")
+	if got := loads(); got != 2 {
+		t.Errorf("%d loads after a move inside the page, want 2", got)
+	}
+	reload := func() {
+		t.Helper()
+		evalVoid(ctx, t, `window.beforeReload = true; location.reload()`)
+		waitTrue(ctx, t, `!window.beforeReload && !!document.querySelector('bino-serve-shell')?.hasUpdated`)
+	}
+	reload()
+	shows("a", "#place")
+
+	// The page that a failed Back removed is loaded again.
+	evalVoid(ctx, t, `history.forward()`)
+	shows("b", "")
+	fail.Store("/a")
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Error != "" })
+	evalVoid(ctx, t, `history.forward()`)
+	shows("b", "")
+
+	// The browser encodes the path, the config of the page does not.
+	navigate(ctx, t, "/ü")
+	waitShell(ctx, t, func(s shellState) bool { return s.Title == "Ü | App" })
+	evalVoid(ctx, t, clickHash)
+	reload()
+	waitTrue(ctx, t, `document.title === 'Ü | App' && location.hash === '#place'`)
 }

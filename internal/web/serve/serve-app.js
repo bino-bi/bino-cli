@@ -11,6 +11,11 @@ var currentPath = config.currentPath || '/';
 var currentURL = config.currentURL || '/';
 var initialContextBase64 = config.initialContextBase64 || '';
 
+// The address without a #place in the page.
+function addressURL() {
+  return window.location.pathname + window.location.search;
+}
+
 /**
  * bino-serve-shell: top-level layout that renders the sidebar + outlet.
  *
@@ -119,6 +124,7 @@ class BinoServeShell extends LitElement {
     this._controlPanel = this.renderRoot.querySelector('bino-control-panel');
     this._outlet = this.renderRoot.getElementById('outlet');
     this._fit = createFitScaler(this._outlet);
+    this._shownURL = addressURL();
 
     // Set initial config on the control panel
     if (this._controlPanel) {
@@ -350,7 +356,7 @@ class BinoServeShell extends LitElement {
 
       // Update the control panel with new config. It reads the query of the page from the URL.
       if (push) {
-        history.pushState({ url: url }, '', url);
+        history.pushState(null, '', url);
       }
       // Not before pushState: the entry of the old page would get this title.
       var newTitle = doc.querySelector('title');
@@ -368,6 +374,7 @@ class BinoServeShell extends LitElement {
         self._controlPanel.setLoading(false);
       }
       self._syncChrome();
+      self._shownURL = addressURL();
       self._urlAhead = false;
     })
     .catch(function(err) {
@@ -403,6 +410,7 @@ class BinoServeShell extends LitElement {
     this.appendChild(banner);
     this._outlet.scrollTop = 0;
     if (this._controlPanel) this._controlPanel.readAt = '';
+    this._shownURL = null;
   }
 }
 
@@ -428,17 +436,13 @@ document.addEventListener('click', function(e) {
   }
 });
 
-// Handle browser back/forward
-window.addEventListener('popstate', function(e) {
-  if (e.state && e.state.url) {
-    var shell = document.querySelector('bino-serve-shell');
-    if (shell) {
-      shell._loadContent(e.state.url, false);
-    }
+// Handle browser back/forward. A move to another #place of the page comes here too.
+window.addEventListener('popstate', function() {
+  var shell = document.querySelector('bino-serve-shell');
+  if (shell && (shell._urlAhead || shell._shownURL !== addressURL())) {
+    shell._loadContent(addressURL(), false);
   }
 });
 
-// Set initial state with full URL
-if (!history.state) {
-  history.replaceState({ url: currentURL }, '', currentURL);
-}
+// Start with the address that the server knows
+history.replaceState(null, '', currentURL + window.location.hash);
