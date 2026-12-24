@@ -1394,7 +1394,7 @@ func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []conf
 	}
 
 	// A name without a decision is only an error where a page uses it. The
-	// renderer checks that for all kinds but the pages.
+	// renderer checks that, but not for the pages and the secrets.
 	undecided := dataset.UndecidedNames(filtered, constraintCtx)
 	var decided []config.Document
 	for _, doc := range filtered {
@@ -1410,6 +1410,9 @@ func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []conf
 		return FrameRenderResult{}, err
 	}
 
+	if !opts.UsesOnly { // that run reads no source
+		filtered = dataset.WithoutUndecidedSecrets(ctx, filtered, undecided)
+	}
 	filtered, err = selectLayoutPagesByRefs(filtered, refs)
 	if err != nil {
 		return FrameRenderResult{}, err

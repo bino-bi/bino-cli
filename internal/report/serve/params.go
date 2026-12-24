@@ -239,6 +239,7 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		return err == nil && !match
 	})
 	undecided := dataset.UndecidedNames(docs, constraintCtx)
+	docs = dataset.WithoutUndecidedSecrets(ctx, docs, undecided)
 
 	// Execute datasets
 	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true, NoCache: true}

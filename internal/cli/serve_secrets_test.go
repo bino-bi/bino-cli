@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/logx"
 )
 
 // tokenServer serves a CSV file whose row names the bearer token of the
@@ -70,6 +72,52 @@ func TestServeRoutes_SecretOfTheRequest(t *testing.T) {
 				} else if got := server.page(t, v.path, url.Values{"NOTE": {v.note}}); !strings.Contains(got, `"rows-of-`+v.token+`"`) {
 					t.Errorf("%s, NOTE=%s: want the rows of %s in:\n%s", v.path, v.note, v.token, got)
 				}
+			}
+		})
+	}
+}
+
+// TestServeRoutes_UndecidedSecret has two ConnectionSecrets of one name for two
+// customers and an app without that label. No page may read with one of them.
+func TestServeRoutes_UndecidedSecret(t *testing.T) {
+	unsetServeValueEnv(t)
+	secret := func(customer string) string {
+		return constrained("ConnectionSecret", "api", "[labels.customer=="+customer+"]", "  type: http\n  http: {bearerToken: \""+customer+"\"}")
+	}
+	const params = "queryParams: [{name: NOTE, type: select, default: x, options: {dataset: cities, valueColumn: region}}, {name: N, type: number, default: \"1\"}]"
+	workdir := writeServeRoutes(t, "    /: {layoutPages: [main]}\n    /text: {layoutPages: [plain]}\n    /options: {layoutPages: [plain], "+params+"}\n",
+		secret("a")+secret("b")+serveValueDoc("DataSource", "raw", "  type: csv\n  path: "+tokenServer(t)+"/rows.csv")+
+			serveValueTable("  query: SELECT * FROM raw")+serveValueDoc("DataSet", "cities", "  query: SELECT * FROM raw")+
+			serveValueDoc("LayoutPage", "plain", "  children:\n    - {kind: Text, spec: {value: shown}}"))
+	var lines []string
+	server := newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
+		if err := cfg.Session.InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+			t.Skip("httpfs extension unavailable:", err)
+		}
+		cfg.Logger = recordingLogger{Logger: logx.Nop(), lines: &lines}
+	})
+
+	for _, tt := range []struct {
+		name, route string
+		query       url.Values
+		want        string // in the answer, "" when the route fails
+	}{
+		{"page that needs it", "/", nil, ""},
+		{"page that does not need it", "/text", nil, "<bn-context"},
+		{"options of a select", "/options", nil, `"optionsFailed":true`},
+		{"options in the form", "/options", url.Values{"N": {"abc"}}, `"optionsFailed":true`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lines = nil
+			if tt.want == "" {
+				if err := server.routeError(tt.route); err == nil {
+					t.Error("the page has rows")
+				}
+			} else if got := server.body(t, tt.route, tt.query); !strings.Contains(got, tt.want) || strings.Contains(got, "rows-of-") {
+				t.Errorf("want %s and no rows in:\n%s", tt.want, got)
+			}
+			if got := strings.Join(lines, "\n"); !strings.Contains(got, `ConnectionSecret "api" is defined in`) {
+				t.Errorf("the log does not give the reason:\n%s", got)
 			}
 		})
 	}

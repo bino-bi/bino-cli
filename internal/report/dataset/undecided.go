@@ -1,10 +1,12 @@
 package dataset
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
 
+	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/spec"
 )
@@ -58,6 +60,24 @@ func UndecidedNames(docs []config.Document, ctx *spec.ConstraintContext) map[str
 		}
 	}
 	return undecided
+}
+
+// WithoutUndecidedSecrets returns docs without the ConnectionSecrets in
+// undecided and logs why. A source that needs one then fails. With both of
+// them it would read with the credentials of either.
+func WithoutUndecidedSecrets(ctx context.Context, docs []config.Document, undecided map[string]error) []config.Document {
+	logged := map[string]bool{}
+	return slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		err := undecided[doc.Kind+":"+doc.Name]
+		if doc.Kind != "ConnectionSecret" || err == nil {
+			return false
+		}
+		if !logged[doc.Name] {
+			logged[doc.Name] = true
+			logx.FromContext(ctx).Warnf("ConnectionSecret left out: %v", err)
+		}
+		return true
+	})
 }
 
 // ReadsSource reports whether a DataSet names the DataSource as its source or

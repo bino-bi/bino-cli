@@ -298,7 +298,7 @@ func (rc *renderCtx) pluginDatasets(specRaw json.RawMessage) []PluginDataset {
 // recordDataRefs notes the data a rendered component binds. It splits the
 // joined list the way the engine splits the datasets attribute. A name that
 // stands for more than one document is an error.
-func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) error {
+func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error {
 	if rc.dataRefs == nil {
 		return nil
 	}
@@ -343,6 +343,39 @@ func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) error {
 	}
 	if json.Unmarshal(specRaw, &bubble) == nil {
 		used = append(used, "ScalingGroup:"+bubble.Size.Group)
+	}
+	switch kind {
+	case "Table", "ChartStructure", "ChartTime", "ChartScatter", "ChartBubble", "ChartBullet":
+		used = append(used, "RuleSet:_default") // a rule set of its own is merged on top
+	case "Text", "Image":
+		var s struct {
+			Source string `json:"source"`
+			Value  string `json:"value"`
+		}
+		if json.Unmarshal(specRaw, &s) == nil {
+			used = append(used, usedAssets(s.Source, s.Value)...)
+		}
+	}
+	return rc.checkDecided(used...)
+}
+
+// usedAssets returns the "Asset:Name" of an image field and of the images in
+// Markdown texts.
+func usedAssets(image string, texts ...string) []string {
+	used := []string{"Asset:" + strings.TrimPrefix(image, assetURLPrefix)}
+	for _, text := range texts {
+		for _, name := range CollectAssetRefs(text) {
+			used = append(used, "Asset:"+name)
+		}
+	}
+	return used
+}
+
+// checkDecidedTitle is checkDecided for what the title of a page or a card uses.
+func (rc *renderCtx) checkDecidedTitle(image, businessUnit string, scenarios, variances spec.StringOrSlice) error {
+	used := usedAssets(image, businessUnit)
+	if len(scenarios)+len(variances) > 0 {
+		used = append(used, "RuleSet:_default")
 	}
 	return rc.checkDecided(used...)
 }
@@ -972,7 +1005,13 @@ func renderLayoutPage(raw json.RawMessage, docName string, targetFormat string, 
 	if payload.Spec.SelectedStyle == "" {
 		payload.Spec.SelectedStyle = rc.inheritedStyle
 	}
-	if err := rc.checkDecided("ComponentStyle:"+payload.Spec.SelectedStyle, "RuleSet:"+payload.Spec.Ruleset); err != nil {
+	// Every style is merged on top of _default, so each page uses it.
+	used := append(usedAssets(payload.Spec.MessageImage, payload.Spec.MessageText),
+		"ComponentStyle:_default", "ComponentStyle:"+payload.Spec.SelectedStyle, "RuleSet:"+payload.Spec.Ruleset)
+	if err := rc.checkDecided(used...); err != nil {
+		return "", false, err
+	}
+	if err := rc.checkDecidedTitle("", payload.Spec.TitleBusinessUnit, payload.Spec.TitleScenarios, payload.Spec.TitleVariances); err != nil {
 		return "", false, err
 	}
 	if rc.facts != nil {
@@ -1039,6 +1078,9 @@ func renderLayoutContainer(tag string, pageSpec layoutPageSpec, docName string, 
 
 // renderLayoutCardContainer renders a LayoutCard container as HTML.
 func renderLayoutCardContainer(cardSpec layoutCardSpec, rc *renderCtx) (string, error) {
+	if err := rc.checkDecidedTitle(cardSpec.TitleImage, cardSpec.TitleBusinessUnit, cardSpec.TitleScenarios, cardSpec.TitleVariances); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("<bn-layout-card")
 	cardSpec.writeAttrs(&b, rc.assetURLs)
@@ -1165,7 +1207,7 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", false, err
 	}
-	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+	if err := rc.recordDataRefs(child.Kind, effectiveSpec); err != nil {
 		return "", false, err
 	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeChild)
@@ -1544,7 +1586,7 @@ func renderTreeNode(node treeNode, rc *renderCtx) (htmlOut string, err error) {
 	if err := CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
 		return "", err
 	}
-	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+	if err := rc.recordDataRefs(node.Kind, effectiveSpec); err != nil {
 		return "", err
 	}
 	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, placeTree)
@@ -1791,7 +1833,7 @@ func renderGridChild(child gridChild, rc *renderCtx) (htmlOut string, err error)
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", err
 	}
-	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+	if err := rc.recordDataRefs(child.Kind, effectiveSpec); err != nil {
 		return "", err
 	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeGrid)

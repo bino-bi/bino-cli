@@ -561,6 +561,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			answer = request.artefact
 		}
 		routeMap[path] = func(reqCtx context.Context) ([]byte, string, error) {
+			reqCtx = logx.WithLogger(reqCtx, cfg.Logger)
 			if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
 				return nil, "", err
 			}

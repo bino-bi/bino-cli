@@ -134,7 +134,13 @@ Constraints are evaluated against the target `ReportArtefact`:
 `bino serve` checks constraints with the mode `serve` and the artefact kind `report`. What they are checked against depends on the route of the `LiveReportArtefact`:
 
 - A route with an `artefact` uses the labels and the `spec` of that `ReportArtefact`.
-- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. When two documents of one name stay in this way, a page that uses the name fails with an error. To choose one of them, add the label to the `LiveReportArtefact`. A label can hold a query parameter, like `customer: "${CUSTOMER}"`, and takes the value of the request. The `spec` keeps the default of the parameter, so a constraint on `spec.*` sees the default on this route.
+- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. A label can hold a query parameter, like `customer: "${CUSTOMER}"`, and takes the value of the request. The `spec` keeps the default of the parameter, so a constraint on `spec.*` sees the default on this route.
+
+Two documents of one name can stay in this way on a route with `layoutPages`. To choose one of them, add the label to the `LiveReportArtefact`. Without it, the result depends on the kind:
+
+- `LayoutPage`, `DataSet`, `DataSource`, `ComponentStyle`, `RuleSet`, `ScalingGroup`, `Asset` and the components that a `ref` names: a page that uses the name fails with an error. Every page uses a `ComponentStyle` named `_default`. A table, a chart and a title with scenarios or variances use a `RuleSet` named `_default`.
+- `ConnectionSecret`: none of the two is used. A source that needs the secret fails, and the log gives the reason.
+- Other kinds, such as `Internationalization`, are not checked.
 
 ### Example artefact with labels
 

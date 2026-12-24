@@ -191,6 +191,8 @@ func TestServeRoutes_UnknownConstraint(t *testing.T) {
 		names = "SELECT 'a' AS region, 1 AS amount"
 	)
 	inline := "  type: inline\n  content: [{region: a, amount: 1}]"
+	logo := both("Asset", "logo", "  type: image\n  mediaType: image/png\n  source: {remoteURL: 'https://example.com/logo.png'}")
+	defaultStyle, defaultRules := both("ComponentStyle", "_default", "  content: {}"), both("RuleSet", "_default", "  content: {}")
 	for _, tt := range []struct {
 		name, entry, manifests string
 		wantErr                string // of /pages, "" when the page renders
@@ -216,6 +218,24 @@ func TestServeRoutes_UnknownConstraint(t *testing.T) {
 		{"rule set", "main", page("    - {kind: Table, spec: {dataset: rows, ruleset: marks}}\n") + rows("  query: "+names) + both("RuleSet", "marks", "  content: {}"), `RuleSet "marks"`},
 		{"style of the page", "main", page(text+"  selectedStyle: brand\n") + both("ComponentStyle", "brand", "  content: {}"), `ComponentStyle "brand"`},
 		{"rule set of the page", "main", page(text+"  ruleset: marks\n") + both("RuleSet", "marks", "  content: {}"), `RuleSet "marks"`},
+		{"default style", "main", page(text) + defaultStyle, `ComponentStyle "_default"`},
+		{"default style below a style", "main", page("    - {kind: Text, spec: {value: shown, selectedStyle: brand}}\n  selectedStyle: brand\n") + serveValueDoc("ComponentStyle", "brand", "  content: {}") + defaultStyle, `ComponentStyle "_default"`},
+		{"default rule set without a use", "main", page(text+"    - {kind: LayoutCard, spec: {titleBusinessUnit: x, children: [{kind: Text, spec: {value: shown}}]}}\n") + defaultRules, ""},
+		{"default rule set of a table", "main", page(rowsTable+text) + rows("  query: "+names) + defaultRules, `RuleSet "_default"`},
+		{"default rule set below a rule set", "main", page("    - {kind: Table, spec: {dataset: rows, ruleset: marks}}\n") + rows("  query: "+names) + serveValueDoc("RuleSet", "marks", "  content: {}") + defaultRules, `RuleSet "_default"`},
+		{"default rule set of a chart", "main", page("    - {kind: ChartTime, spec: {dataset: rows}}\n") + rows("  query: "+names) + defaultRules, `RuleSet "_default"`},
+		{"default rule set of a panel", "main", page("    - {kind: SmallMultiple, spec: {dataset: rows, panels: {by: region}, scale: none, unitScaling: 1, base: {kind: ChartStructure, spec: {}}}}\n") + rows("  query: "+names) + defaultRules, `RuleSet "_default"`},
+		{"default rule set of the page title", "main", page(text+"  titleScenarios: [ac1]\n") + defaultRules, `RuleSet "_default"`},
+		{"default rule set of a card title", "main", page("    - {kind: LayoutCard, spec: {titleVariances: [dpp1_ac1_neutral], children: [{kind: Text, spec: {value: shown}}]}}\n") + defaultRules, `RuleSet "_default"`},
+		{"asset without a use", "main", page(text+"  messageText: logo\n") + logo, ""},
+		{"asset of an image", "main", page("    - {kind: Image, spec: {source: logo}}\n") + logo, `Asset "logo"`},
+		{"asset of an image with a prefix", "main", page("    - {kind: Image, spec: {source: 'asset:logo'}}\n") + logo, `Asset "logo"`},
+		{"asset in a text", "main", page("    - {kind: Text, spec: {value: 'shown ![](asset:logo)'}}\n") + logo, `Asset "logo"`},
+		{"asset of the message", "main", page(text+"  messageImage: logo\n") + logo, `Asset "logo"`},
+		{"asset in the message text", "main", page(text+"  messageText: '![](asset:logo)'\n") + logo, `Asset "logo"`},
+		{"asset in the page title", "main", page(text+"  titleBusinessUnit: '![](asset:logo)'\n") + logo, `Asset "logo"`},
+		{"asset of a card title", "main", page("    - {kind: LayoutCard, spec: {titleImage: logo, children: [{kind: Text, spec: {value: shown}}]}}\n") + logo, `Asset "logo"`},
+		{"asset in a card title", "main", page("    - {kind: LayoutCard, spec: {titleBusinessUnit: '![](asset:logo)', children: [{kind: Text, spec: {value: shown}}]}}\n") + logo, `Asset "logo"`},
 		{"page by name", "cover", both("LayoutPage", "cover", "  children:\n"+text), `LayoutPage "cover"`},
 		{"page by pattern", `"cov*"`, both("LayoutPage", "cover", "  children:\n"+text), `LayoutPage "cover"`},
 		{"every page", `"*"`, both("LayoutPage", "cover", "  children:\n"+text), `LayoutPage "cover"`},

@@ -665,7 +665,7 @@ func (rc *renderCtx) recordBaseData(s smallMultipleSpec, name string, baseSpec j
 	if err != nil {
 		return err
 	}
-	return rc.recordDataRefs(panelSpec)
+	return rc.recordDataRefs(s.Base.Kind, panelSpec)
 }
 
 // fillPanelLabel puts a label with request values into the specs of its panel.
@@ -995,7 +995,7 @@ func renderSharedSmallMultiple(s smallMultipleSpec, name string, baseSpec json.R
 	if merged, err = applyDatasetDefaults(merged, s.Base.Kind, name, rc); err != nil {
 		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
 	}
-	if err := rc.recordDataRefs(merged); err != nil {
+	if err := rc.recordDataRefs(s.Base.Kind, merged); err != nil {
 		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
 	}
 
