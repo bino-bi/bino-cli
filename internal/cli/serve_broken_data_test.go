@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/httpserver"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 const boundTable = "    - kind: Table\n      spec: {dataset: $raw}\n"
@@ -150,6 +151,25 @@ func TestServeRoutes_LeftOutDataSource(t *testing.T) {
 		server.page(t, "/", url.Values{"VISIT": {n}})
 		if got := server.body(t, "/options", url.Values{"N": {n}}); !strings.Contains(got, `"optionsFailed":true`) {
 			t.Errorf("N=%s: the options have the rows of a DataSource that is not in the route", n)
+		}
+	}
+}
+
+// TestServeRoutes_CachedPage answers a page from the cache, without a statement
+// on the DuckDB session that all requests share.
+func TestServeRoutes_CachedPage(t *testing.T) {
+	var session *duckdb.Session
+	server := newServeTestServer(t, writeServeValueProject(t, "[]", "main", serveValueTable("  query: SELECT * FROM sales")),
+		func(cfg *serveRouteConfig) { session = cfg.Session })
+	for _, route := range serveValueRoutes {
+		server.page(t, route, nil)
+	}
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range serveValueRoutes {
+		if got := server.page(t, route, nil); !strings.Contains(got, "Nord") {
+			t.Errorf("route %s: missing the rows in:\n%s", route, got)
 		}
 	}
 }

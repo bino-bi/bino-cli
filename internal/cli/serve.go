@@ -329,10 +329,6 @@ const serveContentType = "text/html; charset=utf-8"
 // allowed, else the page.
 func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[string]string) string) (body []byte, contentType string, err error) {
 	cfg := r.cfg
-	// What the constraints leave out of this route can have a view from another one.
-	if err := datasource.DropViews(ctx, cfg.Session, cfg.BaseDocs); err != nil {
-		return nil, "", err
-	}
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
 	if !validation.IsValid() {
@@ -355,7 +351,7 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		return page(entry, docs)
 	}
 
-	docs, err := r.fill(ctx, validation.Values)
+	docs, err := r.runDocs(ctx, validation.Values)
 	var result pipeline.FrameRenderResult
 	if err == nil {
 		if cfg.HostService != nil {
@@ -440,10 +436,19 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 func (r *serveRequest) optionDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
 	for _, p := range r.routeSpec.QueryParams {
 		if p.Options != nil && p.Options.Dataset != "" {
-			return r.fill(ctx, values)
+			return r.runDocs(ctx, values)
 		}
 	}
 	return r.cfg.BaseDocs, nil
+}
+
+// runDocs returns the documents of fill for a run on the shared session.
+func (r *serveRequest) runDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+	// What the constraints leave out of this route can have a view from another one.
+	if err := datasource.DropViews(ctx, r.cfg.Session, r.cfg.BaseDocs); err != nil {
+		return nil, err
+	}
+	return r.fill(ctx, values)
 }
 
 // fill returns the documents with the values of a request to the route.
