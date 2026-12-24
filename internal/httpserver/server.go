@@ -147,8 +147,8 @@ type Config struct {
 	// Public puts publicHandler in front of every route. Only `bino serve`
 	// sets it.
 	Public bool
-	// Command is the command that runs the server. The errors of New and Start
-	// begin with it. Empty means "preview".
+	// Command is the command that runs the server. Its errors begin with it.
+	// Empty means "preview".
 	Command string
 	// ShutdownTimeout is how long Start waits for running requests when its
 	// context ends. After that it cancels them, logs a warning and returns nil.
@@ -1189,14 +1189,14 @@ func (s *Server) serveLocalAsset(w http.ResponseWriter, r *http.Request, asset L
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)
-			return fmt.Errorf("preview: asset missing %s", asset.FilePath)
+			return fmt.Errorf("%s: asset missing %s", s.cfg.Command, asset.FilePath)
 		}
-		return fmt.Errorf("preview: open asset %s: %w", asset.FilePath, err)
+		return fmt.Errorf("%s: open asset %s: %w", s.cfg.Command, asset.FilePath, err)
 	}
 	defer file.Close() //nolint:errcheck // read-only handle
 	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("preview: stat asset %s: %w", asset.FilePath, err)
+		return fmt.Errorf("%s: stat asset %s: %w", s.cfg.Command, asset.FilePath, err)
 	}
 	if asset.MediaType != "" {
 		w.Header().Set("Content-Type", asset.MediaType)
@@ -1231,7 +1231,7 @@ func (s *Server) serveCDNProxy(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		if !errors.Is(statErr, os.ErrNotExist) {
-			return fmt.Errorf("preview: cache lookup failed: %w", statErr)
+			return fmt.Errorf("%s: cache lookup failed: %w", s.cfg.Command, statErr)
 		}
 		// statErr is ErrNotExist, continue to fetch from CDN
 	}
@@ -1252,15 +1252,15 @@ func (s *Server) serveCDNProxy(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Expires", "0")
 	w.WriteHeader(statusCode)
 	if _, err := w.Write(body); err != nil { //nolint:gosec // G705: proxying trusted CDN content, not user-supplied data
-		return fmt.Errorf("preview: write response body: %w", err)
+		return fmt.Errorf("%s: write response body: %w", s.cfg.Command, err)
 	}
 
 	if statusCode == http.StatusOK && localPath != "" && !disableCache {
 		if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil { //nolint:gosec // G703: localPath is built from config CacheDir + known CDN paths
-			return fmt.Errorf("preview: ensure cache dir: %w", err)
+			return fmt.Errorf("%s: ensure cache dir: %w", s.cfg.Command, err)
 		}
 		if err := os.WriteFile(localPath, body, 0o644); err != nil { //nolint:gosec // G306: cache files need standard read perms
-			return fmt.Errorf("preview: write cache file: %w", err)
+			return fmt.Errorf("%s: write cache file: %w", s.cfg.Command, err)
 		}
 	}
 
@@ -1281,7 +1281,7 @@ func (s *Server) serveLocalEngineFile(w http.ResponseWriter, r *http.Request, re
 	parts := strings.SplitN(relPath, "/", 3)
 	if len(parts) < 2 {
 		http.Error(w, "invalid template engine path", http.StatusBadRequest)
-		return fmt.Errorf("preview: invalid template engine path: %s", relPath)
+		return fmt.Errorf("%s: invalid template engine path: %s", s.cfg.Command, relPath)
 	}
 	version := parts[1]
 	isSnapshot := version == "SNAPSHOT"
@@ -1308,7 +1308,7 @@ func (s *Server) serveLocalEngineFile(w http.ResponseWriter, r *http.Request, re
 
 	// For regular versions, require local cache (no CDN fallback)
 	http.Error(w, "template engine not found - run 'bino setup --template-engine' to install", http.StatusNotFound)
-	return fmt.Errorf("preview: template engine file not found: %s", relPath)
+	return fmt.Errorf("%s: template engine file not found: %s", s.cfg.Command, relPath)
 }
 
 // proxyFromCDN fetches a file from the remote CDN and optionally caches it locally.
@@ -1323,17 +1323,17 @@ func (s *Server) proxyFromCDN(w http.ResponseWriter, r *http.Request, relPath st
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.WriteHeader(statusCode)
 	if _, err := w.Write(body); err != nil { //nolint:gosec // G705: proxying trusted CDN content, not user-supplied data
-		return fmt.Errorf("preview: write response body: %w", err)
+		return fmt.Errorf("%s: write response body: %w", s.cfg.Command, err)
 	}
 
 	// Cache the file locally if requested
 	if cacheLocally && statusCode == http.StatusOK && s.cfg.CacheDir != "" {
 		localPath := filepath.Join(s.cfg.CacheDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil { //nolint:gosec // G703: localPath is built from config CacheDir + known CDN paths
-			return fmt.Errorf("preview: ensure cache dir: %w", err)
+			return fmt.Errorf("%s: ensure cache dir: %w", s.cfg.Command, err)
 		}
 		if err := os.WriteFile(localPath, body, 0o644); err != nil { //nolint:gosec // G306: cache files need standard read perms
-			return fmt.Errorf("preview: write cache file: %w", err)
+			return fmt.Errorf("%s: write cache file: %w", s.cfg.Command, err)
 		}
 	}
 
@@ -1346,7 +1346,7 @@ func (s *Server) fetchFromCDN(ctx context.Context, relPath string) (body []byte,
 	remoteURL := s.cfg.CDNBaseURL + relPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteURL, http.NoBody) //nolint:gosec // G704: CDNBaseURL is a trusted server-configured value
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("preview: build upstream request: %w", err)
+		return nil, nil, 0, fmt.Errorf("%s: build upstream request: %w", s.cfg.Command, err)
 	}
 
 	client := s.httpClient
@@ -1355,17 +1355,17 @@ func (s *Server) fetchFromCDN(ctx context.Context, relPath string) (body []byte,
 	}
 	resp, err := client.Do(req) //nolint:gosec // G704: CDNBaseURL is a trusted server-configured value
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("preview: upstream request: %w", err)
+		return nil, nil, 0, fmt.Errorf("%s: upstream request: %w", s.cfg.Command, err)
 	}
 	defer resp.Body.Close()
 
 	if limit := s.maxCDNBytes; limit > 0 && resp.ContentLength > limit {
-		return nil, nil, 0, fmt.Errorf("preview: upstream body exceeded %d bytes", limit)
+		return nil, nil, 0, fmt.Errorf("%s: upstream body exceeded %d bytes", s.cfg.Command, limit)
 	}
 
 	body, err = readUpstreamBody(resp.Body, s.maxCDNBytes)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, fmt.Errorf("%s: %w", s.cfg.Command, err)
 	}
 
 	return body, resp.Header, resp.StatusCode, nil
@@ -1380,10 +1380,10 @@ func readUpstreamBody(r io.Reader, limit int64) ([]byte, error) {
 	buf := &bytes.Buffer{}
 	lr := &io.LimitedReader{R: r, N: limit + 1}
 	if _, err := buf.ReadFrom(lr); err != nil {
-		return nil, fmt.Errorf("preview: read upstream body: %w", err)
+		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 	if lr.N == 0 {
-		return nil, fmt.Errorf("preview: %w (%d bytes)", errBodyTooLarge, limit)
+		return nil, fmt.Errorf("%w (%d bytes)", errBodyTooLarge, limit)
 	}
 	return buf.Bytes(), nil
 }

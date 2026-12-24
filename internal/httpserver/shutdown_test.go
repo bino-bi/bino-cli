@@ -3,8 +3,12 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +127,50 @@ func TestNewErrorNamesCommand(t *testing.T) {
 	for command, want := range map[string]string{"": "preview: listen on ", "serve": "serve: listen on "} {
 		if _, err := New(Config{ListenAddr: addr, Command: command}); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("New with command %q = %v, want an error that starts with %q", command, err, want)
+		}
+	}
+}
+
+// The log lines about a file that cannot be sent name the command too.
+func TestFileErrorNamesCommand(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/chunked.js") {
+			w.(http.Flusher).Flush() // no Content-Length
+		}
+		fmt.Fprint(w, "0123456789")
+	}))
+	defer upstream.Close()
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path, cacheDir string
+		limit                int64
+		want                 string // the start of the line, %s is the command
+	}{
+		{"asset", "/assets/files/logo", "", 0, "asset proxy failed: %s: asset missing " + file + ".svg"},
+		{"engine file", "/cdn/bn-template-engine/v1.0.0/nope.js", "", 0, "cdn proxy failed: %s: template engine file not found: bn-template-engine/v1.0.0/nope.js"},
+		{"cache", "/cdn/a.js", file, 0, "cdn proxy failed: %s: cache lookup failed: "},
+		{"cache of the engine", "/cdn/bn-template-engine/SNAPSHOT/a.js", file, 0, "cdn proxy failed: %s: ensure cache dir: "},
+		{"large file", "/cdn/a.js", "", 5, "cdn proxy failed: %s: upstream body exceeded 5 bytes"},
+		{"large file without a length", "/cdn/chunked.js", "", 5, "cdn proxy failed: %s: cdn body exceeded limit (5 bytes)"},
+	} {
+		for command, name := range map[string]string{"": "preview", "serve": "serve"} {
+			t.Run(tc.name+" "+name, func(t *testing.T) {
+				var log bytes.Buffer
+				srv, err := New(Config{Command: command, CacheDir: tc.cacheDir, CDNBaseURL: upstream.URL + "/", Logger: logx.NewJSON(&log, &log, false)})
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				defer srv.listener.Close()
+				srv.maxCDNBytes = tc.limit
+				srv.SetLocalAssets([]LocalAsset{{URLPath: "/assets/files/logo", FilePath: file + ".svg"}})
+				srv.httpServer.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, http.NoBody))
+				if want := `"msg":"` + fmt.Sprintf(tc.want, name); !strings.Contains(log.String(), want) {
+					t.Errorf("log = %s, want a line with %s", &log, want)
+				}
+			})
 		}
 	}
 }
