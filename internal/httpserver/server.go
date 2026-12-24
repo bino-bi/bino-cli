@@ -165,6 +165,9 @@ type Config struct {
 	// Public puts publicHandler in front of every route. Only `bino serve`
 	// sets it.
 	Public bool
+	// BasePath is the path that the visitors have in front of every path of the
+	// server, like /dash. Only `bino serve` sets it.
+	BasePath string
 	// Command is the command that runs the server. Its errors begin with it.
 	// Empty means "preview".
 	Command string
@@ -300,7 +303,7 @@ func New(cfg Config) (*Server, error) {
 
 	var handler http.Handler = mux
 	if cfg.Public {
-		handler = publicHandler(mux)
+		handler = publicHandler(basePathHandler(cfg.BasePath, mux))
 	}
 	srv.httpServer = &http.Server{
 		Handler: handler,
