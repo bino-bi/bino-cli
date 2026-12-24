@@ -53,16 +53,16 @@ func UndecidedNames(docs []config.Document, ctx *spec.ConstraintContext) map[str
 		if doc.Kind != "DataSet" || undecided[key] != nil {
 			continue
 		}
-		if i := slices.IndexFunc(sources, func(name string) bool { return readsSource(doc, name) }); i >= 0 {
+		if i := slices.IndexFunc(sources, func(name string) bool { return ReadsSource(doc, name) }); i >= 0 {
 			undecided[key] = fmt.Errorf("DataSet %q: %w", doc.Name, undecided["DataSource:"+sources[i]])
 		}
 	}
 	return undecided
 }
 
-// readsSource reports whether a DataSet names the DataSource as its source or
+// ReadsSource reports whether a DataSet names the DataSource as its source or
 // dependency, or reads it in its query.
-func readsSource(doc config.Document, name string) bool {
+func ReadsSource(doc config.Document, name string) bool {
 	s, err := parseDataSetSpec(doc.Raw)
 	if err != nil {
 		return false // running the DataSet reports it

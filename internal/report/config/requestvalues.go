@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -36,6 +37,9 @@ type QueryValue struct {
 type QueryValues struct {
 	Sent     map[string]QueryValue
 	Defaults map[string]string // the author's defaults, also of the sent ones
+	// RangeEnds are the options.max of the number_range parameters, by NAME_max.
+	// They count when nothing else has a value.
+	RangeEnds map[string]string
 }
 
 // RefusedValueError reports request values that their place in a manifest
@@ -112,7 +116,7 @@ type resolvedValue struct {
 }
 
 // resolve returns the value of ref: the request, the default of the query
-// parameter, the environment, the inline default, empty.
+// parameter, the environment, the inline default, the end of the range, empty.
 func (v QueryValues) resolve(ref reference) resolvedValue {
 	if sent, ok := v.Sent[ref.name]; ok {
 		return resolvedValue{QueryValue: sent, sent: true, found: true}
@@ -125,6 +129,9 @@ func (v QueryValues) resolveAuthor(ref reference) resolvedValue {
 	text, found := ChainLookup(MapLookup(v.Defaults), EnvLookup())(ref.name)
 	if !found && ref.inline != nil {
 		text, found = *ref.inline, true
+	}
+	if !found {
+		text, found = v.RangeEnds[ref.name]
 	}
 	if ref.isYAML {
 		var unquoted string
@@ -1130,15 +1137,80 @@ func unescapeJSON(text string) string {
 func (s LiveReportArtefactSpec) QueryParamNames() map[string]struct{} {
 	names := make(map[string]struct{})
 	for _, route := range s.Routes {
+		maps.Copy(names, route.DeclaredNames())
 		for _, p := range route.QueryParams {
-			names[p.Name] = struct{}{}
 			if p.Type == "number_range" {
 				names[p.Name+"_max"] = struct{}{}
-			}
-			if p.Type == "select" && p.Options != nil && len(p.Options.Items) > 0 {
-				names[p.Name+"_LABEL"] = struct{}{}
 			}
 		}
 	}
 	return names
+}
+
+// DeclaredNames returns the references that the documents of the route can use
+// without a value of their own. NAME_max of a number_range is one only with an
+// options.max: a request does not have to send it.
+func (r LiveRouteSpec) DeclaredNames() map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, p := range r.QueryParams {
+		names[p.Name] = struct{}{}
+		if p.Options == nil {
+			continue
+		}
+		if p.Type == "number_range" && p.Options.Max != nil {
+			names[p.Name+"_max"] = struct{}{}
+		}
+		if p.Type == "select" && len(p.Options.Items) > 0 {
+			names[p.Name+"_LABEL"] = struct{}{}
+		}
+	}
+	return names
+}
+
+// OpenNames returns each NAME of a ${NAME} in the files of docs that the
+// environment has no value for.
+func OpenNames(docs []Document) map[string]struct{} {
+	names := make(map[string]struct{})
+	var file string
+	for _, doc := range docs {
+		if doc.File == file {
+			continue
+		}
+		file = doc.File
+		for _, m := range VarRefs(doc.source) {
+			name := doc.source[m[2]:m[3]]
+			if _, ok := EnvLookup()(name); !ok {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	return names
+}
+
+// OpenReferences returns the names that doc uses below the field at path and
+// that have no environment value, no inline default and no param of doc. It
+// knows the names that the templates were made for.
+func (t *RequestTemplates) OpenReferences(doc Document, path ...string) []string {
+	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
+		return d.doc.File == doc.File && d.doc.Position == doc.Position
+	})
+	if i < 0 {
+		return nil
+	}
+	var node any = t.docs[i].tree
+	for _, key := range path {
+		fields, _ := node.(map[string]any)
+		node = fields[key]
+	}
+	var names []string
+	mapStrings(node, func(s string) string {
+		return replaceReferences(s, func(ref reference, raw string) string {
+			if _, ok := EnvLookup()(ref.name); !ok && ref.inline == nil {
+				names = append(names, ref.name)
+			}
+			return raw
+		})
+	})
+	slices.Sort(names)
+	return slices.Compact(names)
 }

@@ -321,9 +321,21 @@ A parameter that the request does not send takes the first of these values:
 
 1. its `default`,
 2. the environment variable with the same name,
-3. the inline default in the reference, `${NAME:x}`.
+3. the inline default in the reference, `${NAME:x}`,
+4. for the `{name}_max` of a `number_range`, `options.max`.
 
 Without any of them it is empty.
+
+### Undeclared parameters
+
+`bino serve` does not start when a route uses a `${NAME}` that nothing declares. It checks the pages of the route, the `params` of its `layoutPages` entries, the documents that a `ref` names, and the DataSets and DataSources of all these. The error names the route, the document and the name. A name is declared when one of these is true:
+
+- It is in the `queryParams` of this route. A parameter of another route does not count. `{name}_max` needs a `number_range` with `options.max`, and `{name}_LABEL` needs a `select` with static `items`.
+- It is in `metadata.params` of the document that uses it.
+- The reference has an inline default.
+- There is an environment variable with this name.
+
+In a document that no route uses, the parameters of all routes and all documents count.
 
 ### Using labels in display text
 

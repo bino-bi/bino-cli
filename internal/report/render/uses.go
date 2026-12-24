@@ -9,13 +9,15 @@ import (
 	"bino.bi/bino/internal/report/spec"
 )
 
-// Uses is what the LayoutPages of a set of documents bind.
+// Uses is what the LayoutPages of a set of documents use.
 type Uses struct {
 	// Data has the names that the components bind, "$x" for a DataSource.
 	Data map[string]bool
 	// AnyData is true when a plugin draws a component. It can read every
 	// DataSet, and nothing says which.
 	AnyData bool
+	// Docs are the pages and the documents that a ref names.
+	Docs []config.Document
 }
 
 // FindUses walks the LayoutPages of docs as GenerateFrameAndContext does, but
@@ -28,8 +30,11 @@ func FindUses(ctx context.Context, docs []config.Document, results []dataset.Res
 	rc.dataRefs = map[string]bool{}
 	rc.uses = &Uses{Data: rc.dataRefs}
 	for _, doc := range docs {
-		if doc.Kind == "LayoutPage" {
-			_, _, _ = renderLayoutPage(doc.Raw, doc.Name, renderFormat, "", rc) //nolint:errcheck // see above
+		if doc.Kind != "LayoutPage" {
+			continue
+		}
+		if _, matched, err := renderLayoutPage(doc.Raw, doc.Name, renderFormat, "", rc); matched || err != nil {
+			rc.uses.Docs = append(rc.uses.Docs, doc)
 		}
 	}
 	return *rc.uses

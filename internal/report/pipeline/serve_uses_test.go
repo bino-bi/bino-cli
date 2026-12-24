@@ -66,6 +66,31 @@ func TestServe_RunsTheDataSetsOfThePages(t *testing.T) {
 	}
 }
 
+// TestServe_UsesOnly has a page with a component of a plugin. The page does not
+// say that it uses the other DataSet, so it is not in the result.
+func TestServe_UsesOnly(t *testing.T) {
+	docs := []config.Document{
+		usesDoc("DataSource", "raw", `{"type": "inline", "content": [{"ac1": 1}]}`),
+		usesDoc("DataSource", "unread", `{"type": "inline", "content": [{"ac1": 1}]}`),
+		usesDoc("DataSet", "bound", `{"query": "SELECT * FROM raw"}`),
+		usesDoc("DataSet", "other", `{"query": "SELECT * FROM unread"}`),
+		usesDoc("Text", "note", `{"value": "x"}`),
+		usesDoc("LayoutPage", "main", `{"children": [{"kind": "Table", "spec": {"dataset": "bound"}}, {"kind": "Text", "ref": "note"}, {"kind": "Gauge", "spec": {}}]}`),
+	}
+	result, err := RenderHTMLFrameAndContext(context.Background(), docs, RenderOptions{Mode: RenderModeServe, UsesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := make([]string, 0, len(result.Uses))
+	for _, doc := range result.Uses {
+		used = append(used, doc.Kind+" "+doc.Name)
+	}
+	slices.Sort(used)
+	if want := []string{"DataSet bound", "DataSource raw", "LayoutPage main", "Text note"}; !slices.Equal(used, want) {
+		t.Errorf("uses = %v, want %v", used, want)
+	}
+}
+
 // TestServe_ReadsTheDataSourcesOfThePages has a DataSource without its file. It
 // is only a problem for a page that binds it.
 func TestServe_ReadsTheDataSourcesOfThePages(t *testing.T) {

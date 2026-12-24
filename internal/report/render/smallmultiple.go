@@ -187,6 +187,10 @@ func renderSmallMultipleComponent(s smallMultipleSpec, name string, rc *renderCt
 	if err != nil {
 		return "", err
 	}
+	if len(panels) == 0 && rc.uses != nil {
+		// Without the rows there is no panel yet that binds the data of the base.
+		return "", rc.recordBaseData(s, name, baseSpec)
+	}
 	if len(panels) == 0 {
 		rc.warn(fmt.Sprintf("SmallMultiple %q: no panels", name))
 		return "", nil
@@ -650,6 +654,18 @@ func resolveSmallMultipleBase(s smallMultipleSpec, rc *renderCtx) (spec json.Raw
 		return nil, true, nil
 	}
 	return res.Spec, false, nil
+}
+
+// recordBaseData notes the data that the base binds in each panel.
+func (rc *renderCtx) recordBaseData(s smallMultipleSpec, name string, baseSpec json.RawMessage) error {
+	panelSpec, err := ref.MergeSpec(baseSpec, json.RawMessage(`{"dataset":`+string(s.Dataset)+`}`))
+	if err == nil {
+		panelSpec, err = applyDatasetDefaults(panelSpec, s.Base.Kind, name, rc)
+	}
+	if err != nil {
+		return err
+	}
+	return rc.recordDataRefs(panelSpec)
 }
 
 // fillPanelLabel puts a label with request values into the specs of its panel.

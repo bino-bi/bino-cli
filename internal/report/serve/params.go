@@ -42,7 +42,7 @@ func (r QueryParamValidationResult) IsValid() bool {
 func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery map[string][]string) QueryParamValidationResult {
 	result := QueryParamValidationResult{
 		Params:       make(map[string]string),
-		Values:       config.QueryValues{Sent: make(map[string]config.QueryValue), Defaults: make(map[string]string)},
+		Values:       config.QueryValues{Sent: make(map[string]config.QueryValue), Defaults: make(map[string]string), RangeEnds: make(map[string]string)},
 		MissingNames: nil,
 	}
 
@@ -50,6 +50,9 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 	paramSpecs := make(map[string]config.LiveQueryParamSpec)
 	for _, p := range routeSpec.QueryParams {
 		paramSpecs[p.Name] = p
+		if p.Type == "number_range" && p.Options != nil && p.Options.Max != nil {
+			result.Values.RangeEnds[p.Name+"_max"] = strconv.FormatFloat(*p.Options.Max, 'f', -1, 64)
+		}
 	}
 
 	// Apply defaults first

@@ -46,6 +46,8 @@ type Options struct {
 	// IsPage reports whether name identifies a LayoutPage - referencing one
 	// as a child is explicitly disallowed and gets a dedicated error.
 	IsPage func(name string) bool
+	// Found gets each document that a ref resolves to. Optional.
+	Found func(doc config.Document)
 	// Log receives the skip messages (Debug level). Nil means logx.Nop.
 	Log logx.Logger
 	// Where prefixes error messages with the resolution site, e.g.
@@ -107,6 +109,10 @@ func Resolve(r Ref, opt Options) (Result, error) {
 		}
 
 		return Result{}, opt.errorf("required reference %q of kind %q not found (use optional: true to allow missing refs)", r.Name, r.Kind)
+	}
+
+	if opt.Found != nil {
+		opt.Found(refDoc)
 	}
 
 	// Expand params into the referenced document before extracting its spec.

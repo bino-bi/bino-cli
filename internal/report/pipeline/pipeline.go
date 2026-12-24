@@ -378,6 +378,10 @@ type RenderOptions struct {
 	// I18nNamespace is the artefact-level i18n namespace inherited as a
 	// default by LayoutPages and their descendants (nearest ancestor wins).
 	I18nNamespace string
+
+	// UsesOnly and OptionSets: see FrameRenderOptions.
+	UsesOnly   bool
+	OptionSets []string
 }
 
 // DatasetPayload carries dataset results through pipeline hooks.
@@ -425,6 +429,8 @@ type FrameRenderResult struct {
 	// EmittedData carries dataset/datasource bodies that must be registered on
 	// httpserver.Server when the renderer ran in url mode. Nil in inline mode.
 	EmittedData []render.EmittedData
+	// Uses is only set with FrameRenderOptions.UsesOnly.
+	Uses []config.Document
 }
 
 // RenderHTML generates HTML from the provided documents using the given options.
@@ -1149,6 +1155,9 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 		}
 	}
 	docs = expandedDocs
+	if opts.UsesOnly {
+		return FrameRenderResult{Uses: usedDocuments(ctx, docs, opts)}, nil
+	}
 
 	var datasetResults []dataset.Result
 	var diags []datasource.Diagnostic
@@ -1166,7 +1175,7 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 		var warnings []dataset.Warning
 		var err error
 		if opts.Mode == RenderModeServe {
-			datasetResults, err = followUses(ctx, docs, opts, func(docs []config.Document) ([]dataset.Result, error) {
+			datasetResults, _, err = followUses(ctx, docs, opts, func(docs []config.Document) ([]dataset.Result, error) {
 				results, more, err := dataset.Execute(ctx, opts.Workdir, docs, execOpts)
 				for _, w := range more {
 					if !slices.Contains(warnings, w) { // each run opens the DataSources again
@@ -1217,12 +1226,11 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 // followUses calls run with the DataSets that the pages of docs use, and with
 // all other documents. The rows of a DataSet can bind another one, through a
 // _spec_ column or a panel, so it looks again until there is nothing new.
-func followUses(ctx context.Context, docs []config.Document, opts RenderOptions, run func(docs []config.Document) ([]dataset.Result, error)) ([]dataset.Result, error) {
-	var results []dataset.Result
+func followUses(ctx context.Context, docs []config.Document, opts RenderOptions, run func(docs []config.Document) ([]dataset.Result, error)) (results []dataset.Result, uses render.Uses, err error) {
 	done := map[string]bool{}
 	all := opts.PluginOptions != nil && opts.PluginOptions.ReadsDatasets
 	for {
-		uses := render.FindUses(ctx, docs, results, opts.Format, opts.ConstraintContext, opts.AllDocs)
+		uses = render.FindUses(ctx, docs, results, opts.Format, opts.ConstraintContext, opts.AllDocs)
 		next := map[string]bool{}
 		for _, doc := range docs {
 			if doc.Kind == "DataSet" && !done[doc.Name] && (all || uses.AnyData || uses.BindsDataSet(doc.Name)) {
@@ -1230,17 +1238,45 @@ func followUses(ctx context.Context, docs []config.Document, opts RenderOptions,
 			}
 		}
 		if len(next) == 0 {
-			return results, nil
+			return results, uses, nil
 		}
 		maps.Copy(done, next)
 		more, err := run(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
 			return doc.Kind == "DataSet" && !next[doc.Name]
 		}))
 		if err != nil {
-			return nil, err
+			return nil, uses, err
 		}
 		results = append(results, more...)
 	}
+}
+
+// usedDocuments returns the documents that the pages of docs use, as far as the
+// manifests say it: no DataSet runs, and what only the rows or a plugin can tell
+// is not in the result.
+func usedDocuments(ctx context.Context, docs []config.Document, opts RenderOptions) []config.Document {
+	_, uses, _ := followUses(ctx, docs, opts, func(docs []config.Document) (results []dataset.Result, _ error) { //nolint:errcheck // it has no error
+		for _, doc := range docs {
+			if doc.Kind == "DataSet" {
+				results = append(results, dataset.Result{Name: doc.Name, Defaults: dataset.ConstantDefaults(doc)})
+			}
+		}
+		return results, nil
+	})
+	used := uses.Docs
+	var sets []config.Document
+	for _, doc := range docs {
+		if doc.Kind == "DataSet" && (uses.BindsDataSet(doc.Name) || slices.Contains(opts.OptionSets, doc.Name)) {
+			sets = append(sets, doc)
+		}
+	}
+	for _, doc := range docs {
+		reads := func(set config.Document) bool { return dataset.ReadsSource(set, doc.Name) }
+		if doc.Kind == "DataSource" && (uses.Data["$"+doc.Name] || slices.ContainsFunc(sets, reads)) {
+			used = append(used, doc)
+		}
+	}
+	return append(used, sets...)
 }
 
 // FrameRenderOptions configures frame rendering for preview mode.
@@ -1264,6 +1300,11 @@ type FrameRenderOptions struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// UsesOnly renders nothing. The result has the documents that the pages use.
+	UsesOnly bool
+	// OptionSets are DataSets that the route uses for a select. They count as
+	// used with UsesOnly.
+	OptionSets []string
 }
 
 // RenderArtefactFrameAndContextWithOptions generates a two-phase render for a specific artifact in preview mode with options.
@@ -1331,6 +1372,8 @@ func RenderArtefactFrameAndContextWithModeAndOptions(ctx context.Context, workdi
 		PostDatasetHook:          opts.PostDatasetHook,
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
+		UsesOnly:                 opts.UsesOnly,
+		OptionSets:               opts.OptionSets,
 	})
 }
 
@@ -1382,6 +1425,8 @@ func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []conf
 		PluginOptions:            opts.PluginOptions,
 		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
 		PostDatasetHook:          opts.PostDatasetHook,
+		UsesOnly:                 opts.UsesOnly,
+		OptionSets:               opts.OptionSets,
 	})
 }
 

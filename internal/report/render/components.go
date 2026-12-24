@@ -1313,13 +1313,17 @@ func resolveChildSpec(child layoutChild, rc *renderCtx) (json.RawMessage, error)
 
 // refOptions builds the shared resolution context for this render.
 func (rc *renderCtx) refOptions() ref.Options {
-	return ref.Options{
+	opt := ref.Options{
 		Index:       rc.docIndex,
 		GlobalIndex: rc.globalIndex,
 		Undecided:   rc.undecided,
 		IsPage:      rc.isLayoutPage,
 		Log:         logx.FromContext(rc.ctx).Channel("render"),
 	}
+	if rc.uses != nil {
+		opt.Found = func(doc config.Document) { rc.uses.Docs = append(rc.uses.Docs, doc) }
+	}
+	return opt
 }
 
 // isLayoutPage reports whether name identifies a LayoutPage document -
