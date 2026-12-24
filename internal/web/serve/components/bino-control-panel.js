@@ -9,6 +9,7 @@ class BinoControlPanel extends LitElement {
     queryParams: { type: Array },
     missingParams: { type: Array },
     currentPath: { type: String, attribute: 'current-path' },
+    readAt: { type: String },
     mode: { type: String, reflect: true },
     open: { type: Boolean, reflect: true },
     _loading: { state: true },
@@ -276,6 +277,11 @@ class BinoControlPanel extends LitElement {
       border-color: var(--bino-gray-400);
       cursor: not-allowed;
     }
+    .read-at {
+      margin: 0;
+      font-size: var(--bino-font-size-sm);
+      color: var(--bino-text-secondary);
+    }
     @media (pointer: coarse) {
       .param-input,
       .param-select {
@@ -309,6 +315,7 @@ class BinoControlPanel extends LitElement {
     this.queryParams = [];
     this.missingParams = [];
     this.currentPath = '/';
+    this.readAt = '';
     this.mode = 'pinned';
     this.open = true;
     this._loading = false;
@@ -344,6 +351,7 @@ class BinoControlPanel extends LitElement {
     if (config.queryParams !== undefined) this.queryParams = config.queryParams;
     if (config.missingParams !== undefined) this.missingParams = config.missingParams;
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
+    this.readAt = config.readAt || '';
     this._edits = new Map();
     this._query = window.location.search;
     // The value of a half typed number or date is '', so live() does not see it.
@@ -367,6 +375,7 @@ class BinoControlPanel extends LitElement {
     var urlParams = new URLSearchParams(this._query);
 
     return html`
+      ${this.readAt ? html`<p class="read-at">Data read on <time datetime=${this.readAt}>${new Date(this.readAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</time></p>` : ''}
       ${hasRoutes ? this._renderNavigation(routeKeys) : ''}
       ${hasParams ? this._renderParams(urlParams) : ''}
     `;

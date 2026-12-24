@@ -9,6 +9,7 @@ import (
 	"html"
 	"sort"
 	"strings"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 )
@@ -16,14 +17,15 @@ import (
 // BuildHTML combines frame and context HTML with seamless navigation support.
 // Instead of replacing the placeholder, it keeps the loading state and embeds context
 // as data to be injected after the template engine is ready.
-func BuildHTML(frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, datasetOptions DatasetOptions) []byte {
+// readAt is when the data of the page was read.
+func BuildHTML(frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, datasetOptions DatasetOptions, readAt time.Time) []byte {
 	frameStr := string(frameHTML)
 
 	// Encode context HTML as base64 for safe embedding
 	contextBase64 := base64.StdEncoding.EncodeToString(contextHTML)
 
 	// Inject the navigation script and embedded context before </head>
-	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil)
+	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil, readAt)
 }
 
 // BuildMissingParamsHTML generates a full HTML page with sidebar showing error indicators
@@ -42,7 +44,7 @@ func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string
 
 	// Apply serve styles to the frame HTML first, then inject script
 	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
-	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet)
+	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet, time.Time{})
 }
 
 // buildMissingParamsFrameHTML generates a minimal HTML frame for the missing params page.
@@ -65,9 +67,9 @@ func buildMissingParamsFrameHTML(engineVersion string) string {
 
 // injectScript adds the navigation script and embedded context before </head>.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}) []byte {
+func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, readAt time.Time) []byte {
 	htmlStr := string(htmlBytes)
-	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams)
+	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, readAt)
 
 	headClose := strings.Index(htmlStr, "</head>")
 	if headClose == -1 {
@@ -165,7 +167,7 @@ func buildQueryParamsJSON(routeSpec config.LiveRouteSpec, datasetOptions Dataset
 
 // buildScript generates an inline config script and a reference to the external serve runtime.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}) string {
+func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, readAt time.Time) string {
 	routesJSON := buildRoutesJSON(liveArtefact)
 	missingParamsJSON := buildMissingParamsJSON(missingParams)
 	queryParamsJSON := buildQueryParamsJSON(routeSpec, datasetOptions)
@@ -185,6 +187,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		MissingParams json.RawMessage `json:"missingParams"`
 		CurrentPath   string          `json:"currentPath"`
 		CurrentURL    string          `json:"currentURL"`
+		ReadAt        time.Time       `json:"readAt,omitzero"`
 	}
 	cfg := serveConfig{
 		Routes:        routesJSON,
@@ -192,6 +195,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		MissingParams: missingParamsJSON,
 		CurrentPath:   currentPath,
 		CurrentURL:    currentURL,
+		ReadAt:        readAt.UTC().Truncate(time.Millisecond), // JavaScript knows no shorter time
 	}
 	cfgJSON, _ := json.Marshal(cfg) //nolint:errcheck // plain string struct cannot fail to marshal
 

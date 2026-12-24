@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,13 @@ func shellFrame() []byte {
 	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8">
 <script>customElements.define('bn-context', class extends HTMLElement {});</script>
 </head><body><bn-context></bn-context></body></html>`)
+}
+
+// shellReadAt is when the data of a page was read. /c has no data, like the
+// parameter form.
+var shellReadAt = map[string]time.Time{
+	"/a": time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC),
+	"/b": time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC),
 }
 
 // serveShell serves /a, /b and /c through the real serve shell. Delays and
@@ -64,7 +72,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{})
+			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{}, shellReadAt[p])
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})
@@ -86,7 +94,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 }
 
 type shellState struct {
-	Path, Title, Report, Error string
+	Path, Title, Report, Error, ReadAt string
 }
 
 func readShell(ctx context.Context, t *testing.T) shellState {
@@ -96,6 +104,7 @@ func readShell(ctx context.Context, t *testing.T) shellState {
 		Title: document.title,
 		Report: document.querySelector('#r')?.textContent || '',
 		Error: document.querySelector('.bino-missing-params-banner')?.textContent || '',
+		ReadAt: `+panelJS+`?.shadowRoot.querySelector('.read-at')?.textContent.trim() || '',
 	})`))
 	if err != nil {
 		t.Fatalf("read shell: %v", err)
@@ -154,6 +163,28 @@ func TestIntegration_ServeShellTitles(t *testing.T) {
 	}
 	evalVoid(ctx, t, `history.back()`)
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Title == "A | App" })
+}
+
+// The panel shows when the data of the report was read, as long as the report
+// is there.
+func TestIntegration_ServeShellReadAt(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	readAt := func(day string) func(shellState) bool {
+		return func(s shellState) bool { return strings.HasPrefix(s.ReadAt, "Data read on "+day+", ") }
+	}
+	waitShell(ctx, t, readAt("2 Jan 2026"))
+	navigate(ctx, t, "/c")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/c" && s.ReadAt == "" })
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, readAt("4 Mar 2026"))
+
+	fail.Store("/c")
+	navigate(ctx, t, "/c")
+	waitTrue(ctx, t, `!!window.lastAlert`)
+	waitShell(ctx, t, readAt("4 Mar 2026"))
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && s.ReadAt == "" })
 }
 
 func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {

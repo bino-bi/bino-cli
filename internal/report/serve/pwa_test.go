@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/web"
@@ -270,7 +271,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	routeSpec := config.LiveRouteSpec{}
 
 	t.Run("tags present when PWA set", func(t *testing.T) {
-		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", DatasetOptions{}, nil))
+		got := string(injectScript(frame, pwaLiveArtefact(), "/", routeSpec, "", "", DatasetOptions{}, nil, time.Time{}))
 		for _, want := range []string{
 			`<link rel="manifest" href="manifest.webmanifest">`,
 			`<meta name="theme-color" content="#0B5FFF">`,
@@ -291,7 +292,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("absent when PWA nil", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA = nil
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil, time.Time{}))
 		for _, forbidden := range []string{"manifest.webmanifest", "theme-color", "apple-touch-icon", "serviceWorker"} {
 			if strings.Contains(got, forbidden) {
 				t.Errorf("unexpected %s in output without spec.pwa", forbidden)
@@ -302,7 +303,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 	t.Run("theme-color omitted when empty", func(t *testing.T) {
 		live := pwaLiveArtefact()
 		live.Spec.PWA.ThemeColor = ""
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil, time.Time{}))
 		if strings.Contains(got, "theme-color") {
 			t.Errorf("theme-color emitted despite empty ThemeColor:\n%s", got)
 		}
@@ -315,7 +316,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 			{Asset: "masked", Sizes: "1024x1024", Purpose: "maskable"},
 			{Asset: "large", Sizes: "512x512", Purpose: "any"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil, time.Time{}))
 		if !strings.Contains(got, `<link rel="apple-touch-icon" href="assets/files/large">`) {
 			t.Errorf("apple-touch-icon did not pick the largest any icon:\n%s", got)
 		}
@@ -326,7 +327,7 @@ func TestInjectScriptPWATags(t *testing.T) {
 		live.Spec.PWA.Icons = []config.PWAIcon{
 			{Asset: "masked", Sizes: "512x512", Purpose: "maskable"},
 		}
-		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil))
+		got := string(injectScript(frame, live, "/", routeSpec, "", "", DatasetOptions{}, nil, time.Time{}))
 		if strings.Contains(got, "apple-touch-icon") {
 			t.Errorf("apple-touch-icon emitted without a purpose any icon:\n%s", got)
 		}

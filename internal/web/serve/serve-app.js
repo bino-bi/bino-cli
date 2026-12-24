@@ -126,7 +126,8 @@ class BinoServeShell extends LitElement {
         routes: routes,
         queryParams: queryParams,
         missingParams: missingParams,
-        currentPath: currentPath
+        currentPath: currentPath,
+        readAt: config.readAt
       });
     }
     this._syncChrome();
@@ -361,7 +362,8 @@ class BinoServeShell extends LitElement {
           routes: routes,
           queryParams: queryParams,
           missingParams: missingParams,
-          currentPath: currentPath
+          currentPath: currentPath,
+          readAt: newConfig.readAt
         });
         self._controlPanel.setLoading(false);
       }
@@ -400,6 +402,7 @@ class BinoServeShell extends LitElement {
     banner.querySelector('p').textContent = message;
     this.appendChild(banner);
     this._outlet.scrollTop = 0;
+    if (this._controlPanel) this._controlPanel.readAt = '';
   }
 }
 

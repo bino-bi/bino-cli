@@ -107,7 +107,7 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	mux.HandleFunc("/p", func(w http.ResponseWriter, r *http.Request) {
-		page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">p</p></bn-context>`), artefact, "/p", route, "", serve.DatasetOptions{})
+		page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">p</p></bn-context>`), artefact, "/p", route, "", serve.DatasetOptions{}, time.Time{})
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})
