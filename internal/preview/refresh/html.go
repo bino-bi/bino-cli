@@ -249,12 +249,7 @@ func withPreviewHeader(doc []byte, artifacts []previewArtefactInfo, documents []
 
 	header := buildPreviewHeader(artifacts, documents, currentPath, graphData)
 
-	updated := make([]byte, 0, len(doc)+len(header))
-	updated = append(updated, doc[:insertAt]...)
-	updated = append(updated, []byte(header)...)
-	updated = append(updated, doc[insertAt:]...)
-
-	return updated
+	return slices.Concat(doc[:insertAt], []byte(header), doc[insertAt:])
 }
 
 func setErrorPage(server *httpserver.Server, message, hint string) {

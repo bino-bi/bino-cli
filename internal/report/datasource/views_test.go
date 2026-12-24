@@ -61,3 +61,18 @@ func TestBuildAttachSQLQuotesSpecialNamesWithSecret(t *testing.T) {
 		t.Errorf("attachSQL = %q, want a quoted SECRET clause", attachSQL)
 	}
 }
+
+// TestBuildAttachSQLIsReadOnly checks that a report cannot write to its source.
+func TestBuildAttachSQLIsReadOnly(t *testing.T) {
+	for _, secret := range []string{"", "acme-secret"} {
+		spec := sourceSpec{Name: "sales", Connection: &sqlConnection{Host: "db.example.com", Database: "app", Secret: secret}}
+		for sourceType, build := range map[string]func(sourceSpec) (string, string){
+			"postgres": buildPostgresAttachSQL,
+			"mysql":    buildMySQLAttachSQL,
+		} {
+			if _, attachSQL := build(spec); !strings.Contains(attachSQL, "(TYPE "+sourceType+", READ_ONLY") {
+				t.Errorf("attachSQL = %q, want READ_ONLY", attachSQL)
+			}
+		}
+	}
+}

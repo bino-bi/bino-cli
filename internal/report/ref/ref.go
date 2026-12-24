@@ -105,8 +105,11 @@ func Resolve(r Ref, opt Options) (Result, error) {
 
 	// Expand params into the referenced document before extracting its spec.
 	refRaw := refDoc.Raw
-	if len(r.Params) > 0 || len(refDoc.Params) > 0 {
-		refRaw, _ = config.ExpandDocParams(refDoc.Raw, refDoc.Params, r.Params)
+	if len(r.Params) > 0 || len(refDoc.Params) > 0 || refDoc.ForRequest() {
+		var err error
+		if refRaw, _, err = config.ExpandDocument(refDoc, r.Params); err != nil {
+			return Result{}, opt.errorf("ref %q: %w", r.Name, err)
+		}
 	}
 
 	var refPayload struct {

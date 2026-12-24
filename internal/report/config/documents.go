@@ -22,6 +22,9 @@ type Document struct {
 	OriginalRaw    json.RawMessage       // Original JSON before param expansion (for LayoutPages with params).
 	MissingEnvVars []string              // Environment variables referenced but not set (no default).
 	PageParams     map[string]string     // Effective param values of a LayoutPage expanded with params.
+
+	source  string           // Text of File as the loader read it, shared by its documents.
+	request *documentRequest // Set on a document that takes params and was filled for a request.
 }
 
 type documentHeader struct {

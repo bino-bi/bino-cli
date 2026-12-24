@@ -793,7 +793,8 @@ func mysqlAttachName(sourceName string) string {
 }
 
 // buildPostgresAttachSQL builds ATTACH statement for PostgreSQL.
-// Per DuckDB docs: ATTACH 'connStr' AS name (TYPE postgres, SECRET secretName)
+// Per DuckDB docs: ATTACH 'connStr' AS name (TYPE postgres, READ_ONLY, SECRET secretName)
+// READ_ONLY: a report never writes to its source.
 func buildPostgresAttachSQL(spec sourceSpec) (attachName string, attachSQL string) {
 	if spec.Connection == nil {
 		return "", ""
@@ -808,7 +809,7 @@ func buildPostgresAttachSQL(spec sourceSpec) (attachName string, attachSQL strin
 		// (attachName embeds the DataSource's metadata.name, which may be a
 		// full "@scope/name" registry identity).
 		return attachName, fmt.Sprintf(
-			"ATTACH '%s' AS %q (TYPE postgres, SECRET %q)",
+			"ATTACH '%s' AS %q (TYPE postgres, READ_ONLY, SECRET %q)",
 			escapeSQLString(connStr),
 			attachName,
 			secretName,
@@ -817,14 +818,15 @@ func buildPostgresAttachSQL(spec sourceSpec) (attachName string, attachSQL strin
 
 	// Without a secret, use connection string directly
 	return attachName, fmt.Sprintf(
-		"ATTACH '%s' AS %q (TYPE postgres)",
+		"ATTACH '%s' AS %q (TYPE postgres, READ_ONLY)",
 		escapeSQLString(connStr),
 		attachName,
 	)
 }
 
 // buildMySQLAttachSQL builds ATTACH statement for MySQL.
-// Per DuckDB docs: ATTACH 'connStr' AS name (TYPE mysql, SECRET secretName)
+// Per DuckDB docs: ATTACH 'connStr' AS name (TYPE mysql, READ_ONLY, SECRET secretName)
+// READ_ONLY: a report never writes to its source.
 func buildMySQLAttachSQL(spec sourceSpec) (attachName string, attachSQL string) {
 	if spec.Connection == nil {
 		return "", ""
@@ -839,7 +841,7 @@ func buildMySQLAttachSQL(spec sourceSpec) (attachName string, attachSQL string) 
 		// (attachName embeds the DataSource's metadata.name, which may be a
 		// full "@scope/name" registry identity).
 		return attachName, fmt.Sprintf(
-			"ATTACH '%s' AS %q (TYPE mysql, SECRET %q)",
+			"ATTACH '%s' AS %q (TYPE mysql, READ_ONLY, SECRET %q)",
 			escapeSQLString(connStr),
 			attachName,
 			secretName,
@@ -848,7 +850,7 @@ func buildMySQLAttachSQL(spec sourceSpec) (attachName string, attachSQL string) 
 
 	// Without a secret, use connection string directly
 	return attachName, fmt.Sprintf(
-		"ATTACH '%s' AS %q (TYPE mysql)",
+		"ATTACH '%s' AS %q (TYPE mysql, READ_ONLY)",
 		escapeSQLString(connStr),
 		attachName,
 	)
