@@ -142,6 +142,8 @@ Two documents of one name can stay in this way on a route with `layoutPages`. To
 - `ConnectionSecret`: none of the two is used. A source that needs the secret fails, and the log gives the reason.
 - Other kinds, such as `Internationalization`, are not checked.
 
+Two documents of one kind and name whose constraints both match are always an error on a route with `layoutPages`, also when no page uses them.
+
 ### Example artefact with labels
 
 ```yaml
