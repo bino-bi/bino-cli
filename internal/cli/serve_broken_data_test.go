@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/httpserver"
+	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -73,11 +74,18 @@ func (c *cancelAfter) Err() error            { c.asked(); return c.Context.Err()
 func (c *cancelAfter) Done() <-chan struct{} { c.asked(); return c.Context.Done() }
 
 // TestServeRoutes_CanceledRequest cancels the first request of a page at every
-// point. The next visitor must get the full page.
+// point. The next visitor must get the full page, from a render of its own:
+// nothing of the canceled request is stored.
 func TestServeRoutes_CanceledRequest(t *testing.T) {
 	workdir := writeServeValueProject(t, `[{name: VISIT, default: "0"}]`, "main",
 		serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./nord.csv")+serveValueDoc("LayoutPage", "main", "  children:\n"+boundTable))
-	server := newServeTestServer(t, workdir)
+	renders := 0
+	server := newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
+		cfg.PostDatasetHook = func(context.Context, []pipeline.DatasetPayload) error {
+			renders++
+			return nil
+		}
+	})
 	for n := 1; ; n++ {
 		route := serveValueRoutes[n%2]
 		query := url.Values{"VISIT": {strconv.Itoa(n)}}
@@ -87,8 +95,12 @@ func TestServeRoutes_CanceledRequest(t *testing.T) {
 		_, _, err := server.routes[route](httpserver.WithRequestInfo(ctx, httpserver.RequestInfo{Path: route, RawQuery: query.Encode(), Query: query}))
 		canceled := base.Err() != nil
 		cancel()
+		renders = 0
 		if got := server.page(t, route, query); !strings.Contains(got, "NORDFILE") {
 			t.Errorf("route %s, canceled at %d with error %v: the next page has no rows", route, n, err)
+		}
+		if canceled && renders != 1 {
+			t.Errorf("route %s, canceled at %d with error %v: %d renders for the next page, want 1", route, n, err, renders)
 		}
 		if !canceled {
 			if err != nil || n < 10 {
