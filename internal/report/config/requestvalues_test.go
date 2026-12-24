@@ -30,7 +30,7 @@ func newTestTemplates(t *testing.T, manifest string, names ...string) *RequestTe
 	if err != nil {
 		t.Fatalf("load docs: %v", err)
 	}
-	templates, err := NewRequestTemplates(docs, refs, nil)
+	templates, err := NewRequestTemplates(docs, refs, nil, nil)
 	if err != nil {
 		t.Fatalf("new templates: %v", err)
 	}

@@ -534,7 +534,7 @@ type serveRouteSetup struct {
 // setupServeRoutes builds the route map and root content function from a LiveReportArtefact.
 func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	// The manifests are parsed once. Requests only fill in their values.
-	templates, err := config.NewRequestTemplates(cfg.BaseDocs, cfg.LiveArtefact.Spec.QueryParamNames(), cfg.KindProvider)
+	templates, err := config.NewRequestTemplates(cfg.BaseDocs, cfg.LiveArtefact.Spec.QueryParamNames(), nil, cfg.KindProvider)
 	if err != nil {
 		return nil, err
 	}

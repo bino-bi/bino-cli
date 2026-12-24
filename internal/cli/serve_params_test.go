@@ -171,6 +171,34 @@ func TestServeStart_ChildOfOneRoute(t *testing.T) {
 	}
 }
 
+// TestServeStart_DefaultWithStructure has references whose inline default is
+// YAML, or nothing, on a line of its own. No request fills them, so the start
+// must read them as the loader does.
+func TestServeStart_DefaultWithStructure(t *testing.T) {
+	unsetServeValueEnv(t)
+	const text = "  children:\n    - {kind: Text, spec: {value: shown}}\n"
+	page := func(spec string) string { return serveValueDoc("LayoutPage", "main", spec) }
+	for name, manifests := range map[string]string{
+		"field":                       page("  ${NOTE:messageText: shown}\n" + text),
+		"empty in a mapping":          page("  ${NOTE:}\n" + text),
+		"empty in a list":             page(text + "    ${NOTE:}"),
+		"param of another document":   page("  ${NOTE:}\n"+text+"    - {kind: Text, ref: note}") + withParams(serveValueDoc("Text", "note", "  value: x ${NOTE}"), "[{name: NOTE, default: y}]"),
+		"default without a structure": page("  messageText: ${NOTE:shown}\n" + text),
+	} {
+		t.Run(name, func(t *testing.T) {
+			workdir := writeServeValueProject(t, "[]", "main", manifests)
+			if err := startError(t, workdir); err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range serveValueRoutes {
+				if got := newServeTestServer(t, workdir).page(t, route, nil); !strings.Contains(got, "shown") {
+					t.Errorf("route %s: missing the text in:\n%s", route, got)
+				}
+			}
+		})
+	}
+}
+
 // TestServeStart_NamesTheDocument has two documents in a file that share the
 // list of missing names, and a name that no route declares.
 func TestServeStart_NamesTheDocument(t *testing.T) {

@@ -177,7 +177,8 @@ type documentRequest struct {
 
 // NewRequestTemplates parses the manifests of docs, the startup load, again
 // from the text that load has read. names are the references to query parameters.
-func NewRequestTemplates(docs []Document, names map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
+// open are names for OpenReferences, nil when nobody asks for them.
+func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provider KindProvider) (*RequestTemplates, error) {
 	t := &RequestTemplates{provider: provider}
 	var file string
 	var trees []map[string]any
@@ -187,7 +188,7 @@ func NewRequestTemplates(docs []Document, names map[string]struct{}, provider Ki
 		}
 		if doc.File != file {
 			var err error
-			if trees, err = parseTemplates(doc.source, names); err != nil {
+			if trees, err = parseTemplates(doc.source, names, open); err != nil {
 				return nil, &DocumentError{Op: "decode", File: doc.File, Err: fmt.Errorf("with references to query parameters: %w", err)}
 			}
 			file = doc.File
@@ -209,10 +210,10 @@ func NewRequestTemplates(docs []Document, names map[string]struct{}, provider Ki
 }
 
 // parseTemplates decodes the documents of a manifest file as the loader does,
-// with markers for the references to names.
-func parseTemplates(source string, names map[string]struct{}) ([]map[string]any, error) {
+// with markers for the references to names and to open.
+func parseTemplates(source string, names, open map[string]struct{}) ([]map[string]any, error) {
 	fileParams := collectParamNamesFromYAML(source)
-	text, _ := ExpandVars(markReferences(source, names), func(name string) (string, bool) {
+	text, _ := ExpandVars(markReferences(source, names, open), func(name string) (string, bool) {
 		if _, ok := fileParams[name]; ok {
 			return "${" + name + "}", true
 		}
@@ -244,13 +245,15 @@ func parseTemplates(source string, names map[string]struct{}) ([]map[string]any,
 	}
 }
 
-// markReferences replaces each ${NAME} and ${NAME:default} of names by its marker.
-func markReferences(text string, names map[string]struct{}) string {
+// markReferences replaces each ${NAME} and ${NAME:default} of names by its marker,
+// and each ${NAME} of open. An inline default there can be YAML, with keys.
+func markReferences(text string, names, open map[string]struct{}) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range VarRefs(text) {
 		name := text[m[2]:m[3]]
-		if _, ok := names[name]; !ok {
+		_, isName := names[name]
+		if _, isOpen := open[name]; !isName && (!isOpen || m[4] >= 0) {
 			continue
 		}
 		b.WriteString(text[last:m[0]] + markerStart + name)

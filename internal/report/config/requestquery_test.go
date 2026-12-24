@@ -123,7 +123,7 @@ func TestFillQuery(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text := markReferences(tt.text, map[string]struct{}{"N": {}})
+			text := markReferences(tt.text, map[string]struct{}{"N": {}}, nil)
 			values := QueryValues{Sent: map[string]QueryValue{"N": {Text: tt.value}}}
 			got, refused := fillQuery(text, tt.lang, values.resolve)
 			if tt.want == "" {
@@ -156,7 +156,7 @@ func TestFillQuery_Limited(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := QueryValues{Sent: map[string]QueryValue{"N": {Text: tt.value, Limited: true}}}
-			got, refused := fillQuery(markReferences(tt.text, map[string]struct{}{"N": {}}), langDuckDB, values.resolve)
+			got, refused := fillQuery(markReferences(tt.text, map[string]struct{}{"N": {}}, nil), langDuckDB, values.resolve)
 			if tt.want == "" && !slices.Contains(refused, "N") || tt.want != "" && (got != tt.want || len(refused) > 0) {
 				t.Errorf("got %q, refused %v, want %q", got, refused, tt.want)
 			}
@@ -172,21 +172,21 @@ func TestFillQuery_Order(t *testing.T) {
 		Sent:     map[string]QueryValue{"N": {Text: "O'Brien"}, "L": {Text: "region", Limited: true}},
 		Defaults: map[string]string{"A": "a = 'x' AND"},
 	}
-	got, refused := fillQuery(markReferences("SELECT ${L} FROM t WHERE ${A} b = '${N}'", names), langDuckDB, values.resolve)
+	got, refused := fillQuery(markReferences("SELECT ${L} FROM t WHERE ${A} b = '${N}'", names, nil), langDuckDB, values.resolve)
 	if want := "SELECT region FROM t WHERE a = 'x' AND b = 'O''Brien'"; got != want || len(refused) > 0 {
 		t.Errorf("got %q, refused %v, want %q", got, refused, want)
 	}
 
 	// The author's text opens a string, so the value stands in one.
 	values.Defaults["A"] = "a = '"
-	got, refused = fillQuery(markReferences("SELECT 1 FROM t WHERE ${A}${N}'", names), langDuckDB, values.resolve)
+	got, refused = fillQuery(markReferences("SELECT 1 FROM t WHERE ${A}${N}'", names, nil), langDuckDB, values.resolve)
 	if want := "SELECT 1 FROM t WHERE a = 'O''Brien'"; got != want || len(refused) > 0 {
 		t.Errorf("got %q, refused %v, want %q", got, refused, want)
 	}
 
 	// A backslash of the author would escape the first character of the value.
 	values.Defaults["A"] = `\`
-	got, refused = fillQuery(markReferences("SELECT 1 FROM t WHERE a = '${A}${N}'", names), langMySQL, values.resolve)
+	got, refused = fillQuery(markReferences("SELECT 1 FROM t WHERE a = '${A}${N}'", names, nil), langMySQL, values.resolve)
 	if !slices.Contains(refused, "N") {
 		t.Errorf("got %q, want the value refused", got)
 	}

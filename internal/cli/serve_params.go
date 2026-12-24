@@ -17,9 +17,7 @@ import (
 // against those of the whole app.
 func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) error {
 	queryNames := live.Spec.QueryParamNames()
-	names := config.OpenNames(docs)
-	maps.Copy(names, queryNames) // the default of a query param comes before the environment
-	templates, err := config.NewRequestTemplates(docs, names, provider)
+	templates, err := config.NewRequestTemplates(docs, queryNames, config.OpenNames(docs), provider)
 	if err != nil {
 		return err
 	}
