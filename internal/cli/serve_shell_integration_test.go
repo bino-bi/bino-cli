@@ -63,7 +63,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(r.Context(), serve.WithStyles(shellFrame("Title "+name)), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", "", nil, nil, nil)
+			page := serve.BuildHTML(serve.WithStyles(shellFrame("Title "+name)), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})

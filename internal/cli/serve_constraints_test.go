@@ -10,9 +10,6 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/httpserver"
-	"bino.bi/bino/internal/logx"
-	"bino.bi/bino/internal/report/config"
-	"bino.bi/bino/pkg/duckdb"
 )
 
 // constrained is serveValueDoc with constraints, a YAML list in one line.
@@ -357,36 +354,11 @@ func TestCollectServeAssets_Constraints(t *testing.T) {
 	}
 }
 
-// serveAssetFiles returns the names of the files that serve hands out.
+// serveAssetFiles returns the names of the files that serve hands out after the
+// start.
 func serveAssetFiles(t *testing.T, workdir string) []string {
 	t.Helper()
-	ctx := context.Background()
-	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	live, err := config.CollectLiveArtefacts(docs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reports, err := config.CollectArtefacts(docs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artefacts := map[string]config.Artifact{}
-	for _, report := range reports {
-		artefacts[report.Document.Name] = report
-	}
-	opts, err := duckdb.DefaultOptions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, err := duckdb.OpenSession(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	assets := collectServeAssets(ctx, logx.Nop(), live[0], artefacts, workdir, docs, "v1.0.0", session, nil, nil, nil)
+	assets := newServeTestServer(t, workdir).setup.collectAssets(context.Background())
 	files := make([]string, 0, len(assets))
 	for _, asset := range assets {
 		files = append(files, filepath.Base(asset.FilePath))

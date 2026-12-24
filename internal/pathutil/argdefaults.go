@@ -2,6 +2,7 @@ package pathutil
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -65,6 +66,25 @@ func (r *ArgResolver) ResolveInt(flagName, tomlKey string, fallback int) int {
 		return val
 	}
 	return fallback
+}
+
+// ResolveDuration returns the effective value for a duration flag.
+// If the flag was explicitly set, it returns fallback, which is the variable of the flag, and logs an override message.
+// Otherwise, it returns the TOML default (if any) or the provided fallback. The TOML value is text like "5m", or 0.
+func (r *ArgResolver) ResolveDuration(flagName, tomlKey string, fallback time.Duration) (time.Duration, error) {
+	tomlVal, hasToml := r.args[tomlKey]
+	if !hasToml {
+		return fallback, nil
+	}
+	if r.cmd.Flags().Changed(flagName) {
+		r.logInfo("Overriding %s from bino.toml (%v -> %s)", tomlKey, tomlVal, fallback)
+		return fallback, nil
+	}
+	val, err := time.ParseDuration(fmt.Sprint(tomlVal))
+	if err != nil {
+		return 0, fmt.Errorf("%s in bino.toml: %w", tomlKey, err)
+	}
+	return val, nil
 }
 
 // ResolveBool returns the effective value for a bool flag.

@@ -21,6 +21,7 @@ import (
 
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/runtimecfg"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -263,26 +264,17 @@ func dropView(ctx context.Context, session *duckdb.Session, name string) error {
 // Unregister drops the views and secrets that RegisterViews made for docs. The
 // next run on a long-lived session then has no old rows or credentials to read.
 func Unregister(ctx context.Context, session *duckdb.Session, docs []config.Document) error {
-	secrets := false
 	for _, doc := range docs {
 		var err error
 		switch doc.Kind {
 		case "DataSource":
 			err = dropView(ctx, session, doc.Name)
 		case "ConnectionSecret":
-			secrets = true
 			_, err = session.DB().ExecContext(ctx, "DROP TEMPORARY SECRET IF EXISTS "+quoteIdentifier(doc.Name))
 		}
 		if err != nil {
 			return fmt.Errorf("drop %s %s: %w", doc.Kind, doc.Name, err)
 		}
-	}
-	if !secrets {
-		return nil
-	}
-	// DuckDB keeps remote files by URL, whatever secret read them.
-	if _, err := session.DB().ExecContext(ctx, "SET enable_external_file_cache = false; SET enable_external_file_cache = true"); err != nil {
-		return fmt.Errorf("empty the file cache: %w", err)
 	}
 	return nil
 }
@@ -918,10 +910,25 @@ func buildMySQLAttachSQL(spec sourceSpec) (attachName string, attachSQL string) 
 	)
 }
 
+// queryViewWithin is QueryView with the row and time limits of a DataSet query.
+func queryViewWithin(ctx context.Context, db *sql.DB, session *duckdb.Session, name string, limits runtimecfg.Config) (json.RawMessage, error) {
+	if limits.MaxQueryDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limits.MaxQueryDuration)
+		defer cancel()
+	}
+	data, err := QueryView(ctx, db, session, name, limits.MaxQueryRows)
+	if err != nil {
+		return nil, DescribeQueryLimitError(ctx, err, limits.MaxQueryDuration)
+	}
+	return data, nil
+}
+
 // QueryView executes SELECT * FROM "<name>" and returns the result as JSON.
 // Use this after RegisterViews to fetch data for a DataSource.
 // If session is provided, query execution metadata will be logged.
-func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name string) (json.RawMessage, error) {
+// More than maxRows rows are an error, 0 means no limit.
+func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name string, maxRows int) (json.RawMessage, error) {
 	query := fmt.Sprintf("SELECT * FROM %q", name) //nolint:gosec // G201: name is an internal registered DuckDB view, not user input
 
 	queryStart := time.Now()
@@ -951,6 +958,9 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 
 	var result []map[string]any
 	for rows.Next() {
+		if err := CheckRowLimit(len(result), maxRows); err != nil {
+			return nil, err
+		}
 		scanTargets := make([]any, len(columns))
 		holders := make([]any, len(columns))
 		for i := range scanTargets {

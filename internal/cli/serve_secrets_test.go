@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // tokenServer serves a CSV file whose row names the bearer token of the
@@ -75,6 +79,70 @@ func TestServeRoutes_SecretOfTheRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestServeRoutes_FileCache reads how DuckDB treats remote files. A project
+// whose requests all read with the same secrets keeps the cache.
+func TestServeRoutes_FileCache(t *testing.T) {
+	unsetServeValueEnv(t)
+	const token = "  type: http\n  http: {bearerToken: x}"
+	for _, tt := range []struct {
+		name, manifests string
+		want            bool
+	}{
+		{"no secret", "", true},
+		{"one secret for all", serveValueDoc("ConnectionSecret", "api", token), true},
+		{"constraints on another kind", constrained("DataSet", "other", "[mode==serve]", "  query: SELECT 1 AS a"), true},
+		{"constraints", constrained("ConnectionSecret", "api", "[mode==serve]", token), false},
+		{"parameter", serveValueDoc("ConnectionSecret", "api", strings.Replace(token, "x}", "\"${NOTE:x}\"}", 1)), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var session *duckdb.Session
+			server := newServeTestServer(t, writeServeValueProject(t, textParam, "main", tt.manifests+serveValueQuery("SELECT * FROM sales")),
+				func(cfg *serveRouteConfig) { session = cfg.Session })
+			server.page(t, "/", nil)
+			var got bool
+			if err := session.DB().QueryRowContext(t.Context(), "SELECT current_setting('enable_external_file_cache')").Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("file cache on = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCollectServeAssets_SecretOfEachRoute renders the routes at the start. The
+// one of customer b has no ConnectionSecret and must not read with the one of a.
+func TestCollectServeAssets_SecretOfEachRoute(t *testing.T) {
+	var mu sync.Mutex
+	var tokens []string
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		tokens = append(tokens, r.Header.Get("Authorization"))
+		fmt.Fprint(w, "region,amount\nEU,1\n")
+	}))
+	t.Cleanup(files.Close)
+	reports := ""
+	for _, customer := range []string{"a", "b"} {
+		reports += strings.Replace(serveValueDoc("ReportArtefact", "report-"+customer, "  filename: x.pdf\n  title: X\n  layoutPages: [main]"),
+			"spec:\n", "  labels: {customer: "+customer+"}\nspec:\n", 1)
+	}
+	workdir := writeServeRoutes(t, "    /: {artefact: report-a}\n    /b: {artefact: report-b}\n", reports+
+		constrained("ConnectionSecret", "api", "[labels.customer==a]", "  type: http\n  http: {bearerToken: a}")+
+		serveValueDoc("DataSource", "raw", "  type: csv\n  path: "+files.URL+"/rows.csv")+serveValueTable("  query: SELECT * FROM raw"))
+	newServeTestServer(t, workdir, func(cfg *serveRouteConfig) {
+		if err := cfg.Session.InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+			t.Skip("httpfs extension unavailable:", err)
+		}
+	}).setup.collectAssets(t.Context())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := slices.Compact(tokens), []string{"Bearer a", ""}; !slices.Equal(got, want) {
+		t.Errorf("tokens of the requests = %q, want %q", got, want)
 	}
 }
 

@@ -222,7 +222,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		if err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil); err != nil {
+		if err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil); err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
 	})
@@ -237,7 +237,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for missing root route")
 		}
@@ -257,7 +257,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for route without leading slash")
 		}
@@ -276,7 +276,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for unknown artefact")
 		}
@@ -301,7 +301,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for duplicate query param names")
 		}
@@ -324,7 +324,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		if err := ValidateLiveArtefact(live, artifacts, lpNames, nil); err != nil {
+		if err := ValidateLiveArtefact(live, artifacts, lpNames, nil, nil); err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
 	})
@@ -342,7 +342,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, lpNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, lpNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for unknown layoutPage")
 		}
@@ -364,7 +364,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, lpNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, lpNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for route with both artefact and layoutPages")
 		}
@@ -383,7 +383,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 		if err == nil {
 			t.Fatal("expected error for route with neither artefact nor layoutPages")
 		}
@@ -404,7 +404,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 					},
 				},
 			}
-			err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil)
+			err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, nil)
 			if err == nil {
 				t.Fatalf("expected error for reserved route path %q", reserved)
 			}
@@ -428,7 +428,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, map[string]AssetInfo{"app-icon": {Type: "image", HasLocalPath: true}})
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, map[string]AssetInfo{"app-icon": {Type: "image", HasLocalPath: true}})
 		if err == nil {
 			t.Fatal("expected error for reserved route path")
 		}
@@ -450,7 +450,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, map[string]AssetInfo{"app-icon": {Type: "image", HasLocalPath: true}})
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, map[string]AssetInfo{"app-icon": {Type: "image", HasLocalPath: true}})
 		if err == nil {
 			t.Fatal("expected error for unknown icon asset")
 		}
@@ -472,7 +472,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, map[string]AssetInfo{"brand-font": {Type: "font", HasLocalPath: true}})
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, map[string]AssetInfo{"brand-font": {Type: "font", HasLocalPath: true}})
 		if err == nil {
 			t.Fatal("expected error for non-image icon asset")
 		}
@@ -494,7 +494,7 @@ func TestValidateLiveArtefact(t *testing.T) {
 				},
 			},
 		}
-		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, map[string]AssetInfo{"remote-icon": {Type: "image", HasLocalPath: false}})
+		err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, map[string]AssetInfo{"remote-icon": {Type: "image", HasLocalPath: false}})
 		if err == nil {
 			t.Fatal("expected error for icon asset without localPath source")
 		}
@@ -523,10 +523,139 @@ func TestValidateLiveArtefact(t *testing.T) {
 			"app-icon":          {Type: "image", HasLocalPath: true},
 			"app-icon-maskable": {Type: "image", HasLocalPath: true},
 		}
-		if err := ValidateLiveArtefact(live, artifacts, layoutPageNames, assets); err != nil {
+		if err := ValidateLiveArtefact(live, artifacts, layoutPageNames, nil, assets); err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
 	})
+}
+
+func TestValidateLiveArtefactQueryParams(t *testing.T) {
+	artifacts := []Artifact{{Document: Document{Name: "main-report"}}}
+	dataSetNames := map[string]struct{}{"regions": {}, "@acme/kit/regions": {}}
+	limits := &LiveQueryParamOptions{Min: ptrFloat64(0), Max: ptrFloat64(100)}
+	items := &LiveQueryParamOptions{Items: []LiveQueryParamOptionItem{{Value: "EU", Label: "Europe"}, {Value: "US"}}}
+
+	tests := []struct {
+		name    string
+		param   LiveQueryParamSpec
+		wantErr string // empty means the report starts
+	}{
+		{"string default", LiveQueryParamSpec{Default: ptrString("region DESC")}, ""},
+		{"number default", LiveQueryParamSpec{Type: "number", Default: ptrString("50"), Options: limits}, ""},
+		{"number default in words", LiveQueryParamSpec{Type: "number", Default: ptrString("all")}, `value "all" is not a valid number`},
+		{"number default above max", LiveQueryParamSpec{Type: "number", Default: ptrString("101"), Options: limits}, "above maximum"},
+		{"number_range default", LiveQueryParamSpec{Type: "number_range", Default: ptrString("10"), Options: limits}, ""},
+		{"number_range default with both ends", LiveQueryParamSpec{Type: "number_range", Default: ptrString("10-20"), Options: limits}, `value "10-20" is not a valid number`},
+		{"number_range default below min", LiveQueryParamSpec{Type: "number_range", Default: ptrString("-1"), Options: limits}, "below minimum"},
+		{"date default", LiveQueryParamSpec{Type: "date", Default: ptrString("2024-12-31")}, ""},
+		{"date default in words", LiveQueryParamSpec{Type: "date", Default: ptrString("today")}, "not a valid date"},
+		{"date_time default", LiveQueryParamSpec{Type: "date_time", Default: ptrString("2024-12-31T10:30")}, ""},
+		{"date_time default in words", LiveQueryParamSpec{Type: "date_time", Default: ptrString("now")}, "not a valid date_time"},
+		{"select default", LiveQueryParamSpec{Type: "select", Default: ptrString("US"), Options: items}, ""},
+		{"select default is a label", LiveQueryParamSpec{Type: "select", Default: ptrString("Europe"), Options: items}, "not a valid option"},
+		{"select default without options", LiveQueryParamSpec{Type: "select", Default: ptrString("EU")}, ""},
+		{"empty number default", LiveQueryParamSpec{Type: "number", Default: ptrString(""), Options: limits}, ""},
+		{"empty number_range default", LiveQueryParamSpec{Type: "number_range", Default: ptrString("")}, ""},
+		{"empty date default", LiveQueryParamSpec{Type: "date", Default: ptrString("")}, ""},
+		{"empty select default", LiveQueryParamSpec{Type: "select", Default: ptrString(""), Options: items}, ""},
+		{"default with a reference that stays", LiveQueryParamSpec{Type: "number", Default: ptrString("${YEAR}")}, ""},
+		{"options from a DataSet", LiveQueryParamSpec{Type: "select", Options: &LiveQueryParamOptions{Dataset: "regions"}}, ""},
+		{"options from a DataSet of a package", LiveQueryParamSpec{Type: "select", Options: &LiveQueryParamOptions{Dataset: "@acme/kit/regions"}}, ""},
+		{"options from a DataSet take any default", LiveQueryParamSpec{Type: "select", Default: ptrString("APAC"), Options: &LiveQueryParamOptions{Dataset: "regions", Items: items.Items}}, ""},
+		{"options from an unknown DataSet", LiveQueryParamSpec{Type: "select", Options: &LiveQueryParamOptions{Dataset: "region"}}, `unknown DataSet "region"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.param.Name = "P"
+			live := LiveArtefact{
+				Document: Document{Name: "dashboard"},
+				Spec: LiveReportArtefactSpec{Routes: map[string]LiveRouteSpec{
+					"/": {Artifact: "main-report", QueryParams: []LiveQueryParamSpec{tt.param}},
+				}},
+			}
+			checkLiveArtefactError(t, ValidateLiveArtefact(live, artifacts, nil, dataSetNames, nil), tt.wantErr, `"dashboard"`, `"/"`, `"P"`)
+		})
+	}
+}
+
+func TestValidateLiveArtefactReservedPaths(t *testing.T) {
+	artifacts := []Artifact{{Document: Document{Name: "main-report"}}}
+
+	tests := []struct {
+		path     string
+		reserved bool
+	}{
+		{"/healthz", true},
+		{"/assets", true},
+		{"/assets/files/logo", true},
+		{"/cdn", true},
+		{"/cdn/engine", true},
+		{"/plugins", true},
+		{"/plugins/sci/app.js", true},
+		{"/__bino", true},
+		{"/__bino/data/dataset/sales", true},
+		{"/__preview/events", true},
+		{"/__sales", true},
+		// The server passes these on to the routes.
+		{"/healthz/history", false},
+		{"/healthzone", false},
+		{"/assets-2024", false},
+		{"/cdn-costs", false},
+		{"/pluginsales", false},
+		{"/_sales", false},
+		{"/sales/assets/", false},
+		{"/sales__eu", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			live := LiveArtefact{
+				Document: Document{Name: "dashboard"},
+				Spec: LiveReportArtefactSpec{Routes: map[string]LiveRouteSpec{
+					"/":     {Artifact: "main-report"},
+					tt.path: {Artifact: "main-report"},
+				}},
+			}
+			wantErr := ""
+			if tt.reserved {
+				wantErr = "is reserved"
+			}
+			checkLiveArtefactError(t, ValidateLiveArtefact(live, artifacts, nil, nil, nil), wantErr, `"dashboard"`, tt.path)
+		})
+	}
+}
+
+// The routes are a map. The same mistake must be reported each time.
+func TestValidateLiveArtefactReportsFirstRoute(t *testing.T) {
+	routes := map[string]LiveRouteSpec{}
+	for _, path := range []string{"/", "/a", "/b", "/c", "/d", "/e"} {
+		routes[path] = LiveRouteSpec{Artifact: "unknown-report"}
+	}
+	live := LiveArtefact{Document: Document{Name: "dashboard"}, Spec: LiveReportArtefactSpec{Routes: routes}}
+	for range 20 {
+		checkLiveArtefactError(t, ValidateLiveArtefact(live, nil, nil, nil, nil), `route "/" references unknown ReportArtefact`)
+	}
+}
+
+// checkLiveArtefactError checks that err holds want and names all of parts, or
+// that there is none when want is empty.
+func checkLiveArtefactError(t *testing.T, err error, want string, parts ...string) {
+	t.Helper()
+	if want == "" {
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("expected error containing %q, got nil", want)
+	}
+	for _, part := range append(parts, want) {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error %q does not contain %q", err, part)
+		}
+	}
 }
 
 func TestValidateLayoutPageParams(t *testing.T) {

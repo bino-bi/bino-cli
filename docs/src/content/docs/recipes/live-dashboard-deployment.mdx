@@ -138,6 +138,7 @@ services:
     depends_on:
       - db
     restart: unless-stopped
+    stop_grace_period: 30s
 
   db:
     image: postgres:16
@@ -391,10 +392,10 @@ On a single host, Caddy, nginx, or Traefik in front of the Compose service does 
 
 ### Refreshing the data
 
-A running `serve` process reads the data on a cache miss but answers repeat URLs from its render
-cache, so fresh data appears when a new parameter combination is requested or when the pod restarts.
-A changed manifest appears only after a restart. For a predictable refresh, restart on a schedule or
-roll a new bundle image:
+A running `serve` process answers repeat URLs from its render cache until the data of the page is 5
+minutes old. Then the next request reads the data again. [`--cache-ttl`](/cli/serve/#how-old-a-page-can-be)
+sets another time. A changed manifest appears only after a restart. Roll a new bundle image, or
+restart the pods:
 
 ```bash
 kubectl rollout restart deployment/sales-dashboard
@@ -429,7 +430,7 @@ Two deployment properties matter:
 | A route shows a form instead of the report    | A required query parameter has no value.                | Give it a `default` or `optional: true`, or pass it in the URL. |
 | Renders queue up under load                   | Renders are serialised per process.                     | Add replicas.                                                   |
 | OOMKilled                                     | A large result set exceeded the memory limit.           | Raise the limit and lower `BNR_MAX_QUERY_ROWS`.                 |
-| Data never changes                            | The render cache answered the repeat request.           | Restart the pod, or roll a new image tag.                       |
+| New data shows up late                        | The render cache answered the repeat request.           | Set a shorter `--cache-ttl`.                                    |
 
 ---
 

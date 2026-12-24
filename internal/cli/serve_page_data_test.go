@@ -176,6 +176,7 @@ func TestServeRoutes_EachRouteCarriesOnlyItsPageData(t *testing.T) {
 				BaseDocs:      docs,
 				EngineVersion: "v1.0.0",
 				Session:       session,
+				CacheTTL:      defaultServeCacheTTL,
 				PluginOptions: applyServeDataMode(nil, dataMode),
 				Server:        srv,
 			})

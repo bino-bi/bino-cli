@@ -23,15 +23,25 @@ Common flags:
 - `--addr` - full listen address (overrides `--port`, e.g. `0.0.0.0:8080`).
 - `--log-sql` - log executed SQL queries.
 - `--data-mode` - dataset delivery: `inline` (default) embeds the data gzip+base64 in the HTML, `url` fetches it over HTTP from the serve process.
+- `--data-validation` - check the rows of each DataSet when a page renders: `warn` (default) logs problems, `fail` answers with an error page (HTTP 500), `off` skips the check. See [Data Validation](/cli/build/#data-validation).
+- `--cache-ttl` - how old a rendered page may be to answer another request, for example `30s` or `1h` (default: `5m`). `0` renders the page for every request. See [How old a page can be](#how-old-a-page-can-be).
 
-With `url`, the browser loads each DataSet and DataSource with its own request to `/__bino/data/`. The response is sent with `Cache-Control: private, no-store`. The data is available while its page is among the 100 most recently used pages of the serve process. Behind several replicas the request must reach the process that rendered the page. The data URL does not carry the query parameters of the route, only a hash of the content. So a proxy that sets a parameter for the viewer does not restrict it: whoever knows the URL of a body gets that body. `inline` has no such limits, but the page is larger.
+With `url`, the browser loads each DataSet and DataSource with its own request to `/__bino/data/`. The response is sent with `Cache-Control: private, no-store`. The data of a page can be read for 5 minutes after the page was last sent, while the page is among the 100 pages that the serve process sent last. This does not depend on `--cache-ttl`. Behind several replicas the request must reach the process that rendered the page. The data URL does not carry the query parameters of the route, only a hash of the content. So a proxy that sets a parameter for the viewer does not restrict it: whoever knows the URL of a body gets that body. `inline` has no such limits, but the page is larger.
 
 ## How it works
 
 1. **Loads configuration** - reads all manifests from the work directory, once at startup. A changed manifest needs a restart.
-2. **Validates routes** - ensures the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist.
+2. **Validates routes** - checks that the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist. serve does not start with a wrong `default`, an `options.dataset` that names no `DataSet`, or a route on a path that the server uses itself. See [Validation](/reference/live-report-artefact/#validation).
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
 4. **Nvigation** - enables smooth client-side navigation without full page reloads.
+
+## How old a page can be
+
+`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last.
+
+## Images and fonts
+
+The file of an [Asset](/reference/asset/) is served at `/assets/files/<name>`, a font at `/assets/fonts/<name>`. When an Asset takes a query parameter, for example in its `localPath`, or when constraints pick one of several Assets with the same name, each file has an address of its own with a generated name. Each viewer then gets the images that belong to the page. Refer to such an Asset by its name and do not write out its address: the one with the plain name has the same file for all viewers. The routes count in the order of their paths, with the default values of their parameters: it is the file of the last route whose constraints allow the Asset, also when that page does not show it. The files for the defaults are there from the start, if the page renders at startup. A file for another value is there once the serve process has rendered a page with this value. Behind several replicas the request must reach a process that did.
 
 ## Data sent to the browser
 
@@ -168,6 +178,7 @@ Set default values for serve flags in your project's `bino.toml`:
 port = 8080
 live = "sales-dashboard"
 log-sql = true
+cache-ttl = "10m"
 ```
 
 ## Environment Variables via bino.toml
@@ -179,6 +190,8 @@ Set environment variables for serve in `bino.toml`:
 BNR_MAX_QUERY_ROWS = "100000"
 DATABASE_URL = "postgres://localhost/prod"
 ```
+
+`BNR_MAX_QUERY_ROWS` (default `100000`) and `BNR_MAX_QUERY_DURATION_MS` (default `60000`) limit every DataSet query. They also limit a DataSource that a component binds directly with `$name` and that is read with a query: files, databases, gateways, and a plugin that returns SQL. Rows of `type: inline` and rows that a plugin returns itself have no limit. Going over a limit is an error. The rows are never cut off.
 
 ## Examples
 
@@ -232,6 +245,10 @@ The service worker caches the static engine assets (scripts, styles, fonts) so a
 
 The browser re-fetches `sw.js` in the background when the app is opened. A changed worker installs, activates immediately, and takes control of the running app - no relaunch needed - dropping caches from older engine versions, so updated engine assets roll out without user action.
 
+## Headers and framing
+
+Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. `bino serve` answers `GET` and `HEAD`. Every other method gets `405`. `bino serve` sends no header about framing, because live pages are embedded in other sites on purpose. The proxy in front of it decides who may show a page in a frame, for example with `Content-Security-Policy: frame-ancestors https://intranet.example.com`.
+
 ## Health check
 
 `GET /healthz` returns `200` with the body `ok` and requires no authentication. It reports that the
@@ -241,6 +258,10 @@ Use it for container health checks and Kubernetes probes.
 ```bash
 curl -fsS http://localhost:8080/healthz
 ```
+
+## Stopping the server
+
+On `SIGTERM` or Ctrl+C, `bino serve` takes no new requests and gives running ones 25 seconds to finish. Then it cancels them, logs a warning and exits with code 0. While it waits, it says so in the log. A second `SIGTERM` or Ctrl+C cancels them at once. Kubernetes waits 30 seconds by default, which is enough. `docker stop` and Compose wait only 10: use `docker stop -t 30`, or `stop_grace_period: 30s` in the Compose file.
 
 ## Comparison with preview
 

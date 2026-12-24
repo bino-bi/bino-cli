@@ -3,7 +3,9 @@ package config
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -201,6 +203,18 @@ var ReservedLiveRoutePaths = map[string]struct{}{
 	"/sw.js":                {},
 }
 
+// reservedLiveRoute reports whether the server of `bino serve` answers path
+// itself, so a route there never renders.
+func reservedLiveRoute(path string) bool {
+	if path == "/healthz" {
+		return true
+	}
+	// With the slash also /assets counts, the server redirects it to /assets/.
+	return slices.ContainsFunc([]string{"/assets/", "/cdn/", "/plugins/", "/__"}, func(prefix string) bool {
+		return strings.HasPrefix(path+"/", prefix)
+	})
+}
+
 // AssetInfo describes an Asset document for LiveReportArtefact validation.
 type AssetInfo struct {
 	// Type is the Asset's spec.type.
@@ -212,14 +226,17 @@ type AssetInfo struct {
 // ValidateLiveArtefact validates a LiveReportArtefact spec.
 // It checks:
 //   - Root route "/" is present
-//   - All route paths are unique, valid, and not reserved for PWA serving
+//   - All route paths are unique, valid, and not reserved for PWA serving or
+//     the server's own paths
 //   - Each route has either artifact or layoutPages (not both, not neither)
-//   - All referenced artifacts and layoutPages exist
+//   - All referenced artifacts, layoutPages and DataSets of options exist
+//   - Each default of a query param is a value that a request could send
 //   - PWA icons reference existing Asset documents of spec.type "image"
 //     backed by a source.localPath
 //
+// Of several mistakes it reports the first one, in the order of the route paths.
 // assets maps Asset document names to their validation-relevant fields.
-func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNames map[string]struct{}, assets map[string]AssetInfo) error {
+func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNames, dataSetNames map[string]struct{}, assets map[string]AssetInfo) error {
 	spec := live.Spec
 
 	// Check for mandatory root route
@@ -234,7 +251,8 @@ func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNam
 	}
 
 	// Validate each route
-	for path, route := range spec.Routes {
+	for _, path := range slices.Sorted(maps.Keys(spec.Routes)) {
+		route := spec.Routes[path]
 		// Validate route path format
 		if path == "" {
 			return fmt.Errorf("LiveReportArtefact %q: empty route path", live.Document.Name)
@@ -244,6 +262,9 @@ func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNam
 		}
 		if _, reserved := ReservedLiveRoutePaths[path]; reserved {
 			return fmt.Errorf("LiveReportArtefact %q: route path %q is reserved for PWA serving", live.Document.Name, path)
+		}
+		if reservedLiveRoute(path) {
+			return fmt.Errorf("LiveReportArtefact %q: route path %q is reserved, bino serve uses it itself", live.Document.Name, path)
 		}
 
 		// Check that exactly one of artefact or layoutPages is set
@@ -280,16 +301,8 @@ func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNam
 			}
 		}
 
-		// Validate query param names are unique within this route
-		paramNames := make(map[string]struct{}, len(route.QueryParams))
-		for _, p := range route.QueryParams {
-			if p.Name == "" {
-				return fmt.Errorf("LiveReportArtefact %q: route %q has query param with empty name", live.Document.Name, path)
-			}
-			if _, ok := paramNames[p.Name]; ok {
-				return fmt.Errorf("LiveReportArtefact %q: route %q has duplicate query param name %q", live.Document.Name, path, p.Name)
-			}
-			paramNames[p.Name] = struct{}{}
+		if err := validateLiveQueryParams(live.Document.Name, path, route.QueryParams, dataSetNames); err != nil {
+			return err
 		}
 	}
 
@@ -310,6 +323,35 @@ func ValidateLiveArtefact(live LiveArtefact, artifacts []Artifact, layoutPageNam
 		}
 	}
 
+	return nil
+}
+
+// validateLiveQueryParams checks the params of one route: their names, their
+// defaults and the DataSets of their options.
+func validateLiveQueryParams(liveName, path string, params []LiveQueryParamSpec, dataSetNames map[string]struct{}) error {
+	// Validate query param names are unique within this route
+	paramNames := make(map[string]struct{}, len(params))
+	for _, p := range params {
+		if p.Name == "" {
+			return fmt.Errorf("LiveReportArtefact %q: route %q has query param with empty name", liveName, path)
+		}
+		if _, ok := paramNames[p.Name]; ok {
+			return fmt.Errorf("LiveReportArtefact %q: route %q has duplicate query param name %q", liveName, path, p.Name)
+		}
+		paramNames[p.Name] = struct{}{}
+
+		if p.Default != nil && *p.Default != "" {
+			subject := fmt.Sprintf("LiveReportArtefact %q: wrong default on route %q", liveName, path)
+			if err := validateParamValue(subject, p.Name, *p.Default, ValueCheckSpec(p)); err != nil {
+				return err
+			}
+		}
+		if dataSetNames != nil && p.Options != nil && p.Options.Dataset != "" {
+			if _, ok := dataSetNames[p.Options.Dataset]; !ok {
+				return fmt.Errorf("LiveReportArtefact %q: route %q takes the options of query param %q from unknown DataSet %q", liveName, path, p.Name, p.Options.Dataset)
+			}
+		}
+	}
 	return nil
 }
 
@@ -505,6 +547,25 @@ func CheckParamValue(subject, paramName, value string, def LayoutPageParamSpec) 
 	}
 
 	return nil
+}
+
+// ValueCheckSpec adapts a query param to the spec CheckParamValue takes.
+// Both ends of a number_range are plain numbers.
+func ValueCheckSpec(p LiveQueryParamSpec) LayoutPageParamSpec {
+	spec := LayoutPageParamSpec{Type: p.Type}
+	if p.Type == "number_range" {
+		spec.Type = "number"
+	}
+	if p.Options != nil {
+		spec.Options = &LayoutPageParamOptions{Min: p.Options.Min, Max: p.Options.Max}
+		// The sidebar offers the dataset rows when a dataset is set, so the static items are not the valid set.
+		if p.Options.Dataset == "" {
+			for _, item := range p.Options.Items {
+				spec.Options.Items = append(spec.Options.Items, LayoutPageParamOptionItem(item))
+			}
+		}
+	}
+	return spec
 }
 
 // containsVarReference checks if a string contains ${VAR} syntax.

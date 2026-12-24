@@ -64,6 +64,10 @@ type CollectOptions struct {
 	// read, but for those that the SQL of a bound plugin source names. Nil
 	// means all.
 	Bound func(name string) bool
+
+	// QueryLimits applies the limits of a DataSet query, BNR_MAX_QUERY_ROWS and
+	// BNR_MAX_QUERY_DURATION_MS, to every source that is read from DuckDB.
+	QueryLimits bool
 }
 
 // pluginExprResult is a plugin result that needs DuckDB to resolve.
@@ -203,6 +207,8 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 	}
 	diags = append(diags, viewDiags...)
 
+	limits := queryLimits(opts)
+
 	// Query each view to get the data (skip ones that failed to create)
 	db := session.DB()
 
@@ -217,7 +223,7 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 			return results, diags, err
 		}
 
-		data, err := QueryView(ctx, db, session, ds.name)
+		data, err := queryViewWithin(ctx, db, session, ds.name, limits)
 		if err != nil {
 			diags = append(diags, diagnostic(ds.name, "query", err))
 			continue
@@ -239,7 +245,7 @@ func Collect(ctx context.Context, docs []config.Document, opts *CollectOptions) 
 		if !bound(pe.name) {
 			continue
 		}
-		data, err := QueryView(ctx, db, session, pe.name)
+		data, err := queryViewWithin(ctx, db, session, pe.name, limits)
 		if err != nil {
 			diags = append(diags, diagnostic(pe.name, "plugin-expression-query", err))
 			continue

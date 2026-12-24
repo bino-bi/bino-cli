@@ -27,7 +27,7 @@ func TestQueryViewInfiniteDatesAndTimestamps(t *testing.T) {
 	if _, err := session.DB().ExecContext(ctx, `CREATE VIEW bounds AS `+infinityRowsSQL); err != nil {
 		t.Fatalf("create view: %v", err)
 	}
-	data, err := QueryView(ctx, session.DB(), nil, "bounds")
+	data, err := QueryView(ctx, session.DB(), nil, "bounds", 0)
 	if err != nil {
 		t.Fatalf("query view: %v", err)
 	}

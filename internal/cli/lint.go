@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,6 +171,13 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 				pluginFindings := lint.RunPluginLinters(ctx, lintDocs, pluginLinters)
 				findings = append(findings, pluginFindings...)
 			}
+			if len(loadErrors) == 0 { // a document that did not load is no missing reference
+				var serveEnv map[string]string
+				if cfgErr == nil {
+					serveEnv = projectCfg.Serve.Env.Values
+				}
+				findings = append(findings, serveFindings(ctx, projectRoot, documents, kindProvider, serveEnv)...)
+			}
 			findings = runner.Apply(findings)
 
 			out.StepDone(fmt.Sprintf("Checked %d rule(s)", len(runner.Rules())), time.Since(lintStart))
@@ -326,6 +335,92 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 		findings = append(findings, lint.Finding{
 			RuleID:  "manifest-load",
 			Message: err.Error(),
+		})
+	}
+	return findings
+}
+
+// serveFindings returns the liveArtefactFindings of a project with the variables
+// that `bino serve` gets from serveEnv, the [serve.env] table of bino.toml. docs
+// was loaded without them.
+func serveFindings(ctx context.Context, projectRoot string, docs []config.Document, provider config.KindProvider, serveEnv map[string]string) []lint.Finding {
+	hasLive := slices.ContainsFunc(docs, func(doc config.Document) bool { return doc.Kind == "LiveReportArtefact" })
+	if len(serveEnv) > 0 && hasLive {
+		var added []string
+		for name := range serveEnv {
+			if _, ok := os.LookupEnv(name); !ok {
+				added = append(added, name)
+			}
+		}
+		pathutil.CommandEnv{Values: serveEnv}.Apply(nil)
+		defer func() {
+			for _, name := range added {
+				os.Unsetenv(name) //nolint:errcheck // best effort, like Apply
+			}
+		}()
+		var err error
+		if docs, err = config.LoadDirWithOptions(ctx, projectRoot, config.LoadOptions{KindProvider: provider}); err != nil {
+			findings := schemaFindingsFromErrors([]error{err})
+			for i := range findings {
+				f := &findings[i]
+				f.RuleID, f.Severity = "live-artefact-invalid", "error"
+				f.Message = "the project does not load with the values of [serve.env]: " + f.Message
+				if f.File == "" {
+					f.File, f.DocIdx = errorSource(err)
+				}
+			}
+			return findings
+		}
+	}
+	return liveArtefactFindings(ctx, docs, provider)
+}
+
+// liveArtefactFindings reports each LiveReportArtefact that `bino serve` does
+// not start. It is not a lint.Rule because lint often runs without the
+// environment of the server, and a lint.Document does not tell what is missing.
+func liveArtefactFindings(ctx context.Context, docs []config.Document, provider config.KindProvider) []lint.Finding {
+	finding := func(doc config.Document, err error) lint.Finding {
+		return lint.Finding{RuleID: "live-artefact-invalid", Message: err.Error(), File: doc.File, DocIdx: doc.Position, Severity: "error"}
+	}
+	liveArtefacts, err := config.CollectLiveArtefacts(docs)
+	if err != nil {
+		file, position := errorSource(err)
+		return []lint.Finding{finding(config.Document{File: file, Position: position}, err)}
+	}
+	artifacts, err := config.CollectArtefacts(docs)
+	if err != nil {
+		return nil //nolint:nilerr // two of the same name, a load error already
+	}
+
+	var findings []lint.Finding
+	for _, live := range liveArtefacts {
+		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider)...)
+		if config.LiveCheckNeedsServer(live.Document) {
+			continue
+		}
+		if err := validateLiveArtefact(live, artifacts, docs); err != nil {
+			findings = append(findings, finding(live.Document, err))
+		}
+	}
+	return findings
+}
+
+// undeclaredParamFindings reports what stops the start of `bino serve` when the
+// environment of the server has no value for it.
+func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) []lint.Finding {
+	undeclared, err := undeclaredParams(ctx, live, docs, provider)
+	if err != nil {
+		return nil //nolint:nilerr // the text of a missing environment variable can be a part of the YAML
+	}
+	var findings []lint.Finding
+	for _, u := range undeclared {
+		findings = append(findings, lint.Finding{
+			RuleID: "live-artefact-undeclared-param",
+			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%s} and does not declare it. %s. "+
+				"A variable that only the server has counts too, but lint does not see it", u.route, live.Document.Name, u.name, undeclaredParamHint),
+			File:     u.file,
+			DocIdx:   u.position,
+			Severity: "warning",
 		})
 	}
 	return findings

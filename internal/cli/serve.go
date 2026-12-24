@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -19,8 +20,10 @@ import (
 	"bino.bi/bino/internal/hooks"
 	"bino.bi/bino/internal/httpserver"
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
@@ -29,7 +32,10 @@ import (
 	"bino.bi/bino/pkg/duckdb"
 )
 
-const defaultServePort = 8080
+const (
+	defaultServePort     = 8080
+	defaultServeCacheTTL = 5 * time.Minute
+)
 
 // defaultServeDataMode differs from preview and build: a served page carries
 // its rows itself, so it does not depend on a second request.
@@ -43,12 +49,14 @@ const defaultServeDataMode = render.DataModeInline
 //   - Serves a single LiveReportArtefact with navigation
 func newServeCommand() *cobra.Command { //nolint:gocognit // grandfathered complexity - refactor before extending
 	var (
-		port     int
-		workdir  string
-		live     string
-		logSQL   bool
-		addr     string
-		dataMode string
+		port           int
+		workdir        string
+		live           string
+		logSQL         bool
+		addr           string
+		dataMode       string
+		dataValidation string
+		cacheTTL       time.Duration
 	)
 
 	cmd := &cobra.Command{
@@ -77,16 +85,21 @@ Environment knobs:
 				return err
 			}
 			if env.PluginManager != nil {
-				defer env.PluginManager.ShutdownAll(ctx)
+				// A page that still renders after the stop signal needs them.
+				env.PluginManager.OutliveContext()
+				defer stopServePlugins(ctx, env.PluginManager)
 			}
 
 			port = env.Resolver.ResolveInt("port", "port", port)
 			logSQL = env.Resolver.ResolveBool("log-sql", "log-sql", logSQL)
 			live = env.Resolver.ResolveString("live", "live", live)
-			dataMode = env.Resolver.ResolveString("data-mode", "data-mode", dataMode)
-			resolvedDataMode, err := resolveServeDataMode(dataMode)
+			resolvedDataMode, dataValidationMode, err := resolveServeModes(env.Resolver, dataMode, dataValidation)
 			if err != nil {
-				return RuntimeError(err)
+				return err
+			}
+
+			if cacheTTL, err = resolveServeCacheTTL(env.Resolver, cacheTTL); err != nil {
+				return err
 			}
 
 			// Determine listen address
@@ -160,22 +173,8 @@ Environment knobs:
 				return ConfigError(err)
 			}
 
-			// Collect LayoutPage names for validation
-			layoutPageNames := make(map[string]struct{})
-			for _, doc := range docs {
-				if doc.Kind == "LayoutPage" {
-					layoutPageNames[doc.Name] = struct{}{}
-				}
-			}
-
-			// Collect Asset info for PWA icon validation
-			assetInfos, err := collectAssetInfos(docs)
-			if err != nil {
-				return ConfigError(err)
-			}
-
 			// Validate the live artifact
-			if err := config.ValidateLiveArtefact(*liveArtefact, artifacts, layoutPageNames, assetInfos); err != nil {
+			if err := validateLiveArtefact(*liveArtefact, artifacts, docs); err != nil {
 				return ConfigError(err)
 			}
 
@@ -265,6 +264,8 @@ Environment knobs:
 				HostService:        serveHostSvcRef,
 				Server:             server,
 				PWA:                pwaContent,
+				DataValidation:     dataValidationMode,
+				CacheTTL:           cacheTTL,
 			})
 			if err != nil {
 				return ConfigError(err)
@@ -273,7 +274,7 @@ Environment knobs:
 			if routeSetup.RootContent != nil {
 				server.SetContentFunc(routeSetup.RootContent)
 			}
-			serveAssets := collectServeAssets(ctx, logger, *liveArtefact, artefactMap, env.ProjectRoot, docs, env.EngineVersion, sharedSession, servePluginOpts, servePostRenderHook, servePostDatasetHook)
+			serveAssets := routeSetup.collectAssets(ctx)
 			if pwaContent != nil {
 				// Icons referenced only by the pwa block are not harvested by
 				// the pre-render pass above, so register them explicitly.
@@ -299,18 +300,38 @@ Environment knobs:
 	cmd.Flags().StringVar(&addr, "addr", "", "Full listen address (overrides --port, e.g. 0.0.0.0:8080)")
 	cmd.Flags().StringVar(&dataMode, "data-mode", defaultServeDataMode,
 		"Dataset/datasource delivery: 'inline' embeds gzip+base64 in the HTML (default), 'url' fetches data via HTTP from the bino server")
+	cmd.Flags().StringVar(&dataValidation, "data-validation", "warn",
+		"Data validation mode: 'fail' answers with an error page, 'warn' logs and continues, 'off' skips validation")
+	cmd.Flags().DurationVar(&cacheTTL, "cache-ttl", defaultServeCacheTTL,
+		"How old a rendered page may be to answer another request, e.g. 30s or 1h. 0 renders the page for every request")
 
 	return cmd
+}
+
+// serveShutdownTimeout leaves time to end before the 30 seconds that
+// Kubernetes gives a pod by default.
+const serveShutdownTimeout = 25 * time.Second
+
+// stopServePlugins ends the plugins after the last request. The stop signal has
+// ended ctx by then. The time is short, because all of it must fit into the 30
+// seconds of serveShutdownTimeout.
+func stopServePlugins(ctx context.Context, plugins *plugin.Manager) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	plugins.ShutdownAll(ctx)
 }
 
 // serveServerConfig is the HTTP server configuration of serve. Its pages and
 // data bodies are one viewer's result, so no cache may store them.
 func serveServerConfig(addr, cacheDir string, logger logx.Logger) httpserver.Config {
 	return httpserver.Config{
-		ListenAddr: addr,
-		CacheDir:   cacheDir,
-		Logger:     logger,
-		NoStore:    true,
+		ListenAddr:      addr,
+		CacheDir:        cacheDir,
+		Logger:          logger,
+		NoStore:         true,
+		Public:          true,
+		Command:         "serve",
+		ShutdownTimeout: serveShutdownTimeout,
 	}
 }
 
@@ -319,6 +340,11 @@ type serveRequest struct {
 	cfg       *serveRouteConfig
 	templates *config.RequestTemplates
 	cache     *serveRenderCache
+	// turn has room for the one request that uses the shared DuckDB session:
+	// renders execute ATTACH and CREATE OR REPLACE VIEW with request-scoped
+	// ${VAR} values, so concurrent renders would race on session bookkeeping
+	// and could read another request's views. See pkg/duckdb.Session docs.
+	turn      chan struct{}
 	routePath string
 	routeSpec config.LiveRouteSpec
 }
@@ -334,52 +360,96 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	if !validation.IsValid() {
 		return r.form(ctx, reqInfo, validation.MissingNames)
 	}
-	page := func(entry *serveRenderEntry, docs []config.Document) ([]byte, string, error) {
-		constraintCtx, err := r.optionContext(docs)
-		if err != nil {
-			return nil, "", err
-		}
-		return serve.BuildHTML(ctx, entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, cfg.Workdir, docs, constraintCtx, cfg.Session), serveContentType, nil
-	}
-
-	key := cacheKey(validation.Params)
-	if entry, ok := r.cache.Get(key); ok {
-		docs, err := r.optionDocs(ctx, validation.Values)
-		if err != nil {
-			return nil, "", err
-		}
-		return page(entry, docs)
-	}
-
-	docs, err := r.runDocs(ctx, validation.Values)
-	var result pipeline.FrameRenderResult
-	if err == nil {
-		if cfg.HostService != nil {
-			hostDocs, err := config.WithValues(docs, validation.Values)
-			if err != nil {
-				return nil, "", err
-			}
-			cfg.HostService.SetDocuments(plugin.DocumentsFromConfig(hostDocs))
-		}
-		result, err = r.draw(ctx, docs, validation.Values, pipeline.FrameRenderOptions{
-			QueryLogger:        cfg.QueryLogger,
-			EngineVersion:      cfg.EngineVersion,
-			Session:            cfg.Session,
-			PluginOptions:      cfg.PluginOptions,
-			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
-			PostDatasetHook:    cfg.PostDatasetHook,
-		})
-		if err == nil {
-			err = result.DataErr
-		}
-	}
+	entry, err := r.load(ctx, cacheKey(validation.Params), validation.Values, true)
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
 		return r.form(ctx, reqInfo, refused.Names)
 	}
 	if err != nil {
-		cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
+		if ctx.Err() == nil { // a canceled render has not failed
+			cfg.Logger.Errorf("Render failed for route %s: %v", r.routePath, err)
+		}
 		return nil, "", err
+	}
+	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options), serveContentType, nil
+}
+
+// load returns the select options for the values of a request, and the page
+// when withPage is set. What the cache has is there at once. For anything else
+// the request waits for its turn, or until another request has loaded the same.
+func (r *serveRequest) load(ctx context.Context, key string, values config.QueryValues, withPage bool) (*serveRenderEntry, error) {
+	came := time.Now()
+	stored, leave := r.cache.wait(key, came) // before Get, or a page stored in between is missed
+	defer leave()
+	if entry, ok := r.cache.Get(key, came); ok && len(entry.options.Failed) == 0 {
+		return entry, nil
+	}
+	docs, err := r.fill(ctx, values) // a refused value does not wait
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case r.turn <- struct{}{}:
+		defer func() { <-r.turn }()
+	case entry := <-stored:
+		return entry, nil
+	case <-ctx.Done():
+	}
+	if err := ctx.Err(); err != nil { // the visitor is gone
+		return nil, err
+	}
+	cached, ok := r.cache.Get(key, came)
+	if ok && len(cached.options.Failed) == 0 {
+		return cached, nil
+	}
+
+	entry := &serveRenderEntry{readAt: time.Now()}
+	if err := r.startRun(ctx, docs); err != nil {
+		return nil, err
+	}
+	if ok {
+		*entry = *cached // only its options failed
+	} else if withPage {
+		if err := r.render(ctx, docs, values, entry); err != nil {
+			return nil, err
+		}
+	}
+	constraintCtx, err := r.optionContext(docs)
+	if err != nil {
+		return nil, err
+	}
+	entry.options = serve.ResolveDatasetOptions(ctx, r.cfg.Workdir, docs, constraintCtx, r.routeSpec, r.cfg.Session)
+	if err := ctx.Err(); err != nil { // a canceled render can have gaps
+		return nil, err
+	}
+	r.cache.Set(key, entry)
+	return entry, nil
+}
+
+// render puts the page into entry. docs are the documents with values.
+func (r *serveRequest) render(ctx context.Context, docs []config.Document, values config.QueryValues, entry *serveRenderEntry) error {
+	cfg := r.cfg
+	if cfg.HostService != nil {
+		hostDocs, err := config.WithValues(docs, values)
+		if err != nil {
+			return err
+		}
+		cfg.HostService.SetDocuments(plugin.DocumentsFromConfig(hostDocs))
+	}
+	result, err := r.draw(ctx, docs, values, pipeline.FrameRenderOptions{
+		QueryLogger:        cfg.QueryLogger,
+		EngineVersion:      cfg.EngineVersion,
+		DataValidation:     cfg.DataValidation,
+		Session:            cfg.Session,
+		PluginOptions:      cfg.PluginOptions,
+		PostRenderHTMLHook: cfg.PostRenderHTMLHook,
+		PostDatasetHook:    cfg.PostDatasetHook,
+	})
+	if err != nil {
+		return err
+	}
+	if result.DataErr != nil {
+		return result.DataErr
 	}
 	diagnostics := cfg.Logger.Channel("datasource")
 	if r.routeSpec.Artifact != "" {
@@ -387,16 +457,13 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	}
 	pipeline.LogDiagnostics(diagnostics, result.Diagnostics)
 
-	entry := &serveRenderEntry{
-		frameHTML:   serve.WithStyles(result.FrameHTML),
-		contextHTML: result.ContextHTML,
-		assets:      result.LocalAssets,
-		emitted:     result.EmittedData,
+	entry.frameHTML = serve.WithStyles(result.FrameHTML)
+	entry.contextHTML = result.ContextHTML
+	if cfg.Server != nil {
+		cfg.Server.AddLocalAssets(pipeline.ConvertLocalAssets(result.LocalAssets))
 	}
-	if ctx.Err() == nil { // a canceled render can have gaps
-		r.cache.Set(key, entry)
-	}
-	return page(entry, docs)
+	entry.emitted = result.EmittedData
+	return nil
 }
 
 // form returns the parameter form. names are the params without a usable
@@ -412,47 +479,49 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 				delete(query, p.Name+"_max")
 			}
 		}
-		// The options of a select can depend on the values that are left.
-		docs, err := r.optionDocs(ctx, serve.ValidateAndMergeQueryParams(r.routeSpec, query).Values)
-		var refused *config.RefusedValueError
-		if errors.As(err, &refused) {
-			names = refused.Names
-			continue
+		var options serve.DatasetOptions
+		if r.hasOptionSets() {
+			// The options of a select can depend on the values that are left.
+			left := serve.ValidateAndMergeQueryParams(r.routeSpec, query)
+			entry, err := r.load(ctx, buildCacheKey("form "+r.routePath, left.Params), left.Values, false)
+			var refused *config.RefusedValueError
+			if errors.As(err, &refused) {
+				names = refused.Names
+				continue
+			}
+			if err != nil {
+				return nil, "", err
+			}
+			options = entry.options
 		}
-		if err != nil {
-			return nil, "", err
-		}
-		constraintCtx, err := r.optionContext(docs)
-		if err != nil {
-			return nil, "", err
-		}
-		options := serve.ResolveDatasetOptions(ctx, r.cfg.Workdir, docs, constraintCtx, r.routeSpec, r.cfg.Session)
 		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, options, r.cfg.EngineVersion), serveContentType, nil
 	}
 }
 
-// optionDocs returns the documents to resolve the select options of the route
-// with. Only options that come from a DataSet need the values of the request.
-func (r *serveRequest) optionDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
-	for _, p := range r.routeSpec.QueryParams {
-		if p.Options != nil && p.Options.Dataset != "" {
-			return r.runDocs(ctx, values)
-		}
-	}
-	return r.cfg.BaseDocs, nil
+// hasOptionSets reports whether a select of the route takes its options from a
+// DataSet.
+func (r *serveRequest) hasOptionSets() bool {
+	return slices.ContainsFunc(r.routeSpec.QueryParams, func(p config.LiveQueryParamSpec) bool {
+		return p.Options != nil && p.Options.Dataset != ""
+	})
 }
 
-// runDocs returns the documents of fill for a run on the shared session.
-func (r *serveRequest) runDocs(ctx context.Context, values config.QueryValues) ([]config.Document, error) {
+// startRun prepares the shared session for a run with docs, the result of fill.
+func (r *serveRequest) startRun(ctx context.Context, docs []config.Document) error {
 	// What this request does not have can be there from the last run.
 	if err := datasource.Unregister(ctx, r.cfg.Session, r.cfg.lastRun); err != nil {
-		return nil, err
+		return err
 	}
-	docs, err := r.fill(ctx, values)
-	if err == nil {
-		r.cfg.lastRun = docs
+	r.cfg.lastRun = docs
+	if !slices.ContainsFunc(docs, func(doc config.Document) bool {
+		return doc.Kind == "ConnectionSecret" && (doc.VariesByRequest() || len(doc.Constraints) > 0)
+	}) {
+		return nil
 	}
-	return docs, err
+	// The cache for remote files knows the address and the ETag or date of a
+	// file, but not the secret it was read with.
+	_, err := r.cfg.Session.DB().ExecContext(ctx, "SET enable_external_file_cache = false")
+	return err
 }
 
 // fill returns the documents with the values of a request to the route.
@@ -513,12 +582,18 @@ type serveRouteConfig struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	PostDatasetHook    func(ctx context.Context, datasets []pipeline.DatasetPayload) error
 	HostService        *plugin.BinoHostServer
-	// Server serves the dataset/datasource payloads of the rendered pages
-	// when the renderer runs in url mode. May be nil in inline mode.
+	// Server serves the asset files of the rendered pages, and their
+	// dataset/datasource payloads when the renderer runs in url mode. May be
+	// nil in inline mode.
 	Server *httpserver.Server
 	// PWA holds the generated manifest and service worker; nil when the
 	// artefact has no spec.pwa block.
 	PWA *serve.PWAContent
+	// DataValidation is the --data-validation mode.
+	DataValidation dataset.DataValidationMode
+	// CacheTTL is how old a page may be to answer another request. Zero means
+	// that no page is used again.
+	CacheTTL time.Duration
 
 	// lastRun are the documents of the last run on Session. A name in them can
 	// hold a request value.
@@ -529,6 +604,7 @@ type serveRouteConfig struct {
 type serveRouteSetup struct {
 	RouteMap    map[string]httpserver.ContentFunc
 	RootContent httpserver.ContentFunc // nil if "/" not in routes
+	requests    map[string]*serveRequest
 }
 
 // setupServeRoutes builds the route map and root content function from a LiveReportArtefact.
@@ -538,21 +614,16 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.lastRun = cfg.BaseDocs // the run that collects the assets at the start
-	renderCache := newServeRenderCache()
+	renderCache := newServeRenderCache(cfg.CacheTTL)
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
 	}
 	routeMap := make(map[string]httpserver.ContentFunc)
-
-	// renderMu serializes request handling across the shared DuckDB session:
-	// renders execute ATTACH and CREATE OR REPLACE VIEW with request-scoped
-	// ${VAR} values, so concurrent renders would race on session bookkeeping
-	// and could read another request's views. See pkg/duckdb.Session docs.
-	var renderMu sync.Mutex
+	requests := make(map[string]*serveRequest)
+	turn := make(chan struct{}, 1)
 
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
-		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, routePath: path, routeSpec: route}
+		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, turn: turn, routePath: path, routeSpec: route}
 		answer := request.layoutPages
 		if route.Artifact != "" {
 			if _, ok := cfg.ArtefactMap[route.Artifact]; !ok {
@@ -560,13 +631,12 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 			}
 			answer = request.artefact
 		}
+		requests[path] = request
 		routeMap[path] = func(reqCtx context.Context) ([]byte, string, error) {
 			reqCtx = logx.WithLogger(reqCtx, cfg.Logger)
 			if err := cfg.HookRunner.Run(reqCtx, "pre-request", cfg.HookEnv); err != nil {
 				return nil, "", err
 			}
-			renderMu.Lock()
-			defer renderMu.Unlock()
 			return answer(reqCtx)
 		}
 	}
@@ -580,7 +650,33 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 		routeMap["/sw.js"] = httpserver.StaticContent(cfg.PWA.ServiceWorker, "text/javascript; charset=utf-8")
 	}
 
-	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"]}, nil
+	return &serveRouteSetup{RouteMap: routeMap, RootContent: routeMap["/"], requests: requests}, nil
+}
+
+// resolveServeModes reads --data-mode and --data-validation, from the flag or
+// from bino.toml.
+func resolveServeModes(r *pathutil.ArgResolver, dataMode, dataValidation string) (string, dataset.DataValidationMode, error) {
+	data, err := resolveServeDataMode(r.ResolveString("data-mode", "data-mode", dataMode))
+	if err != nil {
+		return "", "", RuntimeError(err)
+	}
+	validation, err := resolveDataValidationMode(r.ResolveString("data-validation", "data-validation", dataValidation))
+	if err != nil {
+		return "", "", ConfigError(err)
+	}
+	return data, validation, nil
+}
+
+// resolveServeCacheTTL reads --cache-ttl, from the flag or from bino.toml.
+func resolveServeCacheTTL(r *pathutil.ArgResolver, flag time.Duration) (time.Duration, error) {
+	ttl, err := r.ResolveDuration("cache-ttl", "cache-ttl", flag)
+	if err != nil {
+		return 0, ConfigError(err)
+	}
+	if ttl < 0 {
+		return 0, ConfigErrorf("cache-ttl must not be negative, got %s", ttl)
+	}
+	return ttl, nil
 }
 
 // resolveServeDataMode validates the --data-mode value of serve. An empty
@@ -612,6 +708,25 @@ func applyServeDataMode(opts *render.PluginOptions, resolvedDataMode string) *re
 	return opts
 }
 
+// validateLiveArtefact checks live against docs, the documents of the project.
+// serve does not start when it fails, and lint reports it.
+func validateLiveArtefact(live config.LiveArtefact, artifacts []config.Artifact, docs []config.Document) error {
+	layoutPageNames, dataSetNames := make(map[string]struct{}), make(map[string]struct{})
+	for _, doc := range docs {
+		switch doc.Kind {
+		case "LayoutPage":
+			layoutPageNames[doc.Name] = struct{}{}
+		case "DataSet":
+			dataSetNames[doc.Name] = struct{}{}
+		}
+	}
+	assetInfos, err := collectAssetInfos(docs)
+	if err != nil {
+		return err
+	}
+	return config.ValidateLiveArtefact(live, artifacts, layoutPageNames, dataSetNames, assetInfos)
+}
+
 // collectAssetInfos summarizes the project's Asset documents for
 // ValidateLiveArtefact's PWA icon checks (spec.type and whether the source is
 // a local file).
@@ -640,46 +755,41 @@ func collectAssetInfos(docs []config.Document) (map[string]config.AssetInfo, err
 	return assetInfos, nil
 }
 
-// collectServeAssets pre-renders routes to collect all local assets needed for serving.
-func collectServeAssets(
-	ctx context.Context, logger logx.Logger, liveArtefact config.LiveArtefact,
-	artefactMap map[string]config.Artifact, watchDir string, docs []config.Document,
-	engineVersion string, session *duckdb.Session, pluginOpts *render.PluginOptions,
-	postRenderHook func(context.Context, []byte) ([]byte, error),
-	postDatasetHook func(context.Context, []pipeline.DatasetPayload) error,
-) []httpserver.LocalAsset {
-	allAssets := make([]httpserver.LocalAsset, 0)
-	for _, route := range liveArtefact.Spec.Routes {
-		if route.Artifact != "" {
-			art := artefactMap[route.Artifact]
-			renderResult, err := pipeline.RenderArtefactFrameAndContextWithModeAndOptions(ctx, watchDir, docs, art, spec.ModeServe, pipeline.FrameRenderOptions{
-				EngineVersion:      engineVersion,
-				Session:            session,
-				PluginOptions:      pluginOpts,
-				PostRenderHTMLHook: postRenderHook,
-				PostDatasetHook:    postDatasetHook,
+// collectAssets renders each route once, with the defaults of its query
+// parameters, for the local assets of its page. A page that fails here adds its
+// assets with the first request that works.
+func (s *serveRouteSetup) collectAssets(ctx context.Context) []httpserver.LocalAsset {
+	var named, assets []render.LocalAsset
+	for _, path := range slices.Sorted(maps.Keys(s.requests)) {
+		r := s.requests[path]
+		values := serve.ValidateAndMergeQueryParams(r.routeSpec, nil).Values
+		docs, err := r.fill(ctx, values)
+		if err == nil {
+			err = r.startRun(ctx, docs)
+		}
+		var result pipeline.FrameRenderResult
+		if err == nil {
+			result, err = r.draw(ctx, docs, values, pipeline.FrameRenderOptions{
+				EngineVersion:      r.cfg.EngineVersion,
+				Session:            r.cfg.Session,
+				PluginOptions:      r.cfg.PluginOptions,
+				PostRenderHTMLHook: r.cfg.PostRenderHTMLHook,
+				PostDatasetHook:    r.cfg.PostDatasetHook,
 			})
-			if err != nil {
-				logger.Warnf("Could not pre-render artefact %s for asset collection: %v", art.Document.Name, err)
-				continue
+		}
+		if err != nil {
+			r.cfg.Logger.Warnf("Could not pre-render route %s for asset collection: %v", path, err)
+			continue
+		}
+		assets = append(assets, result.LocalAssets...)
+		for _, asset := range result.LocalAssets {
+			if asset.NamePath != "" { // a manifest can have this address written out
+				asset.URLPath = asset.NamePath
+				named = append(named, asset)
 			}
-			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
-		} else {
-			renderResult, err := pipeline.RenderPagesFrameAndContext(ctx, watchDir, docs, liveArtefact.Document, liveArtefact.Spec.Language, route.LayoutPages, pipeline.FrameRenderOptions{
-				EngineVersion:      engineVersion,
-				Session:            session,
-				PluginOptions:      pluginOpts,
-				PostRenderHTMLHook: postRenderHook,
-				PostDatasetHook:    postDatasetHook,
-			})
-			if err != nil {
-				logger.Warnf("Could not pre-render layoutPages route for asset collection: %v", err)
-				continue
-			}
-			allAssets = append(allAssets, pipeline.ConvertLocalAssets(renderResult.LocalAssets)...)
 		}
 	}
-	return allAssets
+	return pipeline.ConvertLocalAssets(append(named, assets...)) // the last file of an address counts
 }
 
 // maxServeRenderCacheEntries bounds the render cache. Every distinct
@@ -688,80 +798,162 @@ func collectServeAssets(
 // serve surface.
 const maxServeRenderCacheEntries = 100
 
-// serveRenderCache provides thread-safe caching for rendered content with
-// LRU eviction once maxServeRenderCacheEntries is exceeded.
+// serveDataKeep is how long the data of a page can be read after the page was
+// sent.
+const serveDataKeep = 5 * time.Minute
+
+// serveRenderCache keeps the pages that were sent last, at most
+// maxServeRenderCacheEntries. A page answers other requests until it is older
+// than ttl. After that it stays for its data: in url mode a browser reads the
+// data with a second request, and a newer page can be there by then.
 type serveRenderCache struct {
-	mu    sync.Mutex
-	cache map[string]*list.Element
-	lru   *list.List // front=oldest, back=most recently used
+	ttl     time.Duration
+	mu      sync.Mutex
+	cache   map[string]*list.Element // the newest page of each key
+	lru     *list.List               // front=oldest, back=most recently sent
+	waiting map[*serveWaiter]struct{}
+}
+
+// serveWaiter is a request that waits for a page. A channel for all of them
+// would cost each its place in the queue for the next render.
+type serveWaiter struct {
+	key    string
+	came   time.Time
+	stored chan *serveRenderEntry
 }
 
 // serveRenderCacheItem is the LRU list element value; it stores its own key
 // so eviction can delete the map entry in O(1).
 type serveRenderCacheItem struct {
-	key   string
-	entry *serveRenderEntry
+	key    string
+	entry  *serveRenderEntry
+	sentAt time.Time
 }
 
+// serveRenderEntry is a rendered page with the options of its selects, or only
+// the options for the parameter form. It does not change once it is in the
+// cache, because requests read it without a lock.
 type serveRenderEntry struct {
+	readAt      time.Time // just before the data was read
 	frameHTML   []byte
 	contextHTML []byte
-	assets      []render.LocalAsset
+	options     serve.DatasetOptions
 	// emitted is the set of dataset/datasource bodies the page fetches in url
-	// mode. The data route serves them from here (see data), so a body is
-	// available for as long as the page that points at it is cached.
+	// mode. The data route serves them from here (see data).
 	emitted []render.EmittedData
 }
 
-func newServeRenderCache() *serveRenderCache {
+// body returns a dataset/datasource payload of the page.
+func (e *serveRenderEntry) body(kind, name, hash string) ([]byte, bool) {
+	for _, d := range e.emitted {
+		if d.Kind == kind && d.Name == name && d.Hash == hash {
+			return d.Body, true
+		}
+	}
+	return nil, false
+}
+
+func newServeRenderCache(ttl time.Duration) *serveRenderCache {
 	return &serveRenderCache{
-		cache: make(map[string]*list.Element),
-		lru:   list.New(),
+		ttl:     ttl,
+		cache:   make(map[string]*list.Element),
+		lru:     list.New(),
+		waiting: make(map[*serveWaiter]struct{}),
 	}
 }
 
-func (c *serveRenderCache) Get(key string) (*serveRenderEntry, bool) {
+// answers reports whether the page can answer a request that came at the given
+// time. The age counts up to that time and not to the end of the wait for a
+// turn. So requests that come together share one render, also when it takes
+// longer than ttl.
+func (c *serveRenderCache) answers(entry *serveRenderEntry, came time.Time) bool {
+	return c.ttl > 0 && came.Sub(entry.readAt) <= c.ttl
+}
+
+// wait returns a channel that gets the page of key when another request stores
+// it. The caller calls leave when it does not wait any more.
+func (c *serveRenderCache) wait(key string, came time.Time) (stored <-chan *serveRenderEntry, leave func()) {
+	w := &serveWaiter{key: key, came: came, stored: make(chan *serveRenderEntry, 1)}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting[w] = struct{}{}
+	return w.stored, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.waiting, w)
+	}
+}
+
+// Get returns the page for a request that came at the given time.
+func (c *serveRenderCache) Get(key string, came time.Time) (*serveRenderEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elem, ok := c.cache[key]
 	if !ok {
 		return nil, false
 	}
-	c.lru.MoveToBack(elem)
 	item, _ := elem.Value.(*serveRenderCacheItem)
+	if !c.answers(item.entry, came) {
+		return nil, false
+	}
+	item.sentAt = time.Now()
+	c.lru.MoveToBack(elem)
 	return item.entry, true
 }
 
+// Set stores the page that answers the request now.
 func (c *serveRenderCache) Set(key string, entry *serveRenderEntry) {
+	if c.ttl == 0 && len(entry.emitted) == 0 {
+		return // nobody asks for it again
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if elem, ok := c.cache[key]; ok {
 		item, _ := elem.Value.(*serveRenderCacheItem)
-		item.entry = entry
-		c.lru.MoveToBack(elem)
-		return
+		if !slices.ContainsFunc(item.entry.emitted, func(d render.EmittedData) bool {
+			_, ok := entry.body(d.Kind, d.Name, d.Hash)
+			return !ok
+		}) {
+			c.lru.Remove(elem) // the new page has all of its data
+		}
 	}
-	c.cache[key] = c.lru.PushBack(&serveRenderCacheItem{key: key, entry: entry})
-	for c.lru.Len() > maxServeRenderCacheEntries {
-		oldest := c.lru.Front()
-		item, _ := oldest.Value.(*serveRenderCacheItem)
-		delete(c.cache, item.key)
-		c.lru.Remove(oldest)
+	c.cache[key] = c.lru.PushBack(&serveRenderCacheItem{key: key, entry: entry, sentAt: time.Now()})
+	c.drop()
+	for w := range c.waiting {
+		if w.key == key && c.answers(entry, w.came) && len(entry.options.Failed) == 0 {
+			w.stored <- entry
+			delete(c.waiting, w) // the channel has room for one
+		}
 	}
 }
 
-// data returns the body of a dataset/datasource payload that a cached page
-// references. A page holds few payloads and the cache is small, so it scans,
-// newest page first.
+// drop removes the pages over the limit, and those that are too old for another
+// request and for their data. c.mu is held.
+func (c *serveRenderCache) drop() {
+	var next *list.Element
+	for elem := c.lru.Front(); elem != nil; elem = next {
+		next = elem.Next()
+		item, _ := elem.Value.(*serveRenderCacheItem)
+		if c.lru.Len() > maxServeRenderCacheEntries || time.Since(item.sentAt) > serveDataKeep && time.Since(item.entry.readAt) > c.ttl {
+			c.lru.Remove(elem)
+			if c.cache[item.key] == elem {
+				delete(c.cache, item.key)
+			}
+		}
+	}
+}
+
+// data returns the body of a dataset/datasource payload that a page in the
+// cache references. A page holds few payloads and the cache is small, so it
+// scans, newest page first.
 func (c *serveRenderCache) data(kind, name, hash string) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.drop()
 	for elem := c.lru.Back(); elem != nil; elem = elem.Prev() {
 		item, _ := elem.Value.(*serveRenderCacheItem)
-		for _, e := range item.entry.emitted {
-			if e.Kind == kind && e.Name == name && e.Hash == hash {
-				return e.Body, true
-			}
+		if body, ok := item.entry.body(kind, name, hash); ok {
+			return body, true
 		}
 	}
 	return nil, false

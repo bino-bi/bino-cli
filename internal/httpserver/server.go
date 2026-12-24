@@ -6,13 +6,14 @@
 //
 // The server respects context cancellation at the following points:
 //   - Server.Start() blocks until the context is canceled, then initiates shutdown
-//   - Graceful shutdown waits up to 5 seconds for in-flight requests
+//   - Graceful shutdown waits up to 5 seconds for in-flight requests, or
+//     Config.ShutdownTimeout when it is set
 //   - ContentFunc receives request context for per-request cancellation
 //   - SSE event handlers respect their request context for cleanup
 //   - CDN proxy requests use the request context for upstream fetches
 //
 // When the parent context is canceled:
-//   - httpServer.Shutdown() is called with a 5-second timeout
+//   - httpServer.Shutdown() is called with that timeout
 //   - New requests are rejected
 //   - In-flight requests are allowed to complete within the timeout
 //   - SSE connections are closed when their request context is canceled
@@ -30,10 +31,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"bino.bi/bino/internal/logx"
@@ -143,6 +146,17 @@ type Config struct {
 	// NoStore marks pages and data bodies as one viewer's result: they are
 	// sent with Cache-Control: private, no-store. Only `bino serve` sets it.
 	NoStore bool
+	// Public puts publicHandler in front of every route. Only `bino serve`
+	// sets it.
+	Public bool
+	// Command is the command that runs the server. Its errors begin with it.
+	// Empty means "preview".
+	Command string
+	// ShutdownTimeout is how long Start waits for running requests when its
+	// context ends. After that, or on a second stop signal, it cancels them,
+	// logs a warning and returns nil. Zero waits 5 seconds and then returns an
+	// error.
+	ShutdownTimeout time.Duration
 }
 
 // maxContextCacheEntries limits the number of cached context entries to prevent
@@ -161,6 +175,7 @@ type Server struct {
 	cfg         Config
 	listener    net.Listener
 	httpServer  *http.Server
+	busy        sync.Map // the connections with a running request, see finish
 	httpClient  *http.Client
 	maxCDNBytes int64
 	sse         *SSEHub
@@ -214,6 +229,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = logx.Nop()
 	}
+	if cfg.Command == "" {
+		cfg.Command = "preview"
+	}
 	if cfg.CDNBaseURL == "" {
 		cfg.CDNBaseURL = "https://pub-5000c2eb6ba64ece971b69ce37fed581.r2.dev/"
 	}
@@ -223,7 +241,7 @@ func New(cfg Config) (*Server, error) {
 
 	listener, err := net.Listen("tcp", cfg.ListenAddr) //nolint:noctx // server startup, no context needed for listen
 	if err != nil {
-		return nil, fmt.Errorf("preview: listen on %s: %w", cfg.ListenAddr, err)
+		return nil, fmt.Errorf("%s: listen on %s: %w", cfg.Command, cfg.ListenAddr, err)
 	}
 
 	runtimeCfg := runtimecfg.Current()
@@ -263,8 +281,14 @@ func New(cfg Config) (*Server, error) {
 		mux.Handle("POST /__preview/pdf", cfg.PDFHandler)
 	}
 
+	var handler http.Handler = mux
+	if cfg.Public {
+		handler = publicHandler(mux)
+	}
 	srv.httpServer = &http.Server{
-		Handler: mux,
+		Handler: handler,
+		// Without it net/http answers "OPTIONS *" itself, before publicHandler.
+		DisableGeneralOptionsHandler: cfg.Public,
 		// Slowloris guard: bino serve advertises production use and may bind
 		// non-localhost addresses, so bound the time a client may take to
 		// send its request headers.
@@ -276,6 +300,22 @@ func New(cfg Config) (*Server, error) {
 	}
 	srv.contentFn = StaticContent([]byte("Hello world"), "text/plain; charset=utf-8")
 	return srv, nil
+}
+
+// publicHandler sends two security headers on every response and answers GET
+// and HEAD only. It runs before the mux, which has POST routes for preview.
+// It sets no header about framing: live pages are embedded on purpose.
+func publicHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // URL returns the HTTP base address for the server.
@@ -858,15 +898,37 @@ func (s *Server) evictOldestCacheEntries() {
 	}
 }
 
+// errStopped is the cause of the contexts of requests that Start cancels.
+var errStopped = errors.New("server is stopping")
+
+// silentShutdown is how long Start waits for running requests before it says so.
+// A second signal in this time counts as the first one, because some programs
+// that start others pass a signal on twice.
+const silentShutdown = 100 * time.Millisecond
+
+// canceledRequestWait is how long Start waits for canceled requests to end.
+const canceledRequestWait = 2 * time.Second
+
 // Start begins serving requests until the context is done or an error occurs.
 // When the context is canceled:
 //  1. The server stops accepting new connections
-//  2. A graceful shutdown is initiated with a 5-second timeout
-//  3. In-flight requests are allowed to complete within the timeout
-//  4. If requests don't complete within 5 seconds, they are forcibly terminated
-//
-// Returns nil on graceful shutdown, or an error if shutdown fails.
+//  2. In-flight requests get 5 seconds, or Config.ShutdownTimeout, to complete
+//  3. If they don't, Start returns an error. With Config.ShutdownTimeout it
+//     cancels them, logs a warning and returns nil instead, see finish
 func (s *Server) Start(ctx context.Context) error {
+	requestCtx, cancelRequests := context.WithCancelCause(context.Background())
+	defer cancelRequests(errStopped)
+	s.httpServer.BaseContext = func(net.Listener) context.Context { return requestCtx }
+	if s.cfg.ShutdownTimeout > 0 {
+		s.httpServer.ConnState = func(conn net.Conn, state http.ConnState) {
+			if state == http.StateActive {
+				s.busy.Store(conn, nil)
+			} else {
+				s.busy.Delete(conn)
+			}
+		}
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- s.httpServer.Serve(s.listener)
@@ -879,18 +941,51 @@ func (s *Server) Start(ctx context.Context) error {
 		if s.sse != nil {
 			s.sse.Close()
 		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("preview: shutdown failed: %w", err)
+		if s.cfg.ShutdownTimeout == 0 {
+			if err := s.shutdown(context.Background(), 5*time.Second); err != nil {
+				return fmt.Errorf("%s: shutdown failed: %w", s.cfg.Command, err)
+			}
+			return nil
 		}
+		s.finish(cancelRequests)
 		return nil
 	case err := <-errCh:
 		if err == nil || errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("preview: server error: %w", err)
+		return fmt.Errorf("%s: server error: %w", s.cfg.Command, err)
 	}
+}
+
+// finish gives the running requests Config.ShutdownTimeout and then cancels
+// them. A second signal cancels them at once.
+func (s *Server) finish(cancelRequests context.CancelCauseFunc) {
+	begin := time.Now()
+	if s.shutdown(context.Background(), silentShutdown) == nil {
+		return
+	}
+	// Shutdown also waits some seconds for connections that sent nothing yet.
+	running := false
+	s.busy.Range(func(any, any) bool { running = true; return false })
+	if !running {
+		return
+	}
+	again, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s.cfg.Logger.Infof("Waiting up to %s for running requests, press Ctrl+C again to stop now", s.cfg.ShutdownTimeout)
+	if s.shutdown(again, s.cfg.ShutdownTimeout-silentShutdown) == nil {
+		return
+	}
+	s.cfg.Logger.Warnf("requests still running %s after the stop signal, canceled", time.Since(begin).Round(100*time.Millisecond))
+	cancelRequests(errStopped)
+	_ = s.shutdown(context.Background(), canceledRequestWait) //nolint:errcheck // the caller exits now, with or without them
+}
+
+// shutdown stops accepting connections and waits for the running requests.
+func (s *Server) shutdown(ctx context.Context, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	return s.httpServer.Shutdown(ctx)
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -914,6 +1009,10 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 	body, contentType, err := fn(ctx)
 	if err != nil {
+		if errors.Is(context.Cause(ctx), errStopped) {
+			http.Error(w, errStopped.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		// Check if it's an HTTPError with a specific status code
 		var httpErr *HTTPError
 		if errors.As(err, &httpErr) {
@@ -924,6 +1023,10 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "failed to render content", http.StatusInternalServerError)
+		if s.cfg.Public && ctx.Err() != nil { // the visitor is gone
+			s.cfg.Logger.Debugf("content function canceled: %v", err)
+			return
+		}
 		s.cfg.Logger.Errorf("content function failed: %v", err)
 		return
 	}
@@ -1121,14 +1224,14 @@ func (s *Server) serveLocalAsset(w http.ResponseWriter, r *http.Request, asset L
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)
-			return fmt.Errorf("preview: asset missing %s", asset.FilePath)
+			return fmt.Errorf("%s: asset missing %s", s.cfg.Command, asset.FilePath)
 		}
-		return fmt.Errorf("preview: open asset %s: %w", asset.FilePath, err)
+		return fmt.Errorf("%s: open asset %s: %w", s.cfg.Command, asset.FilePath, err)
 	}
 	defer file.Close() //nolint:errcheck // read-only handle
 	info, err := file.Stat()
 	if err != nil {
-		return fmt.Errorf("preview: stat asset %s: %w", asset.FilePath, err)
+		return fmt.Errorf("%s: stat asset %s: %w", s.cfg.Command, asset.FilePath, err)
 	}
 	if asset.MediaType != "" {
 		w.Header().Set("Content-Type", asset.MediaType)
@@ -1163,7 +1266,7 @@ func (s *Server) serveCDNProxy(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		if !errors.Is(statErr, os.ErrNotExist) {
-			return fmt.Errorf("preview: cache lookup failed: %w", statErr)
+			return fmt.Errorf("%s: cache lookup failed: %w", s.cfg.Command, statErr)
 		}
 		// statErr is ErrNotExist, continue to fetch from CDN
 	}
@@ -1184,15 +1287,15 @@ func (s *Server) serveCDNProxy(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Expires", "0")
 	w.WriteHeader(statusCode)
 	if _, err := w.Write(body); err != nil { //nolint:gosec // G705: proxying trusted CDN content, not user-supplied data
-		return fmt.Errorf("preview: write response body: %w", err)
+		return fmt.Errorf("%s: write response body: %w", s.cfg.Command, err)
 	}
 
 	if statusCode == http.StatusOK && localPath != "" && !disableCache {
 		if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil { //nolint:gosec // G703: localPath is built from config CacheDir + known CDN paths
-			return fmt.Errorf("preview: ensure cache dir: %w", err)
+			return fmt.Errorf("%s: ensure cache dir: %w", s.cfg.Command, err)
 		}
 		if err := os.WriteFile(localPath, body, 0o644); err != nil { //nolint:gosec // G306: cache files need standard read perms
-			return fmt.Errorf("preview: write cache file: %w", err)
+			return fmt.Errorf("%s: write cache file: %w", s.cfg.Command, err)
 		}
 	}
 
@@ -1213,7 +1316,7 @@ func (s *Server) serveLocalEngineFile(w http.ResponseWriter, r *http.Request, re
 	parts := strings.SplitN(relPath, "/", 3)
 	if len(parts) < 2 {
 		http.Error(w, "invalid template engine path", http.StatusBadRequest)
-		return fmt.Errorf("preview: invalid template engine path: %s", relPath)
+		return fmt.Errorf("%s: invalid template engine path: %s", s.cfg.Command, relPath)
 	}
 	version := parts[1]
 	isSnapshot := version == "SNAPSHOT"
@@ -1240,7 +1343,7 @@ func (s *Server) serveLocalEngineFile(w http.ResponseWriter, r *http.Request, re
 
 	// For regular versions, require local cache (no CDN fallback)
 	http.Error(w, "template engine not found - run 'bino setup --template-engine' to install", http.StatusNotFound)
-	return fmt.Errorf("preview: template engine file not found: %s", relPath)
+	return fmt.Errorf("%s: template engine file not found: %s", s.cfg.Command, relPath)
 }
 
 // proxyFromCDN fetches a file from the remote CDN and optionally caches it locally.
@@ -1255,17 +1358,17 @@ func (s *Server) proxyFromCDN(w http.ResponseWriter, r *http.Request, relPath st
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	w.WriteHeader(statusCode)
 	if _, err := w.Write(body); err != nil { //nolint:gosec // G705: proxying trusted CDN content, not user-supplied data
-		return fmt.Errorf("preview: write response body: %w", err)
+		return fmt.Errorf("%s: write response body: %w", s.cfg.Command, err)
 	}
 
 	// Cache the file locally if requested
 	if cacheLocally && statusCode == http.StatusOK && s.cfg.CacheDir != "" {
 		localPath := filepath.Join(s.cfg.CacheDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil { //nolint:gosec // G703: localPath is built from config CacheDir + known CDN paths
-			return fmt.Errorf("preview: ensure cache dir: %w", err)
+			return fmt.Errorf("%s: ensure cache dir: %w", s.cfg.Command, err)
 		}
 		if err := os.WriteFile(localPath, body, 0o644); err != nil { //nolint:gosec // G306: cache files need standard read perms
-			return fmt.Errorf("preview: write cache file: %w", err)
+			return fmt.Errorf("%s: write cache file: %w", s.cfg.Command, err)
 		}
 	}
 
@@ -1278,7 +1381,7 @@ func (s *Server) fetchFromCDN(ctx context.Context, relPath string) (body []byte,
 	remoteURL := s.cfg.CDNBaseURL + relPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteURL, http.NoBody) //nolint:gosec // G704: CDNBaseURL is a trusted server-configured value
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("preview: build upstream request: %w", err)
+		return nil, nil, 0, fmt.Errorf("%s: build upstream request: %w", s.cfg.Command, err)
 	}
 
 	client := s.httpClient
@@ -1287,17 +1390,17 @@ func (s *Server) fetchFromCDN(ctx context.Context, relPath string) (body []byte,
 	}
 	resp, err := client.Do(req) //nolint:gosec // G704: CDNBaseURL is a trusted server-configured value
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("preview: upstream request: %w", err)
+		return nil, nil, 0, fmt.Errorf("%s: upstream request: %w", s.cfg.Command, err)
 	}
 	defer resp.Body.Close()
 
 	if limit := s.maxCDNBytes; limit > 0 && resp.ContentLength > limit {
-		return nil, nil, 0, fmt.Errorf("preview: upstream body exceeded %d bytes", limit)
+		return nil, nil, 0, fmt.Errorf("%s: upstream body exceeded %d bytes", s.cfg.Command, limit)
 	}
 
 	body, err = readUpstreamBody(resp.Body, s.maxCDNBytes)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, fmt.Errorf("%s: %w", s.cfg.Command, err)
 	}
 
 	return body, resp.Header, resp.StatusCode, nil
@@ -1312,10 +1415,10 @@ func readUpstreamBody(r io.Reader, limit int64) ([]byte, error) {
 	buf := &bytes.Buffer{}
 	lr := &io.LimitedReader{R: r, N: limit + 1}
 	if _, err := buf.ReadFrom(lr); err != nil {
-		return nil, fmt.Errorf("preview: read upstream body: %w", err)
+		return nil, fmt.Errorf("read upstream body: %w", err)
 	}
 	if lr.N == 0 {
-		return nil, fmt.Errorf("preview: %w (%d bytes)", errBodyTooLarge, limit)
+		return nil, fmt.Errorf("%w (%d bytes)", errBodyTooLarge, limit)
 	}
 	return buf.Bytes(), nil
 }

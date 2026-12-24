@@ -32,6 +32,7 @@ type Manager struct {
 	// Reload runs on the refresh goroutine.
 	mu          sync.Mutex
 	clients     []*goplugin.Client // track for shutdown
+	unbind      []func() bool      // see OutliveContext
 	projectRoot string
 	binoVersion string
 	configStamp fileStamp
@@ -231,10 +232,13 @@ func (m *Manager) loadPlugin(ctx context.Context, name string, decl pathutil.Plu
 		stderr = os.Stderr
 	}
 
+	processCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
+	m.unbind = append(m.unbind, context.AfterFunc(ctx, kill))
+
 	client := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  Handshake,
 		Plugins:          pluginMapWithHost(m.hostService),
-		Cmd:              exec.CommandContext(ctx, binaryPath),
+		Cmd:              exec.CommandContext(processCtx, binaryPath),
 		AllowedProtocols: []goplugin.Protocol{goplugin.ProtocolGRPC},
 		Logger:           hcLogger,
 		StartTimeout:     15 * time.Second,
@@ -366,6 +370,16 @@ func (m *Manager) shutdownAllLocked(ctx context.Context) {
 	m.killAllLocked()
 }
 
+// OutliveContext keeps the loaded plugins when the context of their load ends.
+// ShutdownAll or KillAll must end them then.
+func (m *Manager) OutliveContext() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, unbind := range m.unbind {
+		unbind()
+	}
+}
+
 // KillAll kills all plugin processes in the background and returns immediately.
 // go-plugin's Kill() can block waiting for I/O drain, so we fire-and-forget.
 // When the host process exits, orphaned plugin processes detect it and self-terminate.
@@ -380,6 +394,6 @@ func (m *Manager) killAllLocked() {
 	for _, c := range m.clients {
 		go c.Kill()
 	}
-	m.clients = nil
+	m.clients, m.unbind = nil, nil
 	m.hostService.Close()
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -306,7 +307,7 @@ func (a LiveArtefactByName) Less(i, j int) bool { return a[i].Document.Name < a[
 // metadata.name uniqueness.
 func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 	artifacts := make([]LiveArtefact, 0, len(docs))
-	seen := make(map[string]struct{})
+	seen := make(map[string]Document)
 	for _, doc := range docs {
 		if doc.Kind != "LiveReportArtefact" {
 			continue
@@ -315,16 +316,18 @@ func CollectLiveArtefacts(docs []Document) ([]LiveArtefact, error) {
 			Spec LiveReportArtefactSpec `json:"spec"`
 		}
 		if err := json.Unmarshal(doc.Raw, &payload); err != nil {
-			return nil, fmt.Errorf("parse LiveReportArtefact %s: %w", doc.Name, err)
+			return nil, WithSource(doc, fmt.Errorf("parse LiveReportArtefact %s: %w", doc.Name, err))
 		}
 		if doc.Name == "" {
 			return nil, fmt.Errorf("live report artefact missing metadata.name")
 		}
-		if _, ok := seen[doc.Name]; ok {
-			return nil, fmt.Errorf("multiple LiveReportArtefact documents share metadata.name %q", doc.Name)
+		if first, ok := seen[doc.Name]; ok {
+			return nil, WithSource(doc, fmt.Errorf("multiple LiveReportArtefact documents share metadata.name %q: %s #%d and %s #%d",
+				doc.Name, first.File, first.Position, doc.File, doc.Position))
 		}
-		seen[doc.Name] = struct{}{}
+		seen[doc.Name] = doc
 		applyLiveArtefactDefaults(&payload.Spec)
+		normalizeDefaults(payload.Spec.Routes)
 		var warnings []string
 		artifacts = append(artifacts, LiveArtefact{Document: doc, Spec: payload.Spec, Warnings: warnings})
 	}
@@ -354,6 +357,32 @@ func applyLiveArtefactDefaults(spec *LiveReportArtefactSpec) {
 	for i := range pwa.Icons {
 		if strings.TrimSpace(pwa.Icons[i].Purpose) == "" {
 			pwa.Icons[i].Purpose = "any"
+		}
+	}
+}
+
+// normalizeDefaults brings the defaults that are no free text into the form that
+// a request sends. It removes the spaces and line breaks around them, and the time
+// that YAML adds to a date without quotes: 2024-12-31 is 2024-12-31T00:00:00Z. The
+// values of a DataSet are not known here and can have spaces.
+func normalizeDefaults(routes map[string]LiveRouteSpec) {
+	for _, route := range routes {
+		for _, p := range route.QueryParams {
+			if p.Default == nil || p.Type == "" || p.Type == "string" {
+				continue
+			}
+			isItem := func(item LiveQueryParamOptionItem) bool { return item.Value == *p.Default }
+			if p.Options != nil && slices.ContainsFunc(p.Options.Items, isItem) {
+				continue // the spaces are a part of the option
+			}
+			if p.Type == "select" && p.Options != nil && p.Options.Dataset != "" {
+				*p.Default = strings.Trim(*p.Default, "\r\n")
+				continue
+			}
+			*p.Default = strings.TrimSpace(*p.Default)
+			if p.Type == "date" {
+				*p.Default = reportspec.NormalizeDateString(*p.Default)
+			}
 		}
 	}
 }

@@ -3,12 +3,16 @@ package render
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
+	"bino.bi/bino/internal/report/datasource"
+	"bino.bi/bino/internal/runtimecfg"
 )
 
 // fakePlugin renders every plugin kind as an empty element.
@@ -123,6 +127,40 @@ func TestGenerateFrameAndContext_ServeEmitsOnlyBoundDatasources(t *testing.T) {
 				t.Fatalf("preview should still carry datasource orphan_src, got:\n%s", preview)
 			}
 		})
+	}
+}
+
+func TestGenerateFrameAndContext_ServeLimitsDatasourceRows(t *testing.T) {
+	defer runtimecfg.SetForTests(runtimecfg.Config{MaxQueryRows: 1})()
+	file := filepath.Join(t.TempDir(), "two.csv")
+	if err := os.WriteFile(file, []byte("v\n1\n2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs := []config.Document{
+		specDoc("DataSource", "two_rows", `{"type": "csv", "path": "`+file+`"}`),
+		pageDoc(`{"children": [{"kind": "Table", "spec": {"dataset": "$two_rows"}}]}`),
+	}
+	for _, tc := range []struct {
+		mode    Mode
+		limited bool
+	}{{ModeServe, true}, {ModePreview, false}} {
+		// Plugin options are shared by all renders, so they must stay as they are.
+		pluginOpts := &PluginOptions{CollectOptions: &datasource.CollectOptions{}}
+		for _, opts := range []*PluginOptions{nil, {}, pluginOpts} {
+			res, diags, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", "", tc.mode, nil, nil, "v1.0.0", nil, opts, "", "")
+			if err != nil {
+				t.Fatalf("mode %s: %v", tc.mode, err)
+			}
+			if got := !strings.Contains(string(res.ContextHTML), "<bn-datasource name='two_rows'"); got != tc.limited {
+				t.Errorf("mode %s: source left out = %v, want %v", tc.mode, got, tc.limited)
+			}
+			if got := len(diags) == 1 && strings.Contains(diags[0].Error(), "BNR_MAX_QUERY_ROWS"); got != tc.limited {
+				t.Errorf("mode %s: diagnostics = %v, want the row limit: %v", tc.mode, diags, tc.limited)
+			}
+		}
+		if pluginOpts.CollectOptions.QueryLimits {
+			t.Errorf("mode %s: the shared plugin options were changed", tc.mode)
+		}
 	}
 }
 

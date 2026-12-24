@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -216,6 +218,73 @@ func TestCollectLiveArtefacts(t *testing.T) {
 	}
 	if live.Spec.PWA != nil {
 		t.Fatalf("expected nil PWA when spec.pwa is unset, got %+v", live.Spec.PWA)
+	}
+}
+
+func TestCollectLiveArtefactsDefault(t *testing.T) {
+	const items = "\n          options: {items: [{value: \"EU \"}, {value: US}]}"
+	tests := []struct {
+		name, paramType, yaml string
+		want                  string
+	}{
+		{"date without quotes", "date", `2024-12-31`, "2024-12-31"},
+		{"date in quotes", "date", `"2024-12-31"`, "2024-12-31"},
+		{"date from the environment", "date", `${LIVE_YEAR}-12-31`, "2024-12-31"},
+		{"empty date", "date", `""`, ""},
+		// Midnight is a time, not a leftover of the YAML parser.
+		{"date_time without quotes", "date_time", `2024-12-31T00:00:00Z`, "2024-12-31T00:00:00Z"},
+
+		{"date with a space", "date", `"2024-12-31 "`, "2024-12-31"},
+		{"date as a time with a space", "date", `"2024-12-31T00:00:00Z "`, "2024-12-31"},
+		{"date_time with a space", "date_time", `" 2024-12-31T08:00"`, "2024-12-31T08:00"},
+		{"number with a space", "number", `"2024 "`, "2024"},
+		{"range with a line break", "number_range", `"10\n"`, "10"},
+		{"select with a line break", "select", `"EU\n"` + items, "EU"},
+		{"select with the space of an item", "select", `"EU "` + items, "EU "},
+		{"select from a DataSet", "select", `"EU\n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU"},
+		{"select from a DataSet with spaces", "select", `"EU  \n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU  "},
+		{"date with a DataSet, which only a select uses", "date", `2024-12-31` + "\n          options: {dataset: regions, valueColumn: id}", "2024-12-31"},
+		{"string", "string", `" x "`, " x "},
+		{"no type", "", `" x "`, " x "},
+	}
+	t.Setenv("LIVE_YEAR", "2024")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			typeLine := ""
+			if tt.paramType != "" {
+				typeLine = "\n          type: " + tt.paramType
+			}
+			manifest := `apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: dashboard
+spec:
+  title: Dashboard
+  routes:
+    "/":
+      artefact: main-report
+      queryParams:
+        - name: DAY` + typeLine + `
+          default: ` + tt.yaml + `
+`
+			if err := os.WriteFile(filepath.Join(dir, "live.yaml"), []byte(manifest), 0o600); err != nil {
+				t.Fatalf("write live.yaml: %v", err)
+			}
+			docs, err := LoadDir(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("load docs: %v", err)
+			}
+			liveArtefacts, err := CollectLiveArtefacts(docs)
+			if err != nil {
+				t.Fatalf("CollectLiveArtefacts returned error: %v", err)
+			}
+			got := liveArtefacts[0].Spec.Routes["/"].QueryParams[0].Default
+			if got == nil || *got != tt.want {
+				t.Fatalf("default = %v, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

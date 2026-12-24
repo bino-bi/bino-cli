@@ -46,6 +46,8 @@ To protect your environment, bino applies limits to queries and data:
 - Maximum query runtime.
 - Maximum size and timeout for external assets.
 
+The row and runtime limits apply to every DataSet query. `bino serve` also applies them to a DataSource that a component binds directly with `$name`, but not to rows of `type: inline` and not to rows that a plugin returns itself.
+
 Raise these limits carefully when running large monthly or quarterly reports.
 Document any overrides in your project README and CI configuration.
 

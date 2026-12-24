@@ -222,6 +222,9 @@ type LocalAsset struct {
 	URLPath   string
 	FilePath  string
 	MediaType string
+	// NamePath is the address with the name of the Asset when URLPath is
+	// another one, because the name stands for several files.
+	NamePath string
 }
 
 // GenerateHTML walks the workdir manifests and renders HTML markup that can be served to the preview browser.
@@ -484,6 +487,16 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		pluginRenderer = pluginOpts.ComponentRenderer
 		dataMode = pluginOpts.DataMode
 		dataBaseURL = pluginOpts.DataBaseURL
+	}
+
+	if mode == ModeServe {
+		// A copy: all renders share the plugin options.
+		var limited datasource.CollectOptions
+		if collectOpts != nil {
+			limited = *collectOpts
+		}
+		limited.QueryLimits = true
+		collectOpts = &limited
 	}
 
 	diags := existingDiags

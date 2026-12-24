@@ -37,7 +37,7 @@ func (r QueryParamValidationResult) IsValid() bool {
 // Returns merged params (request values + defaults) and list of missing required params.
 // Missing params are reported in the result, not as an error.
 // A request value that breaks the declared type or options is not merged; its param is listed as missing too.
-// Defaults are not checked. A request value that equals the default counts as the default.
+// Defaults are not checked here, config.ValidateLiveArtefact does it at startup. A request value that equals the default counts as the default.
 // For select type params with static items, also adds {name}_LABEL with the label from the option item.
 func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery map[string][]string) QueryParamValidationResult {
 	result := QueryParamValidationResult{
@@ -68,7 +68,7 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 
 	// Override with request values (only for declared params)
 	for _, p := range routeSpec.QueryParams {
-		spec := valueCheckSpec(p)
+		spec := config.ValueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
 		var maxValue string
 		var maxSent bool
@@ -143,25 +143,6 @@ func isFreeText(p config.LiveQueryParamSpec) bool {
 	default:
 		return true
 	}
-}
-
-// valueCheckSpec adapts a query param to the spec config.CheckParamValue takes.
-// Both ends of a number_range are plain numbers.
-func valueCheckSpec(p config.LiveQueryParamSpec) config.LayoutPageParamSpec {
-	spec := config.LayoutPageParamSpec{Type: p.Type}
-	if p.Type == "number_range" {
-		spec.Type = "number"
-	}
-	if p.Options != nil {
-		spec.Options = &config.LayoutPageParamOptions{Min: p.Options.Min, Max: p.Options.Max}
-		// The sidebar offers the dataset rows when a dataset is set, so the static items are not the valid set.
-		if p.Options.Dataset == "" {
-			for _, item := range p.Options.Items {
-				spec.Options.Items = append(spec.Options.Items, config.LayoutPageParamOptionItem(item))
-			}
-		}
-	}
-	return spec
 }
 
 // lookupLiveSelectLabel finds the label for a given value in a list of live select option items.
