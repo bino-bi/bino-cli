@@ -117,6 +117,28 @@ func TestServeStart_UndeclaredParam(t *testing.T) {
 	}
 }
 
+// TestServeStart_ParamOfOneRoute has a name that only the route / declares. The
+// app starts while no other route uses a document with it.
+func TestServeStart_ParamOfOneRoute(t *testing.T) {
+	unsetServeValueEnv(t)
+	routes := "    /: {layoutPages: [main], title: Main, queryParams: [{name: NOTE, optional: true}]}\n" +
+		"    /other: {layoutPages: [other], title: Other}\n"
+	docs := serveValueDoc("DataSource", "raw", "  type: csv\n  path: ./${NOTE}.csv") +
+		serveValueDoc("DataSet", "rows", "  query: SELECT * FROM raw WHERE region = '${NOTE}'") +
+		serveValueDoc("LayoutPage", "main", "  children:\n"+rowsTable+"    - {kind: Text, spec: {value: \"${NOTE}\"}}")
+	other := func(children string) error {
+		return startError(t, writeServeRoutes(t, routes, docs+serveValueDoc("LayoutPage", "other", "  children:\n"+children)))
+	}
+
+	if err := other("    - {kind: Text, spec: {value: Other}}\n"); err != nil {
+		t.Errorf("error = %v, want none", err)
+	}
+	err := other(rowsTable)
+	if err == nil || !strings.Contains(err.Error(), `route "/other": DataSet "rows"`) || strings.Contains(err.Error(), `route "/":`) {
+		t.Errorf("error = %v, want the DataSet on /other only", err)
+	}
+}
+
 // TestServeStart_NamesTheDocument has two documents in a file that share the
 // list of missing names, and a name that no route declares.
 func TestServeStart_NamesTheDocument(t *testing.T) {
