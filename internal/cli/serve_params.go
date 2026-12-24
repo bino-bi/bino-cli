@@ -12,6 +12,10 @@ import (
 	"bino.bi/bino/internal/report/serve"
 )
 
+// undeclaredParamHint says how a ${NAME} gets a value, for serve and for lint.
+const undeclaredParamHint = "Add the name to the queryParams of the route (NAME_max needs a number_range with options.max, NAME_LABEL needs a select with static items) " +
+	"or to the metadata.params of the page or component that uses it, give the reference a default like ${NAME:x}, or set the environment variable"
+
 // checkServeParams reports the ${NAME} references that never get a value. What
 // a route uses is checked against the params of that route, any other document
 // against those of the whole app.
@@ -25,7 +29,7 @@ func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []conf
 		for i, u := range undeclared {
 			lines[i] = fmt.Sprintf("route %q: %s %q (%s #%d) uses ${%s}", u.route, u.kind, u.doc, u.file, u.position, u.name)
 		}
-		return fmt.Errorf("undeclared parameters. Add each name to the queryParams of the route (NAME_max needs a number_range with options.max, NAME_LABEL needs a select with static items) or to the metadata.params of the page or component that uses it, give the reference a default like ${NAME:x}, or set the environment variable:\n  %s", strings.Join(lines, "\n  "))
+		return fmt.Errorf("undeclared parameters. %s:\n  %s", undeclaredParamHint, strings.Join(lines, "\n  "))
 	}
 
 	queryNames := live.Spec.QueryParamNames()

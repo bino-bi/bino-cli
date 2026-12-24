@@ -226,8 +226,8 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 					t.Errorf("want one line with %q, got:\n%s", want, out)
 				}
 			}
-			if n := strings.Count(out, "environment variable of the server"); n != len(tt.want) || !strings.Contains(out, fmt.Sprintf("Found %d lint warning(s):", n)) {
-				t.Errorf("want %d warning(s) that name the environment of the server, got:\n%s", len(tt.want), out)
+			if n := strings.Count(out, "NAME_LABEL needs a select with static items) or to the metadata.params"); n != len(tt.want) || !strings.Contains(out, fmt.Sprintf("Found %d lint warning(s):", n)) {
+				t.Errorf("want %d warning(s) with the ways to declare the name, got:\n%s", len(tt.want), out)
 			}
 		})
 	}

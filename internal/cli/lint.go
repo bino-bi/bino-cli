@@ -384,8 +384,8 @@ func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs
 		}
 		findings = append(findings, lint.Finding{
 			RuleID: "live-artefact-undeclared-param",
-			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%[3]s} and does not declare it. Add it to the queryParams of the route (the NAME_max of a number_range needs options.max) or give the reference a default like ${%[3]s:x}. "+
-				"An environment variable of the server counts too, but lint does not see it", u.route, live.Document.Name, u.name),
+			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%s} and does not declare it. %s. "+
+				"A variable that only the server has counts too, but lint does not see it", u.route, live.Document.Name, u.name, undeclaredParamHint),
 			File:     u.file,
 			DocIdx:   u.position,
 			Severity: "warning",
