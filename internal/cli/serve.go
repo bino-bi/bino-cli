@@ -58,6 +58,7 @@ func newServeCommand() *cobra.Command { //nolint:gocognit // grandfathered compl
 		dataMode       string
 		dataValidation string
 		cacheTTL       time.Duration
+		basePath       string
 	)
 
 	cmd := &cobra.Command{
@@ -164,6 +165,10 @@ Environment knobs:
 				return ConfigErrorf("LiveReportArtefact %q not found; available: %s", live, strings.Join(available, ", "))
 			}
 
+			if err := setServeBasePath(env.Resolver, basePath, liveArtefact); err != nil {
+				return err
+			}
+
 			if err := checkServeParams(ctx, *liveArtefact, docs, env.PluginRegistry); err != nil {
 				return ConfigError(err)
 			}
@@ -194,7 +199,9 @@ Environment knobs:
 			}
 
 			// Create the server
-			server, err := httpserver.New(serveServerConfig(addr, env.CacheDir, logger.Channel("server")))
+			serverConfig := serveServerConfig(addr, env.CacheDir, logger.Channel("server"))
+			serverConfig.BasePath = liveArtefact.BasePath
+			server, err := httpserver.New(serverConfig)
 			if err != nil {
 				return RuntimeError(err)
 			}
@@ -283,7 +290,7 @@ Environment knobs:
 			}
 			server.SetLocalAssets(serveAssets)
 
-			url := server.URL()
+			url := server.URL() + liveArtefact.BasePath
 			logger.Successf("Serving at %s", url)
 			logger.Infof("Press Ctrl+C to stop")
 
@@ -305,6 +312,7 @@ Environment knobs:
 		"Data validation mode: 'fail' answers with an error page, 'warn' logs and continues, 'off' skips validation")
 	cmd.Flags().DurationVar(&cacheTTL, "cache-ttl", defaultServeCacheTTL,
 		"How old a rendered page may be to answer another request, e.g. 30s or 1h. 0 renders the page for every request")
+	cmd.Flags().StringVar(&basePath, "base-path", "", "Path of the app on its host, e.g. /dash for https://example.com/dash/")
 
 	return cmd
 }
@@ -612,6 +620,14 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	if err != nil {
 		return nil, err
 	}
+	if basePath := cfg.LiveArtefact.BasePath; basePath != "" {
+		var opts render.PluginOptions
+		if cfg.PluginOptions != nil {
+			opts = *cfg.PluginOptions
+		}
+		opts.BasePath = basePath
+		cfg.PluginOptions = &opts
+	}
 	renderCache := newServeRenderCache(cfg.CacheTTL)
 	if cfg.Server != nil {
 		cfg.Server.SetDataFunc(renderCache.data)
@@ -701,6 +717,11 @@ func resolveServeCacheTTL(r *pathutil.ArgResolver, flag time.Duration) (time.Dur
 		return 0, ConfigErrorf("cache-ttl must not be negative, got %s", ttl)
 	}
 	return ttl, nil
+}
+
+// setServeBasePath gives live the --base-path, from the flag or from bino.toml.
+func setServeBasePath(r *pathutil.ArgResolver, flag string, live *config.LiveArtefact) error {
+	return ConfigError(live.SetBasePath(r.ResolveString("base-path", "base-path", flag)))
 }
 
 // resolveServeDataMode validates the --data-mode value of serve. An empty

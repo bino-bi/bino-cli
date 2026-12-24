@@ -25,6 +25,7 @@ Common flags:
 - `--data-mode` - dataset delivery: `inline` (default) embeds the data gzip+base64 in the HTML, `url` fetches it over HTTP from the serve process.
 - `--data-validation` - check the rows of each DataSet when a page renders: `warn` (default) logs problems, `fail` answers with an error page (HTTP 500), `off` skips the check. See [Data Validation](/cli/build/#data-validation).
 - `--cache-ttl` - how old a rendered page may be to answer another request, for example `30s` or `1h` (default: `5m`). `0` renders the page for every request. See [How old a page can be](#how-old-a-page-can-be).
+- `--base-path` - path of the app on its host, for example `/dashboard` for `https://example.com/dashboard/` (default: none). See [Run below a path of a host](#run-below-a-path-of-a-host).
 
 With `url`, the browser loads each DataSet and DataSource with its own request to `/__bino/data/`. The response is sent with `Cache-Control: private, no-store`. The data of a page can be read for 5 minutes after the page was last sent, while the page is among the 100 pages that the serve process sent last. This does not depend on `--cache-ttl`. Behind several replicas the request must reach the process that rendered the page. The data URL does not carry the query parameters of the route, only a hash of the content. So a proxy that sets a parameter for the viewer does not restrict it: whoever knows the URL of a body gets that body. `inline` has no such limits, but the page is larger.
 
@@ -38,6 +39,16 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 ## How old a page can be
 
 `bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last. The panel next to the page shows when the data of the page was read, in the time zone of the viewer.
+
+## Run below a path of a host
+
+Without a flag the app needs a host name of its own. With `--base-path /dashboard`, or `base-path = "/dashboard"` under `[serve.args]`, it runs at `https://example.com/dashboard/`, and the rest of the host is free for other apps. Every address that `bino serve` sends then begins with `/dashboard`: scripts, styles, fonts, images, data, the menu and the files of the [web app](#progressive-web-app).
+
+The proxy in front of `bino serve` can send the path as it is, or remove `/dashboard` from it. Both work, because `bino serve` answers each path with and without the base path, also `/healthz`. A proxy that blocks single paths, or asks for a login only on some, must send the path as it is, so that the proxy and `bino serve` read the same path. It must also send only paths below the base path, because `/region` shows the same page as `/dashboard/region`. See the [nginx example](/recipes/live-dashboard-deployment/#below-a-path-of-a-host).
+
+In a Text, a title or a message, a link that starts with `/` stays inside the app: `[Regions](/region)` opens `/dashboard/region`. This is the same for `href` and `src` in HTML, also in the HTML of a [plugin](/guides/plugins/). Write a link to another app on the host as a full URL, like `https://example.com/other/`. An address that comes from the data as a whole, like `<a href="${data.rows[0].url}">`, is not changed, so the data must have the full path.
+
+The base path starts with `/`. Between the slashes it can have letters, digits, `-`, `_`, `.` and `~`. `bino serve` does not start when a route begins with the base path: with `--base-path /sales` a route `/sales/eu` is an error, but `/salesforce` is fine. A path that the server uses itself, like `/assets`, is an error too.
 
 ## Images and fonts
 
@@ -242,11 +253,11 @@ When the served `LiveReportArtefact` defines [`spec.pwa`](/reference/live-report
 
 The two paths are reserved: a route at `/manifest.webmanifest` or `/sw.js` fails validation, even when `spec.pwa` is not set. Without `spec.pwa`, serving is unchanged - no extra tags or routes.
 
-The injected tags use relative URLs. When accessing `bino serve` directly, install from a single-segment route such as `/` or `/sales`: on a nested route like `/reports/q1`, and at an address with a slash at the end like `/sales/`, the browser resolves the relative links into the route's subdirectory, where they are not found. Behind a reverse proxy that injects a `<base>` tag (as bino cloud does) the links resolve on every route.
+The injected tags use relative URLs. When accessing `bino serve` directly, install from a single-segment route such as `/` or `/sales`: on a nested route like `/reports/q1`, and at an address with a slash at the end like `/sales/`, the browser resolves the relative links into the route's subdirectory, where they are not found. Behind a reverse proxy that injects a `<base>` tag (as bino cloud does) the links resolve on every route. With [`--base-path`](#run-below-a-path-of-a-host) the tags have the full path and also work on every route.
 
 ### Install requirements
 
-Browsers only offer installation on a secure context: **HTTPS or `localhost`**. `http://localhost:8080` is enough to try it out during development; a deployed dashboard must sit behind TLS - see [Recipe: Deploy a live dashboard](/recipes/live-dashboard-deployment/#installing-the-dashboard-as-an-app). The dashboard needs a host name of its own: behind a [path prefix](/recipes/live-dashboard-deployment/#tls-and-access-control) it does not load, unless the proxy rewrites the paths in each page.
+Browsers only offer installation on a secure context: **HTTPS or `localhost`**. `http://localhost:8080` is enough to try it out during development; a deployed dashboard must sit behind TLS - see [Recipe: Deploy a live dashboard](/recipes/live-dashboard-deployment/#installing-the-dashboard-as-an-app). An installed app covers the whole host name, or with `--base-path` only this path. So one host can have several installed apps.
 
 ### Offline behavior
 

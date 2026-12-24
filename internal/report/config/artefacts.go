@@ -107,6 +107,9 @@ type LiveArtefact struct {
 	Document Document
 	Spec     LiveReportArtefactSpec
 	Warnings []string
+	// BasePath is the path that bino serve runs below, like /dash, see
+	// SetBasePath. The routes do not have it. Empty is the root of the host.
+	BasePath string
 }
 
 // LiveReportArtefactSpec mirrors the LiveReportArtefact manifest spec section.

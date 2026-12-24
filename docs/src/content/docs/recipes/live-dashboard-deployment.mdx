@@ -384,10 +384,6 @@ spec:
                   name: http
 ```
 
-Give the dashboard a host name of its own, as above. A path prefix like `https://example.com/dashboard/`
-does not work: the pages load their scripts and data from paths like `/cdn/` and `/__bino/`, and the menu
-links to `/region`, without the prefix. A proxy would have to rewrite these paths in each page.
-
 On a single host, Caddy, nginx, or Traefik in front of the Compose service does the same job. Add a
 `NetworkPolicy` so only the ingress controller can reach port 8080 directly.
 
@@ -396,6 +392,53 @@ On a single host, Caddy, nginx, or Traefik in front of the Compose service does 
   nothing but `ok`, so leaving it open is harmless - but do not treat its
   presence as a secret.
 </Aside>
+
+### Below a path of a host
+
+The Ingress above gives the dashboard a host name of its own. To run it at `https://example.com/dashboard/`
+instead, tell `bino serve` the path with [`--base-path`](/cli/serve/#run-below-a-path-of-a-host), or in
+`bino.toml`:
+
+```toml
+[serve.args]
+live = "sales-dashboard"
+base-path = "/dashboard"
+```
+
+This is the config for nginx as a service in the same Compose file. Remove `ports` from the service
+`dashboard`, or everybody can open port 8080 without the login. When nginx runs on the host itself, write
+`"127.0.0.1:8080:8080"` under `ports`, and `127.0.0.1` in place of `dashboard` in the two `proxy_pass` lines.
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name example.com;
+    ssl_certificate     /etc/nginx/certs/example.com.crt;
+    ssl_certificate_key /etc/nginx/certs/example.com.key;
+
+    location /dashboard/ {
+        auth_basic           "Reports";
+        auth_basic_user_file /etc/nginx/certs/reports.htpasswd;
+        proxy_pass           http://dashboard:8080;
+    }
+
+    # Only for spec.pwa: the browser asks for this file without the login.
+    location = /dashboard/manifest.webmanifest {
+        proxy_pass http://dashboard:8080/dashboard/manifest.webmanifest;
+    }
+}
+```
+
+In the first block write `proxy_pass` without a slash at the end, so that nginx sends the path as it is. With
+a slash nginx removes `/dashboard` first. The app works then too, but do not do this when nginx blocks single
+paths, or asks for a login only on some. nginx itself redirects `/dashboard` to `/dashboard/`.
+
+The manifest has the name, the colors and the icons of the app, and the titles and paths of its routes. Leave
+its block out when the dashboard has no `spec.pwa`, or when these must stay behind the login. Then the
+dashboard cannot be installed.
+
+In the Ingress, set `path: /dashboard`. The probes can stay at `/healthz`, which also answers without the
+base path.
 
 ### Refreshing the data
 
@@ -422,7 +465,7 @@ Hooks run with `BINO_MODE=serve`, `BINO_LISTEN_ADDR`, and `BINO_LIVE_ARTEFACT` s
 
 If the `LiveReportArtefact` defines [`spec.pwa`](/reference/live-report-artefact/#specpwa), the deployed dashboard is installable as a Progressive Web App straight from the browser. Installation requires HTTPS, which the reverse proxy above already provides - see [bino serve: Progressive Web App](/cli/serve/#progressive-web-app) for what is served and how offline behavior works.
 
-The installed app covers the whole host name. Install it from the root address, like `https://reports.example.com/`.
+The installed app covers the whole host name. Install it from the root address, like `https://reports.example.com/`. With [`--base-path`](#below-a-path-of-a-host) it covers only this path, and you can install it from every route.
 
 ## Troubleshooting
 
