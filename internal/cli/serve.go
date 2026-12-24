@@ -622,7 +622,12 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	requests := make(map[string]*serveRequest)
 	turn := make(chan struct{}, 1)
 
+	cfg.LiveArtefact.Spec.Routes = maps.Clone(cfg.LiveArtefact.Spec.Routes) // the caller keeps its titles
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
+		if artefact, ok := cfg.ArtefactMap[route.Artifact]; ok && route.Title == "" {
+			route.Title = artefact.Spec.Title
+			cfg.LiveArtefact.Spec.Routes[path] = route
+		}
 		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, turn: turn, routePath: path, routeSpec: route}
 		answer := request.layoutPages
 		if route.Artifact != "" {

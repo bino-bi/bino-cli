@@ -347,14 +347,14 @@ class BinoServeShell extends LitElement {
         self._outlet.scrollTop = 0;
       }
 
-      var newTitle = doc.querySelector('title');
-      if (newTitle) {
-        document.title = newTitle.textContent;
-      }
-
       // Update the control panel with new config. It reads the query of the page from the URL.
       if (push) {
         history.pushState({ url: url }, '', url);
+      }
+      // Not before pushState: the entry of the old page would get this title.
+      var newTitle = doc.querySelector('title');
+      if (newTitle) {
+        document.title = newTitle.textContent;
       }
       if (self._controlPanel) {
         self._controlPanel.updateConfig({

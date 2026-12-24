@@ -33,7 +33,7 @@ application becomes installable only when [spec.pwa](#specpwa) is set.
 
 ### spec.title (required)
 
-Human-readable title of the live report application.
+Human-readable title of the live report application. The browser shows it after the title of the route, like `Regions | Sales Dashboard`.
 
 ### spec.description
 
@@ -139,7 +139,7 @@ Each route must specify **either** `artefact` **or** `layoutPages` (but not both
 
 - `artefact` - name of a `ReportArtefact` to render for this route.
 - `layoutPages` - a single `LayoutPage` name, or an array whose entries are either a name, a glob pattern matching `LayoutPage` names, or an object with `page` and `params`, rendered directly (without a ReportArtefact wrapper).
-- `title` - optional page title override.
+- `title` - title of the route in the menu and in the browser. Without it, a route with an `artefact` has the `spec.title` of its `ReportArtefact`, and a route with `layoutPages` has its path. A title does not take query parameters.
 - `queryParams` - array of query parameters allowed for this route.
 
 Routes are accessible at their defined paths, e.g., `/sales` renders `sales-report`.
@@ -805,7 +805,7 @@ Access patterns:
 | `spec.routes[path].layoutPages[]`                       | string or object  | -                                 | -                  | Array entry: a `LayoutPage` name, a glob pattern matching names, or the object form below.                                                                                                           | `- summary-page`                                                |
 | `spec.routes[path].layoutPages[].page`                  | string            | yes (in object form)              | -                  | Exact `LayoutPage` name, no glob pattern. See [Parameterized LayoutPages in routes](#parameterized-layoutpages-in-routes).                                                                           | `page: regional-sales`                                          |
 | `spec.routes[path].layoutPages[].params`                | object of strings | no                                | -                  | Parameter values passed to the LayoutPage; keys must match its `metadata.params`. Values may be static or `${QUERY_PARAM}` references.                                                               | `params: { REGION: "${REGION}" }`                               |
-| `spec.routes[path].title`                               | string            | no                                | -                  | Page title override for this route. Titled non-root routes also become PWA app shortcuts.                                                                                                            | `title: "Regional Breakdown"`                                   |
+| `spec.routes[path].title`                               | string            | no                                | see description    | Title of the route in the menu and in the browser. The default is the `spec.title` of the `ReportArtefact`, or the path of a route with `layoutPages`. Titled non-root routes also become PWA app shortcuts. | `title: "Regional Breakdown"`                                   |
 | `spec.routes[path].queryParams`                         | array             | no                                | -                  | Query parameters allowed for this route, substituted as `${VAR}` in the documents. Names must be unique per route. See [spec.routes[path].queryParams](#specroutespathqueryparams).                  | `queryParams: [{ name: YEAR, default: "2024" }]`                |
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |

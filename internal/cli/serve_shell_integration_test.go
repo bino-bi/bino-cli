@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,8 +23,8 @@ import (
 const shellText = "München – 42 €"
 
 // shellFrame is a report page with a stand-in for the engine's bn-context.
-func shellFrame(title string) []byte {
-	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>` + title + `</title>
+func shellFrame() []byte {
+	return []byte(`<!DOCTYPE html><html><head><meta charset="UTF-8">
 <script>customElements.define('bn-context', class extends HTMLElement {});</script>
 </head><body><bn-context></bn-context></body></html>`)
 }
@@ -44,7 +45,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	slow, fail = &atomic.Value{}, &atomic.Value{}
 	slow.Store("")
 	fail.Store("")
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: map[string]config.LiveRouteSpec{
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{
 		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"},
 	}}}
 
@@ -63,7 +64,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(serve.WithStyles(shellFrame("Title "+name)), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{})
+			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})
@@ -133,6 +134,28 @@ func TestIntegration_ServeShellNonASCII(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
 }
 
+// The list of the Back button shows the title of each entry.
+func TestIntegration_ServeShellTitles(t *testing.T) {
+	ctx, _, _, done := serveShell(t)
+	defer done()
+	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" && s.Title == "A | App" })
+	navigate(ctx, t, "/b")
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Title == "B | App" })
+	history, err := chromedp.Run(ctx, chromedp.NavigationEntries())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, entry := range history.Entries {
+		titles = append(titles, entry.Title)
+	}
+	if want := []string{"", "A | App", "B | App"}; !slices.Equal(titles, want) {
+		t.Errorf("titles in the history = %q, want %q", titles, want)
+	}
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Title == "A | App" })
+}
+
 func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
 	ctx, slow, _, done := serveShell(t)
 	defer done()
@@ -145,7 +168,7 @@ func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/c" })
 	time.Sleep(1500 * time.Millisecond)
 	s := readShell(ctx, t)
-	if s.Path != "/c" || s.Title != "Title c" || s.Report != "c "+shellText {
+	if s.Path != "/c" || s.Title != "C | App" || s.Report != "c "+shellText {
 		t.Errorf("after a late older response: %+v, want path, title and report of /c", s)
 	}
 }

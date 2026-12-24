@@ -2,9 +2,11 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"sort"
 	"strings"
 
@@ -53,7 +55,6 @@ func buildMissingParamsFrameHTML(engineVersion string) string {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Parameters Required</title>
 <script type="module" src="/cdn/bn-template-engine/%[1]s/bn-template-engine.esm.js"></script>
 <script nomodule src="/cdn/bn-template-engine/%[1]s/bn-template-engine.esm.js"></script>
 </head>
@@ -75,6 +76,7 @@ func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPat
 
 	var b strings.Builder
 	b.WriteString(htmlStr[:headClose])
+	b.WriteString("<title>" + html.EscapeString(routeTitle(currentPath, routeSpec)+" | "+liveArtefact.Spec.Title) + "</title>\n")
 	if liveArtefact.Spec.PWA != nil {
 		b.WriteString(buildPWAHeadTags(liveArtefact.Spec.PWA))
 	}
@@ -83,15 +85,16 @@ func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPat
 	return []byte(b.String())
 }
 
+// routeTitle is the name of a route in the menu and in the browser title.
+func routeTitle(path string, route config.LiveRouteSpec) string {
+	return cmp.Or(route.Title, route.Artifact, path)
+}
+
 // buildRoutesJSON builds the routes map for navigation and returns JSON.
 func buildRoutesJSON(liveArtefact config.LiveArtefact) []byte {
 	routes := make(map[string]string)
 	for path, route := range liveArtefact.Spec.Routes {
-		title := route.Title
-		if title == "" {
-			title = route.Artifact
-		}
-		routes[path] = title
+		routes[path] = routeTitle(path, route)
 	}
 	routesJSON, _ := json.Marshal(routes) //nolint:errcheck // map of strings cannot fail to marshal
 	return routesJSON
