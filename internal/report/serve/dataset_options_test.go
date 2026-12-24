@@ -40,7 +40,7 @@ func TestResolveDatasetOptions_SharedDataset(t *testing.T) {
 		{Name: "to", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id", LabelColumn: "name"}},
 	}}
 
-	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, nil, route, nil)
 
 	if len(got.Failed) != 0 {
 		t.Errorf("failed = %v, want none", got.Failed)
@@ -65,7 +65,7 @@ func TestResolveDatasetOptions_QueryFails(t *testing.T) {
 		{Name: "region", Type: "select", Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "EU"}}}},
 	}}
 
-	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, nil, route, nil)
 
 	if !got.Failed["from"] || !got.Failed["to"] || got.Failed["region"] {
 		t.Errorf("failed = %v, want from and to", got.Failed)
@@ -86,7 +86,7 @@ func TestResolveDatasetOptions_OtherDatasetFails(t *testing.T) {
 		{Name: "from", Type: "select", Options: &config.LiveQueryParamOptions{Dataset: "cities", ValueColumn: "id"}},
 	}}
 
-	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, nil, route, nil)
 
 	if got.Failed["from"] {
 		t.Errorf("from marked failed, failed = %v", got.Failed)
@@ -107,7 +107,7 @@ func TestResolveDatasetOptions_Numbers(t *testing.T) {
 		{Name: "amount", Type: "select", Options: option("amount", "share")},
 	}}
 
-	got := ResolveDatasetOptions(context.Background(), workdir, docs, route, nil)
+	got := ResolveDatasetOptions(context.Background(), workdir, docs, nil, route, nil)
 
 	want := map[string][]QueryParamOptionItem{
 		"customer": {{Value: "4711000001", Label: "4711000001"}, {Value: "4711000002", Label: "4711000002"}},

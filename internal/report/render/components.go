@@ -113,6 +113,9 @@ type renderCtx struct {
 	// ("$" marks a DataSource); nil means no recording. A map, so the copies
 	// made by withInheritedStyle share it.
 	dataRefs map[string]bool
+	// undecided has an error for each "Kind:Name" that stands for more than
+	// one document, see dataset.UndecidedNames.
+	undecided map[string]error
 	// annotations are the Annotation documents in manifest order; empty when
 	// the mode shows none.
 	annotations []annotationDoc
@@ -155,6 +158,7 @@ func newRenderCtx(ctx context.Context, docs []config.Document, constraintCtx *sp
 		assetURLs:      assetURLs,
 		pluginRenderer: pluginRenderer,
 		renderMode:     renderMode,
+		undecided:      dataset.UndecidedNames(docs, constraintCtx),
 	}
 	if renderMode == "preview" {
 		rc.srcLines = newSourceLines()
@@ -286,10 +290,11 @@ func (rc *renderCtx) pluginDatasets(specRaw json.RawMessage) []PluginDataset {
 }
 
 // recordDataRefs notes the data a rendered component binds. It splits the
-// joined list the way the engine splits the datasets attribute.
-func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) {
+// joined list the way the engine splits the datasets attribute. A name that
+// stands for more than one document is an error.
+func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) error {
 	if rc.dataRefs == nil {
-		return
+		return nil
 	}
 	var p struct {
 		Dataset spec.DatasetList `json:"dataset"`
@@ -299,15 +304,52 @@ func (rc *renderCtx) recordDataRefs(specRaw json.RawMessage) {
 			Dataset string `json:"dataset"`
 		} `json:"totals"`
 	}
-	if json.Unmarshal(specRaw, &p) != nil {
-		return
+	if err := json.Unmarshal(specRaw, &p); err != nil {
+		return nil //nolint:nilerr // the kind's own parser reports a broken spec
 	}
+	var used []string
 	names := append(strings.Split(p.Dataset.Join(","), ","), p.SumDataset, p.Totals.Dataset)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
 			rc.dataRefs[name] = true
+			source, isSource := strings.CutPrefix(name, "$")
+			if isSource {
+				used = append(used, "DataSource:"+source)
+			}
+			used = append(used, "DataSet:"+source) // see keepBoundData
 		}
 	}
+	// A field of a plugin kind can have another type here.
+	var look struct {
+		SelectedStyle     string             `json:"selectedStyle"`
+		Ruleset           string             `json:"ruleset"`
+		UnitScaling       spec.StringOrFloat `json:"unitScaling"`
+		PercentageScaling spec.StringOrFloat `json:"percentageScaling"`
+	}
+	if json.Unmarshal(specRaw, &look) == nil {
+		used = append(used, "ComponentStyle:"+look.SelectedStyle, "RuleSet:"+look.Ruleset,
+			"ScalingGroup:"+look.UnitScaling.String(), "ScalingGroup:"+look.PercentageScaling.String())
+	}
+	var bubble struct {
+		Size struct {
+			Group string `json:"group"`
+		} `json:"size"`
+	}
+	if json.Unmarshal(specRaw, &bubble) == nil {
+		used = append(used, "ScalingGroup:"+bubble.Size.Group)
+	}
+	return rc.checkDecided(used...)
+}
+
+// checkDecided returns the error of the first "Kind:Name" that stands for more
+// than one document.
+func (rc *renderCtx) checkDecided(keys ...string) error {
+	for _, key := range keys {
+		if err := rc.undecided[key]; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applyDatasetDefaults merges the dataset defaults of a component's primary
@@ -925,6 +967,9 @@ func renderLayoutPage(raw json.RawMessage, docName string, targetFormat string, 
 	if payload.Spec.SelectedStyle == "" {
 		payload.Spec.SelectedStyle = rc.inheritedStyle
 	}
+	if err := rc.checkDecided("ComponentStyle:"+payload.Spec.SelectedStyle, "RuleSet:"+payload.Spec.Ruleset); err != nil {
+		return "", false, err
+	}
 	if rc.facts != nil {
 		c := *rc
 		c.factScope = rc.recordPage(docName, raw, payload.Spec)
@@ -1064,6 +1109,9 @@ func childPassesConstraints(kind string, meta layoutChildMeta, rc *renderCtx) (b
 	}
 	// Parse constraints (supports both string and structured formats)
 	constraints, err := spec.ParseMixedConstraints(meta.Constraints)
+	if err != nil && rc.constraintCtx.KeepUnknown {
+		return true, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("invalid constraint in child %q: %w", meta.Name, err)
 	}
@@ -1111,7 +1159,9 @@ func renderLayoutChild(child layoutChild, rc *renderCtx) (htmlOut string, skip b
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", false, err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+		return "", false, err
+	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeChild)
 	rc.noteAnnotationSpec(child, effectiveSpec)
 	rc = rc.withRefSourceDoc(child)
@@ -1260,6 +1310,7 @@ func (rc *renderCtx) refOptions() ref.Options {
 	return ref.Options{
 		Index:       rc.docIndex,
 		GlobalIndex: rc.globalIndex,
+		Undecided:   rc.undecided,
 		IsPage:      rc.isLayoutPage,
 		Log:         logx.FromContext(rc.ctx).Channel("render"),
 	}
@@ -1482,7 +1533,9 @@ func renderTreeNode(node treeNode, rc *renderCtx) (string, error) {
 	if err := CheckOneDataset(node.Kind, node.ID, effectiveSpec); err != nil {
 		return "", err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+		return "", err
+	}
 	rc.recordComponent(node.Kind, node.Ref, node.ID, effectiveSpec, placeTree)
 	rc.noteTreeAnnotationSpec(node, effectiveSpec)
 
@@ -1726,7 +1779,9 @@ func renderGridChild(child gridChild, rc *renderCtx) (string, error) {
 	if err := CheckOneDataset(child.Kind, cmp.Or(child.Ref, child.Metadata.Name), effectiveSpec); err != nil {
 		return "", err
 	}
-	rc.recordDataRefs(effectiveSpec)
+	if err := rc.recordDataRefs(effectiveSpec); err != nil {
+		return "", err
+	}
 	rc.recordComponent(child.Kind, child.Ref, child.Metadata.Name, effectiveSpec, placeGrid)
 	rc.noteGridAnnotationSpec(child, effectiveSpec)
 

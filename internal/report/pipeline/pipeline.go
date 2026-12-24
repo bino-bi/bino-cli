@@ -1111,12 +1111,6 @@ func selectLayoutPagesByRefs(docs []config.Document, refs config.LayoutPagesOrRe
 	return result, nil
 }
 
-// SelectLayoutPages selects and orders LayoutPages by refs, the way a
-// ReportArtefact's layoutPages does.
-func SelectLayoutPages(docs []config.Document, refs config.LayoutPagesOrRefs) ([]config.Document, error) {
-	return selectLayoutPagesByRefs(docs, refs)
-}
-
 // selectLayoutPagesByPatterns filters and orders LayoutPage documents by name patterns.
 // Patterns are matched against metadata.name using path.Match (glob syntax).
 // Returns pages in pattern order; within each pattern, pages are sorted alphabetically by name.
@@ -1292,6 +1286,57 @@ func RenderArtefactFrameAndContextWithModeAndOptions(ctx context.Context, workdi
 		PostDatasetHook:          opts.PostDatasetHook,
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
+	})
+}
+
+// RenderPagesFrameAndContext renders the LayoutPages that refs select for bino
+// serve, on a route without a ReportArtefact. The constraints are checked
+// against live, its LiveReportArtefact.
+func RenderPagesFrameAndContext(ctx context.Context, workdir string, docs []config.Document, live config.Document, refs config.LayoutPagesOrRefs, opts FrameRenderOptions) (FrameRenderResult, error) {
+	constraintCtx, err := config.ServeConstraintContext(live)
+	if err != nil {
+		return FrameRenderResult{}, err
+	}
+	filtered, err := filterDocsByConstraintsWithContext(docs, constraintCtx)
+	if err != nil {
+		return FrameRenderResult{}, err
+	}
+
+	// A name without a decision is only an error where a page uses it. The
+	// renderer checks that for all kinds but the pages.
+	undecided := dataset.UndecidedNames(filtered, constraintCtx)
+	var decided []config.Document
+	for _, doc := range filtered {
+		err := undecided[doc.Kind+":"+doc.Name]
+		if err != nil && doc.Kind == "LayoutPage" && layoutPageListed(refs, doc.Name) {
+			return FrameRenderResult{}, err
+		}
+		if err == nil {
+			decided = append(decided, doc)
+		}
+	}
+	if err := config.ValidateArtefactNames(live.Name, decided, nil); err != nil {
+		return FrameRenderResult{}, err
+	}
+
+	filtered, err = selectLayoutPagesByRefs(filtered, refs)
+	if err != nil {
+		return FrameRenderResult{}, err
+	}
+	return RenderHTMLFrameAndContext(ctx, filtered, RenderOptions{
+		Workdir:                  workdir,
+		Mode:                     RenderModeServe,
+		EngineVersion:            opts.EngineVersion,
+		QueryLogger:              opts.QueryLogger,
+		ConstraintContext:        constraintCtx,
+		AllDocs:                  docs,
+		DataValidation:           opts.DataValidation,
+		DataValidationSampleSize: opts.DataValidationSampleSize,
+		ContinueOnQueryError:     opts.ContinueOnQueryError,
+		Session:                  opts.Session,
+		PluginOptions:            opts.PluginOptions,
+		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
+		PostDatasetHook:          opts.PostDatasetHook,
 	})
 }
 

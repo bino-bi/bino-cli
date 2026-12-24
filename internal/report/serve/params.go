@@ -17,6 +17,7 @@ import (
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -211,8 +212,9 @@ type DatasetOptions struct {
 // fails is logged and its parameters are marked in Failed, so the panel can tell
 // it apart from a query that returned no rows. Other DataSets of the project may
 // fail too (on the missing-params page a report query often lacks its params);
-// that does not affect the options.
-func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
+// that does not affect the options. constraintCtx is what the page checks the
+// constraints of docs against. A DataSet that they leave undecided fails.
+func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Document, constraintCtx *reportspec.ConstraintContext, routeSpec config.LiveRouteSpec, session *duckdb.Session) DatasetOptions {
 	result := DatasetOptions{Items: make(map[string][]QueryParamOptionItem), Failed: make(map[string]bool)}
 
 	// Find parameters that need dataset resolution
@@ -226,6 +228,12 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 	if len(params) == 0 {
 		return result
 	}
+
+	docs = slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
+		match, err := reportspec.EvaluateParsedConstraints(doc.Constraints, constraintCtx)
+		return err == nil && !match
+	})
+	undecided := dataset.UndecidedNames(docs, constraintCtx)
 
 	// Execute datasets
 	execOpts := &dataset.ExecuteOptions{Session: session, ContinueOnQueryError: true}
@@ -252,7 +260,7 @@ func ResolveDatasetOptions(ctx context.Context, workdir string, docs []config.Do
 		data, ok := datasetResultMap[paramSpec.Options.Dataset]
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.UseNumber() // a float64 prints 4711000001 as 4.711000001e+09
-		if !ok || dec.Decode(&rows) != nil {
+		if !ok || undecided["DataSet:"+paramSpec.Options.Dataset] != nil || dec.Decode(&rows) != nil {
 			result.Failed[paramSpec.Name] = true
 			logx.FromContext(ctx).Warnf("serve: options of %s could not be loaded from DataSet %s", paramSpec.Name, paramSpec.Options.Dataset)
 			continue

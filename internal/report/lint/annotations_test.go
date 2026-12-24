@@ -282,26 +282,40 @@ func TestAnnotationViews_ArtefactKindConstraint(t *testing.T) {
 	wantFindings(t, runAnnotationRule(annotationTargetMissing, chart, annotationOn(t, "ChartTime", "trend"), report, page), "", 0, "")
 }
 
+// A route with layoutPages checks the constraints of a page and of its children
+// against the LiveReportArtefact, and keeps what it cannot evaluate.
 func TestAnnotationListInLive_PageRoute(t *testing.T) {
 	route := lintDoc(t, "LiveReportArtefact", "live", `{"title":"t","routes":{"/":{"layoutPages":["p"]}}}`)
-	hiddenChild := `{"kind":"AnnotationList","metadata":{"constraints":["mode!=serve"]},"spec":{}}`
-	// a page route filters no children, so the slot is there and stays empty
-	wantFindings(t, runAnnotationRule(annotationListInLive, pageWith(t, "p", chartChild, hiddenChild), route), "annotation-list-in-live", 1, "warning")
+	route.Labels = map[string]string{"env": "prod"}
+	for _, tt := range []struct {
+		constraint string
+		served     bool
+	}{
+		{"mode!=serve", false},
+		{"artefactKind==report", true},
+		{"labels.env==prod", true},
+		{"labels.env==dev", false},
+		{"spec.title==t", true},
+		{"spec.title==other", false},
+		{"labels.customer==a", true},
+		{"mode in serve", true}, // not a list
+	} {
+		t.Run(tt.constraint, func(t *testing.T) {
+			rule, findings, severity := "", 0, ""
+			if tt.served {
+				rule, findings, severity = "annotation-list-in-live", 1, "warning"
+			}
+			child := `{"kind":"AnnotationList","metadata":{"constraints":["` + tt.constraint + `"]},"spec":{}}`
+			wantFindings(t, runAnnotationRule(annotationListInLive, pageWith(t, "p", chartChild, child), route), rule, findings, severity)
 
-	page := pageWith(t, "p", chartChild, listAll)
-	labels, err := spec.ParseMixedConstraints([]any{"labels.env==prod"})
-	if err != nil {
-		t.Fatal(err)
+			page := pageWith(t, "p", chartChild, listAll)
+			var err error
+			if page.Constraints, err = spec.ParseMixedConstraints([]any{tt.constraint}); err != nil {
+				return // the loader refuses it in a document
+			}
+			wantFindings(t, runAnnotationRule(annotationListInLive, page, route), rule, findings, severity)
+		})
 	}
-	page.Constraints = labels
-	wantFindings(t, runAnnotationRule(annotationListInLive, page, route), "annotation-list-in-live", 1, "warning")
-
-	notServed, err := spec.ParseMixedConstraints([]any{"mode!=serve"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	page.Constraints = notServed
-	wantFindings(t, runAnnotationRule(annotationListInLive, page, route), "", 0, "")
 }
 
 func TestAnnotationList_FindingLocations(t *testing.T) {

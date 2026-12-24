@@ -709,7 +709,7 @@ func childIncluded(child layoutChildSpec, ctx *spec.ConstraintContext) bool {
 	}
 	constraints, err := spec.ParseMixedConstraints(child.Metadata.Constraints)
 	if err != nil {
-		return false
+		return ctx.KeepUnknown
 	}
 	match, err := spec.EvaluateParsedConstraintsWithContext(constraints, ctx, child.Kind, child.Metadata.Name)
 	return err == nil && match
@@ -938,17 +938,6 @@ type liveRoute struct {
 	selected func(Document) bool
 }
 
-// servedByPageRoute applies the constraints of a page as a layoutPages route
-// does: such a route has no artefact, so what cannot be evaluated stays in, and
-// the children of the page are not filtered at all.
-func servedByPageRoute(page Document) bool {
-	if len(page.Constraints) == 0 {
-		return true
-	}
-	match, err := spec.EvaluateParsedConstraints(page.Constraints, &spec.ConstraintContext{Mode: spec.ModeServe})
-	return err != nil || match
-}
-
 func liveRoutes(docs []Document) []liveRoute {
 	reports := map[string]Document{}
 	for _, doc := range docs {
@@ -980,7 +969,6 @@ func liveRoutes(docs []Document) []liveRoute {
 				if route.ctx = artefactConstraintContext(report); route.ctx == nil {
 					continue
 				}
-				route.ctx.Mode = spec.ModeServe
 				var artefact struct {
 					Spec struct {
 						LayoutPages config.LayoutPagesOrRefs `json:"layoutPages"`
@@ -990,12 +978,16 @@ func liveRoutes(docs []Document) []liveRoute {
 					continue
 				}
 				refs = artefact.Spec.LayoutPages
-			} else if len(refs) == 0 {
-				continue
+			} else {
+				// Without an artefact the LiveReportArtefact counts, and what it
+				// cannot decide stays in.
+				if route.ctx = artefactConstraintContext(doc); route.ctx == nil || len(refs) == 0 {
+					continue
+				}
+				route.ctx.KeepUnknown = true
 			}
-			route.selected = func(page Document) bool {
-				return pageSelected(refs, page.Name) && (route.ctx != nil || servedByPageRoute(page))
-			}
+			route.ctx.Mode = spec.ModeServe
+			route.selected = func(page Document) bool { return pageSelected(refs, page.Name) }
 			out = append(out, route)
 		}
 	}

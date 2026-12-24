@@ -112,7 +112,7 @@ spec:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			docs, err := templates.Fill(context.Background(), tt.values, "")
+			docs, err := templates.Fill(context.Background(), tt.values, "", "")
 			if tt.want == nil {
 				assertRefused(t, err, "N")
 				return
@@ -149,14 +149,14 @@ spec:
   query: SELECT * FROM t WHERE region = '${REGION}' ORDER BY ${SORT:region}
 `
 	templates := newTestTemplates(t, manifest, "REGION", "SORT")
-	docs, err := templates.Fill(context.Background(), sentText("REGION", "O'Brien"), "")
+	docs, err := templates.Fill(context.Background(), sentText("REGION", "O'Brien"), "", "")
 	if err != nil {
 		t.Fatalf("fill: %v", err)
 	}
 	if got, want := specOf(t, docs)["query"], "SELECT * FROM t WHERE region = 'O''Brien' ORDER BY region"; got != want {
 		t.Errorf("query = %q, want %q", got, want)
 	}
-	_, err = templates.Fill(context.Background(), sentText("SORT", "amount"), "")
+	_, err = templates.Fill(context.Background(), sentText("SORT", "amount"), "", "")
 	assertRefused(t, err, "SORT")
 }
 
@@ -173,7 +173,7 @@ spec:
 	templates := newTestTemplates(t, manifest, "N", "BINO_DATA_TOKEN_N")
 	check := func(values QueryValues, want string) {
 		t.Helper()
-		docs, err := templates.Fill(context.Background(), values, "")
+		docs, err := templates.Fill(context.Background(), values, "", "")
 		if err != nil {
 			t.Fatalf("fill: %v", err)
 		}
@@ -203,14 +203,14 @@ spec:
     - {a: &column "${N:region}", *column : EU}
 `
 	templates := newTestTemplates(t, manifest, "N")
-	docs, err := templates.Fill(context.Background(), QueryValues{}, "")
+	docs, err := templates.Fill(context.Background(), QueryValues{}, "", "")
 	if err != nil {
 		t.Fatalf("fill: %v", err)
 	}
 	if got, want := specOf(t, docs)["content"], []any{map[string]any{"region": "EU"}, map[string]any{"a": "region", "region": "EU"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("content = %v, want %v", got, want)
 	}
-	_, err = templates.Fill(context.Background(), sentText("N", "amount"), "")
+	_, err = templates.Fill(context.Background(), sentText("N", "amount"), "", "")
 	assertRefused(t, err, "N")
 }
 
@@ -237,7 +237,7 @@ spec:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			docs, err := newTestTemplates(t, strings.Replace(page, "%s", tt.value, 1), "N").Fill(context.Background(), QueryValues{}, "")
+			docs, err := newTestTemplates(t, strings.Replace(page, "%s", tt.value, 1), "N").Fill(context.Background(), QueryValues{}, "", "")
 			if err != nil {
 				t.Fatalf("fill: %v", err)
 			}
@@ -265,7 +265,7 @@ spec:
     - {kind: Text, ref: note, params: {MSG: "a ${N}"}}
 `
 	values := sentText("N", `O'Brien "b" ${N}`)
-	docs, err := newTestTemplates(t, manifest, "N").Fill(context.Background(), values, "")
+	docs, err := newTestTemplates(t, manifest, "N").Fill(context.Background(), values, "", "")
 	if err != nil {
 		t.Fatalf("fill: %v", err)
 	}

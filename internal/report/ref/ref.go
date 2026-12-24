@@ -40,6 +40,9 @@ type Options struct {
 	// present here but absent from Index was filtered by constraints and is
 	// skipped gracefully. Callers without constraint filtering pass Index.
 	GlobalIndex map[string]config.Document
+	// Undecided has an error for each "Kind:Name" that stands for several
+	// documents, of which Index holds only one. Optional.
+	Undecided map[string]error
 	// IsPage reports whether name identifies a LayoutPage - referencing one
 	// as a child is explicitly disallowed and gets a dedicated error.
 	IsPage func(name string) bool
@@ -79,6 +82,9 @@ func Resolve(r Ref, opt Options) (Result, error) {
 	}
 
 	key := r.Kind + ":" + r.Name
+	if err := opt.Undecided[key]; err != nil {
+		return Result{}, opt.errorf("ref %q: %w", r.Name, err)
+	}
 	refDoc, found := opt.Index[key]
 	if !found {
 		// Referencing a LayoutPage is explicitly disallowed, in every context.

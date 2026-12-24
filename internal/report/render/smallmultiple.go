@@ -979,7 +979,9 @@ func renderSharedSmallMultiple(s smallMultipleSpec, name string, baseSpec json.R
 	if merged, err = applyDatasetDefaults(merged, s.Base.Kind, name, rc); err != nil {
 		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
 	}
-	rc.recordDataRefs(merged)
+	if err := rc.recordDataRefs(merged); err != nil {
+		return "", fmt.Errorf("SmallMultiple %q: %w", name, err)
+	}
 
 	if s.Base.Kind == "ChartBubble" {
 		var chart chartBubbleSpec

@@ -86,7 +86,7 @@ The left side (or `field` property) determines what is being checked:
 | Field Path     | Description                        | Example Values           |
 | -------------- | ---------------------------------- | ------------------------ |
 | `mode`         | Current execution mode             | `build`, `preview`, `serve` |
-| `artefactKind` | Type of artefact being built       | `report`, `screenshot`, `document`, `livereport` |
+| `artefactKind` | Type of artefact being built       | `report`, `screenshot`, `document` |
 | `labels.<key>` | Artefact's `metadata.labels.<key>` | Any string value         |
 | `spec.<field>` | Artefact's `spec.<field>`          | Format, orientation, etc. |
 
@@ -128,7 +128,13 @@ Constraints are evaluated against the target `ReportArtefact`:
 | `report`     | Standard data-driven PDF reports               | `ReportArtefact`     |
 | `screenshot` | Component screenshots for testing              | `ScreenshotArtefact` |
 | `document`   | Markdown-based documents                       | `DocumentArtefact`   |
-| `livereport` | Interactive web reports with routes            | `LiveReportArtefact` |
+
+### Live reports
+
+`bino serve` checks constraints with the mode `serve` and the artefact kind `report`. What they are checked against depends on the route of the `LiveReportArtefact`:
+
+- A route with an `artefact` uses the labels and the `spec` of that `ReportArtefact`.
+- A route with `layoutPages` uses the labels and the `spec` of the `LiveReportArtefact`. A constraint on a label or a field that it does not have does not count on this route, so it leaves nothing out. When two documents of one name stay in this way, a page that uses the name fails with an error. To choose one of them, add the label to the `LiveReportArtefact`.
 
 ### Example artefact with labels
 

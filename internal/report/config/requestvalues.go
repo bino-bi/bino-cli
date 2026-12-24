@@ -372,9 +372,10 @@ func (t *RequestTemplates) LayoutPages(live, route string, pages LayoutPagesOrRe
 // Fill returns the documents with the values of a request. It returns a
 // *RefusedValueError when a place does not take a request value. A page or a
 // component may not be a part of the response, so its error comes later, from
-// ExpandDocument or RefusedValues. artefact is the ReportArtefact of the route,
-// or empty: what its constraints leave out does not refuse a value.
-func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefact string) ([]Document, error) {
+// ExpandDocument or RefusedValues. kind and name are the artefact of the route,
+// see ServeConstraintContext, or empty: what the constraints leave out does not
+// refuse a value.
+func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, name string) ([]Document, error) {
 	var validator *schema.Validator
 	if vp, ok := t.provider.(DocumentValidatorProvider); ok {
 		v, err := vp.DocumentValidator(ctx)
@@ -385,7 +386,7 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefac
 	}
 
 	docs := make([]Document, 0, len(t.docs))
-	constraintCtx := t.constraintContext(artefact, values, validator)
+	constraintCtx := t.constraintContext(kind, name, values, validator)
 	var refused, used []string
 	for i := range t.docs {
 		f := &filler{values: values, artefact: constraintCtx}
@@ -425,11 +426,29 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, artefac
 	return docs, nil
 }
 
+// ServeConstraintContext returns what serve checks constraints against on a
+// route of doc: its ReportArtefact, or the LiveReportArtefact when the route has
+// layoutPages. The LiveReportArtefact is not what the constraints were written
+// for, so what it cannot decide stays in.
+func ServeConstraintContext(doc Document) (*spec.ConstraintContext, error) {
+	fields, err := spec.ToMap(doc.Raw)
+	if err != nil {
+		return nil, err
+	}
+	return &spec.ConstraintContext{
+		Labels:       doc.Labels,
+		Spec:         fields,
+		Mode:         spec.ModeServe,
+		ArtefactKind: "report",
+		KeepUnknown:  doc.Kind == "LiveReportArtefact",
+	}, nil
+}
+
 // constraintContext returns what the pipeline checks constraints against when
-// it renders the ReportArtefact name, or nil without one.
-func (t *RequestTemplates) constraintContext(name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
+// it renders a route of the artefact, or nil without one.
+func (t *RequestTemplates) constraintContext(kind, name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
 	i := slices.IndexFunc(t.docs, func(d requestTemplate) bool {
-		return d.doc.Kind == "ReportArtefact" && d.doc.Name == name
+		return d.doc.Kind == kind && d.doc.Name == name
 	})
 	if i < 0 {
 		return nil
@@ -438,11 +457,11 @@ func (t *RequestTemplates) constraintContext(name string, values QueryValues, va
 	if err != nil {
 		return nil // Fill reports it
 	}
-	fields, err := spec.ToMap(doc.Raw)
+	constraintCtx, err := ServeConstraintContext(doc)
 	if err != nil {
 		return nil
 	}
-	return &spec.ConstraintContext{Labels: doc.Labels, Spec: fields, Mode: spec.ModeServe, ArtefactKind: "report"}
+	return constraintCtx
 }
 
 // fillDocument fills one document. Refused values are in f afterwards.

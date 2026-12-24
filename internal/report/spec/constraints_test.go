@@ -933,3 +933,27 @@ func TestStringAndStructuredFormatEquivalence(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateParsedConstraints_KeepUnknown(t *testing.T) {
+	ctx := &ConstraintContext{Mode: ModeServe, Labels: map[string]string{"env": "prod"}, KeepUnknown: true}
+	for _, tt := range []struct {
+		constraints []any
+		want        bool
+	}{
+		{[]any{"labels.env==prod"}, true},
+		{[]any{"labels.env==dev"}, false},
+		{[]any{"labels.region==eu"}, true},
+		{[]any{"labels.region!=eu"}, true},
+		{[]any{"spec.format==a4"}, true},
+		{[]any{"labels.region==eu", "mode==build"}, false},
+		{[]any{"mode==build", "labels.region==eu"}, false},
+	} {
+		constraints, err := ParseMixedConstraints(tt.constraints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := EvaluateParsedConstraints(constraints, ctx); err != nil || got != tt.want {
+			t.Errorf("%v = %v, %v, want %v", tt.constraints, got, err, tt.want)
+		}
+	}
+}

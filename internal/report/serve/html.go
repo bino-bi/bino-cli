@@ -10,20 +10,21 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
 // BuildHTML combines frame and context HTML with seamless navigation support.
 // Instead of replacing the placeholder, it keeps the loading state and embeds context
 // as data to be injected after the template engine is ready.
-func BuildHTML(ctx context.Context, frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, workdir string, docs []config.Document, session *duckdb.Session) []byte {
+func BuildHTML(ctx context.Context, frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, workdir string, docs []config.Document, constraintCtx *spec.ConstraintContext, session *duckdb.Session) []byte {
 	frameStr := string(frameHTML)
 
 	// Encode context HTML as base64 for safe embedding
 	contextBase64 := base64.StdEncoding.EncodeToString(contextHTML)
 
 	// Resolve dataset options for select parameters
-	datasetOptions := ResolveDatasetOptions(ctx, workdir, docs, routeSpec, session)
+	datasetOptions := ResolveDatasetOptions(ctx, workdir, docs, constraintCtx, routeSpec, session)
 
 	// Inject the navigation script and embedded context before </head>
 	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil)

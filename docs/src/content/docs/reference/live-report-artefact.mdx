@@ -160,7 +160,7 @@ routes:
 
 String entries in the array may also be glob patterns (`*`, `?`, `[…]`) that match `LayoutPage` names, e.g. `- "sales-*"`. A glob entry expands to every matching page in name order; it cannot carry `params`.
 
-The `layoutPages` option is useful when you want to serve individual LayoutPage documents directly without defining a full ReportArtefact.
+The `layoutPages` option is useful when you want to serve individual LayoutPage documents directly without defining a full ReportArtefact. [Constraints](/concepts/constraints-and-scoped-names/#live-reports) are then checked against the labels and the `spec` of the `LiveReportArtefact`.
 
 ### spec.routes[path].queryParams
 
