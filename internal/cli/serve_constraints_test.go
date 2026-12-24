@@ -286,30 +286,46 @@ func TestCollectServeAssets_Constraints(t *testing.T) {
 		}
 		editServeFile(t, workdir, "live.yaml", "    /:\n      artefact: report\n", "    /:\n      layoutPages: [main]\n")
 
-		ctx := context.Background()
-		docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		live, err := config.CollectLiveArtefacts(docs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		opts, err := duckdb.DefaultOptions()
-		if err != nil {
-			t.Fatal(err)
-		}
-		session, err := duckdb.OpenSession(ctx, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer session.Close()
-		var files []string
-		for _, asset := range collectServeAssets(ctx, logx.Nop(), live[0], nil, workdir, docs, "v1.0.0", session, nil, nil, nil) {
-			files = append(files, filepath.Base(asset.FilePath))
-		}
+		files := serveAssetFiles(t, workdir)
 		if len(files) == 0 || slices.Contains(files, "build.svg") {
 			t.Errorf("assets = %v, want serve.svg only", files)
 		}
 	}
+}
+
+// serveAssetFiles returns the names of the files that serve hands out.
+func serveAssetFiles(t *testing.T, workdir string) []string {
+	t.Helper()
+	ctx := context.Background()
+	docs, err := config.LoadDirWithOptions(ctx, workdir, config.LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := config.CollectLiveArtefacts(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, err := config.CollectArtefacts(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artefacts := map[string]config.Artifact{}
+	for _, report := range reports {
+		artefacts[report.Document.Name] = report
+	}
+	opts, err := duckdb.DefaultOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := duckdb.OpenSession(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	assets := collectServeAssets(ctx, logx.Nop(), live[0], artefacts, workdir, docs, "v1.0.0", session, nil, nil, nil)
+	files := make([]string, 0, len(assets))
+	for _, asset := range assets {
+		files = append(files, filepath.Base(asset.FilePath))
+	}
+	return files
 }

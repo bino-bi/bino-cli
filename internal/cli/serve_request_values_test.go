@@ -78,12 +78,12 @@ func newServeTestServer(t *testing.T, workdir string) *serveTestServer {
 
 var (
 	serveMissingParamsRe = regexp.MustCompile(`"missingParams":\[([^\]]*)\]`)
-	serveAnyDatasetRe    = regexp.MustCompile(`<bn-dataset[^>]*>([^<]*)</bn-dataset>`)
+	serveAnyDatasetRe    = regexp.MustCompile(`<bn-data(?:set|source)[^>]*>([^<]*)</bn-data(?:set|source)>`)
 )
 
 // get requests a route. form lists the params that the parameter form asks
 // for, and is empty when the page renders. page is the content of the page as
-// the browser reads it, with the rows of its datasets at the end.
+// the browser reads it, with the rows of its data at the end.
 func (s *serveTestServer) get(t *testing.T, path string, query url.Values) (form, page string) {
 	t.Helper()
 	route := s.routes[path]

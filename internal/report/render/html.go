@@ -186,6 +186,9 @@ type FrameResult struct {
 	// EmittedData is non-nil only when PluginOptions.DataMode == "url". The
 	// caller must register these on httpserver.Server before serving HTML.
 	EmittedData []EmittedData
+	// DataErr is set in ModeServe when a DataSource that a component binds
+	// could not be read. The page has no rows for it.
+	DataErr error
 }
 
 // InvalidRootError indicates that a manifest attempted to render a root component other than LayoutPage.
@@ -598,11 +601,18 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 
 	sets := datasetResults
 	hadData := false
+	var dataErr error
 	if rc.dataRefs != nil {
+		before := len(diags)
 		if err := collect(slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
 			return doc.Kind == "DataSource" && !rc.dataRefs["$"+doc.Name]
 		})); err != nil {
 			return FrameResult{}, diags, err
+		}
+		for _, d := range diags[before:] {
+			if rc.dataRefs["$"+d.Datasource] {
+				dataErr = errors.Join(dataErr, fmt.Errorf("render: DataSource %w", d))
+			}
 		}
 		hadData = len(datasetResults) > 0 || len(sources) > 0 || slices.ContainsFunc(docs, func(doc config.Document) bool {
 			return doc.Kind == "DataSet" || doc.Kind == "DataSource"
@@ -651,5 +661,6 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		ContextHTML: []byte(contextMarkup),
 		LocalAssets: localAssets,
 		EmittedData: emitted,
+		DataErr:     dataErr,
 	}, diags, nil
 }

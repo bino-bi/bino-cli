@@ -3,11 +3,13 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/render"
 )
 
@@ -119,6 +121,51 @@ func TestServe_ReadsTheDataSourcesOfThePages(t *testing.T) {
 			}
 			if has := strings.Contains(string(result.ContextHTML), "<bn-datasource name='good'"); has != (tt.bound == "$good") {
 				t.Errorf("page has the rows of good: %v", has)
+			}
+		})
+	}
+}
+
+// brokenPlugin is a plugin whose DataSource kind Sensor always fails.
+type brokenPlugin struct{}
+
+func (p brokenPlugin) DataSourcePlugin(kind string) (datasource.PluginCollector, bool) {
+	return p, kind == "Sensor"
+}
+
+func (brokenPlugin) CollectDataSource(context.Context, string, []byte, map[string]string, string) (*datasource.PluginCollectResult, error) {
+	return nil, errors.New("no answer")
+}
+
+// TestServe_DataErr has two DataSources that cannot be read. In serve that is
+// an error of the page that binds one of them, preview shows the page.
+func TestServe_DataErr(t *testing.T) {
+	for _, tt := range []struct {
+		mode        RenderMode
+		bound, want string
+	}{
+		{RenderModeServe, "$good", ""},
+		{RenderModeServe, "$broken", "DataSource broken (create view)"},
+		{RenderModeServe, "$meter", "DataSource meter (plugin): no answer"},
+		{RenderModePreview, "$broken", ""},
+	} {
+		t.Run(string(tt.mode)+" "+tt.bound, func(t *testing.T) {
+			docs := []config.Document{
+				usesDoc("DataSource", "good", `{"type": "inline", "content": [{"ac1": 1}]}`),
+				usesDoc("DataSource", "broken", `{"type": "csv", "path": "/no/such/file.csv"}`),
+				usesDoc("Sensor", "meter", `{}`),
+				usesDoc("LayoutPage", "main", `{"children": [{"kind": "Table", "spec": {"dataset": "`+tt.bound+`"}}]}`),
+			}
+			result, err := RenderHTMLFrameAndContext(context.Background(), docs, RenderOptions{Workdir: t.TempDir(), Mode: tt.mode, EngineVersion: "v1.0.0",
+				PluginOptions: &render.PluginOptions{CollectOptions: &datasource.CollectOptions{PluginRouter: brokenPlugin{}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" && result.DataErr != nil || tt.want != "" && (result.DataErr == nil || !strings.Contains(result.DataErr.Error(), tt.want)) {
+				t.Errorf("DataErr = %v, want %q", result.DataErr, tt.want)
+			}
+			if len(result.Diagnostics) == 0 || !strings.Contains(string(result.ContextHTML), tt.bound) {
+				t.Errorf("want the page and a diagnostic, got %v and:\n%s", result.Diagnostics, result.ContextHTML)
 			}
 		})
 	}

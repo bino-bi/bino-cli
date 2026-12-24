@@ -429,6 +429,9 @@ type FrameRenderResult struct {
 	// EmittedData carries dataset/datasource bodies that must be registered on
 	// httpserver.Server when the renderer ran in url mode. Nil in inline mode.
 	EmittedData []render.EmittedData
+	// DataErr is set in serve mode when a DataSource that a component binds
+	// could not be read. The page has no rows for it.
+	DataErr error
 	// Uses is only set with FrameRenderOptions.UsesOnly.
 	Uses []config.Document
 }
@@ -1220,6 +1223,7 @@ func RenderHTMLFrameAndContext(ctx context.Context, docs []config.Document, opts
 		LocalAssets: result.LocalAssets,
 		Diagnostics: renderDiags,
 		EmittedData: result.EmittedData,
+		DataErr:     result.DataErr,
 	}, nil
 }
 

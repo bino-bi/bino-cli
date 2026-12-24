@@ -369,6 +369,9 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 			PostRenderHTMLHook: cfg.PostRenderHTMLHook,
 			PostDatasetHook:    cfg.PostDatasetHook,
 		})
+		if err == nil {
+			err = result.DataErr
+		}
 	}
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
@@ -390,7 +393,9 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 		assets:      result.LocalAssets,
 		emitted:     result.EmittedData,
 	}
-	r.cache.Set(key, entry)
+	if ctx.Err() == nil { // a canceled render can have gaps
+		r.cache.Set(key, entry)
+	}
 	return page(entry, docs)
 }
 
