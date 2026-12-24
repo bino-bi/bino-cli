@@ -21,6 +21,7 @@ import (
 
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/runtimecfg"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -918,10 +919,26 @@ func buildMySQLAttachSQL(spec sourceSpec) (attachName string, attachSQL string) 
 	)
 }
 
+// queryViewWithin is QueryView with the row and time limits of a DataSet query.
+func queryViewWithin(ctx context.Context, db *sql.DB, session *duckdb.Session, name string, limits runtimecfg.Config) (json.RawMessage, error) {
+	if limits.MaxQueryDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limits.MaxQueryDuration)
+		defer cancel()
+	}
+	data, err := QueryView(ctx, db, session, name, limits.MaxQueryRows)
+	// DuckDB can report the timeout as a plain interrupt, so ctx decides.
+	if err != nil && limits.MaxQueryDuration > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, fmt.Errorf("exceeded max query duration %s (BNR_MAX_QUERY_DURATION_MS): %w", limits.MaxQueryDuration, err)
+	}
+	return data, err
+}
+
 // QueryView executes SELECT * FROM "<name>" and returns the result as JSON.
 // Use this after RegisterViews to fetch data for a DataSource.
 // If session is provided, query execution metadata will be logged.
-func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name string) (json.RawMessage, error) {
+// More than maxRows rows are an error, 0 means no limit.
+func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name string, maxRows int) (json.RawMessage, error) {
 	query := fmt.Sprintf("SELECT * FROM %q", name) //nolint:gosec // G201: name is an internal registered DuckDB view, not user input
 
 	queryStart := time.Now()
@@ -951,6 +968,9 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 
 	var result []map[string]any
 	for rows.Next() {
+		if maxRows > 0 && len(result) >= maxRows {
+			return nil, fmt.Errorf("query returned more than %d rows (BNR_MAX_QUERY_ROWS)", maxRows)
+		}
 		scanTargets := make([]any, len(columns))
 		holders := make([]any, len(columns))
 		for i := range scanTargets {

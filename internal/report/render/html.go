@@ -486,6 +486,16 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		dataBaseURL = pluginOpts.DataBaseURL
 	}
 
+	if mode == ModeServe {
+		// A copy: all renders share the plugin options.
+		var limited datasource.CollectOptions
+		if collectOpts != nil {
+			limited = *collectOpts
+		}
+		limited.QueryLimits = true
+		collectOpts = &limited
+	}
+
 	diags := existingDiags
 	var sources []datasource.Result
 	collect := func(opts *datasource.CollectOptions) error {
