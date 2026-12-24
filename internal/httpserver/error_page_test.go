@@ -31,7 +31,7 @@ func TestHandleRoot_ErrorPage(t *testing.T) {
 		{name: "unknown path", path: "/x", wantStatus: http.StatusNotFound, wantType: html, wantBody: "404 of /x ID", wantLog: `"level":"info","msg":"no page at \"/x\", error ID ID"`},
 		{name: "unknown path in the place of an image", path: "/x", accept: "image/avif,image/webp,*/*;q=0.8", wantStatus: http.StatusNotFound, wantType: text, wantBody: "404 page not found\n"},
 		{name: "failed page", path: "/broken", wantStatus: http.StatusInternalServerError, wantType: html, wantBody: "500 of /broken ID", wantLog: `"level":"error","msg":"page \"/broken\" failed, error ID ID: read a.csv"`},
-		{name: "failed page, the visitor left", path: "/broken", left: true, wantStatus: http.StatusOK},
+		{name: "failed page, the visitor left", path: "/broken", left: true, wantStatus: http.StatusInternalServerError, wantType: text, wantBody: "failed to render content\n"},
 		{name: "error with a status", path: "/teapot", wantStatus: http.StatusTeapot, wantType: text, wantBody: "teapot\n"},
 		{name: "status of the content", path: "/form", wantStatus: http.StatusBadRequest, wantType: html, wantBody: "form"},
 		{name: "unknown path, plain", path: "/x", plain: true, wantStatus: http.StatusNotFound, wantType: text, wantBody: "404 page not found\n"},
@@ -39,7 +39,7 @@ func TestHandleRoot_ErrorPage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var log bytes.Buffer
-			srv, err := New(Config{Logger: logx.NewJSON(&log, &log, false)})
+			srv, err := New(Config{Public: !tc.plain, Logger: logx.NewJSON(&log, &log, false)})
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}
