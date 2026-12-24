@@ -191,7 +191,7 @@ BNR_MAX_QUERY_ROWS = "100000"
 DATABASE_URL = "postgres://localhost/prod"
 ```
 
-`BNR_MAX_QUERY_ROWS` (default `100000`) and `BNR_MAX_QUERY_DURATION_MS` (default `60000`) limit every DataSet query and every DataSource that a component binds directly with `$name`. Going over a limit is an error. The rows are never cut off.
+`BNR_MAX_QUERY_ROWS` (default `100000`) and `BNR_MAX_QUERY_DURATION_MS` (default `60000`) limit every DataSet query. They also limit a DataSource that a component binds directly with `$name` and that is read with a query: files, databases, gateways, and a plugin that returns SQL. Rows of `type: inline` and rows that a plugin returns itself have no limit. Going over a limit is an error. The rows are never cut off.
 
 ## Examples
 
