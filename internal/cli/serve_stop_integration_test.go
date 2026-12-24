@@ -1,0 +1,79 @@
+//go:build integration && !windows
+
+package cli
+
+import (
+	"bufio"
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// TestIntegration_ServeSIGTERM stops the real command during a long render. It
+// needs the full time that serve gives to running requests.
+func TestIntegration_ServeSIGTERM(t *testing.T) {
+	pin, err := os.ReadFile("../../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, version, _ := strings.Cut(string(pin), "ARG ENGINE_VERSION=")
+	version, _, _ = strings.Cut(version, "\n")
+	bino := filepath.Join(t.TempDir(), "bino")
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bino, "../../cmd/bino").CombinedOutput(); err != nil {
+		t.Fatalf("build bino: %v\n%s", err, out)
+	}
+	workdir := writeServeValueProject(t, `[{name: NOTE, type: number, default: "1"}]`, "main",
+		serveValueTable("  query: SELECT sum(hash(a.range + b.range) % 7)::DOUBLE AS ac1 FROM range(${NOTE}) a, range(1000000) b"))
+	writeFiles(t, workdir, map[string]string{"bino.toml": "report-id = \"serve-stop\"\nengine-version = \"" + version + "\"\n"})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bino, "serve", "--work-dir", workdir, "--live", "dash", "--addr", "127.0.0.1:0", "--log-sql")
+	cmd.Env = append(os.Environ(), "BINO_DISABLE_UPDATE_CHECK=1")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = cmd.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	var log strings.Builder
+	status := make(chan int, 1)
+	lines := bufio.NewScanner(stderr)
+	for lines.Scan() {
+		line := lines.Text()
+		log.WriteString(line + "\n")
+		if _, url, ok := strings.Cut(line, "Serving at "); ok {
+			go func() {
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/?NOTE=1000000", http.NoBody)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					status <- 0
+					return
+				}
+				resp.Body.Close()
+				status <- resp.StatusCode
+			}()
+		}
+		if strings.Contains(line, "range(1000000) a") {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("bino serve ended with %v, want exit code 0:\n%s", err, &log)
+	}
+	if got := <-status; got != http.StatusServiceUnavailable {
+		t.Errorf("status of the stopped render = %d, want 503", got)
+	}
+	if warn, fail := strings.Count(log.String(), "WARN"), strings.Count(log.String(), "ERR"); warn != 1 || fail != 0 {
+		t.Errorf("log has %d warnings and %d errors, want one warning:\n%s", warn, fail, &log)
+	}
+}
