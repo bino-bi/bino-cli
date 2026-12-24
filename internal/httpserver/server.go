@@ -31,10 +31,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"bino.bi/bino/internal/logx"
@@ -151,8 +153,9 @@ type Config struct {
 	// Empty means "preview".
 	Command string
 	// ShutdownTimeout is how long Start waits for running requests when its
-	// context ends. After that it cancels them, logs a warning and returns nil.
-	// Zero waits 5 seconds and then returns an error.
+	// context ends. After that, or on a second stop signal, it cancels them,
+	// logs a warning and returns nil. Zero waits 5 seconds and then returns an
+	// error.
 	ShutdownTimeout time.Duration
 }
 
@@ -172,6 +175,7 @@ type Server struct {
 	cfg         Config
 	listener    net.Listener
 	httpServer  *http.Server
+	busy        sync.Map // the connections with a running request, see finish
 	httpClient  *http.Client
 	maxCDNBytes int64
 	sse         *SSEHub
@@ -897,6 +901,11 @@ func (s *Server) evictOldestCacheEntries() {
 // errStopped is the cause of the contexts of requests that Start cancels.
 var errStopped = errors.New("server is stopping")
 
+// silentShutdown is how long Start waits for running requests before it says so.
+// A second signal in this time counts as the first one, because some programs
+// that start others pass a signal on twice.
+const silentShutdown = 100 * time.Millisecond
+
 // canceledRequestWait is how long Start waits for canceled requests to end.
 const canceledRequestWait = 2 * time.Second
 
@@ -905,11 +914,20 @@ const canceledRequestWait = 2 * time.Second
 //  1. The server stops accepting new connections
 //  2. In-flight requests get 5 seconds, or Config.ShutdownTimeout, to complete
 //  3. If they don't, Start returns an error. With Config.ShutdownTimeout it
-//     cancels them, logs a warning and returns nil instead
+//     cancels them, logs a warning and returns nil instead, see finish
 func (s *Server) Start(ctx context.Context) error {
 	requestCtx, cancelRequests := context.WithCancelCause(context.Background())
 	defer cancelRequests(errStopped)
 	s.httpServer.BaseContext = func(net.Listener) context.Context { return requestCtx }
+	if s.cfg.ShutdownTimeout > 0 {
+		s.httpServer.ConnState = func(conn net.Conn, state http.ConnState) {
+			if state == http.StateActive {
+				s.busy.Store(conn, nil)
+			} else {
+				s.busy.Delete(conn)
+			}
+		}
+	}
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -923,20 +941,13 @@ func (s *Server) Start(ctx context.Context) error {
 		if s.sse != nil {
 			s.sse.Close()
 		}
-		wait := s.cfg.ShutdownTimeout
-		if wait == 0 {
-			wait = 5 * time.Second
-		}
-		err := s.shutdown(wait)
-		if err == nil {
+		if s.cfg.ShutdownTimeout == 0 {
+			if err := s.shutdown(context.Background(), 5*time.Second); err != nil {
+				return fmt.Errorf("%s: shutdown failed: %w", s.cfg.Command, err)
+			}
 			return nil
 		}
-		if s.cfg.ShutdownTimeout == 0 {
-			return fmt.Errorf("%s: shutdown failed: %w", s.cfg.Command, err)
-		}
-		s.cfg.Logger.Warnf("requests still running %s after the stop signal, canceled", wait)
-		cancelRequests(errStopped)
-		_ = s.shutdown(canceledRequestWait) //nolint:errcheck // the caller exits now, with or without them
+		s.finish(cancelRequests)
 		return nil
 	case err := <-errCh:
 		if err == nil || errors.Is(err, http.ErrServerClosed) {
@@ -946,9 +957,33 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
+// finish gives the running requests Config.ShutdownTimeout and then cancels
+// them. A second signal cancels them at once.
+func (s *Server) finish(cancelRequests context.CancelCauseFunc) {
+	begin := time.Now()
+	if s.shutdown(context.Background(), silentShutdown) == nil {
+		return
+	}
+	// Shutdown also waits some seconds for connections that sent nothing yet.
+	running := false
+	s.busy.Range(func(any, any) bool { running = true; return false })
+	if !running {
+		return
+	}
+	again, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s.cfg.Logger.Infof("Waiting up to %s for running requests, press Ctrl+C again to stop now", s.cfg.ShutdownTimeout)
+	if s.shutdown(again, s.cfg.ShutdownTimeout-silentShutdown) == nil {
+		return
+	}
+	s.cfg.Logger.Warnf("requests still running %s after the stop signal, canceled", time.Since(begin).Round(100*time.Millisecond))
+	cancelRequests(errStopped)
+	_ = s.shutdown(context.Background(), canceledRequestWait) //nolint:errcheck // the caller exits now, with or without them
+}
+
 // shutdown stops accepting connections and waits for the running requests.
-func (s *Server) shutdown(wait time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+func (s *Server) shutdown(ctx context.Context, wait time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	return s.httpServer.Shutdown(ctx)
 }

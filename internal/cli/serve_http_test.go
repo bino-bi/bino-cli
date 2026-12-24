@@ -91,7 +91,7 @@ func TestServeServer_HeadersAndMethods(t *testing.T) {
 }
 
 // A query that runs for minutes must not hold up the end of serve: Start
-// interrupts it, logs one warning and nothing else, and returns no error.
+// interrupts it, logs that it waits and one warning, and returns no error.
 func TestServeServer_ShutdownStopsLongRender(t *testing.T) {
 	workdir := writeServeValueProject(t, "[]", "main",
 		serveValueTable("  query: SELECT sum(hash(a.range + b.range) % 7)::DOUBLE AS ac1 FROM range(1000000) a, range(1000000) b"))
@@ -137,7 +137,7 @@ func TestServeServer_ShutdownStopsLongRender(t *testing.T) {
 	if status := <-answer; status != http.StatusServiceUnavailable {
 		t.Errorf("status of the stopped render = %d, want 503", status)
 	}
-	if lines := strings.Split(strings.TrimSpace(log.String()), "\n"); len(lines) != 1 || !strings.Contains(lines[0], `"level":"warn"`) {
-		t.Errorf("log has %d lines, want one warning:\n%s", len(lines), log.String())
+	if lines := strings.Split(strings.TrimSpace(log.String()), "\n"); len(lines) != 2 || !strings.Contains(lines[0], `"level":"info"`) || !strings.Contains(lines[1], `"level":"warn"`) {
+		t.Errorf("log has %d lines, want one that it waits and one warning:\n%s", len(lines), log.String())
 	}
 }
