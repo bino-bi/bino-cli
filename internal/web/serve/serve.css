@@ -106,8 +106,9 @@ bn-layout-page {
       -webkit-print-color-adjust: exact;
     }
   }
+  /* a page already has the full size of the paper */
   @page {
-    margin: 0.5cm;
+    margin: 0;
   }
   body {
     margin: 0;
@@ -124,11 +125,20 @@ bn-layout-page {
   bino-control-panel {
     display: none !important;
   }
+  /* a chart leaves a helper element in the body, it would take one more sheet */
+  body > :not(bino-serve-shell) {
+    display: none;
+  }
+  /* the message of a failed click, above the report */
+  .bino-missing-params-banner:has(~ bn-context) {
+    display: none;
+  }
   bn-context {
     padding: 0 !important;
     gap: 0 !important;
   }
   bn-layout-page {
+    zoom: var(--bino-print-zoom);
     box-shadow: none !important;
     transform: none !important;
     margin: 0 !important;

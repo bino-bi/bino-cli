@@ -34,7 +34,8 @@ export function createFitScaler(outlet) {
     var cs = getComputedStyle(ctx);
     var avail = ctx.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     if (avail <= 0) return;
-    ctx.querySelectorAll(':scope > bn-layout-page').forEach(function(page) {
+    var pages = ctx.querySelectorAll(':scope > bn-layout-page');
+    pages.forEach(function(page) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
@@ -42,6 +43,9 @@ export function createFitScaler(outlet) {
       page.style.setProperty('--bino-fit-scale', String(scale));
       page.style.setProperty('--bino-fit-w', pw + 'px');
       page.style.setProperty('--bino-fit-h', ph + 'px');
+      // The paper has the size of the first page. A little less, so that rounding does not add a sheet.
+      var paper = Math.min(pages[0].offsetWidth / pw, pages[0].offsetHeight / ph);
+      page.style.setProperty('--bino-print-zoom', String(paper < 1 ? paper * 0.99 : 1));
     });
   }
 
