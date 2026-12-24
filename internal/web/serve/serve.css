@@ -58,10 +58,6 @@ bn-layout-page {
     /* clear the floating sidebar toggle */
     padding-top: calc(44px + var(--bino-space-md) + env(safe-area-inset-top, 0px));
   }
-  .bino-missing-params-banner {
-    margin: var(--bino-space-md);
-    margin-top: calc(44px + var(--bino-space-md) + env(safe-area-inset-top, 0px));
-  }
 }
 /* Missing params banner (light DOM, shown in content area) */
 .bino-missing-params-banner {
@@ -74,6 +70,12 @@ bn-layout-page {
   padding: var(--bino-space-lg);
   max-width: 480px;
   margin: var(--bino-space-xl) auto;
+}
+@media (max-width: 1023px) {
+  .bino-missing-params-banner {
+    width: calc(100% - 2 * var(--bino-space-md));
+    margin-top: calc(44px + var(--bino-space-md) + env(safe-area-inset-top, 0px));
+  }
 }
 .bino-missing-icon {
   font-size: 1.5rem;

@@ -272,3 +272,15 @@ func TestIntegration_ServeShellRetryIsReplaced(t *testing.T) {
 		t.Errorf("/soon: %d requests, want 1", n)
 	}
 }
+
+// On a phone the menu button floats above the content.
+func TestIntegration_ServeShellMessageOnPhone(t *testing.T) {
+	srv, _ := serveFailingPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/form", 390)
+	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
+	const buttonEnd = `document.querySelector('bino-serve-shell').shadowRoot.querySelector('#sidebar-toggle').getBoundingClientRect().bottom`
+	const bannerTop = `document.querySelector('.bino-missing-params-banner').getBoundingClientRect().top`
+	if button, banner := evalJS[float64](ctx, t, buttonEnd), evalJS[float64](ctx, t, bannerTop); banner < button {
+		t.Errorf("the message starts at %v px, under the menu button that ends at %v px", banner, button)
+	}
+}
