@@ -316,6 +316,8 @@ class BinoControlPanel extends LitElement {
     this._serverMissing = new Set();
     // Picked select values that are not applied yet. The URL does not have them.
     this._picked = new Map();
+    // The query of the page that is shown. Back changes the address before its page is loaded.
+    this._query = '';
   }
 
   // inert must be gone before focusFirst moves focus in.
@@ -343,6 +345,7 @@ class BinoControlPanel extends LitElement {
     if (config.missingParams !== undefined) this.missingParams = config.missingParams;
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
     this._picked = new Map();
+    this._query = window.location.search;
   }
 
   setLoading(loading) {
@@ -357,7 +360,7 @@ class BinoControlPanel extends LitElement {
     // Hide the panel when there is nothing to show
     this.hidden = !hasRoutes && !hasParams;
 
-    var urlParams = new URLSearchParams(window.location.search);
+    var urlParams = new URLSearchParams(this._query);
 
     return html`
       ${hasRoutes ? this._renderNavigation(routeKeys) : ''}
