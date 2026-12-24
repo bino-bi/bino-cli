@@ -93,7 +93,7 @@ type Session struct {
 
 	mu          sync.Mutex          // guards loadedExts, attachedDBs, scratchDir, closed, prqlErr and attached
 	loadedExts  map[string]struct{} // tracks loaded extensions for idempotent reloading
-	attachedDBs map[string]string   // ATTACH statement by name, for session reuse
+	attachedDBs map[string]string   // key of the ATTACHed database by name, for session reuse
 	scratchDir  string              // created on first ScratchDir call, removed by Close
 	closed      bool                // set by Close, so ScratchDir cannot leak a new dir
 	prqlErr     error               // first LoadPRQL failure, returned without another download
@@ -294,21 +294,21 @@ func (s *Session) LogQueryExec(meta QueryExecMeta) {
 }
 
 // IsDBAttached reports whether the database with the given attach-name has
-// already been ATTACHed in this session with the statement attachSQL. Used by
+// already been ATTACHed in this session with the same key. Used by
 // datasource.RegisterViews to skip duplicate ATTACH statements when reusing a
 // long-lived session.
-func (s *Session) IsDBAttached(name, attachSQL string) bool {
+func (s *Session) IsDBAttached(name, key string) bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.attachedDBs[name] == attachSQL
+	return s.attachedDBs[name] == key
 }
 
-// MarkDBAttached records the statement that has ATTACHed a database in this
-// session, or "" when it is no longer attached.
-func (s *Session) MarkDBAttached(name, attachSQL string) {
+// MarkDBAttached records a database that was ATTACHed in this session. key says
+// with which values, or is "" when it is no longer attached.
+func (s *Session) MarkDBAttached(name, key string) {
 	if s == nil {
 		return
 	}
@@ -317,7 +317,7 @@ func (s *Session) MarkDBAttached(name, attachSQL string) {
 	if s.attachedDBs == nil {
 		s.attachedDBs = make(map[string]string)
 	}
-	s.attachedDBs[name] = attachSQL
+	s.attachedDBs[name] = key
 }
 
 // isExtLoaded reports whether an extension was already loaded in this session.

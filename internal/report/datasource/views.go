@@ -3,6 +3,7 @@ package datasource
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -216,7 +217,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		if attachSQL == "" {
 			continue
 		}
-		if err := attachDatabase(ctx, session, v.name, attachName, attachSQL); err != nil {
+		if err := attachDatabase(ctx, session, v.name, attachName, attachSQL, attachKey(attachSQL, v.spec.Connection.Secret, docs)); err != nil {
 			diags = append(diags, diagnostic(v.name, "datasource", err))
 		}
 	}
@@ -273,10 +274,29 @@ func Unregister(ctx context.Context, session *duckdb.Session, docs []config.Docu
 	return nil
 }
 
+// attachKey identifies a database that attachSQL attaches with the
+// ConnectionSecret secret of docs. It has only a hash of the credentials.
+func attachKey(attachSQL, secret string, docs []config.Document) string {
+	key := attachSQL
+	for _, doc := range docs {
+		if doc.Kind != "ConnectionSecret" || !strings.EqualFold(doc.Name, strings.TrimSpace(secret)) {
+			continue
+		}
+		spec, err := parseSecretSpec(doc.Raw)
+		if err != nil {
+			continue // LoadSecrets reports it
+		}
+		if stmt, err := buildCreateSecret(doc.Name, spec); err == nil {
+			key = fmt.Sprintf("%s\n%x", attachSQL, sha256.Sum256([]byte(stmt)))
+		}
+	}
+	return key
+}
+
 // attachDatabase attaches the database of the DataSource source under name, in
-// place of one that an earlier call attached there with other values.
-func attachDatabase(ctx context.Context, session *duckdb.Session, source, name, attachSQL string) error {
-	if session.IsDBAttached(name, attachSQL) {
+// place of one that an earlier call attached there with another key.
+func attachDatabase(ctx context.Context, session *duckdb.Session, source, name, attachSQL, key string) error {
+	if session.IsDBAttached(name, key) {
 		return nil
 	}
 	session.MarkDBAttached(name, "") // the old one is gone, also when the new one fails
@@ -307,7 +327,7 @@ func attachDatabase(ctx context.Context, session *duckdb.Session, source, name, 
 	if execErr != nil {
 		return execErr
 	}
-	session.MarkDBAttached(name, attachSQL)
+	session.MarkDBAttached(name, key)
 	return nil
 }
 

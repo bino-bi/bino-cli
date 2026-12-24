@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // TestBuildAttachSQLQuotesSpecialNames proves that a DataSource name
@@ -178,7 +179,8 @@ func TestAttachDatabase(t *testing.T) {
 	dir := t.TempDir()
 	session := openTestSession(t, nil)
 	attach := func(city string) error {
-		return attachDatabase(ctx, session, "raw", "_pg_raw", "ATTACH '"+filepath.ToSlash(filepath.Join(dir, city))+`.db' AS "_pg_raw" (READ_ONLY)`)
+		attachSQL := "ATTACH '" + filepath.ToSlash(filepath.Join(dir, city)) + `.db' AS "_pg_raw" (READ_ONLY)`
+		return attachDatabase(ctx, session, "raw", "_pg_raw", attachSQL, attachSQL)
 	}
 	for _, city := range []string{"Berlin", "Boston"} {
 		for _, stmt := range []string{"ATTACH '" + filepath.ToSlash(filepath.Join(dir, city)) + ".db' AS new", "CREATE TABLE new.t AS SELECT '" + city + "' AS city", "DETACH new"} {
@@ -199,5 +201,62 @@ func TestAttachDatabase(t *testing.T) {
 		if got != city {
 			t.Errorf("attached %s, got the rows of %s", city, got)
 		}
+	}
+}
+
+// TestRegisterViews_AttachesForTheSecret has a database that is attached with
+// the ConnectionSecret "Pw". Only the same secret uses it again. DuckDB does not
+// look at the case of its name.
+func TestRegisterViews_AttachesForTheSecret(t *testing.T) {
+	t.Setenv("SAME_PASSWORD", "one")
+	secret := func(name, auth string) config.Document {
+		return config.Document{File: "main.yaml", Kind: "ConnectionSecret", Name: name, Raw: []byte(`{"spec": {"type": "postgres", "postgres": ` + auth + `}}`)}
+	}
+	first := secret("Pw", `{"password": "one"}`)
+	source := config.Document{File: "main.yaml", Kind: "DataSource", Name: "raw", Raw: []byte(
+		`{"spec": {"type": "postgres_query", "query": "SELECT 1", "connection": {"host": "127.0.0.1", "port": 1, "database": "app", "user": "report", "secret": "pw"}}}`)}
+	spec, err := parseSpec(source.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Name = "raw"
+	name, attachSQL := buildAttachSQL(spec)
+	key := attachKey(attachSQL, "pw", []config.Document{first})
+	if strings.Contains(key, "one") {
+		t.Errorf("the key has the password: %s", key)
+	}
+
+	for _, tt := range []struct {
+		name    string
+		secrets []config.Document
+		again   bool
+	}{
+		{"same", []config.Document{first}, false},
+		{"one more", []config.Document{first, secret("other", `{"password": "two"}`)}, false},
+		{"same password from the environment", []config.Document{secret("Pw", `{"passwordFromEnv": "SAME_PASSWORD"}`)}, false},
+		{"other password", []config.Document{secret("Pw", `{"password": "two"}`)}, true},
+		{"none", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs []duckdb.QueryExecMeta
+			session := openTestSession(t, &logs)
+			if err := session.InstallAndLoadExtensions(t.Context(), []string{"postgres"}); err != nil {
+				t.Skip("postgres extension unavailable:", err)
+			}
+			session.MarkDBAttached(name, key)
+			if _, err := RegisterViews(t.Context(), session, append(tt.secrets, source), nil); err != nil {
+				t.Fatal(err)
+			}
+			again := false
+			for _, log := range logs {
+				again = again || log.QueryType == "attach"
+				if strings.Contains(log.Query+log.Error, "two") {
+					t.Errorf("the log has the password: %+v", log)
+				}
+			}
+			if again != tt.again {
+				t.Errorf("attached again = %v, want %v", again, tt.again)
+			}
+		})
 	}
 }
