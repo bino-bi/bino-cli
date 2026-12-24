@@ -311,6 +311,7 @@ func serveServerConfig(addr, cacheDir string, logger logx.Logger) httpserver.Con
 		CacheDir:   cacheDir,
 		Logger:     logger,
 		NoStore:    true,
+		Public:     true,
 	}
 }
 

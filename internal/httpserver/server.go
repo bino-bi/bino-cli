@@ -143,6 +143,9 @@ type Config struct {
 	// NoStore marks pages and data bodies as one viewer's result: they are
 	// sent with Cache-Control: private, no-store. Only `bino serve` sets it.
 	NoStore bool
+	// Public puts publicHandler in front of every route. Only `bino serve`
+	// sets it.
+	Public bool
 }
 
 // maxContextCacheEntries limits the number of cached context entries to prevent
@@ -263,8 +266,14 @@ func New(cfg Config) (*Server, error) {
 		mux.Handle("POST /__preview/pdf", cfg.PDFHandler)
 	}
 
+	var handler http.Handler = mux
+	if cfg.Public {
+		handler = publicHandler(mux)
+	}
 	srv.httpServer = &http.Server{
-		Handler: mux,
+		Handler: handler,
+		// Without it net/http answers "OPTIONS *" itself, before publicHandler.
+		DisableGeneralOptionsHandler: cfg.Public,
 		// Slowloris guard: bino serve advertises production use and may bind
 		// non-localhost addresses, so bound the time a client may take to
 		// send its request headers.
@@ -276,6 +285,22 @@ func New(cfg Config) (*Server, error) {
 	}
 	srv.contentFn = StaticContent([]byte("Hello world"), "text/plain; charset=utf-8")
 	return srv, nil
+}
+
+// publicHandler sends two security headers on every response and answers GET
+// and HEAD only. It runs before the mux, which has POST routes for preview.
+// It sets no header about framing: live pages are embedded on purpose.
+func publicHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // URL returns the HTTP base address for the server.

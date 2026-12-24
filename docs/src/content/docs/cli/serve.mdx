@@ -232,6 +232,10 @@ The service worker caches the static engine assets (scripts, styles, fonts) so a
 
 The browser re-fetches `sw.js` in the background when the app is opened. A changed worker installs, activates immediately, and takes control of the running app - no relaunch needed - dropping caches from older engine versions, so updated engine assets roll out without user action.
 
+## Headers and framing
+
+Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. `bino serve` answers `GET` and `HEAD`. Every other method gets `405`. `bino serve` sends no header about framing, because live pages are embedded in other sites on purpose. The proxy in front of it decides who may show a page in a frame, for example with `Content-Security-Policy: frame-ancestors https://intranet.example.com`.
+
 ## Health check
 
 `GET /healthz` returns `200` with the body `ok` and requires no authentication. It reports that the
