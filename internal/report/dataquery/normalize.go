@@ -18,7 +18,7 @@ import (
 // a DATE becomes "2006-01-02" and a TIME "15:04:05.999999".
 func normalizeTyped(v any, typ string) any {
 	if t, ok := v.(time.Time); ok {
-		if s, inf := duckdb.NormalizeInfinity(t).(string); inf {
+		if s, inf := duckdb.NormalizeValue(t).(string); inf {
 			return s
 		}
 		switch {
@@ -41,7 +41,7 @@ func normalize(v any) any {
 	case nil:
 		return nil
 	case time.Time:
-		if s, inf := duckdb.NormalizeInfinity(val).(string); inf {
+		if s, inf := duckdb.NormalizeValue(val).(string); inf {
 			return s
 		}
 		return val.Format(time.RFC3339Nano)

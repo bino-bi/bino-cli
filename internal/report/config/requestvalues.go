@@ -133,13 +133,18 @@ func (v QueryValues) resolveAuthor(ref reference) resolvedValue {
 	if !found {
 		text, found = v.RangeEnds[ref.name]
 	}
+	return resolvedValue{QueryValue: QueryValue{Text: ref.unquote(text)}, found: found}
+}
+
+// unquote returns the value of text, the author's text at the place of ref.
+func (ref reference) unquote(text string) string {
 	if ref.isYAML {
 		var unquoted string
 		if yaml.Unmarshal([]byte(ref.quote+text+ref.quote), &unquoted) == nil {
-			text = unquoted
+			return unquoted
 		}
 	}
-	return resolvedValue{QueryValue: QueryValue{Text: text}, found: found}
+	return text
 }
 
 // text fills s with the values as they are.
@@ -218,36 +223,43 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 // with markers for the references to names and to open.
 func parseTemplates(source string, names, open map[string]struct{}) ([]map[string]any, error) {
 	fileParams := collectParamNamesFromYAML(source)
-	text, _ := ExpandVars(markReferences(source, names, open), func(name string) (string, bool) {
+	text, _ := ExpandVars(markReferences(markReferences(source, names, open), fileParams, nil), func(name string) (string, bool) {
 		if _, ok := fileParams[name]; ok {
 			return "${" + name + "}", true
 		}
 		return EnvLookup()(name)
 	})
+	forRequest := func(ref reference) bool {
+		_, isName := names[ref.name]
+		_, isOpen := open[ref.name]
+		return isName || isOpen && ref.inline == nil
+	}
 
 	var trees []map[string]any
 	decoder := yaml.NewDecoder(strings.NewReader(text))
 	for {
-		var node yaml.Node
-		if err := decoder.Decode(&node); errors.Is(err, io.EOF) {
+		tree, err := decodeMarked(decoder)
+		if errors.Is(err, io.EOF) {
 			return trees, nil
 		} else if err != nil {
-			return nil, err
-		}
-		markScalars(&node, false)
-		var tree map[string]any
-		if err := node.Decode(&tree); err != nil {
 			return nil, err
 		}
 		if len(tree) == 0 {
 			continue
 		}
-		// In a document with a param of the same name the param counts.
-		if own := declaredParamNames(tree); len(own) > 0 {
-			tree, _ = restoreReferences(tree, own).(map[string]any) //nolint:errcheck // a map stays a map
-		}
-		trees = append(trees, tree)
+		trees = append(trees, resolveParams(tree, EnvLookup(), forRequest))
 	}
+}
+
+// decodeMarked reads the next document of a text with markers.
+func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
+	var node yaml.Node
+	if err := decoder.Decode(&node); err != nil {
+		return nil, err
+	}
+	markScalars(&node, false)
+	err = node.Decode(&tree)
+	return tree, err
 }
 
 // markReferences replaces each ${NAME} and ${NAME:default} of names by its marker,
@@ -301,20 +313,36 @@ func markScalars(node *yaml.Node, inFlow bool) {
 	}
 }
 
-// restoreReferences turns the markers of names back into ${NAME}.
-func restoreReferences(node any, names map[string]struct{}) any {
-	return mapStrings(node, func(s string) string {
+// resolveParams puts text in place of the markers in a document. A param of the
+// document itself becomes ${NAME}, because its value comes later. Any other
+// reference takes the value of lookup or its inline default, and without both
+// it becomes ${NAME} too. Those that forRequest wants stay markers.
+func resolveParams(doc map[string]any, lookup LookupFunc, forRequest func(ref reference) bool) map[string]any {
+	own := declaredParamNames(doc)
+	resolved, _ := mapStrings(doc, func(s string) string { //nolint:errcheck // a map stays a map
+		if !strings.Contains(s, markerStart) {
+			return s
+		}
 		out := replaceReferences(s, func(ref reference, raw string) string {
-			if _, ok := names[ref.name]; ok {
-				return "${" + ref.name + "}"
+			if _, isOwn := own[ref.name]; !isOwn {
+				if forRequest != nil && forRequest(ref) {
+					return raw
+				}
+				if text, ok := lookup(ref.name); ok {
+					return ref.unquote(text)
+				}
+				if ref.inline != nil {
+					return ref.unquote(*ref.inline)
+				}
 			}
-			return raw
+			return "${" + ref.name + "}"
 		})
 		if !strings.Contains(out, markerStart) {
 			out = strings.Trim(out, plainScalar+flowScalar)
 		}
 		return out
-	})
+	}).(map[string]any)
+	return resolved
 }
 
 // mapStrings returns node with change applied to each key and string.
@@ -322,8 +350,19 @@ func mapStrings(node any, change func(s string) string) any {
 	switch v := node.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
+		// Markers sort last. So a key that is written out wins over a reference
+		// that becomes the same key, and not a random one.
+		for _, key := range slices.Backward(slices.Sorted(maps.Keys(v))) {
+			out[change(key)] = mapStrings(v[key], change)
+		}
+		return out
+	case map[any]any: // with a key that is no string, like a year
+		out := make(map[any]any, len(v))
 		for key, child := range v {
-			out[change(key)] = mapStrings(child, change)
+			if s, ok := key.(string); ok {
+				key = change(s)
+			}
+			out[key] = mapStrings(child, change)
 		}
 		return out
 	case []any:

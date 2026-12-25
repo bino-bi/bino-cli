@@ -144,9 +144,6 @@ spec:
     - kind: Text
       spec:
         value: "Monthly Usage Report"
-        style:
-          fontSize: 36
-          fontWeight: bold
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
@@ -159,6 +156,10 @@ spec:
     - kind: Text
       spec:
         dataset: client_kpis
+        value: |
+          Active users: ${data.client_kpis[0].active_users}
+          API calls: ${data.client_kpis[0].api_calls}
+          Storage: ${data.client_kpis[0].storage_gb} GB
     - kind: ChartTime
       spec:
         dataset: usage_trend
@@ -196,6 +197,8 @@ apiVersion: bino.bi/v1alpha1
 kind: ReportArtefact
 metadata:
   name: client_monthly
+  labels:
+    client: "${CLIENT_ID}"
 spec:
   format: xga
   orientation: landscape
@@ -218,22 +221,26 @@ Use labels on the artefact and constraints on styles to apply client-specific br
 apiVersion: bino.bi/v1alpha1
 kind: ComponentStyle
 metadata:
-  name: acme_brand
+  name: _default
   constraints:
     - labels.client==acme
 spec:
-  primaryColor: "#1a73e8"
-  fontFamily: "Inter"
+  content:
+    global:
+      fontColor: "#1a73e8"
+      fontFamily: "Inter"
 ---
 apiVersion: bino.bi/v1alpha1
 kind: ComponentStyle
 metadata:
-  name: globex_brand
+  name: _default
   constraints:
     - labels.client==globex
 spec:
-  primaryColor: "#e63946"
-  fontFamily: "Roboto"
+  content:
+    global:
+      fontColor: "#e63946"
+      fontFamily: "Roboto"
 ```
 
 ## Building for a specific client

@@ -32,9 +32,15 @@ func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []conf
 		return fmt.Errorf("undeclared parameters. %s:\n  %s", undeclaredParamHint, strings.Join(lines, "\n  "))
 	}
 
-	queryNames := live.Spec.QueryParamNames()
-	maps.Copy(queryNames, config.CollectLayoutPageParamNames(docs))
-	return config.CheckMissingEnvVarsExcluding(docs, queryNames)
+	return config.CheckMissingEnvVarsExcluding(docs, appParamNames(live, docs))
+}
+
+// appParamNames returns the names that count as declared in a document that no
+// route uses.
+func appParamNames(live config.LiveArtefact, docs []config.Document) map[string]struct{} {
+	names := live.Spec.QueryParamNames()
+	maps.Copy(names, config.CollectLayoutPageParamNames(docs))
+	return names
 }
 
 // undeclaredParam is a ${name} without a value in a document that a route uses.
@@ -57,6 +63,37 @@ func undeclaredParams(ctx context.Context, live config.LiveArtefact, docs []conf
 		undeclared = append(undeclared, request.undeclared(ctx)...)
 	}
 	return undeclared, nil
+}
+
+// openFixedText returns the references without a value in the titles of the app
+// and in the queryParams of its routes. They do not take parameters, also not
+// those that the route declares. route says where the reference is.
+func openFixedText(live config.LiveArtefact, docs []config.Document, provider config.KindProvider) ([]undeclaredParam, error) {
+	templates, err := config.NewRequestTemplates(docs, live.Spec.QueryParamNames(), config.OpenNames(docs), provider)
+	if err != nil {
+		return nil, err
+	}
+	var open []undeclaredParam
+	add := func(place string, doc config.Document, path ...string) {
+		for _, name := range templates.OpenReferences(doc, nil, path...) {
+			open = append(open, undeclaredParam{route: place, kind: doc.Kind, doc: doc.Name, file: doc.File, position: doc.Position, name: name})
+		}
+	}
+	add("the title", live.Document, "spec", "title")
+	for _, path := range slices.Sorted(maps.Keys(live.Spec.Routes)) {
+		route := live.Spec.Routes[path]
+		add(fmt.Sprintf("the queryParams of route %q", path), live.Document, "spec", "routes", path, "queryParams")
+		title := fmt.Sprintf("the title of route %q", path)
+		add(title, live.Document, "spec", "routes", path, "title")
+		if route.Title != "" || route.Artifact == "" {
+			continue
+		}
+		request := &serveRequest{cfg: &serveRouteConfig{LiveArtefact: live}, routePath: path, routeSpec: route}
+		if artefact, err := request.artefactDoc(docs); err == nil {
+			add(title, artefact, "spec", "title")
+		}
+	}
+	return open, nil
 }
 
 // undeclared returns the references without a value in the documents that the

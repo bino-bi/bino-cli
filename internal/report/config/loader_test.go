@@ -690,6 +690,86 @@ func TestLoadDirPreservesComponentParamPlaceholders(t *testing.T) {
 	})
 }
 
+// TestLoadDirParamOfAnotherDocument loads a page with a param and other
+// documents that use the same name from one file. The param belongs to the
+// page only.
+func TestLoadDirParamOfAnotherDocument(t *testing.T) {
+	const manifest = `# ${REGION:comment}
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: page
+  params: &params [{name: REGION, default: US}]
+spec:
+  children: [{kind: Text, spec: {value: "own ${REGION:x} ${REGION}"}}]
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: second, params: *params}
+spec:
+  children: [{kind: Text, spec: {value: "own ${REGION:x}"}}]
+--- # rows
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: rows}
+spec:
+  query: SELECT '${REGION:EU}' AS a, '${REGION}' AS b -- \${X:${REGION}}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Text
+metadata: {name: plain}
+spec:
+  value: ${REGION:2024}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Text
+metadata: {name: quoted}
+spec:
+  value: "${REGION:say \"x\"}"
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: {name: years}
+spec: {type: inline, content: [{region: "${REGION:EU}", 2023: 4}, {"${REGION:year}": 1, year: 2}]}
+`
+	for _, tt := range []struct{ name, env, query, plain, quoted, years string }{
+		{"inline default", "", "SELECT 'EU' AS a, '${REGION}' AS b -- ${X:${REGION}}", "2024", `say "x"`, `{"2023":4,"region":"EU"},{"year":2}`},
+		{"environment", "2025", "SELECT '2025' AS a, '2025' AS b -- ${X:${REGION}}", "2025", "2025", `{"2023":4,"region":"2025"},{"2025":1,"year":2}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("REGION", tt.env)
+			if tt.env == "" {
+				os.Unsetenv("REGION")
+			}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(manifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			docs, err := LoadDir(context.Background(), dir)
+			if err != nil || len(docs) != 6 {
+				t.Fatalf("got %d documents, %v", len(docs), err)
+			}
+			if !strings.Contains(string(docs[0].Raw), `"own ${REGION} ${REGION}"`) || !strings.Contains(string(docs[1].Raw), `"own ${REGION}"`) {
+				t.Errorf("a page lost its own param: %s\n%s", docs[0].Raw, docs[1].Raw)
+			}
+			if got := specOf(t, docs[2:])["query"]; got != tt.query {
+				t.Errorf("query = %q, want %q", got, tt.query)
+			}
+			for i, want := range []string{tt.plain, tt.quoted} {
+				if got := specOf(t, docs[3+i:])["value"]; got != want {
+					t.Errorf("%s: value = %#v, want %q", docs[3+i].Name, got, want)
+				}
+			}
+			if !strings.Contains(string(docs[5].Raw), tt.years) {
+				t.Errorf("want %s in %s", tt.years, docs[5].Raw)
+			}
+			if err := CheckMissingEnvVars(docs); err != nil {
+				t.Errorf("a param counts as declared for its file: %v", err)
+			}
+		})
+	}
+}
+
 func TestTextPlaceholderSurvivesLoad(t *testing.T) {
 	for _, placeholder := range []string{"${data.kpi[0].ac1}", "${t('report.title')}"} {
 		dir := t.TempDir()

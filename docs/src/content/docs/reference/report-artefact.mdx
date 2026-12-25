@@ -223,7 +223,7 @@ layoutPages:
   - page: regional-sales
     params:
       REGION: ${DEFAULT_REGION} # Resolved from environment
-      YEAR: ${REPORT_YEAR:2024} # With fallback default
+      YEAR: "${REPORT_YEAR:2024}" # With fallback default
 ```
 
 This enables runtime configuration of reports without modifying the manifest.

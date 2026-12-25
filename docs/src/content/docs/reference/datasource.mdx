@@ -267,9 +267,8 @@ How bino reads it:
   with the exact column types the gateway reports
   (`DECIMAL`, `DATE`, `TIMESTAMP WITH TIME ZONE`, `BIGINT` and so on). In
   DataSet SQL wide numbers keep every digit. The JSON a component gets in the
-  browser is encoded as for every other source: a `BIGINT` above 2^53 loses
-  digits there and a `DECIMAL` is not a plain number, so cast such columns in
-  the DataSet query. `ENUM` and `UNION` columns are read as text, and a
+  browser is encoded as for every other source: numbers above 2^53 lose
+  digits there, so cast such columns in the DataSet query. `ENUM` and `UNION` columns are read as text, and a
   `BLOB` inside a `LIST`, `STRUCT` or `MAP` is read as its base64 text.
 - Only sources that are read are fetched: a DataSet query or a component
   (`$name`) names them. A gateway source nothing reads sends no request and has

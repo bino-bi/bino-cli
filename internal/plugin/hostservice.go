@@ -334,7 +334,7 @@ func rowsToJSON(rows *sql.Rows) (jsonData []byte, columns []string, err error) {
 		}
 		row := make(map[string]any, len(columns))
 		for i, col := range columns {
-			row[col] = duckdb.NormalizeInfinity(values[i])
+			row[col] = duckdb.NormalizeValue(values[i])
 		}
 		results = append(results, row)
 	}

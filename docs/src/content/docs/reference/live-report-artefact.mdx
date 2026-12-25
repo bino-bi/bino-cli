@@ -356,16 +356,17 @@ Without any of them it is empty.
 - The reference has an inline default.
 - There is an environment variable with this name.
 
-In a document that no route uses, the parameters of all routes and all documents count.
+In a document that no route uses, the parameters of all routes and all documents count. The same applies to styles, translations, assets, titles, the `queryParams` of a route and comments: a `${NAME}` there that nothing in the app declares stops the start too.
 
 The check reads the documents before any request, so it has limits:
 
 - It uses the default values of the parameters. What a constraint lets in only for another value is not checked.
 - It can stop at a name that the page does not show in the end, for example in a param that nothing reads, or in a page that the `format` of the report leaves out. Give this reference a default, like `${NAME:x}`.
 - It finds a DataSource in the SQL only after `FROM` or `JOIN`, or in `dependencies`.
-- It does not check styles, translations, assets and the title and parameters of the route.
+- In styles, translations and assets it does not see that only another route declares the name. The reference is then empty.
+- No query parameter fills a title (`spec.title`, the `title` of a route and the one of its ReportArtefact) or the `queryParams` of a route, for example a `label` or a `default`. A `${NAME}` there takes an environment variable or its inline default. Without both, the server does not start when nothing in the app declares the name. When the app declares it, the text has a gap or shows `${NAME}`, and the server still does not start when what is left is no valid value, like `default: "${YEAR}-12-31"` of a `date`.
 
-`bino lint` reports a name that a route uses and does not declare as the warning [`live-artefact-undeclared-param`](/appendix/lint-rules/#live-artefact-undeclared-param).
+`bino lint` reports what this check finds, and a parameter in a title or in the `queryParams`, as the warning [`live-artefact-undeclared-param`](/appendix/lint-rules/#live-artefact-undeclared-param).
 
 ### Using labels in display text
 
@@ -552,12 +553,12 @@ metadata:
 spec:
   title: "Regional Dashboard"
   routes:
-    "/regional":
+    "/":
       layoutPages:
         - page: regional-sales
           params:
-            REGION: ${REGION} # From query params
-            YEAR: ${YEAR}
+            REGION: "${REGION}" # From query params
+            YEAR: "${YEAR}"
       queryParams:
         - name: REGION
           type: select
@@ -578,7 +579,7 @@ spec:
             max: 2030
 ```
 
-When users visit `/regional?REGION=US&YEAR=2023`, the query params flow into the LayoutPage params, rendering the page with those values.
+When users visit `/?REGION=US&YEAR=2023`, the query params flow into the LayoutPage params, rendering the page with those values.
 
 ### Combining static and dynamic params
 
@@ -586,21 +587,19 @@ You can mix static values with dynamic query param references:
 
 ```yaml
 routes:
-  "/comparison":
+  "/":
     layoutPages:
       # First page: current year, user-selected region
       - page: regional-sales
         params:
-          REGION: ${REGION}
+          REGION: "${REGION}"
           YEAR: "2024" # Static value
-          LABEL: "Current Year"
 
       # Second page: previous year, same region
       - page: regional-sales
         params:
-          REGION: ${REGION} # Same as user selected
+          REGION: "${REGION}" # Same as user selected
           YEAR: "2023" # Static: previous year
-          LABEL: "Previous Year"
     queryParams:
       - name: REGION
         type: select
@@ -615,20 +614,20 @@ Include the same LayoutPage multiple times with different parameter combinations
 
 ```yaml
 routes:
-  "/all-regions":
+  "/":
     layoutPages:
       - page: regional-sales
         params:
           REGION: EU
-          YEAR: ${YEAR}
+          YEAR: "${YEAR}"
       - page: regional-sales
         params:
           REGION: US
-          YEAR: ${YEAR}
+          YEAR: "${YEAR}"
       - page: regional-sales
         params:
           REGION: APAC
-          YEAR: ${YEAR}
+          YEAR: "${YEAR}"
     queryParams:
       - name: YEAR
         type: number
@@ -636,6 +635,29 @@ routes:
 ```
 
 This shows all three regions on a single page, with the year controlled by the query parameter.
+
+### Same parameter name in the page and the route
+
+A page and the route that shows it can both have a parameter `YEAR`. Which value the page shows depends on the route:
+
+| Route                                                            | Value of `YEAR` on the page                                                                                              |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `layoutPages`, the entry gives `YEAR` in its `params`            | The value of the entry.                                                                                                  |
+| `layoutPages` without it                                         | The query parameter: the value of the request, else its `default`. Without both, the `default` of the page's parameter. |
+| `artefact`                                                       | The page's own value, as in the PDF: from the `params` in the ReportArtefact, else the `default` of the page's parameter. |
+
+This is about the text of the page itself. A DataSet document always takes the query parameter, and so does a component that the page takes in with `ref`, unless it has a parameter `YEAR` of its own. So the page can say 2024 above the numbers of 2023. An inline DataSet on a page with its own `YEAR` gets no value at all, so write it as a document.
+
+On a route with `artefact` the viewer cannot change a value that the page has itself. To let the query parameter through, pass it on in the ReportArtefact. The inline default is the value for the PDF:
+
+```yaml
+kind: ReportArtefact
+spec:
+  layoutPages:
+    - page: regional-sales
+      params:
+        YEAR: "${YEAR:2024}"
+```
 
 ### Complete example
 
@@ -706,9 +728,9 @@ spec:
       layoutPages:
         - page: department-kpis
           params:
-            DEPARTMENT: ${DEPARTMENT}
-            YEAR: ${YEAR}
-            SHOW_FORECAST: ${SHOW_FORECAST:false}
+            DEPARTMENT: "${DEPARTMENT}"
+            YEAR: "${YEAR}"
+            SHOW_FORECAST: "${SHOW_FORECAST:false}"
       queryParams:
         - name: DEPARTMENT
           type: select
@@ -739,15 +761,15 @@ spec:
         - page: department-kpis
           params:
             DEPARTMENT: "Sales"
-            YEAR: ${YEAR}
+            YEAR: "${YEAR}"
         - page: department-kpis
           params:
             DEPARTMENT: "Marketing"
-            YEAR: ${YEAR}
+            YEAR: "${YEAR}"
         - page: department-kpis
           params:
             DEPARTMENT: "Engineering"
-            YEAR: ${YEAR}
+            YEAR: "${YEAR}"
       queryParams:
         - name: YEAR
           type: number

@@ -63,7 +63,7 @@ func normalizeValue(v any) any {
 	case []byte:
 		return string(val)
 	default:
-		return duckdb.NormalizeInfinity(val)
+		return duckdb.NormalizeValue(val)
 	}
 }
 

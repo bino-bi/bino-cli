@@ -406,22 +406,39 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 }
 
 // undeclaredParamFindings reports what stops the start of `bino serve` when the
-// environment of the server has no value for it.
+// environment of the server has no value for it, and the texts that it shows
+// with a gap.
 func undeclaredParamFindings(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) []lint.Finding {
-	undeclared, err := undeclaredParams(ctx, live, docs, provider)
-	if err != nil {
-		return nil //nolint:nilerr // the text of a missing environment variable can be a part of the YAML
-	}
 	var findings []lint.Finding
-	for _, u := range undeclared {
+	reported := make(map[[2]string]bool) // file and name
+	add := func(u undeclaredParam, format string, args ...any) {
+		reported[[2]string{u.file, u.name}] = true
 		findings = append(findings, lint.Finding{
-			RuleID: "live-artefact-undeclared-param",
-			Message: fmt.Sprintf("route %q of LiveReportArtefact %q uses ${%s} and does not declare it. %s. "+
-				"A variable that only the server has counts too, but lint does not see it", u.route, live.Document.Name, u.name, undeclaredParamHint),
+			RuleID:   "live-artefact-undeclared-param",
+			Message:  fmt.Sprintf(format, args...) + ". A variable that only the server has counts too, but lint does not see it",
 			File:     u.file,
 			DocIdx:   u.position,
 			Severity: "warning",
 		})
+	}
+	// An error of the two checks: the text of a missing environment variable can
+	// be a part of the YAML.
+	if undeclared, err := undeclaredParams(ctx, live, docs, provider); err == nil {
+		for _, u := range undeclared {
+			add(u, "route %q of LiveReportArtefact %q uses ${%s} and does not declare it. %s", u.route, live.Document.Name, u.name, undeclaredParamHint)
+		}
+	}
+	if open, err := openFixedText(live, docs, provider); err == nil {
+		for _, u := range open {
+			add(u, "%s of LiveReportArtefact %q uses ${%s}. No parameter fills this place, so bino serve shows a gap or does not start. "+
+				"Give the reference a default like ${NAME:x}, or set the environment variable", u.route, live.Document.Name, u.name)
+		}
+	}
+	for _, m := range config.CollectMissingEnvVarsExcluding(docs, appParamNames(live, docs)) {
+		if !reported[[2]string{m.File, m.VarName}] {
+			add(undeclaredParam{file: m.File, name: m.VarName}, "a file of LiveReportArtefact %q uses ${%s}, and nothing in the app declares it. %s",
+				live.Document.Name, m.VarName, undeclaredParamHint)
+		}
 	}
 	return findings
 }

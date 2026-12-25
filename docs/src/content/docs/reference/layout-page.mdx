@@ -403,9 +403,6 @@ spec:
         name: region-header
       spec:
         value: "Region: ${REGION} | Year: ${YEAR}"
-        style:
-          fontSize: 24
-          fontWeight: bold
     - kind: Table
       metadata:
         name: regional-table
@@ -583,7 +580,7 @@ layoutPages:
   - page: regional-sales
     params:
       REGION: ${DEFAULT_REGION} # From environment
-      YEAR: ${REPORT_YEAR:2024} # With fallback default
+      YEAR: "${REPORT_YEAR:2024}" # With fallback default
 ```
 
 This allows runtime configuration of parameter values.
@@ -731,12 +728,12 @@ metadata:
 spec:
   title: "Sales Dashboard"
   routes:
-    "/regional":
+    "/":
       layoutPages:
         - page: regional-sales
           params:
-            REGION: ${REGION} # From query params
-            YEAR: ${YEAR}
+            REGION: "${REGION}" # From query params
+            YEAR: "${YEAR}"
       queryParams:
         - name: REGION
           type: select
@@ -755,7 +752,7 @@ spec:
             max: 2030
 ```
 
-When users visit `/regional?REGION=US&YEAR=2023`, the page renders with those parameter values.
+When users visit `/?REGION=US&YEAR=2023`, the page renders with those parameter values.
 
 ### Best Practices
 

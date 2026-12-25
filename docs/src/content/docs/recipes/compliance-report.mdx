@@ -185,9 +185,6 @@ spec:
           Period: ${REPORT_PERIOD}
           Prepared by: Group Compliance
           Date: ${REPORT_DATE}
-        style:
-          fontSize: 24
-          fontWeight: bold
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
@@ -208,6 +205,10 @@ spec:
     - kind: Text
       spec:
         dataset: compliance_summary
+        value: |
+          Line items: ${data.compliance_summary[0].total_line_items}
+          Adjusted: ${data.compliance_summary[0].items_adjusted}
+          Total adjustments: ${data.compliance_summary[0].total_adjustment_value}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage

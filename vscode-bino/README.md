@@ -72,7 +72,7 @@ You can:
 
 2. **Preview compiled SQL**: Run "Bino: Open PRQL SQL Preview" to see the SQL that DuckDB will execute. This uses the official PRQL VS Code extension's SQL Preview feature.
 
-3. **Execute via bino build**: When you run `bino build`, PRQL queries are compiled and executed directly by DuckDB using the [prql community extension](https://duckdb.org/community_extensions/extensions/prql). PRQL is not available right now: bino runs on DuckDB 2.0, and the prql extension is not published for it yet.
+3. **Execute via bino build**: When you run `bino build`, PRQL queries are compiled and executed directly by DuckDB using the [prql community extension](https://duckdb.org/community_extensions/extensions/prql). At the moment PRQL works only in `bino build`, not in the preview, see [Using PRQL](https://cli.bino.bi/reference/dataset/#using-prql).
 
 For the best PRQL editing experience, install the [PRQL extension](https://marketplace.visualstudio.com/items?itemName=PRQL-lang.prql-vscode). Bino will prompt you to install it when it detects PRQL usage in your workspace.
 

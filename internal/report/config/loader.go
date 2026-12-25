@@ -306,6 +306,10 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 	}
 
 	decoder := yaml.NewDecoder(strings.NewReader(expanded))
+	// A param counts for its own document only. So the same text is read again
+	// with markers for the names of the params.
+	marked, _ := ExpandVars(markReferences(source, paramNames, nil), paramPreservingLookup)
+	markedDecoder := yaml.NewDecoder(strings.NewReader(marked))
 	var (
 		docs  []Document
 		index int
@@ -318,6 +322,12 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 
 		var manifest map[string]any
 		decodeErr := decoder.Decode(&manifest)
+		if len(paramNames) > 0 {
+			filled, err := decodeMarked(markedDecoder)
+			if decodeErr == nil {
+				manifest, decodeErr = resolveParams(filled, lookup, nil), err
+			}
+		}
 		if errors.Is(decodeErr, io.EOF) {
 			break
 		}
