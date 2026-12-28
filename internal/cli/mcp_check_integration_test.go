@@ -111,6 +111,20 @@ func TestRenderDraft(t *testing.T) {
 	if out.Success || len(out.Diagnostics) != 1 || out.Diagnostics[0].File != "report.yaml" {
 		t.Errorf("got %+v", out)
 	}
+	twice := strings.Replace(report, "name: sample-report", "name: sample-report\n  name: sample-report", 1)
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{{"path": "report.yaml", "content": twice}}}, &out)
+	if out.Success || len(out.Diagnostics) == 0 || out.Diagnostics[0].File != "report.yaml" || strings.Contains(out.Diagnostics[0].Message, "bino-mcp-") {
+		t.Errorf("a key that is there twice: %+v", out)
+	}
+	variable := strings.Replace(report, "name: sample-report", "name: ${BINO_TEST_UNSET:sample-report}", 1)
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{
+		{"path": "report.yaml", "content": variable}, {"path": "node_modules/x.yaml", "content": renamed},
+	}}, &out)
+	if !out.Success || out.Artefact != "sample-report" {
+		t.Errorf("a name with a variable, and a file in an ignored folder: %+v", out)
+	}
 	draft := []map[string]any{{"path": "report.yaml", "content": report}}
 	out = drafted{}
 	callReview(t, cs, "render_draft", map[string]any{"artefact": "sample-report", "page": "second-page", "files": draft}, &out)

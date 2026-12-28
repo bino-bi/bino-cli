@@ -9,7 +9,6 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,11 +18,12 @@ import (
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"gopkg.in/yaml.v3"
 
 	"bino.bi/bino/internal/report/buildlog"
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/numbervalues"
 	"bino.bi/bino/internal/report/reviewmap"
+	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/schema"
 )
 
@@ -50,7 +50,7 @@ func (h *handlers) registerCheckTools(srv *mcpsdk.Server) {
 		Name:        "lint_project",
 		Title:       "Lint the project",
 		Annotations: writeTool("Lint the project"),
-		Description: "Run `bino lint`: findings with rule, severity, file, line (or the number of the document in the file) and message. validate_project checks the schema and the references, this also checks the rules for good reports. With with_data it runs the queries and checks the data too (slower).",
+		Description: "Run `bino lint`: findings with rule, severity, file, line (or the number of the document in the file) and message. When a file cannot be read, only the message names it. validate_project checks the schema and the references, this also checks the rules for good reports. With with_data it runs the queries and checks the data too (slower).",
 	}, h.lintProject)
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "diff_builds",
@@ -84,6 +84,29 @@ func (t *tempRun) path(name string) string { return filepath.Join(t.dir, name) }
 
 func (t *tempRun) env() []string {
 	return []string{"TMPDIR=" + t.path("tmp"), "TMP=" + t.path("tmp"), "TEMP=" + t.path("tmp")}
+}
+
+// clean takes the paths of the run out of a message.
+func (t *tempRun) clean(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, t.path("draft")+string(filepath.Separator), ""), t.dir, "")
+}
+
+// diagnostic describes why a file of the draft did not load.
+func (t *tempRun) diagnostic(err error) draftDiagnostic {
+	d := draftDiagnostic{Message: t.clean(err.Error())}
+	var docErr *config.DocumentError
+	var schemaErr *spec.SchemaValidationError
+	switch {
+	case errors.As(err, &schemaErr):
+		d.File = schemaErr.File
+		if len(schemaErr.Errors) > 0 {
+			d.Line, d.Column = schemaErr.Errors[0].Line, schemaErr.Errors[0].Column
+		}
+	case errors.As(err, &docErr):
+		d.File = docErr.File
+	}
+	d.File = filepath.ToSlash(t.clean(d.File))
+	return d
 }
 
 // close deletes the folder. The browser of a canceled run can still write for a
@@ -140,9 +163,17 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 	if len(in.Files) == 0 {
 		return nil, renderDraftOutput{}, errors.New("files is required: without a draft, call review_report or build")
 	}
+	t, err := newTempRun()
+	if err != nil {
+		return nil, renderDraftOutput{}, err
+	}
+	defer t.close()
+	if err := writeDraft(t.path("draft"), in.Files); err != nil {
+		return nil, renderDraftOutput{}, err
+	}
 	out := renderDraftOutput{Artefact: in.Artefact}
 	if in.Page == "" && in.Artefact == "" {
-		artefact, broken, err := h.artefactWithDraft(ctx, in.Files)
+		artefact, broken, err := h.artefactWithDraft(ctx, in.Files, t)
 		if err != nil {
 			return nil, renderDraftOutput{}, err
 		}
@@ -157,14 +188,6 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 	ref := "ReportArtefact/" + out.Artefact
 	if out.Artefact == "" {
 		ref = "LayoutPage/" + in.Page
-	}
-	t, err := newTempRun()
-	if err != nil {
-		return nil, renderDraftOutput{}, err
-	}
-	defer t.close()
-	if err := writeDraft(t.path("draft"), in.Files); err != nil {
-		return nil, renderDraftOutput{}, err
 	}
 	b, err := h.binoBuildEnv(ctx, req, t.path("out"), t.env(), "--overlay", t.path("draft"), "--screenshot", ref, "--skip-post-build")
 	if err != nil {
@@ -206,38 +229,28 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 }
 
 // artefactWithDraft names the only ReportArtefact of the project with the draft
-// on top. When the draft cannot be read, it says why instead.
-func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile) (string, []draftDiagnostic, error) {
+// on top. When the draft cannot be read, it says why instead. The loader reads
+// the draft, so names with variables and ignored folders count as in a build.
+func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *tempRun) (string, []draftDiagnostic, error) {
 	st, err := h.state(ctx)
 	if err != nil {
 		return "", nil, err
 	}
+	docs, err := config.LoadDirWithOptions(ctx, t.path("draft"), config.LoadOptions{Lenient: true})
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	if err != nil {
+		return "", []draftDiagnostic{t.diagnostic(err)}, nil
+	}
 	replaced := map[string]bool{}
-	var names []string
-	var broken []draftDiagnostic
 	for _, f := range files {
-		name := path.Clean(f.Path)
-		replaced[name] = true
-		if ext := path.Ext(name); ext != ".yaml" && ext != ".yml" {
-			continue
-		}
-		for dec := yaml.NewDecoder(strings.NewReader(f.Content)); ; {
-			var node yaml.Node
-			if err := dec.Decode(&node); errors.Is(err, io.EOF) {
-				break
-			} else if err != nil {
-				broken = append(broken, draftDiagnostic{File: name, Message: err.Error()})
-				break
-			}
-			var doc struct {
-				Kind     string `yaml:"kind"`
-				Metadata struct {
-					Name string `yaml:"name"`
-				} `yaml:"metadata"`
-			}
-			if node.Decode(&doc) == nil && doc.Kind == "ReportArtefact" {
-				names = append(names, doc.Metadata.Name)
-			}
+		replaced[path.Clean(f.Path)] = true
+	}
+	var names []string
+	for _, d := range docs {
+		if d.Kind == "ReportArtefact" {
+			names = append(names, d.Name)
 		}
 	}
 	for _, d := range st.Documents() {
@@ -245,8 +258,19 @@ func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile) (st
 			names = append(names, d.Name)
 		}
 	}
-	if len(names) == 0 && len(broken) > 0 {
-		return "", broken, nil
+	if len(names) == 0 {
+		// the lenient load skips what it cannot read, this one says why
+		var problems []error
+		if _, err := config.LoadDirWithOptions(ctx, t.path("draft"), config.LoadOptions{CollectErrors: &problems}); err != nil {
+			problems = append(problems, err)
+		}
+		var broken []draftDiagnostic
+		for _, err := range problems {
+			broken = append(broken, t.diagnostic(err))
+		}
+		if len(broken) > 0 {
+			return "", broken, nil
+		}
 	}
 	artefact, err := onlyArtefact(names)
 	return artefact, nil, err
@@ -284,9 +308,6 @@ func writeDraft(dir string, files []draftFile) error {
 // buildErrors reads the errors out of the JSON lines of a failed run, or gives
 // the end of its output when it has none.
 func (h *handlers) buildErrors(output string, t *tempRun) []draftDiagnostic {
-	clean := func(s string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(s, t.path("draft")+string(filepath.Separator), ""), t.dir, "")
-	}
 	var out []draftDiagnostic
 	for _, line := range strings.Split(output, "\n") {
 		var e struct {
@@ -296,10 +317,10 @@ func (h *handlers) buildErrors(output string, t *tempRun) []draftDiagnostic {
 		if json.Unmarshal([]byte(line), &e) != nil || e.Level != "error" {
 			continue
 		}
-		out = append(out, draftDiagnostic{File: h.relative(e.File), Line: e.Line, Column: e.Column, Message: clean(e.Msg)})
+		out = append(out, draftDiagnostic{File: h.relative(e.File), Line: e.Line, Column: e.Column, Message: t.clean(e.Msg)})
 	}
 	if len(out) == 0 {
-		out = append(out, draftDiagnostic{Message: clean(tail(output, 2000))})
+		out = append(out, draftDiagnostic{Message: t.clean(tail(output, 2000))})
 	}
 	return out
 }
@@ -696,6 +717,7 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 		}
 		return len(m.Areas) == 0
 	}
+	noPoints := func(m *reviewmap.Map) bool { return m.Note != "" && len(m.Areas) == 0 }
 	oldFormat := false
 	var notes []string
 	note := func(m *reviewmap.Map) {
@@ -730,7 +752,14 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 			oldFormat = true
 			continue
 		}
-		out.Numbers = append(out.Numbers, diffNumbers(old.Map, p.Map)...)
+		if noPoints(old.Map) != noPoints(p.Map) {
+			continue // one side has none to compare with, its note says why
+		}
+		numbers, repeated := diffNumbers(old.Map, p.Map)
+		out.Numbers = append(out.Numbers, numbers...)
+		if repeated > 0 {
+			notes = append(notes, fmt.Sprintf("Page %s has %d changed data points that it shows more than once. Their numbers are not listed.", name, repeated))
+		}
 	}
 	for _, p := range base.Pages {
 		if _, gone := before[p.Map.Page]; gone {
@@ -833,11 +862,12 @@ func shownNumber(a reviewmap.Area) string {
 }
 
 // diffNumbers compares what the data points of two pages show. A point that
-// stands on a page more than once has no counterpart and is left out.
-func diffNumbers(old, now *reviewmap.Map) []changedNumber {
+// stands on a page more than once has no counterpart and is left out; repeated
+// counts those that changed.
+func diffNumbers(old, now *reviewmap.Map) (out []changedNumber, repeated int) {
 	twice := map[numberKey]bool{}
-	numbers := func(m *reviewmap.Map) (map[numberKey]string, []numberKey) {
-		out, count := map[numberKey]string{}, map[numberKey]int{}
+	numbers := func(m *reviewmap.Map) (map[numberKey][]string, []numberKey) {
+		out := map[numberKey][]string{}
 		var order []numberKey
 		for _, a := range m.Areas {
 			shown := shownNumber(a)
@@ -849,33 +879,35 @@ func diffNumbers(old, now *reviewmap.Map) []changedNumber {
 			if c.Panel != "" {
 				key.component += ", panel " + c.Panel
 			}
-			count[key]++
-			if count[key] == 1 {
+			if len(out[key]) == 0 {
 				order = append(order, key)
 			}
-			out[key] = shown
-		}
-		for key, n := range count {
-			if n > 1 {
-				twice[key] = true
-			}
+			out[key] = append(out[key], shown)
+			twice[key] = twice[key] || len(out[key]) > 1
 		}
 		return out, order
 	}
 	before, oldOrder := numbers(old)
 	after, order := numbers(now)
-	var out []changedNumber
-	for _, key := range order {
-		shown := after[key]
-		if was := before[key]; !twice[key] && was != shown {
-			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: was, After: shown})
+	distinct := func(shown []string) []string { return slices.Compact(slices.Sorted(slices.Values(shown))) }
+	for key, both := range twice {
+		if both && !slices.Equal(distinct(before[key]), distinct(after[key])) {
+			repeated++
 		}
+	}
+	// a point over the limit of the map is not in it, but it is on the page
+	complete := old.OmittedAreas == 0 && now.OmittedAreas == 0
+	for _, key := range order {
+		was, known := before[key]
+		if twice[key] || (!known && !complete) || slices.Equal(was, after[key]) {
+			continue
+		}
+		out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: strings.Join(was, ""), After: after[key][0]})
 	}
 	for _, key := range oldOrder {
-		was := before[key]
-		if _, still := after[key]; !twice[key] && !still {
-			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: was})
+		if _, still := after[key]; !twice[key] && !still && complete {
+			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: before[key][0]})
 		}
 	}
-	return out
+	return out, repeated
 }

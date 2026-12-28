@@ -263,7 +263,7 @@ write a structurally invalid manifest. Writes are atomic (temp file + rename).
 | --- | --- |
 | `render_draft(files, artefact?, page?)` | Render the report with changed or new files on top of the project and return the pages as images, or diagnostics with file and line. Nothing is written into the project. `files` holds whole files (`path` below the project root, `content`). Slow (headless Chrome). |
 | `verify_numbers(artefact?, component?)` | Render the report and compare the numbers of its tables and charts with the rows of their DataSets, as [`--verify-numbers`](/cli/build/) does. Returns how many were checked, the differences with data point, shown and expected value, and why others could not be checked. The data is read as `build` reads it: a DataSet that does not list a source in `dependencies` can give old rows from the cache, which `lint_project` reports. |
-| `lint_project(with_data?)` | Run [`bino lint`](/cli/lint/) and return the findings with rule, severity, file, line (or the number of the document in the file) and message. `with_data` runs the queries and checks the data too. |
+| `lint_project(with_data?)` | Run [`bino lint`](/cli/lint/) and return the findings with rule, severity, file, line (or the number of the document in the file) and message. When a file cannot be read, only the message names it. `with_data` runs the queries and checks the data too. |
 | `diff_builds(artefact?, base?)` | Render the report and compare it with an earlier `review_report` (`base` is its review id, default the last one): which pages and components look different, and which numbers changed. |
 
 These tools work in a temporary folder and never write into `dist/`. The `post-build`

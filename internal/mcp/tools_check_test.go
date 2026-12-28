@@ -134,6 +134,27 @@ func TestDiffReviews(t *testing.T) {
 			t.Errorf("got %+v, %v", out, err)
 		}
 	}
+	other := &reviewRender{Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "1", nil), area(0, "x", "900", nil))}}
+	if out, err := diffReviews(twice, other); err != nil || out.TotalNumbers != 0 || !strings.Contains(out.Note, "more than once") {
+		t.Errorf("a changed number got lost: %+v, %v", out, err)
+	}
+
+	// one side cannot say what it shows
+	none := &reviewRender{ID: "none", Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5))}}
+	none.Pages[0].Map.Note = "too old"
+	for _, pair := range [][2]*reviewRender{{none, once}, {once, none}} {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 0 || out.Note != "too old" {
+			t.Errorf("got %+v, %v", out, err)
+		}
+	}
+	// a point over the limit did not appear or go away, but a changed one counts
+	cut := &reviewRender{ID: "cut", Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "2", nil), area(0, "y", "3", nil))}}
+	cut.Pages[0].Map.OmittedAreas = 1
+	for _, pair := range [][2]*reviewRender{{once, cut}, {cut, once}} {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 1 || out.Numbers[0].Point.Category != "x" {
+			t.Errorf("got %+v, %v", out, err)
+		}
+	}
 	twice.Pages[0].Map.Note = "no data points"
 	if out, err := diffReviews(once, twice); err != nil || out.Note != "no data points" {
 		t.Errorf("got %+v, %v", out, err)
