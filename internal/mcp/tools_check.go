@@ -9,13 +9,17 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"gopkg.in/yaml.v3"
 
 	"bino.bi/bino/internal/report/buildlog"
 	"bino.bi/bino/internal/report/numbervalues"
@@ -39,13 +43,14 @@ func (h *handlers) registerCheckTools(srv *mcpsdk.Server) {
 		Title:       "Verify the numbers",
 		Annotations: writeTool("Verify the numbers"),
 		Description: "Render the report and compare every number its tables and charts show with the rows of their DataSets. Returns how many were checked, the differences with data point, shown and expected value, and why others could not be checked. " +
+			"It reads the data as build does: when a DataSet does not list a source in dependencies, its rows can be old ones from the cache (lint_project reports this). " +
 			"Slow (headless Chrome). Numbers written in a Text are not checked.",
 	}, h.verifyNumbers)
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "lint_project",
 		Title:       "Lint the project",
 		Annotations: writeTool("Lint the project"),
-		Description: "Run `bino lint`: findings with rule, severity, file, line and message. validate_project checks the schema and the references, this also checks the rules for good reports. With with_data it runs the queries and checks the data too (slower).",
+		Description: "Run `bino lint`: findings with rule, severity, file, line (or the number of the document in the file) and message. validate_project checks the schema and the references, this also checks the rules for good reports. With with_data it runs the queries and checks the data too (slower).",
 	}, h.lintProject)
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "diff_builds",
@@ -135,17 +140,23 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 	if len(in.Files) == 0 {
 		return nil, renderDraftOutput{}, errors.New("files is required: without a draft, call review_report or build")
 	}
-	out := renderDraftOutput{}
-	ref := "LayoutPage/" + in.Page
-	if in.Page == "" || in.Artefact != "" {
-		artefact, err := h.resolveArtefact(ctx, in.Artefact)
+	out := renderDraftOutput{Artefact: in.Artefact}
+	if in.Page == "" && in.Artefact == "" {
+		artefact, broken, err := h.artefactWithDraft(ctx, in.Files)
 		if err != nil {
 			return nil, renderDraftOutput{}, err
 		}
-		out.Artefact = artefact
-		if in.Page == "" {
-			ref = "ReportArtefact/" + artefact
+		if broken != nil {
+			out.Diagnostics = broken
+			return nil, out, nil
 		}
+		out.Artefact = artefact
+	}
+	// a LayoutPage alone is rendered as the first report shows it, so with a
+	// report the page is picked from all of its pages
+	ref := "ReportArtefact/" + out.Artefact
+	if out.Artefact == "" {
+		ref = "LayoutPage/" + in.Page
 	}
 	t, err := newTempRun()
 	if err != nil {
@@ -167,18 +178,78 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 		out.Diagnostics = h.buildErrors(b.Output, t)
 		return nil, out, nil
 	}
-	for _, s := range b.Screenshots {
+	shots, names := b.Screenshots, []string{}
+	if in.Page != "" && in.Artefact != "" {
+		shots = nil
+		for _, s := range b.Screenshots {
+			names = append(names, s.LayoutPage)
+			if s.LayoutPage == in.Page || strings.HasPrefix(s.LayoutPage, in.Page+"#") {
+				shots = append(shots, s)
+			}
+		}
+		if len(shots) == 0 {
+			return nil, renderDraftOutput{}, fmt.Errorf("the report %s has no page %q, only: %s", in.Artefact, in.Page, strings.Join(names, ", "))
+		}
+	}
+	for _, s := range shots {
 		out.Pages = append(out.Pages, draftPage{Page: s.Page, Name: s.LayoutPage, Width: s.Width, Height: s.Height})
 	}
-	images, note := inlineScreenshots(b.Screenshots)
+	images, note := inlineScreenshots(shots)
 	if note != "" {
-		out.Note = fmt.Sprintf("%d of %d pages are shown, the others are over the limits of one result. Pass page to see one of them.", len(images), len(b.Screenshots))
+		out.Note = fmt.Sprintf("%d of %d pages are shown, the others are over the limits of one result. Pass page to see one of them.", len(images), len(shots))
 	}
 	text, err := json.Marshal(out)
 	if err != nil {
 		return nil, renderDraftOutput{}, fmt.Errorf("encode result: %w", err)
 	}
 	return &mcpsdk.CallToolResult{Content: append([]mcpsdk.Content{&mcpsdk.TextContent{Text: string(text)}}, images...)}, out, nil
+}
+
+// artefactWithDraft names the only ReportArtefact of the project with the draft
+// on top. When the draft cannot be read, it says why instead.
+func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile) (string, []draftDiagnostic, error) {
+	st, err := h.state(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	replaced := map[string]bool{}
+	var names []string
+	var broken []draftDiagnostic
+	for _, f := range files {
+		name := path.Clean(f.Path)
+		replaced[name] = true
+		if ext := path.Ext(name); ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		for dec := yaml.NewDecoder(strings.NewReader(f.Content)); ; {
+			var node yaml.Node
+			if err := dec.Decode(&node); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				broken = append(broken, draftDiagnostic{File: name, Message: err.Error()})
+				break
+			}
+			var doc struct {
+				Kind     string `yaml:"kind"`
+				Metadata struct {
+					Name string `yaml:"name"`
+				} `yaml:"metadata"`
+			}
+			if node.Decode(&doc) == nil && doc.Kind == "ReportArtefact" {
+				names = append(names, doc.Metadata.Name)
+			}
+		}
+	}
+	for _, d := range st.Documents() {
+		if d.Kind == "ReportArtefact" && !replaced[h.relative(d.File)] {
+			names = append(names, d.Name)
+		}
+	}
+	if len(names) == 0 && len(broken) > 0 {
+		return "", broken, nil
+	}
+	artefact, err := onlyArtefact(names)
+	return artefact, nil, err
 }
 
 // writeDraft writes the files of a draft. bino build checks the rest: the
@@ -417,6 +488,9 @@ type lintFinding struct {
 	Rule     string `json:"rule"`
 	Severity string `json:"severity"`
 	File     string `json:"file,omitempty"`
+	// Document counts the YAML documents of the file from 1, for a finding
+	// without a line.
+	Document int    `json:"document,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Column   int    `json:"column,omitempty"`
 	Path     string `json:"path,omitempty"`
@@ -442,14 +516,14 @@ func (h *handlers) lintProject(ctx context.Context, req *mcpsdk.CallToolRequest,
 	if in.WithData {
 		args = append(args, "--with-data")
 	}
-	output, _, err := runBino(ctx, req, t.env(), args...)
+	output, exitCode, err := runBino(ctx, req, t.env(), args...)
 	if err != nil {
 		return nil, lintProjectOutput{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, lintProjectOutput{}, err
 	}
-	// the exit code only repeats that there are errors: without a log, lint did not run
+	// without a log, lint did not run
 	logs, err := filepath.Glob(filepath.Join(t.path("out"), "bino-lint-*.json"))
 	if err != nil || len(logs) == 0 {
 		return nil, lintProjectOutput{}, fmt.Errorf("lint did not run: %s", h.buildErrors(output, t)[0])
@@ -469,11 +543,21 @@ func (h *handlers) lintProject(ctx context.Context, req *mcpsdk.CallToolRequest,
 		return nil, lintProjectOutput{}, fmt.Errorf("read lint log: %w", err)
 	}
 	out := lintProjectOutput{Counts: map[string]int{}, Findings: []lintFinding{}}
+	failed := false
 	for _, l := range log.Lint {
-		out.Findings = append(out.Findings, lintFinding{Rule: l.RuleID, Severity: l.Severity, File: h.relative(l.File), Line: l.Line, Column: l.Column, Path: l.Path, Message: l.Message})
+		if l.RuleID == "schema-validation" || l.RuleID == "manifest-load" {
+			l.Severity = "error" // the log says warning, but nothing can be built
+		}
+		failed = failed || l.Severity == "error"
+		out.Findings = append(out.Findings, lintFinding{Rule: l.RuleID, Severity: l.Severity, File: h.relative(l.File), Document: l.DocIdx, Line: l.Line, Column: l.Column, Path: l.Path, Message: l.Message})
 	}
 	for _, w := range log.DataWarnings {
 		out.Findings = append(out.Findings, lintFinding{Rule: "data-validation", Severity: "warning", Message: "DataSet " + w.DataSet + ": " + w.Message})
+	}
+	if exitCode != 0 && !failed {
+		for _, d := range h.buildErrors(output, t) {
+			out.Findings = append(out.Findings, lintFinding{Rule: "lint", Severity: "error", File: d.File, Line: d.Line, Column: d.Column, Message: d.Message})
+		}
 	}
 	rank := map[string]int{"error": 0, "warning": 1}
 	order := func(severity string) int {
@@ -538,11 +622,15 @@ func (h *handlers) diffBuilds(ctx context.Context, req *mcpsdk.CallToolRequest, 
 	if err != nil {
 		return nil, diffBuildsOutput{}, err
 	}
-	now, err := h.renderReview(ctx, req, artefact)
+	t, err := newTempRun()
 	if err != nil {
 		return nil, diffBuildsOutput{}, err
 	}
-	defer h.dropReview(now)
+	defer t.close()
+	now, err := h.renderPages(ctx, req, artefact, t.path("out"), t.env())
+	if err != nil {
+		return nil, diffBuildsOutput{}, err
+	}
 	out, err := diffReviews(base, now)
 	return nil, out, err
 }
@@ -609,6 +697,16 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 		return len(m.Areas) == 0
 	}
 	oldFormat := false
+	var notes []string
+	note := func(m *reviewmap.Map) {
+		said := m.Note
+		if said == "" && m.OmittedAreas > 0 {
+			said = fmt.Sprintf("Page %s has too many data points, %d of them are not compared.", m.Page, m.OmittedAreas)
+		}
+		if said != "" && !slices.Contains(notes, said) {
+			notes = append(notes, said)
+		}
+	}
 	for _, p := range now.Pages {
 		name := p.Map.Page
 		old, ok := before[name]
@@ -626,6 +724,8 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 		} else {
 			out.SamePages = append(out.SamePages, name)
 		}
+		note(old.Map)
+		note(p.Map)
 		if hasNumbers(p.Map) && !hasNumbers(old.Map) {
 			oldFormat = true
 			continue
@@ -639,8 +739,9 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 		}
 	}
 	if oldFormat {
-		out.Note = "The earlier review holds no numbers, so they are not compared."
+		notes = append(notes, "The earlier review holds no numbers, so they are not compared.")
 	}
+	out.Note = strings.Join(notes, " ")
 	out.TotalNumbers = len(out.Numbers)
 	out.Numbers = out.Numbers[:min(out.TotalNumbers, maxListed)]
 	out.Same = len(out.Pages) == 0 && out.TotalNumbers == 0 && !oldFormat
@@ -698,15 +799,15 @@ func diffImages(old, now reviewPage) (changed bool, components []string, err err
 	return true, components, nil
 }
 
-func readPNG(path string) (*image.NRGBA, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: a file of our own render
+func readPNG(file string) (*image.NRGBA, error) {
+	f, err := os.Open(file) //nolint:gosec // G304: a file of our own render
 	if err != nil {
 		return nil, fmt.Errorf("read page: %w", err)
 	}
 	defer f.Close() //nolint:errcheck // read-only
 	img, err := png.Decode(f)
 	if err != nil {
-		return nil, fmt.Errorf("read page %s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("read page %s: %w", filepath.Base(file), err)
 	}
 	if n, ok := img.(*image.NRGBA); ok {
 		return n, nil
@@ -734,6 +835,7 @@ func shownNumber(a reviewmap.Area) string {
 // diffNumbers compares what the data points of two pages show. A point that
 // stands on a page more than once has no counterpart and is left out.
 func diffNumbers(old, now *reviewmap.Map) []changedNumber {
+	twice := map[numberKey]bool{}
 	numbers := func(m *reviewmap.Map) (map[numberKey]string, []numberKey) {
 		out, count := map[numberKey]string{}, map[numberKey]int{}
 		var order []numberKey
@@ -755,7 +857,7 @@ func diffNumbers(old, now *reviewmap.Map) []changedNumber {
 		}
 		for key, n := range count {
 			if n > 1 {
-				delete(out, key)
+				twice[key] = true
 			}
 		}
 		return out, order
@@ -764,14 +866,14 @@ func diffNumbers(old, now *reviewmap.Map) []changedNumber {
 	after, order := numbers(now)
 	var out []changedNumber
 	for _, key := range order {
-		shown, once := after[key]
-		if was := before[key]; once && was != shown {
+		shown := after[key]
+		if was := before[key]; !twice[key] && was != shown {
 			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: was, After: shown})
 		}
 	}
 	for _, key := range oldOrder {
-		was, once := before[key]
-		if _, still := after[key]; once && !still {
+		was := before[key]
+		if _, still := after[key]; !twice[key] && !still {
 			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: was})
 		}
 	}

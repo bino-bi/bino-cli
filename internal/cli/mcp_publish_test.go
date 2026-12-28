@@ -31,8 +31,13 @@ func TestMain(m *testing.M) {
 func runAsBino() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := New().Execute(ctx); err != nil {
+	app := New()
+	if err := app.Execute(ctx); err != nil {
 		msg, code := FormatError(ctx, err)
+		if jl, ok := app.JSONLogger(); ok {
+			LogErrorJSON(jl, err)
+			return code
+		}
 		fmt.Fprintf(os.Stderr, "bino: %s\n", msg)
 		return code
 	}

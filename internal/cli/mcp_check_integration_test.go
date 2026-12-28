@@ -51,6 +51,7 @@ func tempDirs(t *testing.T) func() []string {
 
 type drafted struct {
 	Success     bool
+	Artefact    string
 	Pages       []struct{ Name string }
 	Diagnostics []struct {
 		File, Message string
@@ -88,10 +89,41 @@ func TestRenderDraft(t *testing.T) {
 	if out.Success || len(out.Diagnostics) == 0 || !strings.Contains(out.Diagnostics[0].Message, "pageLayout") {
 		t.Errorf("got %+v", out)
 	}
+	if d := out.Diagnostics; len(d) > 0 && (d[0].File != "report.yaml" || d[0].Line == 0) {
+		t.Errorf("no place: %+v", d)
+	}
 	for _, d := range out.Diagnostics {
 		if strings.Contains(d.File+d.Message, "bino-mcp-") || filepath.IsAbs(d.File) {
 			t.Errorf("a path that is gone: %+v", d)
 		}
+	}
+	renamed := strings.Replace(report, "name: sample-report", "name: renamed", 1)
+	if renamed == report {
+		t.Fatal("no artefact to rename")
+	}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{{"path": "report.yaml", "content": renamed}}}, &out)
+	if !out.Success || out.Artefact != "renamed" {
+		t.Errorf("got %+v", out)
+	}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{{"path": "report.yaml", "content": "kind: ["}}}, &out)
+	if out.Success || len(out.Diagnostics) != 1 || out.Diagnostics[0].File != "report.yaml" {
+		t.Errorf("got %+v", out)
+	}
+	draft := []map[string]any{{"path": "report.yaml", "content": report}}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"artefact": "sample-report", "page": "second-page", "files": draft}, &out)
+	if !out.Success || out.Artefact != "sample-report" || len(out.Pages) != 1 || out.Pages[0].Name != "second-page" {
+		t.Errorf("got %+v", out)
+	}
+	if why := refused(t, cs, "render_draft", map[string]any{"artefact": "sample-report", "page": "nope", "files": draft}); !strings.Contains(why, "second-page") {
+		t.Errorf("got %s", why)
+	}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"artefact": "nope", "page": "second-page", "files": draft}, &out)
+	if out.Success {
+		t.Errorf("a report that is not there: %+v", out)
 	}
 	for path, why := range map[string]string{"bino.toml": "bino.toml", "../x.yaml": "inside the project root"} {
 		args := map[string]any{"files": []map[string]any{{"path": path, "content": "x"}}}
@@ -193,6 +225,14 @@ func TestLintProjectTool(t *testing.T) {
 	callReview(t, cs, "lint_project", map[string]any{"with_data": true}, &out)
 	if !has(out, "error", "no_such_table") {
 		t.Errorf("got %+v", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "report.yaml"), []byte(strings.Replace(report, "pageLayout: 2x2", "pageLayout: 77x2", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = linted{}
+	callReview(t, cs, "lint_project", nil, &out)
+	if !has(out, "error", "split-horizontal") {
+		t.Errorf("a page that cannot be built: %+v", out)
 	}
 	if dirs := left(); len(dirs) != 0 {
 		t.Errorf("left: %v", dirs)

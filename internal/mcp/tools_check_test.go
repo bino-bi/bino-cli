@@ -126,6 +126,19 @@ func TestDiffReviews(t *testing.T) {
 		t.Errorf("against itself: %+v, %v", out, err)
 	}
 
+	// shown once before and twice now: it did not go away, and the other way round
+	once := &reviewRender{ID: "old", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "1", nil))}}
+	twice := &reviewRender{Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "1", nil), area(0, "x", "1", nil))}}
+	for _, pair := range [][2]*reviewRender{{once, twice}, {twice, once}} {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 0 {
+			t.Errorf("got %+v, %v", out, err)
+		}
+	}
+	twice.Pages[0].Map.Note = "no data points"
+	if out, err := diffReviews(once, twice); err != nil || out.Note != "no data points" {
+		t.Errorf("got %+v, %v", out, err)
+	}
+
 	// a review made before maps had numbers
 	for _, p := range base.Pages {
 		for i := range p.Map.Areas {
