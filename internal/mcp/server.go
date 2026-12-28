@@ -58,8 +58,8 @@ type Deps struct {
 	// manage, so editor and agent share one preview.
 	Preview *daemon.PreviewProcess
 	// ReadOnly, when true, serves only tools that change nothing on disk and
-	// start no process: no authoring, registry, build, layout, publish, preview
-	// or introspect_source tools, whatever the other fields hold. For a host
+	// start no process: no authoring, registry, build, layout, review, publish,
+	// preview or introspect_source tools, whatever the other fields hold. For a host
 	// that runs bino on a tree it mounts read-only.
 	ReadOnly bool
 }
@@ -108,19 +108,32 @@ AnnotationList child prints the numbered texts. The CLI gives the numbers. A poi
 that is not in the data is the warning annotation-point-missing, reported by build
 and by validate_project with execute_queries. Live artefacts never show annotations.`
 
+// reviewInstructions is left out on a read-only server, which has no review tools.
+const reviewInstructions = `
+
+Review: when a report is ready to look at, call review_report(artefact). The person sees
+the pages, clicks what should change and writes to you. This is feedback: a work item for
+you, never a manifest and never printed (an Annotation is what prints). Read
+list_feedback before you say a report is done. Change the manifests, call review_report
+again, and resolve_feedback(id, note) an item only when the new page shows the change.`
+
 // ErrNotInitialized is returned by Deps.Load while the project root has no bino.toml.
 var ErrNotInitialized = errors.New("not a bino project yet: no bino.toml in the server root; run init_bundle to scaffold one")
 
 // NewServer constructs the MCP server. One of deps.State or deps.Load must be
 // set; deps.Registry may be nil (no plugins).
 func NewServer(deps Deps) *mcpsdk.Server {
+	instructions := serverInstructions
+	if !deps.ReadOnly {
+		instructions += reviewInstructions
+	}
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "bino",
 		Title:   "bino - Report-as-Code",
 		Version: version.Version,
 	}, &mcpsdk.ServerOptions{
-		Instructions: serverInstructions,
-		Capabilities: SkillsCapabilities(),
+		Instructions: instructions,
+		Capabilities: Capabilities(!deps.ReadOnly),
 	})
 
 	if deps.ReadOnly {
@@ -143,6 +156,7 @@ func NewServer(deps Deps) *mcpsdk.Server {
 		h.registerBuildTool(srv)
 		h.registerLayoutTool(srv)
 		h.registerPointsTool(srv)
+		h.registerReviewTools(srv)
 		h.registerPublishTool(srv)
 	}
 	return srv

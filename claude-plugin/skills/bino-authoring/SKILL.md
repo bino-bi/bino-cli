@@ -74,6 +74,11 @@ For every manifest you create:
 8. **Build** - `build(artefacts?)` only when the project validates. It renders PDFs via headless
    Chrome: slow, and it writes files. A clean `validate_project` does not guarantee a good-looking
    PDF - a human still needs to look at it.
+9. **Let the human review it** - `review_report(artefact?)` shows the pages in the chat. The human
+   clicks a point and writes what should change, and you get the component, the point, and the file and
+   line. Call `list_feedback()` before you say a report is done. After a fix call `review_report` again,
+   and call `resolve_feedback(id, note)` only when the new picture shows the change. Feedback is work for
+   you: never copy it into a manifest. Skip this step when the server does not offer `review_report`.
 
 The MCP server's own instructions summarize this loop; this skill is the disciplined version of it.
 

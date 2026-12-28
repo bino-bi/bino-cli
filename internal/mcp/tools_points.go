@@ -48,7 +48,7 @@ func (h *handlers) registerPointsTool(srv *mcpsdk.Server) {
 		Name:        "list_points",
 		Title:       "List rendered data points",
 		Annotations: writeTool("List rendered data points"),
-		Description: "List the data points (bars, value labels, table cells and rows) one component ACTUALLY shows, by rendering the report (runs headless Chrome - slow, writes images to .bino/review). " +
+		Description: "List the data points (bars, value labels, table cells and rows) one component ACTUALLY shows, by rendering the report (runs headless Chrome - slow). " +
 			"Each point has the exact form target.point of an Annotation takes; `part` is only there for a value label or a stack total. " +
 			"A point marked ambiguous matches more than one element and cannot be a target. " +
 			"Use it before you write an Annotation on a data point, instead of guessing raw values.",
@@ -67,6 +67,8 @@ func (h *handlers) listPoints(ctx context.Context, req *mcpsdk.CallToolRequest, 
 	if err != nil {
 		return nil, listPointsOutput{}, err
 	}
+	// nobody looks at these images, and kept they would push out the review a person has open
+	defer h.dropReview(r)
 	maps := make([]*reviewmap.Map, 0, len(r.Pages))
 	for _, p := range r.Pages {
 		maps = append(maps, p.Map)

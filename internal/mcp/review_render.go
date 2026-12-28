@@ -45,8 +45,8 @@ type reviewPage struct {
 }
 
 // renderReview renders every page of a report into its own folder below
-// reviewDir and deletes the oldest renders. Nothing is written to dist, and the
-// post-build hook does not run. The caller holds buildMu.
+// reviewDir. Nothing is written to dist, and the post-build hook does not run.
+// The caller holds buildMu, and either keeps the render (keepReview) or drops it.
 func (h *handlers) renderReview(ctx context.Context, req *mcpsdk.CallToolRequest, artefact string) (_ *reviewRender, err error) {
 	id, err := newReviewID(time.Now())
 	if err != nil {
@@ -80,8 +80,17 @@ func (h *handlers) renderReview(ctx context.Context, req *mcpsdk.CallToolRequest
 	if len(r.Pages) == 0 {
 		return nil, errors.New("the render wrote no page")
 	}
-	pruneReviews(filepath.Dir(dir), maxReviewRenders)
 	return r, nil
+}
+
+// keepReview makes room for the newest render: only the last ones stay.
+func (h *handlers) keepReview() {
+	pruneReviews(filepath.Join(h.root(), filepath.FromSlash(reviewDir)), maxReviewRenders)
+}
+
+// dropReview deletes a render that nobody needs any more.
+func (h *handlers) dropReview(r *reviewRender) {
+	_ = os.RemoveAll(filepath.Join(h.root(), filepath.FromSlash(reviewDir), r.ID)) //nolint:errcheck // a leftover render is only disk space
 }
 
 func newReviewID(now time.Time) (string, error) {

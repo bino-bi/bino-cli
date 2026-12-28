@@ -326,8 +326,9 @@ func TestReviewMapOldEngine(t *testing.T) {
 	}
 }
 
-// The render folders do not pile up, and nothing else in the project changes.
-func TestListPointsKeepsFewRenders(t *testing.T) {
+// Reviews do not pile up, list_points leaves none and takes none away, and
+// nothing else in the project changes.
+func TestReviewRendersKept(t *testing.T) {
 	requireRenderStack(t)
 	dir := reviewProject(t)
 	reviews := filepath.Join(dir, ".bino", "review")
@@ -336,15 +337,23 @@ func TestListPointsKeepsFewRenders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	callReview(t, reviewClient(t, dir), "list_points", map[string]any{"component": "trend"}, &listedPoints{})
-	entries, err := os.ReadDir(reviews)
-	if err != nil {
-		t.Fatal(err)
+	cs := reviewClient(t, dir)
+	left := func() int {
+		entries, err := os.ReadDir(reviews)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
 	}
-	if len(entries) != 5 {
-		t.Errorf("%d renders are left", len(entries))
+	callReview(t, cs, "list_points", map[string]any{"component": "trend"}, &listedPoints{})
+	if n := left(); n != 7 {
+		t.Errorf("list_points: %d renders are left", n)
 	}
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	callReview(t, cs, "review_report", nil, &struct{}{})
+	if n := left(); n != 5 {
+		t.Errorf("review_report: %d renders are left", n)
+	}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -120,6 +124,56 @@ func TestDaemonMCPMount(t *testing.T) {
 	}
 }
 
+// checkReviewApp checks that a server declares MCP Apps and serves the page
+// its review tool names, as `bino mcp --list-apps --json` prints it.
+func checkReviewApp(t *testing.T, cs *mcpsdk.ClientSession) {
+	t.Helper()
+	ctx := context.Background()
+	if _, ok := cs.InitializeResult().Capabilities.Extensions[mcp.AppsExtension]; !ok {
+		t.Error("the ui extension is not declared")
+	}
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri := ""
+	for _, tool := range tools.Tools {
+		if tool.Name == "review_report" {
+			uri, _ = tool.Meta["ui/resourceUri"].(string)
+		}
+	}
+	list, err := cs.ListResources(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(list.Resources, func(r *mcpsdk.Resource) bool { return r.URI == uri }) {
+		t.Fatalf("the page %q is not listed", uri)
+	}
+	res, err := cs.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := printMCPApps(&buf, true); err != nil {
+		t.Fatal(err)
+	}
+	var printed struct{ Apps []mcp.AppPage }
+	if err := json.Unmarshal(buf.Bytes(), &printed); err != nil {
+		t.Fatal(err)
+	}
+	got, want := res.Contents[0], printed.Apps[0]
+	if len(printed.Apps) != 1 || got.Text != want.Text || got.URI != want.URI || got.MIMEType != want.MIMEType {
+		t.Error("the served page is not the printed one")
+	}
+	if sum := sha256.Sum256([]byte(want.Text)); want.Digest != "sha256:"+hex.EncodeToString(sum[:]) || want.MinFormat < 1 || want.Format < want.MinFormat {
+		t.Errorf("digest %s, formats %d to %d", want.Digest, want.MinFormat, want.Format)
+	}
+	if strings.Contains(want.Text, "{{") || strings.Contains(want.Text, "://") {
+		t.Error("the page has a placeholder or an address in it")
+	}
+}
+
 func hasPrompt(t *testing.T, cs *mcpsdk.ClientSession, name string) bool {
 	t.Helper()
 	res, err := cs.ListPrompts(context.Background(), nil)
@@ -140,7 +194,7 @@ func TestProxyForwarding(t *testing.T) {
 	ctx := context.Background()
 	upstream := startMCPDaemon(t)
 
-	local := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "bino", Version: "v0"}, nil)
+	local := newProxyServer()
 	if err := mirrorUpstream(ctx, local, upstream); err != nil {
 		t.Fatalf("mirror upstream: %v", err)
 	}
@@ -172,6 +226,9 @@ func TestProxyForwarding(t *testing.T) {
 	if !slices.ContainsFunc(tools.Tools, func(tool *mcpsdk.Tool) bool { return tool.Name == "list_points" }) {
 		t.Error("list_points missing through proxy")
 	}
+
+	checkReviewApp(t, upstream)
+	checkReviewApp(t, pcs)
 
 	// Resource template forwarded through both hops.
 	rr, err := pcs.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "bino://schema/Table"})
