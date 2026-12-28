@@ -33,6 +33,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/embed"
 	"bino.bi/bino/internal/report/pipeline"
+	"bino.bi/bino/internal/report/reviewmap"
 	reportspec "bino.bi/bino/internal/report/spec"
 )
 
@@ -424,6 +425,16 @@ func (idx *screenshotIndex) unknown(value string) error {
 	return fmt.Errorf("--screenshot %q: no such ReportArtefact, LayoutPage or component (use Kind/Name). Available:\n  %s", value, strings.Join(available, "\n  "))
 }
 
+func checkScreenshotFlags(screenshots []string, scale int, reviewMap bool) error {
+	if scale != 1 && scale != 2 {
+		return ConfigErrorf("invalid --screenshot-scale %d: expected 1 or 2", scale)
+	}
+	if reviewMap && len(screenshots) == 0 {
+		return ConfigErrorf("--review-map needs --screenshot: the map describes a PNG")
+	}
+	return nil
+}
+
 // runScreenshotJobs renders each job and writes its PNGs to
 // <out-dir>/screenshots. Any failed capture fails the build.
 func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document, jobs []screenshotJob, scale float64, cfg buildExecutionConfig) ([]buildlog.ScreenshotEntry, []string, error) {
@@ -433,6 +444,10 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 
 	var entries []buildlog.ScreenshotEntry
 	var warnings []string
+	var maps *reviewMapWriter
+	if cfg.ReviewMap {
+		maps = newReviewMapWriter(docs, cfg, scale)
+	}
 	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -469,6 +484,19 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 			capture.SnapshotPath = filepath.Join(shotDir, job.Capture.FileBase+".layout.json")
 		}
 		spinner.Update(fmt.Sprintf("Capturing %s", job.Ref))
+		reviewMaps := map[string]string{}
+		var onReviewMap func(pipeline.ScreenshotCaptureResult, []byte)
+		if maps != nil {
+			locator := maps.locatorFor(job)
+			onReviewMap = func(shot pipeline.ScreenshotCaptureResult, capture []byte) {
+				path, err := maps.write(shot, capture, locator)
+				if err != nil {
+					logger.Warnf("%v", err)
+					return
+				}
+				reviewMaps[shot.FilePath] = path
+			}
+		}
 		results, err := cfg.Builder.CaptureScreenshotsWithData(ctx, res.HTML, res.LocalAssets, res.EmittedData, pipeline.ScreenshotRenderOptions{
 			OutputDir:             shotDir,
 			ChromePath:            cfg.ChromePath,
@@ -480,6 +508,7 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 			Refs:                  []pipeline.ScreenshotRef{job.Capture},
 			Scale:                 scale,
 			OnLayoutState:         capture.Handle,
+			OnReviewMap:           onReviewMap,
 			PaperViewport:         true,
 		})
 		if err == nil && len(results) == 0 {
@@ -507,6 +536,9 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 		}
 		warnings = append(warnings, capture.Warnings(job.Ref)...)
 		for _, r := range results {
+			if reviewMaps[r.FilePath] == "" {
+				_ = os.Remove(reviewmap.PathFor(r.FilePath)) //nolint:errcheck // the map of an earlier image, mostly there is none
+			}
 			entries = append(entries, buildlog.ScreenshotEntry{
 				Ref:         job.Ref,
 				Page:        r.Page,
@@ -515,6 +547,7 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 				Width:       r.Width,
 				Height:      r.Height,
 				LayoutState: layoutState,
+				ReviewMap:   reviewMaps[r.FilePath],
 			})
 		}
 	}

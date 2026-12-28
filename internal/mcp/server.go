@@ -101,7 +101,9 @@ learn a dataset's columns -> draft YAML -> validate_draft -> create_manifest /
 write_manifest -> build. bino's schema and validation are your guardrails.
 
 Annotations: an Annotation document points at a component or one data point of it
-(target.point holds raw dataset values) and draws a marker, a frame or an arrow. An
+(target.point holds raw dataset values) and draws a marker, a frame or an arrow. Do not
+guess the point: list_points(component) renders the report and returns the points that
+component shows, in the form target.point takes. An
 AnnotationList child prints the numbered texts. The CLI gives the numbers. A point
 that is not in the data is the warning annotation-point-missing, reported by build
 and by validate_project with execute_queries. Live artefacts never show annotations.`
@@ -140,6 +142,7 @@ func NewServer(deps Deps) *mcpsdk.Server {
 		h.registerIntrospectTool(srv)
 		h.registerBuildTool(srv)
 		h.registerLayoutTool(srv)
+		h.registerPointsTool(srv)
 		h.registerPublishTool(srv)
 	}
 	return srv

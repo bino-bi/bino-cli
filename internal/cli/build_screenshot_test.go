@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -333,5 +334,23 @@ func TestResolveScreenshotJobs_ComponentFilteredEverywhere(t *testing.T) {
 	_, err := resolveScreenshotJobs(docs, []string{"Text/detail_note"})
 	if err == nil || !strings.Contains(err.Error(), "no ReportArtefact that lists its page renders the component") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReviewMapNeedsScreenshot(t *testing.T) {
+	t.Setenv("BINO_DISABLE_UPDATE_CHECK", "1")
+	dir := t.TempDir()
+	writeProjectConfig(t, dir)
+	for want, args := range map[string][]string{
+		"--review-map needs --screenshot":                  {"build", "--work-dir", dir, "--review-map"},
+		"--review-map cannot be combined with --stateless": {"build", "--stateless", "--review-map", "report.yaml"},
+	} {
+		app := New()
+		app.root.SetArgs(args)
+		app.root.SetOut(io.Discard)
+		app.root.SetErr(io.Discard)
+		if err := app.Execute(context.Background()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: got %v", args, err)
+		}
 	}
 }

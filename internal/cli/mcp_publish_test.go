@@ -15,12 +15,12 @@ import (
 	"bino.bi/bino/internal/registry"
 )
 
-// TestMain lets this test binary stand in for bino: registry_publish shells
-// out to os.Executable(), which under `go test` is this binary, so a child
-// started as `<test binary> publish ...` must run the real command the way
+// TestMain lets this test binary stand in for bino: registry_publish and the
+// build tools shell out to os.Executable(), which under `go test` is this
+// binary, so a child started as `<test binary> publish ...` must run the real command the way
 // cmd/bino/main.go does.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "publish" {
+	if len(os.Args) > 1 && (os.Args[1] == "publish" || os.Args[1] == "build") {
 		os.Exit(runAsBino())
 	}
 	os.Exit(m.Run())

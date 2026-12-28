@@ -154,3 +154,139 @@ func (rc *renderCtx) writeSourceLocationAttrs(b *strings.Builder, child layoutCh
 	writeAttr(b, "data-bino-source-file", file)
 	writeAttr(b, "data-bino-source-line", strconv.Itoa(line))
 }
+
+// SourceLocator finds where a drawn component is defined, for callers that
+// have only its kind and name. A normal render writes no source location into
+// the HTML, so this looks it up in the manifests afterwards.
+type SourceLocator struct {
+	docs  []config.Document
+	index map[string]*config.Document
+	ctx   *spec.ConstraintContext
+	lines *sourceLines
+}
+
+// NewSourceLocator returns a locator over the documents an artefact renders:
+// those of the project that pass their constraints in ctx. A nil ctx keeps all.
+func NewSourceLocator(docs []config.Document, ctx *spec.ConstraintContext) *SourceLocator {
+	l := &SourceLocator{index: make(map[string]*config.Document, len(docs)), ctx: ctx, lines: newSourceLines()}
+	for _, doc := range docs {
+		if l.passes(doc.Constraints) {
+			l.docs = append(l.docs, doc)
+		}
+	}
+	for i := range l.docs {
+		key := l.docs[i].Kind + ":" + l.docs[i].Name
+		if _, dup := l.index[key]; !dup {
+			l.index[key] = &l.docs[i]
+		}
+	}
+	return l
+}
+
+func (l *SourceLocator) passes(constraints []*spec.Constraint) bool {
+	if l.ctx == nil || len(constraints) == 0 {
+		return true
+	}
+	ok, err := spec.EvaluateParsedConstraints(constraints, l.ctx)
+	return err == nil && ok
+}
+
+// Locate returns the file and 1-based line of a component on a page, "" and 0
+// when unknown. It follows the refs of the page, so an inline child of a card
+// is found in the card that is on the page. Two different children with that
+// kind and name on one page give no place, rather than a wrong one. A component
+// without a name is only known to be on its page: the page document is
+// returned. page may be empty.
+func (l *SourceLocator) Locate(page, kind, name string) (file string, line int) {
+	pageDoc := l.index["LayoutPage:"+page]
+	if name == "" {
+		if pageDoc == nil {
+			return "", 0
+		}
+		return pageDoc.File, l.lines.docLine(pageDoc)
+	}
+	w := sourceWalk{l: l, kind: kind, name: name, seen: map[*config.Document]bool{}, hits: map[sourcePlace]bool{}}
+	if pageDoc != nil {
+		w.doc(pageDoc)
+	}
+	if len(w.hits) == 0 {
+		if doc, ok := l.index[kind+":"+name]; ok {
+			w.hit(doc, l.lines.docLine(doc))
+		}
+	}
+	if len(w.hits) == 0 && pageDoc == nil {
+		for i := range l.docs {
+			w.doc(&l.docs[i])
+		}
+	}
+	if len(w.hits) != 1 {
+		return "", 0
+	}
+	for at := range w.hits {
+		file, line = at.file, at.line
+	}
+	return file, line
+}
+
+type sourcePlace struct {
+	file string
+	line int
+}
+
+// sourceWalk collects the places that define one component, from a document
+// down through the refs of its children.
+type sourceWalk struct {
+	l          *SourceLocator
+	kind, name string
+	seen       map[*config.Document]bool
+	hits       map[sourcePlace]bool
+}
+
+func (w *sourceWalk) hit(doc *config.Document, line int) {
+	if line > 0 {
+		w.hits[sourcePlace{doc.File, line}] = true
+	}
+}
+
+func (w *sourceWalk) doc(doc *config.Document) {
+	if w.seen[doc] {
+		return
+	}
+	w.seen[doc] = true
+	w.node(doc, mappingValue(w.l.lines.docNode(doc.File, doc.Position), "spec"))
+}
+
+func (w *sourceWalk) node(doc *config.Document, n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	if kind := mappingValue(n, "kind"); kind != nil {
+		meta := mappingValue(n, "metadata")
+		if !w.keeps(mappingValue(meta, "constraints")) {
+			return
+		}
+		if ref := mappingValue(n, "ref"); ref != nil {
+			if target, ok := w.l.index[kind.Value+":"+ref.Value]; ok {
+				if kind.Value == w.kind && ref.Value == w.name {
+					w.hit(target, w.l.lines.docLine(target))
+				}
+				w.doc(target)
+			}
+		} else if name := mappingValue(meta, "name"); name != nil && kind.Value == w.kind && name.Value == w.name {
+			w.hit(doc, n.Line)
+		}
+	}
+	for _, c := range n.Content {
+		w.node(doc, c)
+	}
+}
+
+// keeps evaluates the constraints of an inline child as the render does.
+func (w *sourceWalk) keeps(n *yaml.Node) bool {
+	var raw []any
+	if n == nil || n.Decode(&raw) != nil {
+		return true
+	}
+	parsed, err := spec.ParseMixedConstraints(raw)
+	return err != nil || w.l.passes(parsed)
+}
