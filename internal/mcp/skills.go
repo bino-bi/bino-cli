@@ -135,18 +135,21 @@ func toWire(e SkillEntry) wireSkill {
 	return w
 }
 
-// SkillsCapabilities are the server capabilities that declare the Skills
-// extension. They replace the SDK's default, which only declares logging, a
-// feature the 2026-07-28 revision deprecates and bino does not use.
-func SkillsCapabilities() *mcpsdk.ServerCapabilities {
-	return &mcpsdk.ServerCapabilities{
-		Extensions: map[string]any{SkillsExtension: map[string]any{}},
+// Capabilities are the server capabilities that declare the Skills extension
+// and, with apps, the MCP Apps extension. They replace the SDK's default, which
+// only declares logging, a feature the 2026-07-28 revision deprecates and bino
+// does not use.
+func Capabilities(apps bool) *mcpsdk.ServerCapabilities {
+	ext := map[string]any{SkillsExtension: map[string]any{}}
+	if apps {
+		ext[AppsExtension] = map[string]any{"mimeTypes": []string{appMIMEType}}
 	}
+	return &mcpsdk.ServerCapabilities{Extensions: ext}
 }
 
 // RegisterSkills serves entries as the Skills extension on srv: each file as
 // a skill:// resource, plus skills/list and skills/get. srv must declare the
-// extension (SkillsCapabilities). Another server that serves the same skills,
+// extension (Capabilities). Another server that serves the same skills,
 // such as a hosted gateway, uses it too.
 func RegisterSkills(srv *mcpsdk.Server, entries []SkillEntry) error {
 	byURI := make(map[string]SkillEntry, len(entries))

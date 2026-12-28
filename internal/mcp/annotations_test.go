@@ -15,7 +15,7 @@ var readTools = []string{
 	"list_kinds", "describe_kind", "describe_project", "describe_document", "validate_project",
 	"get_columns", "get_rows", "graph_deps", "validate_draft", "introspect_source",
 	"outline_kind", "scaffold_kind", "registry_packages", "registry_search", "registry_info",
-	"registry_auth_status", "registry_publish_check", "query_data", "profile_data",
+	"registry_auth_status", "registry_publish_check", "query_data", "profile_data", "review_page", "list_feedback",
 }
 
 func fullDeps(t *testing.T) Deps {
@@ -38,7 +38,7 @@ func TestEveryToolHasTitleAndHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools) < 33 {
+	if len(tools) < 38 {
 		t.Fatalf("only %d tools listed", len(tools))
 	}
 	for _, tool := range tools {
@@ -75,7 +75,7 @@ func TestReadOnlyServesOnlyReadTools(t *testing.T) {
 			t.Errorf("read-only server misses %s", want)
 		}
 	}
-	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points"} {
+	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points", "review_report", "review_page", "save_feedback", "list_feedback", "resolve_feedback"} {
 		if slices.Contains(names, gone) {
 			t.Errorf("read-only server lists %s", gone)
 		}

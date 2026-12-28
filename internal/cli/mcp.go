@@ -30,6 +30,7 @@ func newMCPCommand() *cobra.Command {
 		readOnly     bool
 		listTools    bool
 		listSkills   bool
+		listApps     bool
 		jsonOut      bool
 	)
 
@@ -61,6 +62,9 @@ With no daemon running, it serves the MCP directly from its own project state.`,
 			}
 			if listSkills {
 				return printMCPSkills(cmd.OutOrStdout(), jsonOut)
+			}
+			if listApps {
+				return printMCPApps(cmd.OutOrStdout(), jsonOut)
 			}
 			if readOnly {
 				dataset.DisableProjectCache()
@@ -94,11 +98,12 @@ With no daemon running, it serves the MCP directly from its own project state.`,
 	cmd.Flags().StringVarP(&workdir, "work-dir", "w", ".", "Working directory (project root)")
 	cmd.Flags().BoolVar(&noProxy, "no-proxy", false, "Always run standalone, even if a daemon is running")
 	cmd.Flags().BoolVar(&allowPublish, "allow-publish", false, "Expose the registry_publish tool (irreversible: mints an immutable, possibly public, registry version)")
-	cmd.Flags().BoolVar(&readOnly, "read-only", false, "Serve only tools that change nothing: no authoring, registry, build, layout, publish, preview or source probe")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false, "Serve only tools that change nothing: no authoring, registry, build, layout, review, publish, preview or source probe")
 	cmd.Flags().BoolVar(&listTools, "list-tools", false, "Print the tools this server offers and exit (honors --read-only and --allow-publish)")
 	cmd.Flags().BoolVar(&listSkills, "list-skills", false, "Print the skills this server serves and exit")
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "With --list-tools: print name, title, annotations and input schema as JSON; with --list-skills: every skill with its files, digests and text")
-	cmd.MarkFlagsMutuallyExclusive("list-tools", "list-skills")
+	cmd.Flags().BoolVar(&listApps, "list-apps", false, "Print the MCP Apps pages this server serves and exit")
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "With --list-tools: print name, title, annotations and input schema as JSON; with --list-skills: every skill with its files, digests and text; with --list-apps: every page with its digest and text")
+	cmd.MarkFlagsMutuallyExclusive("list-tools", "list-skills", "list-apps")
 	cmd.MarkFlagsMutuallyExclusive("read-only", "allow-publish")
 	return cmd
 }
@@ -180,8 +185,7 @@ func runMCPProxy(ctx context.Context, endpoint, token string) error {
 	}
 	defer func() { _ = upstream.Close() }() //nolint:errcheck // session teardown at proxy shutdown
 
-	local := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "bino", Title: "bino - Report-as-Code", Version: version.Version},
-		&mcpsdk.ServerOptions{Capabilities: mcp.SkillsCapabilities()})
+	local := newProxyServer()
 	if err := mirrorUpstream(ctx, local, upstream); err != nil {
 		return err
 	}
@@ -201,6 +205,11 @@ func runMCPProxy(ctx context.Context, endpoint, token string) error {
 	}
 	localSession.Store(session)
 	return session.Wait()
+}
+
+func newProxyServer() *mcpsdk.Server {
+	return mcpsdk.NewServer(&mcpsdk.Implementation{Name: "bino", Title: "bino - Report-as-Code", Version: version.Version},
+		&mcpsdk.ServerOptions{Capabilities: mcp.Capabilities(true)})
 }
 
 // mirrorUpstream registers forwarding tools, resources and prompts on local
@@ -283,6 +292,21 @@ func printMCPSkills(out io.Writer, jsonOut bool) error {
 	}
 	for _, s := range skills {
 		fmt.Fprintf(out, "%-40s %d file(s)\n", s.URI, len(s.Files))
+	}
+	return nil
+}
+
+// printMCPApps lists the MCP Apps pages the server serves. With jsonOut the
+// text of each page is included, so a host can serve the same page itself.
+func printMCPApps(out io.Writer, jsonOut bool) error {
+	apps := mcp.Apps()
+	if jsonOut {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"version": version.Version, "apps": apps})
+	}
+	for _, a := range apps {
+		fmt.Fprintf(out, "%-28s %s\n", a.URI, a.Title)
 	}
 	return nil
 }

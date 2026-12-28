@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report review</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#ffffff, #1f1f1e));
+  --bg2: var(--color-background-secondary, light-dark(#f4f4f2, #2a2a28));
+  --fg: var(--color-text-primary, light-dark(#1f1f1e, #f4f4f2));
+  --fg2: var(--color-text-secondary, light-dark(#5f5f5a, #b4b4ad));
+  --line: var(--color-border-primary, light-dark(#d9d9d4, #44443f));
+  --danger: var(--color-text-danger, light-dark(#b42318, #f97066));
+  --danger-bg: var(--color-background-danger, light-dark(#fef3f2, #3d1714));
+  --radius: var(--border-radius-md, 6px);
+  --font: var(--font-sans, system-ui, sans-serif);
+  /* on the page picture, which is always light */
+  --mark: #0b727e;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--font); }
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.spacer { flex: 1; }
+.soft { color: var(--fg2); }
+button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 9px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--fg2); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, textarea:focus-visible, #stage:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+#stage { overflow: auto; background: var(--bg2); }
+#sheet { position: relative; margin: 0 auto; cursor: crosshair; background: #fff; }
+#sheet img { display: block; width: 100%; height: 100%; user-select: none; }
+.hit, .pin { position: absolute; pointer-events: none; }
+.hit { border: 2px solid var(--mark); background: rgb(11 114 126 / .12); border-radius: 2px; }
+.pin { min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--mark); color: #fff; font-size: 11px; line-height: 18px; text-align: center; transform: translate(-50%, -50%); }
+.pin.open { background: #fff; color: var(--mark); box-shadow: inset 0 0 0 2px var(--mark); }
+#form { position: absolute; z-index: 2; width: 300px; max-width: 100%; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .25); cursor: default; }
+#form .place { margin-bottom: 6px; overflow-wrap: anywhere; }
+#form textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 6px; }
+#form .row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+#lists { padding: 0 10px 8px; }
+h2 { margin: 10px 0 4px; font-size: 13px; font-weight: 600; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
+li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#status { padding: 6px 10px; color: var(--fg2); }
+#again { padding: 0 8px 8px; }
+#error { margin: 8px; padding: 8px 10px; border-radius: var(--radius); color: var(--danger); background: var(--danger-bg); white-space: pre-wrap; }
+#status:empty, #error:empty { display: none; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button type="button" id="prev" aria-label="Previous page">‹</button>
+  <span id="page">Report review</span>
+  <button type="button" id="next" aria-label="Next page">›</button>
+  <button type="button" id="zoom">Actual size</button>
+  <span class="spacer"></span>
+  <span id="rendered" class="soft"></span>
+  <button type="button" id="send" class="primary" disabled>Send feedback</button>
+</div>
+<div id="error" role="alert"></div>
+<div id="again" hidden><button type="button" id="retry">Try again</button></div>
+<div id="status" role="status">Rendering the report.</div>
+<div id="stage" tabindex="0" hidden>
+  <div id="sheet">
+    <img id="image" alt="">
+    <div id="pins"></div>
+    <div id="hover" class="hit" hidden></div>
+    <div id="form" role="dialog" aria-label="Feedback" hidden>
+      <div id="place" class="place"></div>
+      <textarea id="text" maxlength="4000" aria-label="What should change?" placeholder="What should change?"></textarea>
+      <div class="row">
+        <button type="button" id="cancel">Cancel</button>
+        <button type="button" id="add" class="primary">Add</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="lists">
+  <div id="new" hidden><h2>To send</h2><ul id="new-items"></ul></div>
+  <div id="open" hidden><h2>Still open</h2><ul id="open-items"></ul></div>
+  <div id="gone" hidden><h2>No longer on the page</h2><ul id="gone-items"></ul></div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var PROTOCOL = "2026-01-26";
+  // the tool data this page can read, oldest and newest version
+  var MIN_FORMAT = {{MIN_FORMAT}}, FORMAT = {{FORMAT}};
+  // the most remarks one message takes
+  var MOST = 50;
+  var FIELDS = ["rowGroup", "category", "subCategory", "date", "scenario", "row", "part"];
+  // caps: what the host can do. r: the review. pages: number -> { url, map }
+  var S = { caps: {}, r: null, pages: {}, at: 0, fit: true, picked: null, items: [], sent: [], busy: false };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function status(s) { $("status").textContent = s || ""; }
+  function showError(s) { $("error").textContent = s || ""; }
+
+  // JSON-RPC over postMessage with the host.
+  var nextId = 1, pending = {};
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    var id = nextId++;
+    send({ jsonrpc: "2.0", id: id, method: method, params: params });
+    return new Promise(function (resolve, reject) { pending[id] = { resolve: resolve, reject: reject }; });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params }); }
+  function reply(id, result) { send({ jsonrpc: "2.0", id: id, result: result }); }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var m = ev.data;
+    if (!m || typeof m !== "object" || m.jsonrpc !== "2.0") return;
+    if (m.method === undefined && m.id !== undefined) {
+      var p = pending[m.id];
+      if (!p) return;
+      delete pending[m.id];
+      if (m.error) p.reject(new Error(String(m.error.message || "the chat refused the request")));
+      else p.resolve(m.result);
+      return;
+    }
+    if (typeof m.method !== "string") return;
+    if (m.id !== undefined) {
+      if (m.method === "ui/resource-teardown" || m.method === "ping") reply(m.id, {});
+      else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "method not found" } });
+      return;
+    }
+    var params = m.params || {};
+    if (m.method === "ui/notifications/tool-result") takeResult(params);
+    else if (m.method === "ui/notifications/tool-cancelled") { status(""); showError("The review was cancelled."); }
+    else if (m.method === "ui/notifications/host-context-changed") applyContext(params);
+  });
+
+  function textOf(res) {
+    return ((res && res.content) || []).filter(function (c) { return c && c.type === "text"; })
+      .map(function (c) { return c.text; }).join("\n");
+  }
+
+  // The scope is the server's own: it goes back as it came, with every call.
+  function callTool(name, args) {
+    args.scope = S.r.scope;
+    args.review = S.r.review;
+    return request("tools/call", { name: name, arguments: args }).then(function (res) {
+      if (!res || res.isError) throw new Error(textOf(res) || name + " failed.");
+      return res.structuredContent || {};
+    });
+  }
+  function has(tool) { return !!S.caps.serverTools && S.r.tools.indexOf(tool) >= 0; }
+
+  function takeResult(res) {
+    status("");
+    if (res.isError) { showError(textOf(res) || "The review could not start."); return; }
+    var c = res.structuredContent;
+    if (!c || typeof c.format !== "number") { showError("The chat did not pass on the review. The pictures are in the answer."); return; }
+    if (c.format < MIN_FORMAT || c.format > FORMAT) {
+      showError("This view does not fit the version of the server. Ask for a new review.");
+      return;
+    }
+    S.r = c;
+    S.r.tools = c.tools || [];
+    S.r.feedback = c.feedback || [];
+    if (!has("review_page")) { showError("This chat cannot load the pages here. The pictures are in the answer."); return; }
+    var when = new Date(c.rendered);
+    $("rendered").textContent = isNaN(when) ? "" : "Rendered " + when.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+    show(1);
+    // A chat that is opened again passes on the old result: ask for the items of now.
+    loadPart(1, "feedback").then(function (b) { return b.text(); }).then(function (t) {
+      var sent = S.sent;
+      S.r.feedback = JSON.parse(t).filter(function (f) { return f.artefact === S.r.artefact; });
+      sent.forEach(function (f) {
+        if (!S.r.feedback.some(function (o) { return o.id === f.id; })) S.r.feedback.push(f);
+      });
+    }).catch(function () { /* the items of the result stay */ }).then(function () {
+      renderLists();
+      // an open item can be on any page
+      if (!S.r.feedback.length) return;
+      return S.r.pages.reduce(function (before, p) {
+        return before.then(function () { return loadMap(p.page); }).then(renderLists);
+      }, Promise.resolve()).catch(function () { /* the page itself says why */ });
+    });
+  }
+
+  function loadPart(page, part) {
+    var chunks = [];
+    function next(offset) {
+      return callTool("review_page", { page: page, part: part, offset: offset }).then(function (r) {
+        var raw = atob(r.data), bytes = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        chunks.push(bytes);
+        if (r.hasMore && bytes.length) return next(offset + bytes.length);
+        return new Blob(chunks);
+      });
+    }
+    return next(0);
+  }
+  function entry(page) { return S.pages[page] || (S.pages[page] = {}); }
+  // A failed load is tried again when the page is shown again.
+  function once(e, key, load) {
+    if (!e[key]) e[key] = load().catch(function (err) { e[key] = null; throw err; });
+    return e[key];
+  }
+  function loadMap(page) {
+    var e = entry(page);
+    return once(e, "mapping", function () {
+      return loadPart(page, "map").then(function (b) { return b.text(); }).then(function (t) { e.map = JSON.parse(t); });
+    });
+  }
+  // A data: URL, because the policy of the host may refuse blob: pictures.
+  function loadImage(page) {
+    var e = entry(page);
+    return once(e, "imaging", function () {
+      return loadPart(page, "image").then(function (b) {
+        return new Promise(function (resolve, reject) {
+          var r = new FileReader();
+          r.onload = function () { e.url = String(r.result).replace(/^data:[^,;]*/, "data:image/png"); resolve(); };
+          r.onerror = function () { reject(new Error("The picture could not be read.")); };
+          r.readAsDataURL(b);
+        });
+      });
+    });
+  }
+
+  // A remark that is being written stays until the person adds or cancels it.
+  function writing() {
+    if (!S.picked || !$("text").value.trim()) return false;
+    status("Add or cancel your remark first.");
+    $("text").focus();
+    return true;
+  }
+
+  function show(page) {
+    if (writing()) return;
+    closeForm();
+    $("again").hidden = true;
+    S.at = page;
+    $("stage").hidden = true;
+    renderBar();
+    status("Loading page " + page + ".");
+    Promise.all([loadImage(page), loadMap(page)]).then(function () {
+      if (S.at !== page) return;
+      status("");
+      showError("");
+      $("image").src = entry(page).url;
+      $("image").alt = "Page " + page + ", " + info(page).name;
+      $("stage").hidden = false;
+      layout();
+      renderLists();
+    }, function (e) {
+      if (S.at !== page) return;
+      status("");
+      showError(e.message);
+      $("again").hidden = false;
+    });
+  }
+  function info(page) { return S.r.pages[page - 1]; }
+
+  function layout() {
+    var p = info(S.at), sheet = $("sheet");
+    sheet.style.width = S.fit ? "100%" : p.width + "px";
+    sheet.style.aspectRatio = p.width + " / " + p.height;
+    renderPins();
+  }
+  function renderBar() {
+    var n = S.r.pages.length;
+    $("page").textContent = info(S.at).name + (n > 1 ? " (" + S.at + " of " + n + ")" : "");
+    $("prev").hidden = $("next").hidden = n < 2;
+    $("prev").disabled = S.at <= 1;
+    $("next").disabled = S.at >= n;
+  }
+
+  // What is under a position: the smallest data point, because a label lies on
+  // its bar. Else the smallest component, else the page.
+  function pick(x, y) {
+    var map = entry(S.at).map, p = info(S.at);
+    function smallest(list) {
+      var best = null, size = Infinity;
+      list.forEach(function (o) {
+        var b = o.box;
+        if (x < b[0] || y < b[1] || x > b[0] + b[2] || y > b[1] + b[3] || b[2] * b[3] >= size) return;
+        best = o;
+        size = b[2] * b[3];
+      });
+      return best;
+    }
+    var area = smallest(map.areas), c = area ? map.components[area.component] : smallest(map.components);
+    var place = { page: p.name, box: (area || c || { box: undefined }).box };
+    if (!c) return { place: place, box: [0, 0, p.width, p.height] };
+    place.target = { kind: c.kind, name: c.name };
+    if (c.panel) place.target.panel = c.panel;
+    if (area) place.target.point = area.point;
+    if (c.file) { place.file = c.file; place.line = c.line; }
+    return { place: place, box: (area || c).box };
+  }
+
+  function words(place) {
+    var t = place.target;
+    if (!t) return "Page " + place.page;
+    var parts = [t.kind + (t.name ? " " + t.name : " without a name")];
+    if (t.panel) parts.push("panel " + t.panel);
+    if (t.point) FIELDS.forEach(function (f) { if (t.point[f]) parts.push(f + " " + t.point[f]); });
+    return parts.join(", ");
+  }
+
+  function setBox(e, box) {
+    var p = info(S.at);
+    e.style.left = 100 * box[0] / p.width + "%";
+    e.style.top = 100 * box[1] / p.height + "%";
+    e.style.width = 100 * box[2] / p.width + "%";
+    e.style.height = 100 * box[3] / p.height + "%";
+  }
+  function at(ev) {
+    var r = $("sheet").getBoundingClientRect(), p = info(S.at);
+    return pick((ev.clientX - r.left) * p.width / r.width, (ev.clientY - r.top) * p.height / r.height);
+  }
+  function highlight(hit) {
+    $("hover").hidden = !hit;
+    if (hit) setBox($("hover"), hit.box);
+  }
+
+  // The rest of the page needs a tool that saves: without it, it is only a viewer.
+  function canWrite() { return has("save_feedback"); }
+
+  function openForm(hit) {
+    S.picked = hit;
+    highlight(hit);
+    $("place").textContent = words(hit.place);
+    $("text").value = "";
+    var form = $("form"), sheet = $("sheet"), p = info(S.at), k = sheet.clientWidth / p.width;
+    form.hidden = false;
+    var left = hit.box[0] * k, below = (hit.box[1] + hit.box[3]) * k + 6, above = hit.box[1] * k - form.offsetHeight - 6;
+    var top = below + form.offsetHeight <= sheet.clientHeight ? below : above;
+    if (top < 0) top = Math.max(0, sheet.clientHeight - form.offsetHeight - 6);
+    form.style.left = Math.max(0, Math.min(left, sheet.clientWidth - form.offsetWidth)) + "px";
+    form.style.top = top + "px";
+    $("text").focus();
+  }
+  function closeForm() {
+    if (S.picked) status("");
+    S.picked = null;
+    $("form").hidden = true;
+    highlight(null);
+  }
+  function add() {
+    var text = $("text").value.trim();
+    if (!text) { $("text").focus(); return; }
+    var key = Array.from(crypto.getRandomValues(new Uint8Array(12)), function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+    S.items.push({ key: key, text: text, place: S.picked.place, box: S.picked.box, page: S.at });
+    closeForm();
+    status("");
+    renderLists();
+    $("stage").focus({ preventScroll: true });
+  }
+
+  // Where an item of an earlier review is now: { page, box }, null when it is
+  // gone, undefined while a page that could have it is not loaded.
+  function locate(place) {
+    var found = null, unknown = false, t = place.target;
+    // its own page first: the same component can be on two pages
+    var pages = S.r.pages.slice().sort(function (a, b) { return (b.name === place.page) - (a.name === place.page); });
+    pages.some(function (p) {
+      var own = p.name === place.page;
+      if (!t) {
+        if (own) found = { page: p.page, box: null };
+        return own;
+      }
+      if (!t.name && !own) return false;
+      var map = entry(p.page).map;
+      if (!map) { unknown = true; return true; }
+      if (!t.name) {
+        // without a name only its kind and its place are left to go by
+        var b = place.box || [0, 0], best = Infinity;
+        map.components.forEach(function (c) {
+          var d = Math.abs(c.box[0] - b[0]) + Math.abs(c.box[1] - b[1]);
+          if (c.kind === t.kind && !c.name && d < best) { best = d; found = { page: p.page, box: c.box }; }
+        });
+        return true;
+      }
+      var drawn = false;
+      map.components.some(function (c, i) {
+        if (c.kind !== t.kind || c.name !== t.name || (c.panel || "") !== (t.panel || "")) return false;
+        drawn = true;
+        if (!t.point) { found = { page: p.page, box: c.box }; return true; }
+        var a = map.areas.find(function (o) {
+          return o.component === i && FIELDS.every(function (f) { return (o.point[f] || "") === (t.point[f] || ""); });
+        });
+        if (a) found = { page: p.page, box: a.box };
+        return !!a;
+      });
+      // the component is still on the page of the remark: another page is not meant
+      return !!found || (own && drawn);
+    });
+    return found || (unknown ? undefined : null);
+  }
+
+  function line(place, text, page) {
+    var li = el("li"), what = el("div", "what");
+    what.appendChild(el("div", "soft", words(place)));
+    what.appendChild(el("div", "", text));
+    li.appendChild(what);
+    if (page && page !== S.at) {
+      var go = el("button", "", "Page " + page);
+      go.type = "button";
+      go.addEventListener("click", function () { show(page); });
+      li.appendChild(go);
+    }
+    return li;
+  }
+  function fill(id, lines) {
+    $(id).hidden = !lines.length;
+    $(id + "-items").replaceChildren.apply($(id + "-items"), lines);
+  }
+  function renderLists() {
+    fill("new", S.items.map(function (it, i) {
+      var li = line(it.place, it.text, it.page);
+      li.insertBefore(el("span", "soft", String(i + 1)), li.firstChild);
+      var x = el("button", "", "Remove");
+      x.type = "button";
+      x.disabled = S.busy;
+      x.addEventListener("click", function () { S.items.splice(S.items.indexOf(it), 1); renderLists(); });
+      li.appendChild(x);
+      return li;
+    }));
+    var open = [], gone = [];
+    S.r.feedback.forEach(function (f) {
+      var now = locate(f);
+      if (now === null) gone.push(line(f, f.text));
+      else open.push(line(f, f.text, now && now.page));
+    });
+    fill("open", open);
+    fill("gone", gone);
+    var b = $("send");
+    b.hidden = !canWrite();
+    b.disabled = S.busy || !S.items.length;
+    b.textContent = S.items.length > 1 ? "Send " + Math.min(S.items.length, MOST) + " remarks" : "Send feedback";
+    renderPins();
+  }
+  function renderPins() {
+    var pins = [], p = info(S.at);
+    function pin(box, cls, text) {
+      var e = el("div", "pin" + cls, text);
+      e.style.left = 100 * Math.min(box[0] + box[2], p.width - 10) / p.width + "%";
+      e.style.top = 100 * Math.max(box[1], 10) / p.height + "%";
+      pins.push(e);
+    }
+    S.r.feedback.forEach(function (f) {
+      var now = locate(f);
+      if (now && now.box && now.page === S.at) pin(now.box, " open", "•");
+    });
+    S.items.forEach(function (it, i) { if (it.page === S.at) pin(it.box, "", String(i + 1)); });
+    $("pins").replaceChildren.apply($("pins"), pins);
+  }
+
+  // describe names a place for the agent, exactly.
+  function describe(place) {
+    var t = place.target, s = t ? t.kind + (t.name ? "/" + t.name : " without a name" + (place.box ? " at x " + Math.round(place.box[0]) + ", y " + Math.round(place.box[1]) + " px" : "")) : "the whole page";
+    if (t && t.panel) s += ", panel " + JSON.stringify(t.panel);
+    if (t && t.point) s += ", point " + JSON.stringify(t.point);
+    s += ", page " + place.page;
+    return place.file ? s + " (" + place.file + ":" + place.line + ")" : s;
+  }
+  // Saved first, so nothing is lost when the chat refuses the message.
+  function sendAll() {
+    if (S.busy || !S.items.length) return;
+    S.busy = true;
+    showError("");
+    status("Saving.");
+    renderLists();
+    var items = S.items.slice(0, MOST), saved;
+    callTool("save_feedback", {
+      artefact: S.r.artefact,
+      items: items.map(function (it) { return Object.assign({ key: it.key, text: it.text }, it.place); })
+    }).then(function (r) {
+      saved = r.items || [];
+      S.items.splice(0, items.length);
+      S.sent = S.sent.concat(saved);
+      S.r.feedback = S.r.feedback.concat(saved);
+      var text = "Feedback on the report " + S.r.artefact + " (review " + S.r.review + "):\n" + saved.map(function (f, i) {
+        return "\n" + (i + 1) + ". " + describe(f) + "\n" + f.text + "\nFeedback id: " + f.id;
+      }).join("\n");
+      return request("ui/message", { role: "user", content: [{ type: "text", text: text }] }).then(function (res) {
+        if (res && res.isError) throw new Error("refused");
+        status(S.items.length ? "Sent. Send the other remarks too." : "Sent. Ask for a new review to see the changes.");
+      }).catch(function () {
+        status("Your feedback is saved, but the chat did not take the message. Write to the agent: read my feedback.");
+      });
+    }, function (e) {
+      status("");
+      showError("Your feedback is not saved: " + e.message);
+    }).then(function () {
+      S.busy = false;
+      renderLists();
+    });
+  }
+
+  function applyContext(c) {
+    if (!c || typeof c !== "object") return;
+    var root = document.documentElement;
+    if (c.theme === "light" || c.theme === "dark") root.setAttribute("data-theme", c.theme);
+    var vars = c.styles && c.styles.variables;
+    if (vars && typeof vars === "object") {
+      Object.keys(vars).forEach(function (k) {
+        if (/^--[a-z0-9-]+$/.test(k) && typeof vars[k] === "string") root.style.setProperty(k, vars[k]);
+      });
+    }
+  }
+
+  // Report the content size, so a host with a flexible container fits it.
+  function watchSize() {
+    var lastW = 0, lastH = 0, queued = false;
+    function measure() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () {
+        queued = false;
+        var h = Math.ceil(document.body.getBoundingClientRect().height), w = Math.ceil(window.innerWidth);
+        if (w === lastW && h === lastH) return;
+        lastW = w;
+        lastH = h;
+        notify("ui/notifications/size-changed", { width: w, height: h });
+      });
+    }
+    measure();
+    new ResizeObserver(measure).observe(document.body);
+  }
+
+  $("sheet").addEventListener("mousemove", function (ev) {
+    if (!S.picked) highlight(at(ev));
+  });
+  $("sheet").addEventListener("mouseleave", function () { if (!S.picked) highlight(null); });
+  $("sheet").addEventListener("click", function (ev) {
+    if ($("form").contains(ev.target)) return;
+    // a click beside an open box closes it, unless something is written there
+    if (writing()) return;
+    if (canWrite()) openForm(at(ev));
+  });
+  $("form").addEventListener("mousemove", function (ev) { ev.stopPropagation(); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && S.picked) { closeForm(); $("stage").focus({ preventScroll: true }); }
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && S.picked) add();
+  });
+  $("cancel").addEventListener("click", closeForm);
+  $("add").addEventListener("click", add);
+  $("send").addEventListener("click", sendAll);
+  $("prev").addEventListener("click", function () { show(S.at - 1); });
+  $("next").addEventListener("click", function () { show(S.at + 1); });
+  $("retry").addEventListener("click", function () { show(S.at); });
+  $("zoom").addEventListener("click", function () {
+    if (writing()) return;
+    S.fit = !S.fit;
+    $("zoom").textContent = S.fit ? "Actual size" : "Fit to width";
+    if (S.r) { closeForm(); layout(); }
+  });
+
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL,
+    appInfo: { name: "bino-review", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] }
+  }).then(function (r) {
+    r = r || {};
+    S.caps = r.hostCapabilities || {};
+    applyContext(r.hostContext || {});
+    notify("ui/notifications/initialized", {});
+    watchSize();
+  }, function (err) {
+    showError("The chat did not start the view: " + err.message);
+  });
+})();
+</script>
+</body>
+</html>

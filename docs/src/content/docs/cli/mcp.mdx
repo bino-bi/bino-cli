@@ -38,6 +38,8 @@ Flags:
 - `--list-tools` - print the tools this server would offer and exit, without opening the project.
   It honours `--read-only` and `--allow-publish`. Add `--json` for each tool's name, title,
   annotations and input schema, so another program can check what an installed bino offers.
+- `--list-skills`, `--list-apps` - print the skills or the pages this server offers and exit (see
+  [Skills](#skills) and [Review and feedback](#review-and-feedback)). Both take `--json`.
 
 Every tool has a `title` and the hints `readOnlyHint` or `destructiveHint`, so a client can
 decide when to ask the user before a call.
@@ -113,6 +115,7 @@ Read-only context an agent can pull in:
 | `bino://packages`      | The project's registry packages: `bino.lock` merged with `bino.toml` `[dependencies]`, with installed state. |
 | `bino://templates`     | The built-in and curated templates `init_bundle` can scaffold from.                                          |
 | `skill://{name}/SKILL.md` | One knowledge skill (e.g. `skill://bino-ibcs/SKILL.md`); its other files sit beside it, such as `skill://bino-ibcs/references/ibcs-standard.md`. |
+| `ui://bino/review.html` | The review page that `review_report` opens in the chat (see [Review and feedback](#review-and-feedback)). |
 
 ## Skills
 
@@ -252,7 +255,35 @@ write a structurally invalid manifest. Writes are atomic (temp file + rename).
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `build(artefacts?, out_dir?, screenshots?)` | Render artefacts by running `bino build` - streams progress and returns the exit code, output, and produced artefacts. With `screenshots` (values as for [`--screenshot`](/cli/build/#screenshots)) it renders PNGs instead and returns each one up to 1 MB as an image, at most 10 images and 4 MB in one result, the rest by path. Subject to the usual engine-compatibility check. |
 | `get_layout_state(artefact?, component?)` | Build with a layout capture and report what actually rendered: per component the box, row/bar counts, resolved scaling and diagnostics, plus findings (empty components, overflow, auto-fitted fonts, diverging scales, warnings and errors of a component). Slow (headless Chrome). Requires template engine v1.0.0-next.24 or newer. |
-| `list_points(component, artefact?, panel?)` | Render the report and list the data points one component really shows, in the form `target.point` of an [Annotation](/reference/annotation/) takes. A point marked `ambiguous` matches more than one element and cannot be a target. Slow (headless Chrome). The images go to `.bino/review/`, of which the last five renders are kept. The `post-build` [hook](/guides/hooks-and-etl/) does not run. Needs template engine v1.0.0-next.30 or newer. |
+| `list_points(component, artefact?, panel?)` | Render the report and list the data points one component really shows, in the form `target.point` of an [Annotation](/reference/annotation/) takes. A point marked `ambiguous` matches more than one element and cannot be a target. Slow (headless Chrome). The `post-build` [hook](/guides/hooks-and-etl/) does not run. Needs template engine v1.0.0-next.30 or newer. |
+
+### Review
+
+| Tool | What it does |
+| ---- | ------------ |
+| `review_report(artefact?)` | Render the report and show its pages in the chat, where the person clicks a point and writes what should change. Returns the review id, the pages, the open feedback and the page images. Slow (headless Chrome). |
+| `list_feedback(status?)` | The feedback on the report: `open` (default), `resolved` or `all`. |
+| `resolve_feedback(id, note?)` | Mark one item as done, with a note on what changed. |
+
+#### Review and feedback
+
+`review_report` opens a page in clients that support MCP Apps (`io.modelcontextprotocol/ui`).
+The person clicks a bar, a cell, a component or the page, writes a remark, and sends all remarks to
+the agent in one message. Each one names the component, the data point, and the file and line of the
+manifest. In other clients the tool still returns the images and the open feedback as text.
+
+Feedback is a work item for the agent. It never becomes a manifest and never appears in the PDF. To
+print a remark in the report, write an [Annotation](/reference/annotation/). Each item is one JSON
+file in `.bino/review/feedback/`, so it is still there when the chat is closed or the client refuses
+the message. The next review shows open items at their place. An item whose point is gone is listed
+as no longer on the page.
+
+The page is a picture from the time of the render. After a change, call `review_report` again. The
+images are in `.bino/review/`, and the last five renders are kept. The `post-build`
+[hook](/guides/hooks-and-etl/) does not run for a review.
+
+`bino mcp --list-apps --json` prints the page with its URI, MIME type, text, sha256 and the oldest
+data format it reads, so another program can serve the same page.
 
 ### Registry
 
@@ -292,6 +323,8 @@ to the human.
 6. fix and re-validate                → {valid:true}
 7. create_manifest({kind:"Table", name:"q3", spec:{...}})
 8. build({artefacts:["q3"]})          → q3.pdf
+9. review_report({artefact:"q3"})     → the person clicks and writes feedback
+10. list_feedback() → fix → review_report() → resolve_feedback({id:"f3a..."})
 ```
 
 ## Read-only mode
@@ -303,7 +336,7 @@ project it mounts read-only, for example a container in a hosted service. In thi
   `scaffold_kind`, `describe_project`, `describe_document`, `validate_project`, `validate_draft`,
   `get_columns`, `get_rows`, `query_data`, `profile_data` and `graph_deps`, plus the resources and
   skills.
-- The authoring, registry, `build`, `get_layout_state`, `list_points`, publish, preview and `introspect_source`
+- The authoring, registry, `build`, `get_layout_state`, `list_points`, review and feedback, publish, preview and `introspect_source`
   tools are not registered. The daemon answers its `/build`, `/preview/*`, `/registry/*` and
   `/introspect-draft` routes with `403`.
 - The daemon writes no port file. Scratch files go to `$TMPDIR`, never to the project.

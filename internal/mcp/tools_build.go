@@ -188,9 +188,23 @@ func (h *handlers) binoBuild(ctx context.Context, req *mcpsdk.CallToolRequest, o
 // Images are inlined in order until the total budget is used; it sets
 // out.ScreenshotNote when some are only listed by path.
 func screenshotResult(out *buildOutput) *mcpsdk.CallToolResult {
-	var images []mcpsdk.Content
+	images, note := inlineScreenshots(out.Screenshots)
+	out.ScreenshotNote = note
+	if len(images) == 0 {
+		return nil
+	}
+	text, err := json.Marshal(out)
+	if err != nil {
+		return nil
+	}
+	return &mcpsdk.CallToolResult{Content: append([]mcpsdk.Content{&mcpsdk.TextContent{Text: string(text)}}, images...)}
+}
+
+// inlineScreenshots returns the images that fit into one result, in order, and
+// a note when some do not.
+func inlineScreenshots(shots []buildlog.ScreenshotEntry) (images []mcpsdk.Content, note string) {
 	total, tooBig, overBudget := 0, 0, 0
-	for _, s := range out.Screenshots {
+	for _, s := range shots {
 		if overBudget > 0 {
 			overBudget++
 			continue
@@ -218,16 +232,9 @@ func screenshotResult(out *buildOutput) *mcpsdk.CallToolResult {
 		notes = append(notes, fmt.Sprintf("%d screenshot(s) are over the limit of %d images and 4 MB in one result", overBudget, maxInlineImages))
 	}
 	if len(notes) > 0 {
-		out.ScreenshotNote = strings.Join(notes, "; ") + ". They are not inline: read them from their path."
+		note = strings.Join(notes, "; ") + ". They are not inline: read them from their path."
 	}
-	if len(images) == 0 {
-		return nil
-	}
-	text, err := json.Marshal(out)
-	if err != nil {
-		return nil
-	}
-	return &mcpsdk.CallToolResult{Content: append([]mcpsdk.Content{&mcpsdk.TextContent{Text: string(text)}}, images...)}
+	return images, note
 }
 
 // progressMessage extracts a human-readable message from a build output line.
