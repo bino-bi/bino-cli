@@ -10,7 +10,6 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,7 +18,6 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/buildlog"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/numbervalues"
@@ -174,7 +172,7 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 	}
 	out := renderDraftOutput{Artefact: in.Artefact}
 	if in.Page == "" && in.Artefact == "" {
-		artefact, broken, err := h.artefactWithDraft(ctx, in.Files, t)
+		artefact, broken, err := h.artefactWithDraft(ctx, t)
 		if err != nil {
 			return nil, renderDraftOutput{}, err
 		}
@@ -230,33 +228,14 @@ func (h *handlers) renderDraft(ctx context.Context, req *mcpsdk.CallToolRequest,
 }
 
 // artefactWithDraft names the only ReportArtefact of the project with the draft
-// on top. When the draft cannot be read, it says why instead. The loader reads
-// the draft, so names with variables and ignored folders count as in a build.
-func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *tempRun) (string, []draftDiagnostic, error) {
-	st, err := h.state(ctx)
+// on top. When there is none because a file cannot be read, it says why.
+func (h *handlers) artefactWithDraft(ctx context.Context, t *tempRun) (string, []draftDiagnostic, error) {
+	if h.deps.LoadDraft == nil {
+		return "", nil, errors.New("artefact is required")
+	}
+	docs, problems, err := h.deps.LoadDraft(ctx, t.path("draft"))
 	if err != nil {
-		return "", nil, err
-	}
-	opts, err := h.draftOptions(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	dropIgnore, err := h.lendIgnore(t.path("draft"))
-	if err != nil {
-		return "", nil, err
-	}
-	defer dropIgnore()
-	opts.Lenient = true
-	docs, err := config.LoadDirWithOptions(ctx, t.path("draft"), opts)
-	if ctx.Err() != nil {
-		return "", nil, ctx.Err()
-	}
-	if err != nil {
-		return "", []draftDiagnostic{t.diagnostic(err)}, nil
-	}
-	replaced := map[string]bool{}
-	for _, f := range files {
-		replaced[path.Clean(f.Path)] = true
+		return "", nil, errors.New(t.clean(err.Error()))
 	}
 	var names []string
 	for _, d := range docs {
@@ -264,65 +243,17 @@ func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *
 			names = append(names, d.Name)
 		}
 	}
-	for _, d := range st.Documents() {
-		if d.Kind == "ReportArtefact" && !replaced[h.relative(d.File)] {
-			names = append(names, d.Name)
-		}
-	}
-	if len(names) == 0 {
-		// the lenient load skips what it cannot read, this one says why
-		var problems []error
-		opts.Lenient, opts.CollectErrors = false, &problems
-		if _, err := config.LoadDirWithOptions(ctx, t.path("draft"), opts); err != nil {
-			problems = append(problems, err)
-		}
-		var broken []draftDiagnostic
+	if len(names) == 0 && len(problems) > 0 {
+		broken := make([]draftDiagnostic, 0, len(problems))
 		for _, err := range problems {
-			broken = append(broken, t.diagnostic(err))
+			d := t.diagnostic(err)
+			d.File = h.relative(d.File)
+			broken = append(broken, d)
 		}
-		if len(broken) > 0 {
-			return "", broken, nil
-		}
+		return "", broken, nil
 	}
 	artefact, err := onlyArtefact(names)
 	return artefact, nil, err
-}
-
-// draftOptions load a draft as `bino build` does: with the kinds of the plugins
-// and the [build.env] of bino.toml, where the real environment wins.
-func (h *handlers) draftOptions(ctx context.Context) (config.LoadOptions, error) {
-	var opts config.LoadOptions
-	reg, err := h.registry(ctx)
-	if err != nil {
-		return opts, err
-	}
-	if reg != nil {
-		opts.KindProvider = reg
-	}
-	// the build reports a bino.toml that cannot be read
-	if cfg, err := pathutil.LoadProjectConfig(h.root()); err == nil {
-		opts.Lookup = config.ChainLookup(config.EnvLookup(), config.MapLookup(cfg.Build.Env.Values))
-	}
-	return opts, nil
-}
-
-// lendIgnore puts the .bnignore of the project into a draft that has none,
-// because the loader reads it from the folder it loads. The returned function
-// takes it out again.
-func (h *handlers) lendIgnore(draft string) (func(), error) {
-	const name = ".bnignore"
-	file := filepath.Join(draft, name)
-	if _, err := os.Lstat(file); err == nil {
-		return func() {}, nil
-	}
-	rules, err := os.ReadFile(filepath.Join(h.root(), name))
-	if err != nil {
-		return func() {}, nil //nolint:nilerr // the loader goes on without rules it cannot read
-	}
-	if err := os.WriteFile(file, rules, 0o600); err != nil { //nolint:gosec // G703: a fixed name in our own folder
-		return nil, fmt.Errorf("write draft: %w", err)
-	}
-	return func() { os.Remove(file) }, nil //nolint:errcheck,gosec // the folder is temporary
 }
 
 // writeDraft writes the files of a draft. bino build checks the rest: the
@@ -798,12 +729,14 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 		}
 		note(old.Map)
 		note(p.Map)
+		if old.Map.OmittedAreas > 0 || p.Map.OmittedAreas > 0 || noPoints(old.Map) || noPoints(p.Map) {
+			unlisted = true
+		}
 		if hasNumbers(p.Map) && !hasNumbers(old.Map) {
 			oldFormat = true
 			continue
 		}
 		if noPoints(old.Map) != noPoints(p.Map) {
-			unlisted = true
 			continue // one side has none to compare with, its note says why
 		}
 		numbers, repeated := diffNumbers(old.Map, p.Map)

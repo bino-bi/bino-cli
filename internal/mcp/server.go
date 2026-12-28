@@ -18,6 +18,7 @@ import (
 	"bino.bi/bino/internal/daemon"
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/plugin"
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
 	embedkinds "bino.bi/bino/internal/report/embed"
 	tmpl "bino.bi/bino/internal/template"
@@ -42,6 +43,10 @@ type Deps struct {
 	// Annotations, when non-nil, enables plan_annotation, and annotate unless
 	// ReadOnly is set. Supplied by the CLI layer.
 	Annotations Annotations
+	// LoadDraft loads the project with the files in dir on top, as
+	// `bino build --overlay` does. problems say why documents are missing.
+	// Without it render_draft needs the name of the report.
+	LoadDraft func(ctx context.Context, dir string) (docs []config.Document, problems []error, err error)
 	// Packages, when non-nil, enables the registry tools (registry_packages,
 	// registry_search, registry_info, registry_auth_status, registry_add,
 	// registry_update, registry_remove, registry_install) and the

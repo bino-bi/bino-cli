@@ -147,11 +147,13 @@ func newDaemonCommand() *cobra.Command { //nolint:gocognit // grandfathered comp
 			// One preview subprocess for the /preview routes and the MCP preview tools.
 			preview := daemon.NewPreviewProcess(env.ProjectRoot, logger.Channel("server"))
 			if mcpEnabled {
+				authoring := newCLIAuthoring(env.ProjectRoot, env.PluginRegistry)
 				deps := mcp.Deps{
 					State:        state,
 					Registry:     env.PluginRegistry,
-					Authoring:    newCLIAuthoring(env.ProjectRoot, env.PluginRegistry),
-					Annotations:  newCLIAuthoring(env.ProjectRoot, env.PluginRegistry),
+					Authoring:    authoring,
+					Annotations:  authoring,
+					LoadDraft:    authoring.LoadDraft,
 					Packages:     newCLIPackages(state),
 					AllowPublish: mcpAllowPublish,
 					Preview:      preview,

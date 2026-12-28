@@ -163,7 +163,7 @@ func TestDiffReviews(t *testing.T) {
 	// the second one is over the limit, so nothing says that it changed
 	short := three("1")
 	short.Pages[0].Map.OmittedAreas = 1
-	if out, err := diffReviews(three("1", "2"), short); err != nil || strings.Contains(out.Note, "more than once") {
+	if out, err := diffReviews(three("1", "2"), short); err != nil || out.Same || strings.Contains(out.Note, "more than once") {
 		t.Errorf("got %+v, %v", out, err)
 	}
 
@@ -181,6 +181,11 @@ func TestDiffReviews(t *testing.T) {
 	for _, pair := range [][2]*reviewRender{{once, less}, {less, once}} {
 		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 1 || out.Numbers[0].Point.Category != "y" {
 			t.Errorf("got %+v, %v", out, err)
+		}
+	}
+	for _, r := range []*reviewRender{less, none} {
+		if out, err := diffReviews(r, r); err != nil || out.Same || out.Note == "" {
+			t.Errorf("not everything was compared: %+v, %v", out, err)
 		}
 	}
 	twice.Pages[0].Map.Note = "no data points"

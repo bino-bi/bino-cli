@@ -147,6 +147,21 @@ func TestRenderDraft(t *testing.T) {
 	if !out.Success || out.Artefact != "from-toml" {
 		t.Errorf("a name from bino.toml, and a file .bnignore excludes: %+v", out)
 	}
+	// the same for a report the draft does not touch, with rules of the draft
+	file := filepath.Join(dir, "report.yaml")
+	if err := os.WriteFile(file, []byte(variable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{
+		{"path": ".bnignore", "content": "old/\n"}, {"path": "old/x.yaml", "content": renamed},
+	}}, &out)
+	if !out.Success || out.Artefact != "from-toml" {
+		t.Errorf("a report that is not in the draft: %+v", out)
+	}
+	if err := os.WriteFile(file, []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(toml, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
