@@ -82,6 +82,20 @@ export function isShown(x, y, el) {
   return true;
 }
 
+/** The part of an element that no cell around it cuts off, null when all of it is. */
+function visibleBox(el) {
+  let { left, top, right, bottom } = el.getBoundingClientRect();
+  for (let at = el.parentElement; at && at.localName !== 'bn-layout-page'; at = at.parentElement) {
+    const box = at.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) continue;
+    left = Math.max(left, box.left);
+    top = Math.max(top, box.top);
+    right = Math.min(right, box.right);
+    bottom = Math.min(bottom, box.bottom);
+  }
+  return right > left && bottom > top ? { left, top, right, bottom } : null;
+}
+
 /**
  * The annotations of a page with the box of their mark. One without a box was
  * not drawn. An engine that does not name its marks gives none at all.
@@ -127,10 +141,15 @@ export async function captureReviewMap(selector, maxAreas) {
     const panel = found.panel && el.closest('[data-bino-panel]');
     const owner = panel || found.slot;
     if (indexes.has(owner)) return indexes.get(owner);
-    const rect = owner.getBoundingClientRect();
-    // a component that did not fit on the page is in the DOM without a box
-    if (!(rect.width > 0 && rect.height > 0)) return -1;
-    const entry = { kind: found.kind, name: found.name, box: boxAt(rect.left, rect.top, rect.width, rect.height) };
+    // a component that did not fit is in the DOM without a box, or below the edge of its cell
+    const seen = visibleBox(owner);
+    if (!seen) return -1;
+    const left = Math.max(seen.left, origin.left);
+    const top = Math.max(seen.top, origin.top);
+    const width = Math.min(seen.right, origin.right) - left;
+    const height = Math.min(seen.bottom, origin.bottom) - top;
+    if (!(width > 0 && height > 0)) return -1;
+    const entry = { kind: found.kind, name: found.name, box: boxAt(left, top, width, height) };
     if (found.panel) entry.panel = found.panel;
     indexes.set(owner, components.length);
     components.push(entry);

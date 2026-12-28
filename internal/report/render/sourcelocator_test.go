@@ -75,6 +75,7 @@ metadata: {name: v, constraints: ["spec.language==en"]}
 	}{
 		{"page", "Table", "t", 12}, // the one in the card, not the one on the other page
 		{"other", "Table", "t", 5},
+		{"other#C=x1", "Table", "t", 5},
 		{"", "Table", "t", 0}, // two of them, and no page to choose by
 		{"page", "Text", "v", 38},
 		{"page", "Text", "note", 25},

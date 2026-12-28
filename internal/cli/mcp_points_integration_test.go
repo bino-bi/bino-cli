@@ -461,3 +461,90 @@ func TestReviewMapNotStale(t *testing.T) {
 		t.Errorf("still there: %v", maps)
 	}
 }
+
+// A page with params, the image of one component and a card that cuts off a
+// child: the map names what was rendered, and only what can be seen.
+func TestReviewMapNamesWhatIsRendered(t *testing.T) {
+	requireRenderStack(t)
+	dir := reviewProject(t)
+	yaml := strings.Replace(statelessSampleYAML, "    - sample-page\n---", "    - page: par\n      params: {C: x1}\n---", 1) + `---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: par
+  params:
+    - name: C
+spec:
+  pageLayout: split-horizontal
+  children:
+    - kind: Table
+      metadata:
+        name: u
+      spec:
+        dataset: revenue_by_region
+        scenarios: [pp1]
+    - kind: LayoutCard
+      metadata:
+        name: card
+      spec:
+        cardLayout: split-horizontal
+        cardFitToContent: true
+        children:
+          - kind: Table
+            metadata:
+              name: long
+            spec:
+              dataset: many_rows
+              scenarios: [ac1]
+          - kind: Table
+            metadata:
+              name: unseen
+            spec:
+              dataset: revenue_by_region
+              scenarios: [ac1]
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: many_rows
+spec:
+  query: SELECT 'R' || i AS category, i AS categoryIndex, i AS ac1 FROM range(1, 81) AS r(i)
+`
+	other := `apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata:
+  name: u
+spec:
+  dataset: revenue_by_region
+  scenarios: [ac1]
+`
+	for name, content := range map[string]string{"report.yaml": yaml, "other.yaml": other} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ref := range []string{"ReportArtefact/sample-report", "Table/u"} {
+		m, err := reviewmap.Read(buildShot(t, dir, "--screenshot", ref, "--review-map").Screenshots[0].ReviewMap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, c := range m.Components {
+			if c.Name == "u" {
+				found = true
+				if c.File != "report.yaml" {
+					t.Errorf("%s: u is in %s:%d", ref, c.File, c.Line)
+				}
+			}
+			if c.Name == "unseen" {
+				t.Errorf("%s: a component below the edge is listed: %+v", ref, c)
+			}
+			if c.Box[1]+c.Box[3] > m.Height+1 {
+				t.Errorf("%s: %+v ends below the image", ref, c)
+			}
+		}
+		if !found {
+			t.Errorf("%s: no u in %+v", ref, m.Components)
+		}
+	}
+}

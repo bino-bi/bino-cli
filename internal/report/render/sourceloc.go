@@ -198,6 +198,7 @@ func (l *SourceLocator) passes(constraints []*spec.Constraint) bool {
 // without a name is only known to be on its page: the page document is
 // returned. page may be empty.
 func (l *SourceLocator) Locate(page, kind, name string) (file string, line int) {
+	page, _, _ = strings.Cut(page, "#") // a page with params is named page#A=1
 	pageDoc := l.index["LayoutPage:"+page]
 	if name == "" {
 		if pageDoc == nil {

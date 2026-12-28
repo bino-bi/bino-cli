@@ -36,6 +36,15 @@ func pointMaps() []*reviewmap.Map {
 	}
 }
 
+func TestPointsOfUnclearPlace(t *testing.T) {
+	maps := pointMaps()
+	maps[1].Components[0].Line = 40
+	out, err := pointsOf(maps, "sales", "")
+	if err != nil || out.File != "" || out.Line != 0 || !strings.Contains(out.Note, "more than one place") {
+		t.Errorf("got %+v, %v", out, err)
+	}
+}
+
 func TestPointsOf(t *testing.T) {
 	out, err := pointsOf(pointMaps(), "sales", "")
 	if err != nil {

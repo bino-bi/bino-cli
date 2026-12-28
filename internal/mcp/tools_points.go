@@ -90,8 +90,13 @@ func pointsOf(maps []*reviewmap.Map, component, panel string) (listPointsOutput,
 		panel string
 		point schema.AnnotationPoint
 	}
+	type place struct {
+		file string
+		line int
+	}
 	index := map[key]int{}
 	var notes []string
+	var places []place
 	for _, m := range maps {
 		mine := map[int]string{}
 		for i, c := range m.Components {
@@ -101,7 +106,10 @@ func pointsOf(maps []*reviewmap.Map, component, panel string) (listPointsOutput,
 			if !slices.Contains(out.Pages, m.Page) {
 				out.Pages = append(out.Pages, m.Page)
 			}
-			out.File, out.Line = c.File, c.Line
+			// two pages can have different children with this name: then there is no one place
+			if at := (place{c.File, c.Line}); !slices.Contains(places, at) {
+				places = append(places, at)
+			}
 			if c.Panel != "" && !slices.Contains(out.Panels, c.Panel) {
 				out.Panels = append(out.Panels, c.Panel)
 			}
@@ -136,6 +144,11 @@ func pointsOf(maps []*reviewmap.Map, component, panel string) (listPointsOutput,
 	out.Total = len(out.Points)
 	if out.Total == 0 && len(notes) == 0 {
 		notes = append(notes, "This component shows no data points: use a target without point.")
+	}
+	if len(places) == 1 {
+		out.File, out.Line = places[0].file, places[0].line
+	} else {
+		notes = append(notes, "It is defined at more than one place, so file and line are left out.")
 	}
 	if out.Total > maxListedPoints {
 		out.Points = out.Points[:maxListedPoints]

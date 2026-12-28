@@ -125,6 +125,7 @@ the image, so a program can turn a position into a component and a data point:
 
 - `box` is x, y, width and height in CSS pixels from the top-left corner of the image. Multiply by
   `scale` to get image pixels.
+- `page` is the name of the `LayoutPage`, with `#A=1` at the end when the report gives it `params`.
 - `components` has one entry per place a component is drawn at, with `panel` for a panel of a
   `SmallMultiple`. `name` is empty for a child without a name; `file` and `line` are then those of
   the page. `file` is relative to the project root, and missing when the place is not clear.

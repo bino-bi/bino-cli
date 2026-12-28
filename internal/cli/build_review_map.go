@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"bino.bi/bino/internal/engine"
@@ -55,9 +57,46 @@ func (w *reviewMapWriter) locatorFor(job screenshotJob) *render.SourceLocator {
 	return render.NewSourceLocator(w.docs, &ctx)
 }
 
+// page returns the LayoutPage a job of a single component renders, "" when it
+// has none.
+func (j screenshotJob) page() string {
+	if j.Report == nil || len(j.Report.Spec.LayoutPages) == 0 {
+		return ""
+	}
+	return j.Report.Spec.LayoutPages[0].Page
+}
+
+// removeOldReviewMaps deletes the maps of earlier images of the jobs. It runs
+// before the first capture: also a build that fails halfway, or has no
+// --review-map, leaves no map next to an image it does not describe.
+func removeOldReviewMaps(dir string, jobs []screenshotJob) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read screenshots: %w", err)
+	}
+	bases := make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		bases[job.Capture.FileBase] = true
+	}
+	for _, e := range entries {
+		base, isMap := strings.CutSuffix(e.Name(), reviewmap.Suffix)
+		if isMap && (bases[base] || bases[pageNumberSuffix.ReplaceAllString(base, "")]) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return fmt.Errorf("remove old review map: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+var pageNumberSuffix = regexp.MustCompile(`-\d{3,}$`)
+
 // write completes a capture with what only the CLI knows and writes it next to
 // the image. It returns the path of the file.
-func (w *reviewMapWriter) write(shot pipeline.ScreenshotCaptureResult, capture []byte, locator *render.SourceLocator) (string, error) {
+func (w *reviewMapWriter) write(shot pipeline.ScreenshotCaptureResult, capture []byte, locator *render.SourceLocator, jobPage string) (string, error) {
 	var m reviewmap.Map
 	if err := json.Unmarshal(capture, &m); err != nil {
 		return "", fmt.Errorf("read review map: %w", err)
@@ -69,9 +108,10 @@ func (w *reviewMapWriter) write(shot pipeline.ScreenshotCaptureResult, capture [
 	if m.OmittedAreas > 0 {
 		m.Note = fmt.Sprintf("The image shows more than %d data points: %d are not listed.", reviewmap.MaxAreas, m.OmittedAreas)
 	}
+	page := cmpOr(m.Page, jobPage)
 	for i := range m.Components {
 		c := &m.Components[i]
-		file, line := locator.Locate(m.Page, c.Kind, c.Name)
+		file, line := locator.Locate(page, c.Kind, c.Name)
 		if rel := w.relative(file); rel != "" {
 			c.File, c.Line = rel, line
 		}

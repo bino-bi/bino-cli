@@ -33,7 +33,6 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/embed"
 	"bino.bi/bino/internal/report/pipeline"
-	"bino.bi/bino/internal/report/reviewmap"
 	reportspec "bino.bi/bino/internal/report/spec"
 )
 
@@ -448,6 +447,9 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 	if cfg.ReviewMap {
 		maps = newReviewMapWriter(docs, cfg, scale)
 	}
+	if err := removeOldReviewMaps(shotDir, jobs); err != nil {
+		return nil, nil, RuntimeError(err)
+	}
 	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -489,7 +491,7 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 		if maps != nil {
 			locator := maps.locatorFor(job)
 			onReviewMap = func(shot pipeline.ScreenshotCaptureResult, capture []byte) {
-				path, err := maps.write(shot, capture, locator)
+				path, err := maps.write(shot, capture, locator, job.page())
 				if err != nil {
 					logger.Warnf("%v", err)
 					return
@@ -536,9 +538,6 @@ func runScreenshotJobs(ctx context.Context, out *Output, docs []config.Document,
 		}
 		warnings = append(warnings, capture.Warnings(job.Ref)...)
 		for _, r := range results {
-			if reviewMaps[r.FilePath] == "" {
-				_ = os.Remove(reviewmap.PathFor(r.FilePath)) //nolint:errcheck // the map of an earlier image, mostly there is none
-			}
 			entries = append(entries, buildlog.ScreenshotEntry{
 				Ref:         job.Ref,
 				Page:        r.Page,

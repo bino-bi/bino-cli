@@ -28,8 +28,8 @@ const Suffix = ".map.json"
 // Map describes one image.
 type Map struct {
 	Version int `json:"version"`
-	// Page is the metadata.name of the LayoutPage, empty for the image of a
-	// single component.
+	// Page is the metadata.name of the LayoutPage, with "#A=1" at the end when
+	// the report gives it params. Empty for the image of a single component.
 	Page string `json:"page,omitempty"`
 	// Width and Height are the size in CSS px. The image is Scale times larger.
 	Width  float64 `json:"width"`
@@ -48,7 +48,8 @@ type Map struct {
 	Note string `json:"note,omitempty"`
 }
 
-// Box is x, y, width and height in CSS px from the top-left corner.
+// Box is x, y, width and height in CSS px from the top-left corner. That of a
+// component ends where the cell around it cuts it off.
 type Box [4]float64
 
 // Component is one drawn component, named as an Annotation target names it.
