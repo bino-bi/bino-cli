@@ -16,6 +16,7 @@ import (
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/plugin"
+	"bino.bi/bino/internal/report/config"
 )
 
 // newLazyClient serves the standalone deps over root in-process and counts how
@@ -85,6 +86,10 @@ func TestStandaloneMCPWithoutProjectOpensNothing(t *testing.T) {
 	res = callTool(t, cs, "describe_project", map[string]any{})
 	if !res.IsError || !strings.Contains(toolText(t, res), "init_bundle") {
 		t.Fatalf("describe_project without bino.toml: want an error naming init_bundle, got %+v", res.Content)
+	}
+	res = callTool(t, cs, "render_draft", map[string]any{"files": []map[string]any{{"path": "a.yaml", "content": "kind: Text"}}})
+	if !res.IsError || !strings.Contains(toolText(t, res), "init_bundle") {
+		t.Fatalf("render_draft without bino.toml: want an error naming init_bundle, got %+v", res.Content)
 	}
 	if n := opens.Load(); n != 0 {
 		t.Fatalf("project state opened %d times, want 0", n)
@@ -166,5 +171,16 @@ func TestStandaloneMCPOpensProjectOnceOnFirstCall(t *testing.T) {
 	// Plugins live as long as the open ctx, so it must outlive the request.
 	if err := (*openCtx.Load()).Err(); err != nil {
 		t.Errorf("project state opened with a ctx that ended with the request: %v", err)
+	}
+}
+
+// The loader finds the merged plugin schema by a type assertion, so a missing
+// method would not fail to build.
+var _ config.DocumentValidatorProvider = lazyKinds{}
+
+func TestLazyKindsWithoutProjectHaveNoValidator(t *testing.T) {
+	kinds := lazyKinds{newLazyProject(t.Context(), logx.Nop(), t.TempDir())}
+	if v, err := kinds.DocumentValidator(t.Context()); v != nil || err != nil {
+		t.Fatalf("validator = %v, %v, want none", v, err)
 	}
 }

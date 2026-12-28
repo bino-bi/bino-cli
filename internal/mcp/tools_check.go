@@ -233,6 +233,10 @@ func (h *handlers) artefactWithDraft(ctx context.Context, t *tempRun) (string, [
 	if h.deps.LoadDraft == nil {
 		return "", nil, errors.New("artefact is required")
 	}
+	// a folder that is no project can be a whole home directory: do not mirror it
+	if _, err := h.state(ctx); err != nil {
+		return "", nil, err
+	}
 	docs, problems, err := h.deps.LoadDraft(ctx, t.path("draft"))
 	if err != nil {
 		return "", nil, errors.New(t.clean(err.Error()))
