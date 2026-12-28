@@ -155,6 +155,7 @@ func newStandaloneDeps(project *lazyProject, allowPublish bool) mcp.Deps {
 		ProjectRoot:  project.root,
 		Load:         project.load,
 		Authoring:    newCLIAuthoring(project.root, lazyKinds{project}),
+		Annotations:  newCLIAuthoring(project.root, lazyKinds{project}),
 		Packages:     newLazyCLIPackages(project.root, project.state),
 		AllowPublish: allowPublish,
 	}

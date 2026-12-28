@@ -13,17 +13,19 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"bino.bi/bino/internal/mcp"
+	"bino.bi/bino/internal/report/reviewmap"
 )
 
 // reviewHostHTML is a small MCP Apps host. The frame is of the same origin only
 // so the test can look into it; the page itself gets the strict policy.
 const reviewHostHTML = `<!DOCTYPE html><body style="margin:0"><iframe id="f" src="/page" style="border:0;width:1000px;height:1600px"></iframe><script>
-window.messages = []; window.toolCalls = []; window.refuse = location.search;
+window.messages = []; window.contexts = []; window.toolCalls = []; window.refuse = location.search;
 addEventListener("message", async (ev) => {
   const frame = document.getElementById("f").contentWindow, m = ev.data;
   if (ev.source !== frame) return;
@@ -38,6 +40,9 @@ addEventListener("message", async (ev) => {
     window.toolCalls.push(m.params);
     const r = await fetch("/call", { method: "POST", body: JSON.stringify(m.params) });
     send({ id: m.id, result: await r.json() });
+  } else if (m.method === "ui/update-model-context") {
+    window.contexts.push(m.params);
+    send({ id: m.id, result: {} });
   } else if (m.method === "ui/message") {
     window.messages.push(m.params);
     if (window.refuse === "?error") send({ id: m.id, error: { code: -32000, message: "no" } });
@@ -411,5 +416,152 @@ func TestReviewViewPlaces(t *testing.T) {
 	again := callReview(t, cs, "review_report", nil, &struct{}{})
 	if got := again.Content[0].(*mcpsdk.TextContent).Text; !strings.Contains(got, quoted) {
 		t.Errorf("text: %s", got)
+	}
+}
+
+func markOf(t *testing.T, dir, review, name string) reviewArea {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, ".bino", "review", review, "screenshots", "*.map.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		m, err := reviewmap.Read(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mark := range m.Marks {
+			if mark.Name == name && mark.Box != nil {
+				b := *mark.Box
+				return reviewArea{[4]float64{b[0], b[1], b[2], b[3]}, m.Width}
+			}
+		}
+	}
+	t.Fatalf("no mark %s in %v", name, files)
+	return reviewArea{}
+}
+
+func newestReview(t *testing.T, dir string) string {
+	t.Helper()
+	dirs, err := os.ReadDir(filepath.Join(dir, ".bino", "review"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newest string
+	var at time.Time
+	for _, d := range dirs {
+		info, err := d.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Name() != "feedback" && info.ModTime().After(at) {
+			newest, at = d.Name(), info.ModTime()
+		}
+	}
+	return newest
+}
+
+func TestReviewViewAnnotates(t *testing.T) {
+	requireRenderStack(t)
+	dir := reviewProject(t)
+	cs := reviewClient(t, dir)
+	before := readReport(t, dir)
+	var out struct{ Review string }
+	opened := callReview(t, cs, "review_report", nil, &out)
+	ctx, done := a11yBrowser(t, reviewHost(t, cs, opened, nil).URL, 1000)
+	waitTrue(ctx, t, frameJS(`shown("#stage") && q("#image").naturalWidth > 1000`))
+
+	ac := func(category string) reviewArea {
+		return areaOf(t, cs, dir, out.Review, 1, "revenue_chart", map[string]string{"category": category, "scenario": "ac1"})
+	}
+	clickArea(ctx, t, ac("DACH"))
+	if got := evalJS[string](ctx, t, frameJS(`q("#hint").textContent`)); !strings.Contains(got, "Does not print") {
+		t.Errorf("hint %q", got)
+	}
+	evalVoid(ctx, t, frameJS(`q("#as-annotation").click()`))
+	if got := evalJS[string](ctx, t, frameJS(`q("#hint").textContent + q("#add").textContent`)); got != "Prints in the report.Annotate" {
+		t.Errorf("hint %q", got)
+	}
+	evalVoid(ctx, t, frameJS(`void (q("#mark").value = "difference", q("#mark").dispatchEvent(new w.Event("change")))`))
+	evalVoid(ctx, t, frameJS(`q("#add").click()`))
+	waitTrue(ctx, t, frameJS(`q("#problem").textContent.includes("second point")`))
+	evalVoid(ctx, t, frameJS(`q("#pick-to").click()`))
+	clickArea(ctx, t, ac("Nordics"))
+	if got := evalJS[string](ctx, t, frameJS(`q("#to").textContent`)); !strings.Contains(got, "category Nordics") {
+		t.Errorf("to %q", got)
+	}
+	writeRemark(ctx, t, "won a client")
+	waitTrue(ctx, t, frameJS(`q("#status").textContent.includes("Annotation revenue_chart_note added.")`))
+	if got := readReport(t, dir); !strings.Contains(got, "won a client") || !strings.HasPrefix(got, before) {
+		t.Errorf("report.yaml: %s", strings.TrimPrefix(got, before))
+	}
+	if got := evalJS[string](ctx, t, `contexts.at(-1).content[0].text`); !strings.Contains(got, "revenue_chart_note added") || evalJS[int](ctx, t, `messages.length`) != 0 {
+		t.Errorf("the agent got %q", got)
+	}
+
+	// the new page has the mark: a click on it, or on a bar below it, leads to what it holds
+	clickArea(ctx, t, markOf(t, dir, newestReview(t, dir), "revenue_chart_note"))
+	evalVoid(ctx, t, frameJS(`q("#under button")?.click()`))
+	if got := evalJS[string](ctx, t, frameJS(`[q("#mark").value, q("#text").value, shown("#delete"), q("#add").textContent].join()`)); got != "difference,won a client,true,Save" {
+		t.Errorf("form %q", got)
+	}
+	// its text is not a remark of the person
+	evalVoid(ctx, t, frameJS(`q("#as-feedback").click()`))
+	if got := evalJS[string](ctx, t, frameJS(`q("#text").value`)); got != "" {
+		t.Errorf("the remark starts with %q", got)
+	}
+	// a remark that is not added yet is not lost when the annotation is saved
+	evalVoid(ctx, t, frameJS(`void (q("#text").value = "a remark")`))
+	evalVoid(ctx, t, frameJS(`q("#as-annotation").click()`))
+	evalVoid(ctx, t, frameJS(`q("#delete").click()`))
+	waitTrue(ctx, t, frameJS(`q("#problem").textContent.includes("also wrote a remark")`))
+	evalVoid(ctx, t, frameJS(`q("#as-feedback").click()`))
+	if got := evalJS[string](ctx, t, frameJS(`q("#text").value`)); got != "a remark" {
+		t.Errorf("the remark is %q", got)
+	}
+	evalVoid(ctx, t, frameJS(`void (q("#text").value = "")`))
+	evalVoid(ctx, t, frameJS(`q("#as-annotation").click()`))
+	evalVoid(ctx, t, frameJS(`void (q("#title").value = "Region")`))
+	writeRemark(ctx, t, "")
+	waitTrue(ctx, t, frameJS(`q("#status").textContent.includes("revenue_chart_note changed.")`))
+	if got := readReport(t, dir); strings.Contains(got, "won a client") || !strings.Contains(got, "title: Region") {
+		t.Errorf("report.yaml: %s", strings.TrimPrefix(got, before))
+	}
+	withMark := newestReview(t, dir)
+	clickArea(ctx, t, markOf(t, dir, withMark, "revenue_chart_note"))
+	evalVoid(ctx, t, frameJS(`q("#under button")?.click()`))
+	evalVoid(ctx, t, frameJS(`q("#delete").click()`))
+	waitTrue(ctx, t, frameJS(`q("#status").textContent.includes("revenue_chart_note deleted.")`))
+	if got := readReport(t, dir); got != before {
+		t.Errorf("report.yaml: %s", strings.TrimPrefix(got, before))
+	}
+	if got := evalJS[string](ctx, t, `contexts.at(-1).content[0].text`); !strings.Contains(got, "added") || !strings.Contains(got, "changed") || !strings.Contains(got, "deleted") {
+		t.Errorf("the agent got %q", got)
+	}
+	done()
+
+	// a server without the tool offers feedback only
+	ctx, _ = a11yBrowser(t, reviewHost(t, cs, opened, func(c map[string]any) {
+		c["tools"], c["review"] = []string{"review_page", "save_feedback"}, withMark
+	}).URL, 1000)
+	waitTrue(ctx, t, frameJS(`shown("#stage") && q("#image").naturalWidth > 1000`))
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(500, 400)); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, frameJS(`shown("#form")`))
+	if evalJS[bool](ctx, t, frameJS(`shown("#modes") || shown("#annotation")`)) {
+		t.Error("the page offers annotations")
+	}
+	evalVoid(ctx, t, frameJS(`q("#cancel").click()`))
+	// a corner of the mark, where no bar is
+	mark := markOf(t, dir, withMark, "revenue_chart_note")
+	mark.box[0], mark.box[2], mark.box[3] = mark.box[0]+mark.box[2]-4, 4, 4
+	clickArea(ctx, t, mark)
+	if got := evalJS[string](ctx, t, frameJS(`q("#place").textContent`)); !strings.Contains(got, "Annotation revenue_chart_note") {
+		t.Fatalf("clicked %q", got)
+	}
+	writeRemark(ctx, t, "move this mark")
+	if got := evalJS[string](ctx, t, frameJS(`q("#problem").textContent`)); got != "" || evalJS[bool](ctx, t, frameJS(`shown("#form")`)) {
+		t.Errorf("a remark on an annotation is refused: %q", got)
 	}
 }

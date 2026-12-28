@@ -110,7 +110,9 @@ References are by `metadata.name` (and `$ref` where the schema uses it). After w
 
 ## Annotations
 
-To point at a number, write a separate `Annotation` document: the chart or table stays as it is, and
+To point at a number, call `annotate(action: "create", target, mark, title, text)`. It writes a separate
+`Annotation` document into the file of the target, refuses a point that does not work and says whether the
+mark is drawn. `action: "update"` or `"delete"` changes one by `name`. The chart or table stays as it is, and
 this works on a package's component too. `outline_kind("Annotation")` shows the fields.
 
 1. `target.kind` and `target.name` are the component: the document a child refs, or `metadata.name` of
@@ -123,11 +125,11 @@ this works on a package's component too. `outline_kind("Annotation")` shows the 
 3. Add an `AnnotationList` child to the page when an annotation has a `title` or `text`. It takes a
    slot, so count it in `pageLayout`.
 4. `validate_project(execute_queries: true)` checks the point against the data (`annotation-point-missing`),
-   and `build` reports the same in its `warnings`. Numbers are given by the CLI. They only exist for a
+   and `build` reports the same in its `warnings`, so check again after the data changed. Numbers are given by the CLI. They only exist for a
    point that was found, so never write a number into the text.
 
-The engine must be v1.0.0-next.30 or newer. Live artefacts never show annotations. In the preview, or in
-the PDF, look at where the mark landed: `get_layout_state` says nothing about that.
+The engine must be v1.0.0-next.30 or newer. Live artefacts never show annotations. `annotate` says that
+the mark is drawn, not that it looks good: look at the page (`review_report` or `build` with `screenshots`).
 
 ## Don't
 

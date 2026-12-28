@@ -58,6 +58,20 @@ func PanelRows(rows Rows, by, label string) Rows {
 	return out
 }
 
+// PanelLabels are the values of the panel column, each once, in the order of the rows.
+func PanelLabels(rows Rows, by string) []string {
+	var out []string
+	for _, row := range rows {
+		if row[by] == nil {
+			continue
+		}
+		if label := text(row[by]); !contains(out, label) {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
 // Rows are the rows of one dataset.
 type Rows []map[string]any
 
@@ -77,16 +91,21 @@ func DecodeRows(raw json.RawMessage) (Rows, error) {
 // DataSource. It is "" when the spec binds none or several: which of several a
 // component draws is up to the order of delivery, so its rows prove nothing.
 func Binding(componentSpec json.RawMessage) string {
+	if names := Bindings(componentSpec); len(names) == 1 {
+		return names[0]
+	}
+	return ""
+}
+
+// Bindings returns every dataset a component spec binds.
+func Bindings(componentSpec json.RawMessage) []string {
 	var p struct {
 		Dataset spec.DatasetList `json:"dataset"`
 	}
 	if json.Unmarshal(componentSpec, &p) != nil {
-		return ""
+		return nil
 	}
-	if names := p.Dataset.Strings(); len(names) == 1 {
-		return names[0]
-	}
-	return ""
+	return p.Dataset.Strings()
 }
 
 // Sums are the sum rows a ChartStructure draws below its data rows. A sum row

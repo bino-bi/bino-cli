@@ -82,8 +82,10 @@ type Area struct {
 type Mark struct {
 	Name string `json:"name"`
 	Box  *Box   `json:"box,omitempty"`
-	File string `json:"file,omitempty"`
-	Line int    `json:"line,omitempty"`
+	// Spec is the document, so a reader can offer to change it.
+	Spec *schema.AnnotationSpec `json:"spec,omitempty"`
+	File string                 `json:"file,omitempty"`
+	Line int                    `json:"line,omitempty"`
 }
 
 // PathFor returns the path of the map of an image.

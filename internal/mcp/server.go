@@ -39,6 +39,9 @@ type Deps struct {
 	// write_manifest, scaffold_source, init_bundle, edit_manifest). Supplied by
 	// the CLI layer.
 	Authoring Authoring
+	// Annotations, when non-nil, enables plan_annotation, and annotate unless
+	// ReadOnly is set. Supplied by the CLI layer.
+	Annotations Annotations
 	// Packages, when non-nil, enables the registry tools (registry_packages,
 	// registry_search, registry_info, registry_auth_status, registry_add,
 	// registry_update, registry_remove, registry_install) and the
@@ -71,7 +74,6 @@ Resources:
   bino://schema/{kind}   spec schema for one kind (self-contained, with $defs)
   bino://kinds           every manifest kind + its capability category
   bino://documents       project index: every document -> {kind, name, file, position}
-  bino://packages        the project's registry packages (bino.lock + bino.toml [dependencies])
   skill://{name}/SKILL.md  the bino/IBCS knowledge skills (MCP Skills extension: skills/list,
                          skills/get), e.g. skill://bino-ibcs/SKILL.md and its references/;
                          also served as prompts of the same name
@@ -81,35 +83,40 @@ Schema tools:
   scaffold_kind(kind)    minimal YAML document for a kind, required fields pre-filled
   describe_kind(kind)    full spec JSON Schema (large; only when the outline is ambiguous)
 
+Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
+name (no table functions, no file access); profile_data(name) gives row count, column
+statistics, top values and the gaps of date columns.
+
+Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
+learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
+validation are your guardrails.
+
+Annotations: an Annotation document points at a component or one data point of it
+(target.point holds raw dataset values) and prints a marker, a frame or an arrow.
+plan_annotation(action, target, mark, title, text) checks one against the project and the
+data and writes nothing. An AnnotationList child prints the numbered texts. The CLI gives the numbers. Live artefacts never show
+annotations.`
+
+// writeInstructions are about the tools that a read-only server does not have.
+const writeInstructions = `
+
+A draft that is valid is written with create_manifest or write_manifest, then build.
+
 Packages: published predefs live in a registry. Before authoring a component from
 scratch, registry_search for one; registry_info(spec) describes it;
 registry_auth_status says whether the human must run ` + "`bino registry login`" + `.
 registry_add(specs) installs packages and records them in bino.toml; registry_update,
 registry_remove and registry_install change the lock the same way ` + "`bino registry`" + ` does.
+The resource bino://packages lists the packages of the project (bino.lock + bino.toml).
 
 Preview: preview_server_start(name?) starts the live preview (no system browser)
 and returns its URL; with name, embedding_url shows that one document without the
 preview UI. If you can drive a browser, open the URL there to look at the result;
 otherwise give it to the human.
 
-Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
-name (no table functions, no file access); profile_data(name) gives row count, column
-statistics, top values and the gaps of date columns.
-
-Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
-learn a dataset's columns -> draft YAML -> validate_draft -> create_manifest /
-write_manifest -> build. bino's schema and validation are your guardrails.
-
-Annotations: an Annotation document points at a component or one data point of it
-(target.point holds raw dataset values) and draws a marker, a frame or an arrow. Do not
-guess the point: list_points(component) renders the report and returns the points that
-component shows, in the form target.point takes. An
-AnnotationList child prints the numbered texts. The CLI gives the numbers. A point
-that is not in the data is the warning annotation-point-missing, reported by build
-and by validate_project with execute_queries. Live artefacts never show annotations.`
-
-// reviewInstructions is left out on a read-only server, which has no review tools.
-const reviewInstructions = `
+Set an Annotation with annotate(action, target, mark, title, text): it picks the file,
+checks the point and says whether the mark is drawn. Do not guess the point:
+list_points(component) renders the report and returns the points that component shows.
 
 Review: when a report is ready to look at, call review_report(artefact). The person sees
 the pages, clicks what should change and writes to you. This is feedback: a work item for
@@ -125,7 +132,7 @@ var ErrNotInitialized = errors.New("not a bino project yet: no bino.toml in the 
 func NewServer(deps Deps) *mcpsdk.Server {
 	instructions := serverInstructions
 	if !deps.ReadOnly {
-		instructions += reviewInstructions
+		instructions += writeInstructions
 	}
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "bino",
@@ -151,12 +158,14 @@ func NewServer(deps Deps) *mcpsdk.Server {
 	h.registerAuthoringTools(srv)
 	h.registerPackagesTools(srv)
 	h.registerPreviewTools(srv)
+	h.registerPlanAnnotationTool(srv)
 	if !deps.ReadOnly {
 		h.registerIntrospectTool(srv)
 		h.registerBuildTool(srv)
 		h.registerLayoutTool(srv)
 		h.registerPointsTool(srv)
 		h.registerReviewTools(srv)
+		h.registerAnnotateTool(srv)
 		h.registerPublishTool(srv)
 	}
 	return srv
@@ -513,7 +522,7 @@ func (h *handlers) registerReadTools(srv *mcpsdk.Server) {
 		Name:        "validate_draft",
 		Title:       "Validate draft YAML",
 		Annotations: readOnlyTool("Validate draft YAML"),
-		Description: "Validate manifest YAML in memory (no disk write) and return schema/constraint diagnostics. Use this to check a draft before create_manifest or write_manifest.",
+		Description: "Validate manifest YAML in memory (no disk write) and return schema/constraint diagnostics. Use this to check a draft before you write it.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in validateDraftInput) (*mcpsdk.CallToolResult, daemon.ValidateResult, error) {
 		st, release, err := h.draftState(ctx)
 		if err != nil {

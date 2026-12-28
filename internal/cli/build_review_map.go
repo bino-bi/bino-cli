@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/engine"
+	"bino.bi/bino/internal/report/annotation"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/report/render"
@@ -120,6 +121,7 @@ func (w *reviewMapWriter) write(shot pipeline.ScreenshotCaptureResult, capture [
 		file, line := locator.Locate("", schema.KindAnnotation, m.Marks[i].Name)
 		if rel := w.relative(file); rel != "" {
 			m.Marks[i].File, m.Marks[i].Line = rel, line
+			m.Marks[i].Spec = w.annotation(file, m.Marks[i].Name)
 		}
 	}
 	raw, err := json.Marshal(m)
@@ -131,6 +133,18 @@ func (w *reviewMapWriter) write(shot pipeline.ScreenshotCaptureResult, capture [
 		return "", fmt.Errorf("write review map: %w", err)
 	}
 	return path, nil
+}
+
+// annotation returns the spec of an Annotation, nil when it is not readable.
+func (w *reviewMapWriter) annotation(file, name string) *schema.AnnotationSpec {
+	for _, d := range w.docs {
+		if d.Kind == schema.KindAnnotation && d.Name == name && d.File == file {
+			if s, err := annotation.Parse(d.Raw); err == nil {
+				return &s
+			}
+		}
+	}
+	return nil
 }
 
 // relative returns a file as a slash path below the project root, "" for a

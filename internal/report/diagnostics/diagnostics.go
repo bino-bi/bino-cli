@@ -283,12 +283,6 @@ func engineGateDiagnostic(dir string, used bool, check func(string) error, code 
 // AnnotationPointFindings checks the data points of the annotations against the
 // executed datasets. A DataSource is collected only when a component binds one.
 func AnnotationPointFindings(ctx context.Context, docs []config.Document, results []dataset.Result) []lint.Finding {
-	raw := make(map[string]json.RawMessage, len(results))
-	for _, r := range results {
-		raw[r.Name] = r.Data
-	}
-	collected := false
-	decoded := map[string]annotation.Rows{}
 	// the ChartStructure fields a dataset sets by default, as the renderer merges them: any, then the kind
 	defaults := func(binding string) map[string]json.RawMessage {
 		for _, r := range results {
@@ -305,7 +299,19 @@ func AnnotationPointFindings(ctx context.Context, docs []config.Document, result
 		}
 		return nil
 	}
-	return lint.AnnotationPointFindingsWithDefaults(lint.DocumentsFromConfig(docs), func(binding string) annotation.Rows {
+	return lint.AnnotationPointFindingsWithDefaults(lint.DocumentsFromConfig(docs), AnnotationRows(ctx, docs, results), defaults)
+}
+
+// AnnotationRows returns the lookup of the rows of a binding, "$name" for a
+// DataSource. It gives nil for a binding without known rows.
+func AnnotationRows(ctx context.Context, docs []config.Document, results []dataset.Result) func(binding string) annotation.Rows {
+	raw := make(map[string]json.RawMessage, len(results))
+	for _, r := range results {
+		raw[r.Name] = r.Data
+	}
+	collected := false
+	decoded := map[string]annotation.Rows{}
+	return func(binding string) annotation.Rows {
 		if rows, ok := decoded[binding]; ok {
 			return rows
 		}
@@ -325,7 +331,7 @@ func AnnotationPointFindings(ctx context.Context, docs []config.Document, result
 		}
 		decoded[binding] = rows
 		return rows
-	}, defaults)
+	}
 }
 
 // CategoryIntervalPositionFindings checks the categoryIntervalPosition of the

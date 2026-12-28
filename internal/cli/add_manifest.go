@@ -264,20 +264,20 @@ func AppendToManifest(path, content string) error {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 
-	// Ensure content has document separator
-	newContent := string(existing)
-	if !strings.HasSuffix(newContent, "\n") {
-		newContent += "\n"
-	}
-	newContent += "---\n"
-	newContent += content
-
 	// Write back atomically.
-	if err := atomicWriteFile(path, []byte(newContent)); err != nil {
+	if err := atomicWriteFile(path, []byte(appendedManifest(string(existing), content))); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 
 	return nil
+}
+
+// appendedManifest adds a document to the text of a manifest file.
+func appendedManifest(existing, content string) string {
+	if !strings.HasSuffix(existing, "\n") {
+		existing += "\n"
+	}
+	return existing + "---\n" + content
 }
 
 // WriteSchemaDocument validates and writes a schema.Document to a file.

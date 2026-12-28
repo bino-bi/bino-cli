@@ -993,3 +993,50 @@ func liveRoutes(docs []Document) []liveRoute {
 	}
 	return out
 }
+
+// AnnotationFindings runs the checks of one Annotation that need no data: both
+// ends are on a page, and its text has a list.
+func AnnotationFindings(docs []Document, name string) []Finding {
+	own := map[string]bool{}
+	key := func(file string, position int) string { return fmt.Sprintf("%s\x00%d", file, position) }
+	for _, d := range docs {
+		if d.Kind == schema.KindAnnotation && d.Name == name {
+			own[key(d.File, d.Position)] = true
+		}
+	}
+	var out []Finding
+	for _, rule := range []Rule{annotationTargetMissing, annotationArrowPages, annotationUnlisted} {
+		for _, f := range rule.Check(context.Background(), docs) {
+			if own[key(f.File, f.DocIdx)] {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// ListsNaming returns the pages with an AnnotationList that names an
+// annotation, once each.
+func ListsNaming(docs []Document, name string) []string {
+	var pages []string
+	forEachListedName(docs, func(_ annotationView, page *annotationPageView, _ annotationListUse, listed string) (string, string) {
+		if listed == name && !slices.Contains(pages, page.doc.Name) {
+			pages = append(pages, page.doc.Name)
+		}
+		return "", ""
+	})
+	return pages
+}
+
+// LiveArtefactsWith returns the LiveReportArtefacts that show a component.
+func LiveArtefactsWith(docs []Document, kind, name string) []string {
+	var out []string
+	for _, route := range liveRoutes(docs) {
+		for _, page := range walkAnnotationPages(docs, route.ctx, route.selected) {
+			if page.slots[annotation.Key(kind, name)] && !slices.Contains(out, route.artefact) {
+				out = append(out, route.artefact)
+			}
+		}
+	}
+	return out
+}
