@@ -282,6 +282,7 @@ result to the values file:
   `filter`, rows with `operation: "-"`, an unknown date interval, a
   row whose date cannot be read, a value without a data point, or two values with the same data
   point.
+- Each component has its own `check` with the same counts.
 - `differences` is always present with `--verify-numbers`; an empty list means nothing differs.
 
 Differences do not fail the build. They are reported as one build warning per artefact, and the

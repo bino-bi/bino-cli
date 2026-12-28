@@ -122,7 +122,12 @@ Review: when a report is ready to look at, call review_report(artefact). The per
 the pages, clicks what should change and writes to you. This is feedback: a work item for
 you, never a manifest and never printed (an Annotation is what prints). Read
 list_feedback before you say a report is done. Change the manifests, call review_report
-again, and resolve_feedback(id, note) an item only when the new page shows the change.`
+again, and resolve_feedback(id, note) an item only when the new page shows the change.
+
+Checks: before a big change, render_draft(files) shows how the report would look and
+writes nothing. Before you say a report is done, call verify_numbers (shown numbers against
+the data) and lint_project. After a change, diff_builds says which pages and numbers are
+different from the last review_report.`
 
 // ErrNotInitialized is returned by Deps.Load while the project root has no bino.toml.
 var ErrNotInitialized = errors.New("not a bino project yet: no bino.toml in the server root; run init_bundle to scaffold one")
@@ -165,6 +170,7 @@ func NewServer(deps Deps) *mcpsdk.Server {
 		h.registerLayoutTool(srv)
 		h.registerPointsTool(srv)
 		h.registerReviewTools(srv)
+		h.registerCheckTools(srv)
 		h.registerAnnotateTool(srv)
 		h.registerPublishTool(srv)
 	}

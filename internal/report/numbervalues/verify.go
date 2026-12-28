@@ -61,14 +61,16 @@ func Verify(file *File, datasets map[string]json.RawMessage) {
 	differences := []Difference{}
 	decoded := map[string][]map[string]any{}
 
-	for _, c := range file.Components {
-		rows, ok := componentRows(c, datasets, decoded)
+	for i := range file.Components {
+		c := &file.Components[i]
+		own := &Summary{UnmatchedReasons: map[string]int{}}
+		rows, ok := componentRows(*c, datasets, decoded)
 		seen := map[string]int{}
 		for _, v := range c.Values {
 			seen[pointID(v.Key, v.Point)]++
 		}
 		for _, v := range c.Values {
-			summary.Values++
+			own.Values++
 			reason := ""
 			switch {
 			case !ok:
@@ -83,25 +85,41 @@ func Verify(file *File, datasets map[string]json.RawMessage) {
 			}
 			var diff *Difference
 			if reason == "" {
-				diff, reason = check(c, v, rows)
+				diff, reason = check(*c, v, rows)
 			}
 			switch {
 			case reason != "":
-				summary.Unmatched++
-				summary.UnmatchedReasons[reason]++
+				own.Unmatched++
+				own.UnmatchedReasons[reason]++
 			case diff != nil:
-				summary.Differences++
+				own.Differences++
 				differences = append(differences, *diff)
 			default:
-				summary.Matched++
+				own.Matched++
 			}
 		}
+		summary.add(own)
+		c.Check = own.done()
 	}
-	if len(summary.UnmatchedReasons) == 0 {
-		summary.UnmatchedReasons = nil
-	}
-	file.Check = summary
+	file.Check = summary.done()
 	file.Differences = &differences
+}
+
+func (s *Summary) add(o *Summary) {
+	s.Values += o.Values
+	s.Matched += o.Matched
+	s.Unmatched += o.Unmatched
+	s.Differences += o.Differences
+	for reason, n := range o.UnmatchedReasons {
+		s.UnmatchedReasons[reason] += n
+	}
+}
+
+func (s *Summary) done() *Summary {
+	if len(s.UnmatchedReasons) == 0 {
+		s.UnmatchedReasons = nil
+	}
+	return s
 }
 
 // componentRows joins the rows of the component's datasets.

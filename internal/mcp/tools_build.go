@@ -97,27 +97,14 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 // it writes to outDir (relative to the project root, or absolute). The caller
 // holds buildMu. A failed build is a result, not an error.
 func (h *handlers) binoBuild(ctx context.Context, req *mcpsdk.CallToolRequest, outDir string, extra ...string) (buildOutput, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return buildOutput{}, fmt.Errorf("resolve executable: %w", err)
-	}
+	return h.binoBuildEnv(ctx, req, outDir, nil, extra...)
+}
 
+func (h *handlers) binoBuildEnv(ctx context.Context, req *mcpsdk.CallToolRequest, outDir string, env []string, extra ...string) (buildOutput, error) {
 	// --log-format json makes the logger emit JSON lines (parsed for progress);
 	// --build-log-format json makes build write the bino-build-*.json file
 	// parsed below for artefacts and warnings.
 	args := append([]string{"build", "--work-dir", h.root(), "--out-dir", outDir, "--log-format", "json", "--build-log-format", "json"}, extra...)
-
-	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // G204: exe is our own binary, args are controlled
-	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
-
-	// Merge stdout+stderr into one pipe so we capture the full build log and can
-	// stream it as progress line by line.
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		return buildOutput{}, fmt.Errorf("pipe: %w", err)
-	}
-	cmd.Stdout = pw
-	cmd.Stderr = pw
 
 	// Snapshot existing build logs so we can identify the one this run writes
 	// without relying on wall-clock vs filesystem mtime resolution (which varies
@@ -128,10 +115,57 @@ func (h *handlers) binoBuild(ctx context.Context, req *mcpsdk.CallToolRequest, o
 	}
 	preexisting := buildLogSet(logDir)
 
+	output, exitCode, err := runBino(ctx, req, env, args...)
+	if err != nil {
+		return buildOutput{}, err
+	}
+	out := buildOutput{
+		Success:  exitCode == 0,
+		ExitCode: exitCode,
+		Output:   tail(output, maxBuildOutput),
+	}
+
+	// Parse the JSON build log written by this run (a bino-build-*.json that
+	// wasn't present before) to surface the produced artefacts and warnings.
+	if logPath, log := newestBuildLog(logDir, preexisting); log != nil {
+		out.Artefacts = log.Artifacts
+		out.Warnings = log.Warnings
+		out.LogPath = logPath
+		out.Screenshots = log.Screenshots
+	}
+	return out, nil
+}
+
+// runBino runs a command of this binary and relays its output as progress.
+func runBino(ctx context.Context, req *mcpsdk.CallToolRequest, env []string, args ...string) (output string, exitCode int, err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", 0, fmt.Errorf("resolve executable: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // G204: exe is our own binary, args are controlled
+	cmd.Env = append(config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1"), env...)
+
+	// a killed bino leaves its browser running, so ask first
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			return cmd.Process.Kill() // Windows has no interrupt
+		}
+		return nil
+	}
+	cmd.WaitDelay = 10 * time.Second
+
+	// Merge stdout+stderr into one pipe so we capture the full log and can
+	// stream it as progress line by line.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return "", 0, fmt.Errorf("pipe: %w", err)
+	}
+	cmd.Stdout = pw
+	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close() //nolint:errcheck // best-effort pipe cleanup; the start error is returned
 		_ = pr.Close() //nolint:errcheck // best-effort pipe cleanup; the start error is returned
-		return buildOutput{}, fmt.Errorf("start build: %w", err)
+		return "", 0, fmt.Errorf("start %s: %w", args[0], err)
 	}
 	_ = pw.Close() //nolint:errcheck // parent drops its write end; the child keeps its copy
 
@@ -156,31 +190,14 @@ func (h *handlers) binoBuild(ctx context.Context, req *mcpsdk.CallToolRequest, o
 	_ = scanner.Err() //nolint:errcheck // best-effort log capture; the exit code decides the outcome
 	_ = pr.Close()    //nolint:errcheck // read end drained; the wait below reaps the child
 
-	exitCode := 0
 	if waitErr := cmd.Wait(); waitErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			exitCode = -1
+		if !errors.As(waitErr, &exitErr) {
+			return captured.String(), -1, nil
 		}
+		exitCode = exitErr.ExitCode()
 	}
-
-	out := buildOutput{
-		Success:  exitCode == 0,
-		ExitCode: exitCode,
-		Output:   tail(captured.String(), maxBuildOutput),
-	}
-
-	// Parse the JSON build log written by this run (a bino-build-*.json that
-	// wasn't present before) to surface the produced artefacts and warnings.
-	if logPath, log := newestBuildLog(logDir, preexisting); log != nil {
-		out.Artefacts = log.Artifacts
-		out.Warnings = log.Warnings
-		out.LogPath = logPath
-		out.Screenshots = log.Screenshots
-	}
-	return out, nil
+	return captured.String(), exitCode, nil
 }
 
 // screenshotResult returns the screenshots as image content after the JSON

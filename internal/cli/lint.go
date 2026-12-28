@@ -258,7 +258,7 @@ fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
 			// Write JSON lint log if requested
 			if lintLogFormat == "json" {
 				jsonLogPath := filepath.Join(outputDir, fmt.Sprintf("bino-lint-%s.json", shortRunID))
-				if err := writeLintJSONLog(jsonLogPath, runID, startTime, projectRoot, documents, logFindings); err != nil {
+				if err := writeLintJSONLog(jsonLogPath, runID, startTime, projectRoot, documents, logFindings, dataValidationWarnings); err != nil {
 					logger.Warnf("failed to write JSON lint log: %v", err)
 				}
 			}
@@ -589,10 +589,19 @@ type LintJSONLog struct {
 	Workdir    string                   `json:"workdir"`
 	Documents  []buildlog.DocumentEntry `json:"documents"`
 	Lint       []buildlog.LintEntry     `json:"lint"`
+	// DataWarnings are what running the datasets warned about, with --with-data.
+	// They have no file and line.
+	DataWarnings []LintDataWarning `json:"data_warnings,omitempty"`
+}
+
+// LintDataWarning is one warning of a dataset.
+type LintDataWarning struct {
+	DataSet string `json:"dataset"`
+	Message string `json:"message"`
 }
 
 // writeLintJSONLog writes a JSON lint log file.
-func writeLintJSONLog(path, runID string, startTime time.Time, workdir string, docs []config.Document, findings []lint.Finding) error {
+func writeLintJSONLog(path, runID string, startTime time.Time, workdir string, docs []config.Document, findings []lint.Finding, warnings []dataset.Warning) error {
 	completedTime := time.Now()
 
 	// Build document entries
@@ -614,6 +623,9 @@ func writeLintJSONLog(path, runID string, startTime time.Time, workdir string, d
 		Workdir:    workdir,
 		Documents:  docEntries,
 		Lint:       findingsToLintEntries(findings),
+	}
+	for _, w := range warnings {
+		log.DataWarnings = append(log.DataWarnings, LintDataWarning{DataSet: w.DataSet, Message: w.Message})
 	}
 
 	return writeJSON(path, log)

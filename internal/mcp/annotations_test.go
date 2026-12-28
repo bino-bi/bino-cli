@@ -44,7 +44,7 @@ func TestEveryToolHasTitleAndHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools) < 40 {
+	if len(tools) < 44 {
 		t.Fatalf("only %d tools listed", len(tools))
 	}
 	for _, tool := range tools {
@@ -81,7 +81,7 @@ func TestReadOnlyServesOnlyReadTools(t *testing.T) {
 			t.Errorf("read-only server misses %s", want)
 		}
 	}
-	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points", "review_report", "review_page", "save_feedback", "list_feedback", "resolve_feedback", "annotate"} {
+	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points", "review_report", "review_page", "save_feedback", "list_feedback", "resolve_feedback", "annotate", "render_draft", "verify_numbers", "lint_project", "diff_builds"} {
 		if slices.Contains(names, gone) {
 			t.Errorf("read-only server lists %s", gone)
 		}

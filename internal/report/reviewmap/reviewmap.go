@@ -72,6 +72,10 @@ type Area struct {
 	Box       Box `json:"box"`
 	// Point is what target.point of an Annotation takes.
 	Point schema.AnnotationPoint `json:"point"`
+	// Value is the number behind the element, Text what is printed there. A
+	// bar has only the first, its label only the second.
+	Value *float64 `json:"value,omitempty"`
+	Text  string   `json:"text,omitempty"`
 	// Ambiguous marks a point that an Annotation cannot name: more than one
 	// element answers to it, its chart has no name of its own, or it is the row
 	// REST that sums up what is over a limit.
