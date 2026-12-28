@@ -567,7 +567,8 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     if (S.annotating) { annotate(S.picked.mark ? "update" : "create"); return; }
     var text = $("text").value.trim();
     if (!text) { $("text").focus(); return; }
-    var spec = S.picked.mark && S.picked.mark.spec;
+    // without the tool the form does not hold the annotation, so nothing of it can be unsaved
+    var spec = has("annotate") && S.picked.mark && S.picked.mark.spec;
     if (spec && [S.hidden.trim(), $("title").value.trim(), $("mark").value, JSON.stringify(S.to)].join("\n") !==
         [(spec.text || "").trim(), (spec.title || "").trim(), spec.mark || "marker", JSON.stringify(spec.to || null)].join("\n")) {
       $("problem").textContent = "The annotation has a change that is not saved. Save it first, or cancel.";

@@ -67,7 +67,7 @@ func (h *handlers) registerAnnotateTool(srv *mcpsdk.Server) {
 		Annotations: destructiveTool("Annotate the report"),
 		Description: "Create, change or delete an Annotation: a marker, frame, arrow, difference, pointer or bracket that PRINTS in the report at a component or one data point of it. " +
 			"Picks the name and the file (that of the target), checks the target and the point against the project and the data, writes, and then renders the report to say whether the mark is drawn (headless Chrome - slow; skip_render leaves that out). " +
-			"A point that does not exist, or that more than one element answers to, is refused with points that work, and nothing stays written. " +
+			"A point that is not in the data is refused. After the render also one that no element or more than one answers to, with the points that work: nothing stays written then. skip_render and dry_run cannot see that. " +
 			"A title or text prints only when the page has an AnnotationList: the result says when it has none. For a remark that must not print, see list_feedback.",
 	}, h.annotate)
 }

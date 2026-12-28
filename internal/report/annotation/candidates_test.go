@@ -26,6 +26,10 @@ func TestCandidates(t *testing.T) {
 	if len(days) != 1 || days[0].Date != "2026-02-01" {
 		t.Errorf("days %+v", days)
 	}
+	deep := Rows{{"rowGroup": "G", "category": "A", "subCategory": "x", "ac1": 1.0}, {"rowGroup": "G", "category": "A", "subCategory": "y", "ac1": 1.0}}
+	if got := Candidates(schema.KindTable, []string{"ac1"}, deep, &schema.AnnotationPoint{Category: "Z", Scenario: "ac1"}, 5); len(got) != 1 || got[0] != (schema.AnnotationPoint{Category: "A", Scenario: "ac1"}) {
+		t.Errorf("deeper rows: %+v", got)
+	}
 	if got := Candidates(schema.KindText, nil, rows, nil, 5); got != nil {
 		t.Errorf("text has points: %+v", got)
 	}

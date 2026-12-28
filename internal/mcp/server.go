@@ -104,15 +104,17 @@ learn a dataset's columns -> draft YAML -> validate_draft -> create_manifest /
 write_manifest -> build. bino's schema and validation are your guardrails.
 
 Annotations: an Annotation document points at a component or one data point of it
-(target.point holds raw dataset values) and prints a marker, a frame or an arrow. Set one
-with annotate(action, target, mark, title, text): it picks the file, checks the point
-and says whether the mark is drawn. Do not guess the point: list_points(component)
-renders the report and returns the points that component shows. An AnnotationList child
-prints the numbered texts. The CLI gives the numbers. Live artefacts never show
+(target.point holds raw dataset values) and prints a marker, a frame or an arrow.
+plan_annotation(action, target, mark, title, text) checks one against the project and the
+data and writes nothing. An AnnotationList child prints the numbered texts. The CLI gives the numbers. Live artefacts never show
 annotations.`
 
 // reviewInstructions is left out on a read-only server, which has no review tools.
 const reviewInstructions = `
+
+Set an Annotation with annotate(action, target, mark, title, text): it picks the file,
+checks the point and says whether the mark is drawn. Do not guess the point:
+list_points(component) renders the report and returns the points that component shows.
 
 Review: when a report is ready to look at, call review_report(artefact). The person sees
 the pages, clicks what should change and writes to you. This is feedback: a work item for

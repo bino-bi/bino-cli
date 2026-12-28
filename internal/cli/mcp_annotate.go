@@ -53,6 +53,10 @@ func (a *cliAuthoring) PlanAnnotation(ctx context.Context, in mcp.AnnotationInpu
 	if err != nil {
 		return mcp.AnnotationPlan{}, fmt.Errorf("load project: %w", err)
 	}
+	// YAML does not keep a line break at the start of a text, and it prints nothing
+	for _, s := range []*string{&in.Title, &in.Text, &in.MarkText} {
+		*s = strings.TrimSpace(*s)
+	}
 	var plan mcp.AnnotationPlan
 	switch in.Action {
 	case "create":
@@ -115,6 +119,8 @@ func (a *cliAuthoring) planCreate(ctx context.Context, docs []config.Document, i
 	if err != nil {
 		return mcp.AnnotationPlan{}, err
 	}
+	// false is the default, and a written annotation leaves it out
+	maps.DeleteFunc(fields, func(_ string, v any) bool { return v == false })
 	if in.Name == "" {
 		if same := a.sameAnnotation(docs, fields); same != nil {
 			// a call that is repeated because its answer got lost
@@ -389,6 +395,9 @@ func (a *cliAuthoring) planUpdate(ctx context.Context, docs []config.Document, i
 		if err != nil {
 			return err
 		}
+		if _, has := now.Spec[field]; has && written == nil {
+			return fmt.Errorf("%s of annotation %s comes from another place in %s: change it by hand", field, in.Name, plan.File)
+		}
 		if s := variableIn(written); s != "" {
 			return fmt.Errorf("%s of annotation %s is written with a variable, %q: change it in %s, or the variable is lost", field, in.Name, s, plan.File)
 		}
@@ -565,13 +574,29 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 		return nil
 	}
 	docs, _ = config.ResolveForIntrospection(docs)
-	results, _, err := dataset.Execute(ctx, a.root, docs, &dataset.ExecuteOptions{ContinueOnQueryError: true})
+	results, warnings, err := dataset.Execute(ctx, a.root, docs, &dataset.ExecuteOptions{ContinueOnQueryError: true})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
 		plan.Messages = append(plan.Messages, fmt.Sprintf("The data could not be read, so the point is not checked: %v", err))
 		return nil
+	}
+	rows := diagnostics.AnnotationRows(ctx, docs, results)
+	for _, end := range ends {
+		name := bindingOf(docs, end)
+		if name == "" || (end.Point == nil && end.Panel == "") || rows(name) != nil {
+			continue
+		}
+		message := fmt.Sprintf("The data of %s could not be read, so the point is not checked.", name)
+		for _, w := range warnings {
+			if w.DataSet == name {
+				message += " " + w.Message
+			}
+		}
+		if !slices.Contains(plan.Messages, message) {
+			plan.Messages = append(plan.Messages, message)
+		}
 	}
 	own := func(f lint.Finding) bool {
 		return slices.ContainsFunc(docs, func(d config.Document) bool {
@@ -592,10 +617,10 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 		if strings.HasPrefix(f.Path, "spec.to.") && s.To != nil {
 			end = *s.To
 		}
-		if panels := panelsThatExist(docs, diagnostics.AnnotationRows(ctx, docs, results), end); panels != "" {
+		if panels := panelsThatExist(docs, rows, end); panels != "" {
 			problem += ". Panels: " + panels
-		} else if points := pointsThatExist(docs, diagnostics.AnnotationRows(ctx, docs, results), end); points != "" {
-			problem += ". Points in the data: " + points
+		} else if points := pointsThatExist(docs, rows, end); points != "" {
+			problem += ". The data has, for example: " + points + ". A component can group rows: list_points gives the points it draws"
 		}
 		problems = append(problems, problem)
 	}
@@ -605,6 +630,33 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 	return nil
 }
 
+// bindingOf returns what a component reads its data from, "" when nothing.
+func bindingOf(docs []config.Document, end schema.AnnotationTarget) string {
+	raw := componentSpec(docs, end.Kind, end.Name)
+	if raw == nil {
+		return ""
+	}
+	binding := annotation.Binding(raw)
+	if binding != "" || end.Kind != schema.KindSmallMultiple {
+		return binding
+	}
+	var c struct {
+		Base struct {
+			Kind string          `json:"kind"`
+			Ref  string          `json:"ref"`
+			Spec json.RawMessage `json:"spec"`
+		} `json:"base"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	base := c.Base.Spec
+	if c.Base.Ref != "" {
+		base = componentSpec(docs, c.Base.Kind, c.Base.Ref)
+	}
+	return annotation.Binding(base)
+}
+
 // panelsThatExist lists the panels of a SmallMultiple that a target must choose
 // from, "" when the target has one or needs none.
 func panelsThatExist(docs []config.Document, rows func(string) annotation.Rows, end schema.AnnotationTarget) string {
@@ -612,24 +664,12 @@ func panelsThatExist(docs []config.Document, rows func(string) annotation.Rows, 
 		Panels struct {
 			By string `json:"by"`
 		} `json:"panels"`
-		Base struct {
-			Kind string          `json:"kind"`
-			Ref  string          `json:"ref"`
-			Spec json.RawMessage `json:"spec"`
-		} `json:"base"`
 	}
 	raw := componentSpec(docs, end.Kind, end.Name)
 	if end.Kind != schema.KindSmallMultiple || end.Panel != "" || raw == nil || json.Unmarshal(raw, &c) != nil {
 		return ""
 	}
-	binding := annotation.Binding(raw)
-	if binding == "" {
-		base := c.Base.Spec
-		if c.Base.Ref != "" {
-			base = componentSpec(docs, c.Base.Kind, c.Base.Ref)
-		}
-		binding = annotation.Binding(base)
-	}
+	binding := bindingOf(docs, end)
 	if binding == "" || c.Panels.By == "" {
 		return ""
 	}
@@ -658,15 +698,12 @@ func pointsThatExist(docs []config.Document, rows func(string) annotation.Rows, 
 	if raw == nil || json.Unmarshal(raw, &c) != nil {
 		return ""
 	}
-	kind, binding := end.Kind, annotation.Binding(raw)
+	kind, binding := end.Kind, bindingOf(docs, end)
 	if kind == schema.KindSmallMultiple {
 		kind = c.Base.Kind
 		base := c.Base.Spec
 		if c.Base.Ref != "" {
 			base = componentSpec(docs, c.Base.Kind, c.Base.Ref)
-		}
-		if binding == "" {
-			binding = annotation.Binding(base)
 		}
 		var b struct {
 			Scenarios []string `json:"scenarios"`
@@ -745,6 +782,16 @@ func (a *cliAuthoring) swapFile(file, from, to string, exists, stays bool) error
 	if err != nil {
 		return err
 	}
+	if stays {
+		// a link stays a link
+		if behind, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = behind
+		}
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(abs); err == nil {
+		mode = info.Mode().Perm()
+	}
 	now, err := os.ReadFile(abs) //nolint:gosec // G304: checked to be below the project root
 	if err != nil && (exists || !errors.Is(err, os.ErrNotExist)) {
 		return fmt.Errorf("read %s: %w", file, err)
@@ -762,6 +809,9 @@ func (a *cliAuthoring) swapFile(file, from, to string, exists, stays bool) error
 		return fmt.Errorf("create folder of %s: %w", file, err)
 	}
 	if err := atomicWriteFile(abs, []byte(to)); err != nil {
+		return fmt.Errorf("write %s: %w", file, err)
+	}
+	if err := os.Chmod(abs, mode); err != nil {
 		return fmt.Errorf("write %s: %w", file, err)
 	}
 	return nil

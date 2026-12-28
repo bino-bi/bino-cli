@@ -346,3 +346,76 @@ func TestPlanAnnotationCanceled(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanAnnotationTwiceWithDefaults(t *testing.T) {
+	a := annotateProject(t, annotateYAML)
+	ctx, off := context.Background(), false
+	in := mcp.AnnotationInput{Action: "create", Target: tablePoint("Nordics"), Text: "\n\nlead ", Percent: &off}
+	first, err := a.PlanAnnotation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Spec.Text != "lead" {
+		t.Errorf("text %q", first.Spec.Text)
+	}
+	if err := a.ApplyAnnotation(first); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := a.PlanAnnotation(ctx, in); err != nil || again.Name != first.Name || again.Content != first.Content {
+		t.Errorf("got %s, %v", again.Name, err)
+	}
+}
+
+func TestPlanAnnotationSaysWhenThePointIsNotChecked(t *testing.T) {
+	yaml := strings.Replace(annotateYAML, "dataset: $sales", "dataset: broken", 1) + `---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: broken}
+spec: {query: SELECT nope FROM sales, dependencies: [sales]}
+`
+	plan, err := annotateProject(t, yaml).PlanAnnotation(context.Background(), mcp.AnnotationInput{Action: "create", Target: tablePoint("Spain")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.Messages, " "); !strings.Contains(got, "The data of broken could not be read") {
+		t.Errorf("messages %q", got)
+	}
+}
+
+func TestPlanAnnotationKeepsAMergedField(t *testing.T) {
+	a := annotateProject(t, strings.Replace(annotateYAML, "  title: Old\n", "  <<: {title: \"${ANN_T:Old}\"}\n", 1))
+	_, err := a.PlanAnnotation(context.Background(), mcp.AnnotationInput{Action: "update", Name: "note", Title: "New"})
+	if err == nil || !strings.Contains(err.Error(), "by hand") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestApplyAnnotationKeepsLinkAndMode(t *testing.T) {
+	a := annotateProject(t, annotateYAML)
+	link, file := filepath.Join(a.root, "report.yaml"), filepath.Join(a.root, "shared.txt")
+	if err := os.Rename(link, file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("shared.txt", link); err != nil {
+		t.Skip(err)
+	}
+	plan, err := a.PlanAnnotation(context.Background(), mcp.AnnotationInput{Action: "create", Target: tablePoint("DACH")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApplyAnnotation(plan); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != plan.Content {
+		t.Errorf("the file behind the link: %v\n%s", err, got)
+	}
+	if err := a.RevertAnnotation(plan); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is gone: %v", err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", info.Mode(), err)
+	}
+}

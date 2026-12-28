@@ -527,7 +527,8 @@ func TestReviewViewAnnotates(t *testing.T) {
 	if got := readReport(t, dir); strings.Contains(got, "won a client") || !strings.Contains(got, "title: Region") {
 		t.Errorf("report.yaml: %s", strings.TrimPrefix(got, before))
 	}
-	clickArea(ctx, t, markOf(t, dir, newestReview(t, dir), "revenue_chart_note"))
+	withMark := newestReview(t, dir)
+	clickArea(ctx, t, markOf(t, dir, withMark, "revenue_chart_note"))
 	evalVoid(ctx, t, frameJS(`q("#under button")?.click()`))
 	evalVoid(ctx, t, frameJS(`q("#delete").click()`))
 	waitTrue(ctx, t, frameJS(`q("#status").textContent.includes("revenue_chart_note deleted.")`))
@@ -540,7 +541,9 @@ func TestReviewViewAnnotates(t *testing.T) {
 	done()
 
 	// a server without the tool offers feedback only
-	ctx, _ = a11yBrowser(t, reviewHost(t, cs, opened, func(c map[string]any) { c["tools"] = []string{"review_page", "save_feedback"} }).URL, 1000)
+	ctx, _ = a11yBrowser(t, reviewHost(t, cs, opened, func(c map[string]any) {
+		c["tools"], c["review"] = []string{"review_page", "save_feedback"}, withMark
+	}).URL, 1000)
 	waitTrue(ctx, t, frameJS(`shown("#stage") && q("#image").naturalWidth > 1000`))
 	if err := chromedp.Do(ctx, chromedp.MouseClickXY(500, 400)); err != nil {
 		t.Fatal(err)
@@ -548,5 +551,17 @@ func TestReviewViewAnnotates(t *testing.T) {
 	waitTrue(ctx, t, frameJS(`shown("#form")`))
 	if evalJS[bool](ctx, t, frameJS(`shown("#modes") || shown("#annotation")`)) {
 		t.Error("the page offers annotations")
+	}
+	evalVoid(ctx, t, frameJS(`q("#cancel").click()`))
+	// a corner of the mark, where no bar is
+	mark := markOf(t, dir, withMark, "revenue_chart_note")
+	mark.box[0], mark.box[2], mark.box[3] = mark.box[0]+mark.box[2]-4, 4, 4
+	clickArea(ctx, t, mark)
+	if got := evalJS[string](ctx, t, frameJS(`q("#place").textContent`)); !strings.Contains(got, "Annotation revenue_chart_note") {
+		t.Fatalf("clicked %q", got)
+	}
+	writeRemark(ctx, t, "move this mark")
+	if got := evalJS[string](ctx, t, frameJS(`q("#problem").textContent`)); got != "" || evalJS[bool](ctx, t, frameJS(`shown("#form")`)) {
+		t.Errorf("a remark on an annotation is refused: %q", got)
 	}
 }

@@ -12,7 +12,8 @@ import (
 var scenarioColumn = regexp.MustCompile(`^(ac|pp|fc|pl|bu|py)[1-4]$`)
 
 // Candidates lists points that exist in the rows of a component, those that
-// share the most values with want first. scenarios are the ones the component
+// share the most values with want first. They have the dimensions that want has:
+// a component can add up the deeper ones, which are then no point of it. scenarios are the ones the component
 // lists; empty means every scenario column of the data.
 func Candidates(kind string, scenarios []string, rows Rows, want *schema.AnnotationPoint, limit int) []schema.AnnotationPoint {
 	fields := pointFields[kind]
@@ -21,6 +22,9 @@ func Candidates(kind string, scenarios []string, rows Rows, want *schema.Annotat
 	}
 	if want == nil {
 		want = &schema.AnnotationPoint{}
+	}
+	uses := func(field string) bool {
+		return fieldValue(want, field) != "" || want.RowGroup+want.Category+want.SubCategory == ""
 	}
 	seen := map[schema.AnnotationPoint]bool{}
 	var out []schema.AnnotationPoint
@@ -35,7 +39,11 @@ func Candidates(kind string, scenarios []string, rows Rows, want *schema.Annotat
 		if kind == schema.KindChartTime {
 			p.Date = dayOf(row["date"])
 		} else {
-			p.RowGroup, p.Category, p.SubCategory = cell(row, "rowGroup"), cell(row, "category"), cell(row, "subCategory")
+			for field, value := range map[string]*string{"rowGroup": &p.RowGroup, "category": &p.Category, "subCategory": &p.SubCategory} {
+				if uses(field) {
+					*value = cell(row, field)
+				}
+			}
 		}
 		if !contains(fields, "scenario") {
 			add(p)
