@@ -60,14 +60,20 @@ func (a *cliAuthoring) PlanAnnotation(ctx context.Context, in mcp.AnnotationInpu
 	case "update":
 		plan, err = a.planUpdate(ctx, docs, in)
 	case "delete":
-		return a.planDelete(docs, in)
+		plan, err = a.planDelete(docs, in)
 	default:
 		return mcp.AnnotationPlan{}, fmt.Errorf("action must be create, update or delete, not %q", in.Action)
 	}
 	if err != nil {
 		return mcp.AnnotationPlan{}, err
 	}
-	if err := a.checkPlan(ctx, &plan); err != nil {
+	if in.Action != "delete" {
+		if err := a.checkPlan(ctx, &plan); err != nil {
+			return mcp.AnnotationPlan{}, err
+		}
+	}
+	// a canceled check did not check everything
+	if err := ctx.Err(); err != nil {
 		return mcp.AnnotationPlan{}, err
 	}
 	return plan, nil
@@ -135,8 +141,7 @@ func (a *cliAuthoring) planCreate(ctx context.Context, docs []config.Document, i
 	if err != nil {
 		return mcp.AnnotationPlan{}, fmt.Errorf("encode annotation: %w", err)
 	}
-	text = []byte(writeVars(string(text)))
-	if err := config.ValidateManifest(ctx, a.kinds, text); err != nil {
+	if err := config.ValidateManifest(ctx, a.kinds, []byte(readVars(string(text)))); err != nil {
 		return mcp.AnnotationPlan{}, fmt.Errorf("invalid annotation: %w", err)
 	}
 
@@ -146,13 +151,13 @@ func (a *cliAuthoring) planCreate(ctx context.Context, docs []config.Document, i
 	}
 	err = a.readPlanned(&plan, file)
 	if errors.Is(err, os.ErrNotExist) {
-		plan.NewFile, plan.Content = true, string(text)
+		plan.NewFile, plan.Content = true, writeVars(string(text))
 		return plan, nil
 	}
 	if err != nil {
 		return mcp.AnnotationPlan{}, err
 	}
-	plan.Content = appendedManifest(plan.Before, string(text))
+	plan.Content = appendedManifest(plan.Before, writeVars(string(text)))
 	return plan, nil
 }
 
@@ -199,6 +204,30 @@ func holdVars(v any) any {
 }
 
 func writeVars(text string) string { return strings.ReplaceAll(text, heldVar, `\${`) }
+
+// readVars gives the text as the loader hands it to YAML.
+func readVars(text string) string { return strings.ReplaceAll(text, heldVar, "${") }
+
+// holdEscapes is the other way of writeVars. The escape is no YAML: in double
+// quotes a file with it cannot be parsed as it is.
+func holdEscapes(text string) string { return strings.ReplaceAll(text, `\${`, heldVar) }
+
+// variableIn returns a string in a written value that refers to a variable, or "".
+func variableIn(v any) string {
+	switch v := v.(type) {
+	case string:
+		if len(config.VarRefs(v)) > 0 {
+			return v
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if s := variableIn(v[key]); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
 
 // noteName makes the name of an annotation from that of its component, which
 // can hold signs and a length that a new name may not have.
@@ -278,7 +307,7 @@ func (a *cliAuthoring) readAnnotation(plan *mcp.AnnotationPlan, file string) (in
 	if err := a.readPlanned(plan, file); err != nil {
 		return 0, err
 	}
-	at, err := spec.FindYAMLDocuments(plan.Before, schema.KindAnnotation, plan.Name)
+	at, err := spec.FindYAMLDocuments(holdEscapes(plan.Before), schema.KindAnnotation, plan.Name)
 	if err != nil {
 		return 0, fmt.Errorf("read %s: %w", plan.File, err)
 	}
@@ -351,26 +380,43 @@ func (a *cliAuthoring) planUpdate(ctx context.Context, docs []config.Document, i
 	if mark == "" || slices.Contains(in.Remove, "mark") {
 		mark = "marker"
 	}
+	before := holdEscapes(plan.Before)
+	if _, ok := spec.RemoveYAMLDocument(before, position); !ok {
+		return mcp.AnnotationPlan{}, fmt.Errorf("%s is written in a way that one document cannot be changed without the others: change it by hand", plan.File)
+	}
+	keepsVariable := func(field string) error {
+		written, err := spec.YAMLDocumentValue(before, position, "spec."+field)
+		if err != nil {
+			return err
+		}
+		if s := variableIn(written); s != "" {
+			return fmt.Errorf("%s of annotation %s is written with a variable, %q: change it in %s, or the variable is lost", field, in.Name, s, plan.File)
+		}
+		return nil
+	}
 	patch, paths := map[string]any{}, []string{}
 	for field, value := range fields {
 		if sameJSON(now.Spec[field], value) {
 			continue
 		}
-		written, err := spec.YAMLDocumentValue(plan.Before, position, "spec."+field)
-		if err != nil {
+		if err := keepsVariable(field); err != nil {
 			return mcp.AnnotationPlan{}, err
-		}
-		if s, ok := written.(string); ok && len(config.VarRefs(s)) > 0 {
-			return mcp.AnnotationPlan{}, fmt.Errorf("%s of annotation %s is written with a variable, %q: change it in %s, or the variable is lost", field, in.Name, s, plan.File)
 		}
 		patch["spec."+field] = holdVars(value)
 	}
 	for field := range now.Spec {
 		marks := annotationMarkFields[field]
 		_, given := fields[field]
-		if slices.Contains(in.Remove, field) || (!given && len(marks) > 0 && !slices.Contains(marks, mark)) {
-			paths = append(paths, "spec."+field)
+		asked := slices.Contains(in.Remove, field)
+		if !asked && (given || len(marks) == 0 || slices.Contains(marks, mark)) {
+			continue
 		}
+		if !asked {
+			if err := keepsVariable(field); err != nil {
+				return mcp.AnnotationPlan{}, fmt.Errorf("the mark %s has no %s: %w", mark, field, err)
+			}
+		}
+		paths = append(paths, "spec."+field)
 	}
 	slices.Sort(paths)
 	for _, field := range in.Remove {
@@ -385,22 +431,21 @@ func (a *cliAuthoring) planUpdate(ctx context.Context, docs []config.Document, i
 		return mcp.AnnotationPlan{}, fmt.Errorf("nothing to change: annotation %s is already like that", in.Name)
 	}
 
-	content, edited := plan.Before, ""
+	content, edited := before, ""
 	if len(patch) > 0 {
 		if content, edited, err = spec.EditYAMLDocument(content, position, patch); err != nil {
 			return mcp.AnnotationPlan{}, err
 		}
-		content, edited = writeVars(content), writeVars(edited)
 	}
 	if len(paths) > 0 {
 		if content, edited, err = spec.RemoveYAMLPaths(content, position, paths); err != nil {
 			return mcp.AnnotationPlan{}, err
 		}
 	}
-	if err := config.ValidateManifest(ctx, a.kinds, []byte(edited)); err != nil {
+	if err := config.ValidateManifest(ctx, a.kinds, []byte(readVars(edited))); err != nil {
 		return mcp.AnnotationPlan{}, fmt.Errorf("the change would make the annotation invalid: %w", err)
 	}
-	plan.Content = content
+	plan.Content = writeVars(content)
 	return plan, nil
 }
 
@@ -414,11 +459,11 @@ func (a *cliAuthoring) planDelete(docs []config.Document, in mcp.AnnotationInput
 	if err != nil {
 		return mcp.AnnotationPlan{}, err
 	}
-	rest, ok := spec.RemoveYAMLDocument(plan.Before, position)
+	rest, ok := spec.RemoveYAMLDocument(holdEscapes(plan.Before), position)
 	if !ok {
 		return mcp.AnnotationPlan{}, fmt.Errorf("%s is written in a way that one document cannot be cut out safely: delete it by hand", plan.File)
 	}
-	plan.Content, plan.DeleteFile = rest, rest == ""
+	plan.Content, plan.DeleteFile = writeVars(rest), rest == ""
 	for _, page := range lint.ListsNaming(lint.DocumentsFromConfig(docs), in.Name) {
 		plan.Messages = append(plan.Messages, fmt.Sprintf("An AnnotationList on page %q still names %s: take the name out of the list, or validation fails.", page, in.Name))
 	}
@@ -500,7 +545,7 @@ func (a *cliAuthoring) docsWith(ctx context.Context, plan mcp.AnnotationPlan) ([
 	}
 	// the loader walks the disk, where a new file is not yet
 	var payload any
-	if err := yaml.Unmarshal([]byte(plan.Content), &payload); err != nil {
+	if err := yaml.Unmarshal([]byte(readVars(holdEscapes(plan.Content))), &payload); err != nil {
 		return nil, fmt.Errorf("read annotation: %w", err)
 	}
 	raw, err := json.Marshal(payload)
@@ -521,6 +566,9 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 	}
 	docs, _ = config.ResolveForIntrospection(docs)
 	results, _, err := dataset.Execute(ctx, a.root, docs, &dataset.ExecuteOptions{ContinueOnQueryError: true})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		plan.Messages = append(plan.Messages, fmt.Sprintf("The data could not be read, so the point is not checked: %v", err))
 		return nil

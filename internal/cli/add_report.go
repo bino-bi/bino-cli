@@ -939,7 +939,7 @@ func buildReportArtefactDocumentWithParams(data ReportArtefactManifestData) map[
 	}
 
 	// Build mixed layoutPages array
-	layoutPages := make([]any, 0, len(data.LayoutPages)+len(data.LayoutPageRefs))
+	layoutPages := make([]any, 0, len(data.LayoutPages))
 
 	// Add simple string refs first
 	for _, page := range data.LayoutPages {

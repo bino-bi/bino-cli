@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -267,11 +268,7 @@ func InjectHeadingLinks(htmlBytes []byte, headingIDs []string) []byte {
 		return append(htmlBytes, buf.Bytes()...)
 	}
 
-	result := make([]byte, 0, len(htmlBytes)+buf.Len())
-	result = append(result, htmlBytes[:idx]...)
-	result = append(result, buf.Bytes()...)
-	result = append(result, htmlBytes[idx:]...)
-	return result
+	return slices.Concat(htmlBytes[:idx], buf.Bytes(), htmlBytes[idx:])
 }
 
 // HeadingPageMapFromAnnotations reads link annotations from a PDF and

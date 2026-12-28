@@ -15,6 +15,8 @@ func TestRemoveYAMLDocument(t *testing.T) {
 		"own marker comment":       {a + "--- # b\n" + b + "---\n" + c, 2, a + "---\n" + c},
 		"first, next has comment":  {a + "--- # b\n" + b, 1, "--- # b\n" + b},
 		"comment before marker":    {"# top\n---\n" + a + "---\n" + b, 1, "# top\n---\n" + b},
+		"only, comment before":     {"# top\n---\n" + b, 1, "# top\n"},
+		"only, after a marker":     {"\n---\n" + b, 1, ""},
 		"only":                     {a, 1, ""},
 		"first after a marker":     {"---\n" + a + "---\n" + b, 1, "---\n" + b},
 		"last after a marker":      {"---\n" + a + "---\n" + b, 2, "---\n" + a},

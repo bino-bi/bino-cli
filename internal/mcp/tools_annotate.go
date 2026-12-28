@@ -93,6 +93,9 @@ func (h *handlers) annotate(ctx context.Context, req *mcpsdk.CallToolRequest, in
 	if in.DryRun {
 		return nil, out, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, annotateOutput{}, err
+	}
 	if err := h.deps.Annotations.ApplyAnnotation(plan); err != nil {
 		return nil, annotateOutput{}, err
 	}

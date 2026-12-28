@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"bino.bi/bino/internal/engine"
@@ -264,5 +265,84 @@ func TestPlanAnnotationTwice(t *testing.T) {
 	in.Text = "other"
 	if other, err := a.PlanAnnotation(ctx, in); err != nil || other.Name != "t_note_2" {
 		t.Errorf("got %s, %v", other.Name, err)
+	}
+}
+
+// Before it is a variable, the escape is only text: in double quotes no YAML
+// parser takes it.
+func TestPlanAnnotationWithEscapesInQuotes(t *testing.T) {
+	a := annotateProject(t, strings.Replace(annotateYAML, "title: R,", `title: "R \${X}",`, 1))
+	ctx := context.Background()
+	for _, typed := range []string{"cost ${X} \U0001F680", "tab\t${X}", "a ${X}\r\nb"} {
+		for _, in := range []mcp.AnnotationInput{
+			{Action: "create", Target: tablePoint("DACH"), Text: typed},
+			{Action: "update", Name: "note", Text: typed},
+		} {
+			plan, err := a.PlanAnnotation(ctx, in)
+			if err != nil {
+				t.Errorf("%s %q: %v", in.Action, typed, err)
+				continue
+			}
+			if plan.Spec.Text != typed || !strings.Contains(plan.Content, `title: "R \${X}",`) {
+				t.Errorf("%s: text %q\n%s", in.Action, plan.Spec.Text, plan.Content)
+			}
+		}
+	}
+	plan, err := a.PlanAnnotation(ctx, mcp.AnnotationInput{Action: "delete", Name: "note"})
+	if err != nil || !strings.Contains(plan.Content, `title: "R \${X}",`) || strings.Contains(plan.Content, "keep me") {
+		t.Errorf("got %v\n%s", err, plan.Content)
+	}
+}
+
+func TestPlanAnnotationKeepsVariableReferences(t *testing.T) {
+	yaml := strings.Replace(annotateYAML, "category: DACH, scenario: ac1}} # why", `category: "${ANN_CAT:DACH}", scenario: ac1}} # why`, 1)
+	yaml = strings.Replace(yaml, "  digits: 1\n", "  digits: 1\n  sentiment: \"${ANN_S:positive}\"\n", 1)
+	a := annotateProject(t, yaml)
+	for _, in := range []mcp.AnnotationInput{
+		{Action: "update", Name: "note", Target: tablePoint("Nordics")},
+		{Action: "update", Name: "note", Mark: "marker"},
+	} {
+		if _, err := a.PlanAnnotation(context.Background(), in); err == nil || !strings.Contains(err.Error(), "written with a variable") {
+			t.Errorf("%+v: got %v", in, err)
+		}
+	}
+}
+
+func TestPlanAnnotationRefusesAFileItCannotSplit(t *testing.T) {
+	a := annotateProject(t, annotateYAML+"...\n")
+	for _, action := range []string{"update", "delete"} {
+		in := mcp.AnnotationInput{Action: action, Name: "note"}
+		if action == "update" {
+			in.Title = "New"
+		}
+		if _, err := a.PlanAnnotation(context.Background(), in); err == nil || !strings.Contains(err.Error(), "by hand") {
+			t.Errorf("%s: got %v", action, err)
+		}
+	}
+}
+
+// canceledAfter is done after it was asked a number of times, so a test can
+// cancel in the middle of a check.
+type canceledAfter struct {
+	context.Context
+	left atomic.Int64
+}
+
+func (c *canceledAfter) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestPlanAnnotationCanceled(t *testing.T) {
+	a := annotateProject(t, annotateYAML)
+	for asked := range int64(30) {
+		ctx := &canceledAfter{Context: context.Background()}
+		ctx.left.Store(asked)
+		_, err := a.PlanAnnotation(ctx, mcp.AnnotationInput{Action: "create", Target: tablePoint("Spain")})
+		if err == nil {
+			t.Fatalf("canceled after %d: a point that is not in the data was planned", asked)
+		}
 	}
 }

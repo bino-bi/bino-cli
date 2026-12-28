@@ -510,6 +510,16 @@ func TestReviewViewAnnotates(t *testing.T) {
 	if got := evalJS[string](ctx, t, frameJS(`q("#text").value`)); got != "" {
 		t.Errorf("the remark starts with %q", got)
 	}
+	// a remark that is not added yet is not lost when the annotation is saved
+	evalVoid(ctx, t, frameJS(`void (q("#text").value = "a remark")`))
+	evalVoid(ctx, t, frameJS(`q("#as-annotation").click()`))
+	evalVoid(ctx, t, frameJS(`q("#delete").click()`))
+	waitTrue(ctx, t, frameJS(`q("#problem").textContent.includes("also wrote a remark")`))
+	evalVoid(ctx, t, frameJS(`q("#as-feedback").click()`))
+	if got := evalJS[string](ctx, t, frameJS(`q("#text").value`)); got != "a remark" {
+		t.Errorf("the remark is %q", got)
+	}
+	evalVoid(ctx, t, frameJS(`void (q("#text").value = "")`))
 	evalVoid(ctx, t, frameJS(`q("#as-annotation").click()`))
 	evalVoid(ctx, t, frameJS(`void (q("#title").value = "Region")`))
 	writeRemark(ctx, t, "")

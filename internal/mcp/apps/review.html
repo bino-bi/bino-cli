@@ -459,16 +459,23 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     if (S.busy) return;
     var hit = S.picked, mark = $("mark").value, args = { action: action, artefact: S.r.artefact };
     if (hit.mark) args.name = hit.mark.name;
+    var spec = (hit.mark && hit.mark.spec) || {};
+    if (S.hidden.trim()) {
+      $("problem").textContent = "You also wrote a remark. Press Feedback to add it or to empty it first.";
+      return;
+    }
     if (action !== "delete") {
       if (SECOND[mark] && !S.to) { $("problem").textContent = "This mark needs a second point."; return; }
-      args.mark = mark;
+      // only what the person changed: the page has the text without its last line break
+      if (!hit.mark || mark !== (spec.mark || "marker")) args.mark = mark;
       if (!hit.mark) args.target = hit.place.target;
-      if (S.to && mark in SECOND) args.to = S.to;
+      if (S.to && mark in SECOND && S.to !== spec.to) args.to = S.to;
       var remove = [];
       ["title", "text"].forEach(function (f) {
         var v = $(f).value.trim();
+        if (v === (spec[f] || "").trim()) return;
         if (v) args[f] = v;
-        else if (hit.mark && hit.mark.spec[f]) remove.push(f);
+        else remove.push(f);
       });
       if (remove.length) args.remove = remove;
     }

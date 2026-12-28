@@ -221,9 +221,6 @@ func RemoveYAMLDocument(content string, position int) (rest string, ok bool) {
 	if !ok {
 		return "", false
 	}
-	if len(docs) == 1 {
-		return "", true
-	}
 	if position > 1 {
 		previous, ok := documentRange(content, position-1, len(docs))
 		if !ok {
@@ -234,6 +231,9 @@ func RemoveYAMLDocument(content string, position int) (rest string, ok bool) {
 	// what stands before the own marker stays
 	marker := strings.LastIndexByte(strings.TrimRight(content[:r.start], "\r\n"), '\n') + 1
 	rest = content[:marker] + content[r.end:]
+	if strings.TrimSpace(rest) == "" {
+		return "", true
+	}
 	if r.start == 0 {
 		line, after, _ := strings.Cut(rest, "\n")
 		if strings.TrimRight(line, " \t\r") == "---" {
