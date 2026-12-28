@@ -58,6 +58,20 @@ func PanelRows(rows Rows, by, label string) Rows {
 	return out
 }
 
+// PanelLabels are the values of the panel column, each once, in the order of the rows.
+func PanelLabels(rows Rows, by string) []string {
+	var out []string
+	for _, row := range rows {
+		if row[by] == nil {
+			continue
+		}
+		if label := text(row[by]); !contains(out, label) {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
 // Rows are the rows of one dataset.
 type Rows []map[string]any
 

@@ -151,6 +151,7 @@ func newDaemonCommand() *cobra.Command { //nolint:gocognit // grandfathered comp
 					State:        state,
 					Registry:     env.PluginRegistry,
 					Authoring:    newCLIAuthoring(env.ProjectRoot, env.PluginRegistry),
+					Annotations:  newCLIAuthoring(env.ProjectRoot, env.PluginRegistry),
 					Packages:     newCLIPackages(state),
 					AllowPublish: mcpAllowPublish,
 					Preview:      preview,

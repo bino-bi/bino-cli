@@ -29,7 +29,7 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.4 
 button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 9px; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--fg2); }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible, textarea:focus-visible, #stage:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, #stage:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
 button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 #stage { overflow: auto; background: var(--bg2); }
 #sheet { position: relative; margin: 0 auto; cursor: crosshair; background: #fff; }
@@ -40,6 +40,17 @@ button.primary { background: var(--fg); color: var(--bg); border-color: var(--fg
 .pin.open { background: #fff; color: var(--mark); box-shadow: inset 0 0 0 2px var(--mark); }
 #form { position: absolute; z-index: 2; width: 300px; max-width: 100%; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .25); cursor: default; }
 #form .place { margin-bottom: 6px; overflow-wrap: anywhere; }
+#form .modes { display: flex; gap: 4px; margin-bottom: 4px; }
+#form .modes button { flex: 1; }
+#form .modes button[aria-pressed="true"] { border-color: var(--mark); box-shadow: inset 0 0 0 1px var(--mark); }
+#form .hint { margin-bottom: 6px; color: var(--fg2); font-size: 12px; }
+#under { margin-bottom: 6px; }
+#under button { width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 2px; }
+#form .problem { margin-top: 6px; color: var(--danger); overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+#form .problem:empty { display: none; }
+#form select, #form input { width: 100%; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; margin-bottom: 6px; }
+#form .to { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+#form .to span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #form textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 6px; }
 #form .row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
 #lists { padding: 0 10px 8px; }
@@ -74,8 +85,29 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     <div id="hover" class="hit" hidden></div>
     <div id="form" role="dialog" aria-label="Feedback" hidden>
       <div id="place" class="place"></div>
+      <div id="under" hidden></div>
+      <div id="modes" class="modes" role="group" aria-label="What do you want to do?">
+        <button type="button" id="as-feedback">Feedback</button>
+        <button type="button" id="as-annotation">Annotation</button>
+      </div>
+      <div id="hint" class="hint"></div>
+      <div id="annotation" hidden>
+        <select id="mark" aria-label="Mark">
+          <option value="marker">Marker (number)</option>
+          <option value="frame">Frame</option>
+          <option value="arrow">Arrow</option>
+          <option value="difference">Difference</option>
+          <option value="pointer">Pointer</option>
+          <option value="bracket">Bracket</option>
+        </select>
+        <div id="to-row" class="to"><span id="to"></span><button type="button" id="pick-to">Pick</button></div>
+        <input id="title" maxlength="500" aria-label="Title" placeholder="Title">
+      </div>
       <textarea id="text" maxlength="4000" aria-label="What should change?" placeholder="What should change?"></textarea>
+      <div id="problem" class="problem" role="alert"></div>
       <div class="row">
+        <button type="button" id="delete" hidden>Delete</button>
+        <span class="spacer"></span>
         <button type="button" id="cancel">Cancel</button>
         <button type="button" id="add" class="primary">Add</button>
       </div>
@@ -95,9 +127,11 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
   var MIN_FORMAT = {{MIN_FORMAT}}, FORMAT = {{FORMAT}};
   // the most remarks one message takes
   var MOST = 50;
+  // the marks that take a second point: needed or not
+  var SECOND = { arrow: true, difference: true, bracket: true, frame: false };
   var FIELDS = ["rowGroup", "category", "subCategory", "date", "scenario", "row", "part"];
   // caps: what the host can do. r: the review. pages: number -> { url, map }
-  var S = { caps: {}, r: null, pages: {}, at: 0, fit: true, picked: null, items: [], sent: [], busy: false };
+  var S = { caps: {}, r: null, pages: {}, at: 0, fit: true, picked: null, to: null, picking: false, annotating: false, start: "", hidden: "", changes: [], note: "", items: [], sent: [], busy: false };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -173,8 +207,7 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     S.r.tools = c.tools || [];
     S.r.feedback = c.feedback || [];
     if (!has("review_page")) { showError("This chat cannot load the pages here. The pictures are in the answer."); return; }
-    var when = new Date(c.rendered);
-    $("rendered").textContent = isNaN(when) ? "" : "Rendered " + when.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+    showRendered();
     show(1);
     // A chat that is opened again passes on the old result: ask for the items of now.
     loadPart(1, "feedback").then(function (b) { return b.text(); }).then(function (t) {
@@ -185,12 +218,19 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       });
     }).catch(function () { /* the items of the result stay */ }).then(function () {
       renderLists();
-      // an open item can be on any page
-      if (!S.r.feedback.length) return;
-      return S.r.pages.reduce(function (before, p) {
-        return before.then(function () { return loadMap(p.page); }).then(renderLists, function () { /* the page itself says why */ });
-      }, Promise.resolve());
+      return loadMaps();
     });
+  }
+  function showRendered() {
+    var when = new Date(S.r.rendered);
+    $("rendered").textContent = isNaN(when) ? "" : "Rendered " + when.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  }
+  // An open item can be on any page.
+  function loadMaps() {
+    if (!S.r.feedback.length) return Promise.resolve();
+    return S.r.pages.reduce(function (before, p) {
+      return before.then(function () { return loadMap(p.page); }).then(renderLists, function () { /* the page itself says why */ });
+    }, Promise.resolve());
   }
 
   function loadPart(page, part) {
@@ -235,7 +275,9 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
 
   // A remark that is being written stays until the person adds or cancels it.
   function writing() {
-    if (!S.picked || !$("text").value.trim()) return false;
+    if (S.busy) return true;
+    if (!S.picked || values() === S.start) return false;
+    if (S.picking) takeTo(null);
     status("Add or cancel your remark first.");
     $("text").focus();
     return true;
@@ -249,9 +291,11 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     $("stage").hidden = true;
     renderBar();
     status("Loading page " + page + ".");
+    var review = S.r;
     Promise.all([loadImage(page), loadMap(page)]).then(function () {
-      if (S.at !== page) return;
-      status("");
+      if (S.at !== page || S.r !== review) return;
+      status(S.note);
+      S.note = "";
       showError("");
       $("image").src = entry(page).url;
       $("image").alt = "Page " + page + ", " + info(page).name;
@@ -259,7 +303,7 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       layout();
       renderLists();
     }, function (e) {
-      if (S.at !== page) return;
+      if (S.at !== page || S.r !== review) return;
       status("");
       showError(e.message);
       $("again").hidden = false;
@@ -285,24 +329,39 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
   // its bar. Else the smallest component, else the page.
   function pick(x, y) {
     var map = entry(S.at).map, p = info(S.at);
+    function inside(b) { return x >= b[0] && y >= b[1] && x <= b[0] + b[2] && y <= b[1] + b[3]; }
     function smallest(list) {
       var best = null, size = Infinity;
       list.forEach(function (o) {
         var b = o.box;
-        if (x < b[0] || y < b[1] || x > b[0] + b[2] || y > b[1] + b[3] || b[2] * b[3] >= size) return;
+        if (!inside(b) || b[2] * b[3] >= size) return;
         best = o;
         size = b[2] * b[3];
       });
       return best;
     }
-    var area = smallest(map.areas), c = area ? map.components[area.component] : smallest(map.components);
+    var marks = (map.marks || []).filter(function (m) { return m.box; });
+    var area = smallest(map.areas.concat(marks));
+    // a frame lies around its bar, which is smaller: the form offers these
+    var under = marks.filter(function (m) { return m !== area && m.spec && inside(m.box); }).map(markHit);
+    function markHit(m) {
+      return { mark: m, box: m.box, under: [], place: {
+        page: p.name, box: m.box, target: { kind: "Annotation", name: m.name }, file: m.file, line: m.line
+      } };
+    }
+    if (area && marks.indexOf(area) >= 0) {
+      var hit = markHit(area);
+      hit.under = under;
+      return hit;
+    }
+    var c = area ? map.components[area.component] : smallest(map.components);
     var place = { page: p.name, box: (area || c || { box: undefined }).box };
-    if (!c) return { place: place, box: [0, 0, p.width, p.height] };
+    if (!c) return { place: place, under: under, box: [0, 0, p.width, p.height] };
     place.target = { kind: c.kind, name: c.name };
     if (c.panel) place.target.panel = c.panel;
     if (area) place.target.point = area.point;
     if (c.file) { place.file = c.file; place.line = c.line; }
-    return { place: place, box: (area || c).box };
+    return { place: place, under: under, box: (area || c).box, ambiguous: !!(area && area.ambiguous) };
   }
 
   function words(place) {
@@ -331,31 +390,182 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
   }
 
   // The rest of the page needs a tool that saves: without it, it is only a viewer.
-  function canWrite() { return has("save_feedback"); }
+  function canWrite() { return has("save_feedback") || has("annotate"); }
+
+  // Why the clicked place cannot carry an annotation, "" when it can.
+  function noAnnotation(hit) {
+    var t = hit.place.target;
+    if (hit.mark) return hit.mark.spec ? "" : "This annotation cannot be changed here.";
+    if (!t) return "An annotation needs a component or a data point.";
+    if (!t.name) return "An annotation needs a component with a name.";
+    return hit.ambiguous ? "The report draws this point more than once, so an annotation cannot name it." : "";
+  }
+  function values() { return JSON.stringify([$("text").value.trim(), $("title").value.trim(), $("mark").value, S.to, S.hidden]); }
+
+  // A remark goes to the agent and never prints, an annotation prints.
+  function setMode(annotating) {
+    var spec = S.picked.mark && S.picked.mark.spec, text = $("text").value;
+    if (annotating !== S.annotating && spec) {
+      // the text of the annotation is not a remark of the person
+      $("text").value = S.hidden;
+      S.hidden = text;
+    } else if (S.annotating && !annotating && $("title").value.trim()) {
+      $("text").value = $("title").value.trim() + (text ? "\n" + text : "");
+      $("title").value = "";
+    }
+    S.annotating = annotating;
+    $("modes").hidden = !(has("annotate") && has("save_feedback"));
+    $("as-feedback").setAttribute("aria-pressed", String(!annotating));
+    $("as-annotation").setAttribute("aria-pressed", String(annotating));
+    $("as-annotation").disabled = !!noAnnotation(S.picked);
+    $("as-annotation").title = noAnnotation(S.picked);
+    $("hint").textContent = annotating ? "Prints in the report." : "For the agent. Does not print.";
+    $("annotation").hidden = !annotating;
+    $("delete").hidden = !annotating || !spec;
+    $("text").placeholder = annotating ? "Text (optional)" : "What should change?";
+    $("text").setAttribute("aria-label", $("text").placeholder);
+    $("add").textContent = !annotating ? "Add" : spec ? "Save" : "Annotate";
+    $("problem").textContent = "";
+    renderTo();
+    placeForm();
+  }
+  function renderTo() {
+    var mark = $("mark").value;
+    $("to-row").hidden = !(mark in SECOND);
+    $("to").textContent = S.to ? "To: " + words({ target: S.to }) : SECOND[mark] ? "Needs a second point" : "Second point (optional)";
+  }
+  function pickTo() {
+    S.picking = true;
+    $("form").hidden = true;
+    status("Click the second point. Escape goes back.");
+    $("stage").focus({ preventScroll: true });
+  }
+  function takeTo(hit) {
+    if (hit) {
+      var no = hit.mark ? "Pick a data point, not an annotation." : noAnnotation(hit);
+      if (no) { status(no); return; }
+      S.to = hit.place.target;
+    }
+    S.picking = false;
+    status("");
+    $("form").hidden = false;
+    highlight(S.picked);
+    renderTo();
+    placeForm();
+    $("text").focus();
+  }
+
+  function annotate(action) {
+    if (S.busy) return;
+    var hit = S.picked, mark = $("mark").value, args = { action: action, artefact: S.r.artefact };
+    if (hit.mark) args.name = hit.mark.name;
+    if (action !== "delete") {
+      if (SECOND[mark] && !S.to) { $("problem").textContent = "This mark needs a second point."; return; }
+      args.mark = mark;
+      if (!hit.mark) args.target = hit.place.target;
+      if (S.to && mark in SECOND) args.to = S.to;
+      var remove = [];
+      ["title", "text"].forEach(function (f) {
+        var v = $(f).value.trim();
+        if (v) args[f] = v;
+        else if (hit.mark && hit.mark.spec[f]) remove.push(f);
+      });
+      if (remove.length) args.remove = remove;
+    }
+    setBusy(true);
+    $("problem").textContent = "";
+    status("Writing the annotation and rendering the report again.");
+    callTool("annotate", args).then(function (r) {
+      setBusy(false);
+      closeForm();
+      var notes = (r.messages || []).join(" ");
+      if (!r.newReview && (action !== "delete" || r.written)) notes += " Ask for a new review to see it.";
+      var note = ("Annotation " + r.name + { create: " added.", update: " changed.", "delete": " deleted." }[action] + " " + notes).trim();
+      // with new pages it shows once they are loaded
+      S.note = r.newReview ? note : "";
+      if (r.newReview) swap(r.newReview);
+      else status(note);
+      // the agent did not make this change: tell it, without starting a turn
+      // each update replaces the one before, so it holds all changes
+      S.changes.push(note + " File: " + r.file);
+      request("ui/update-model-context", { content: [{ type: "text", text: "The person used the review page:\n" + S.changes.join("\n") }] }).catch(function () { /* optional */ });
+    }, function (e) {
+      setBusy(false);
+      status("");
+      $("problem").textContent = e.message;
+    });
+  }
+  function setBusy(on) {
+    S.busy = on;
+    ["add", "delete", "cancel", "as-feedback", "as-annotation", "pick-to", "prev", "next", "mark", "title", "text"].forEach(function (id) { $(id).disabled = on; });
+    if (!on) { renderBar(); if (S.picked) $("as-annotation").disabled = !!noAnnotation(S.picked); }
+    renderLists();
+  }
+  // The new pages come in where the person is.
+  function swap(review) {
+    var name = info(S.at).name, open = S.r.feedback;
+    S.r = review;
+    S.r.tools = review.tools || [];
+    S.r.feedback = review.feedback || open;
+    S.pages = {};
+    showRendered();
+    var same = S.r.pages.find(function (p) { return p.name === name; });
+    show(same ? same.page : 1);
+    loadMaps();
+  }
 
   function openForm(hit) {
     S.picked = hit;
     highlight(hit);
     $("place").textContent = words(hit.place);
-    $("text").value = "";
-    var form = $("form"), sheet = $("sheet"), p = info(S.at), k = sheet.clientWidth / p.width;
-    form.hidden = false;
+    var spec = has("annotate") && hit.mark && hit.mark.spec;
+    $("under").hidden = !has("annotate") || !hit.under.length;
+    $("under").replaceChildren.apply($("under"), hit.under.map(function (m) {
+      var b = el("button", "", "Change the annotation " + (m.mark.spec.title || m.mark.name));
+      b.type = "button";
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation(); // the button is gone after this, so the sheet would take the click
+        if (!writing()) openForm(m);
+      });
+      return b;
+    }));
+    $("text").value = (spec && spec.text) || "";
+    $("title").value = (spec && spec.title) || "";
+    $("mark").value = (spec && spec.mark) || "marker";
+    S.to = (spec && spec.to) || null;
+    S.hidden = "";
+    S.annotating = !!spec || !has("save_feedback");
+    S.start = values();
+    $("form").hidden = false;
+    setMode(S.annotating);
+    $("text").focus();
+  }
+  function placeForm() {
+    var hit = S.picked, form = $("form"), sheet = $("sheet"), p = info(S.at), k = sheet.clientWidth / p.width;
     var left = hit.box[0] * k, below = (hit.box[1] + hit.box[3]) * k + 6, above = hit.box[1] * k - form.offsetHeight - 6;
     var top = below + form.offsetHeight <= sheet.clientHeight ? below : above;
     if (top < 0) top = Math.max(0, sheet.clientHeight - form.offsetHeight - 6);
     form.style.left = Math.max(0, Math.min(left, sheet.clientWidth - form.offsetWidth)) + "px";
     form.style.top = top + "px";
-    $("text").focus();
   }
   function closeForm() {
     if (S.picked) status("");
     S.picked = null;
+    S.picking = false;
     $("form").hidden = true;
     highlight(null);
   }
   function add() {
+    if (S.busy) return;
+    if (S.annotating) { annotate(S.picked.mark ? "update" : "create"); return; }
     var text = $("text").value.trim();
     if (!text) { $("text").focus(); return; }
+    var spec = S.picked.mark && S.picked.mark.spec;
+    if (spec && [S.hidden.trim(), $("title").value.trim(), $("mark").value, JSON.stringify(S.to)].join("\n") !==
+        [(spec.text || "").trim(), (spec.title || "").trim(), spec.mark || "marker", JSON.stringify(spec.to || null)].join("\n")) {
+      $("problem").textContent = "The annotation has a change that is not saved. Save it first, or cancel.";
+      return;
+    }
     var key = Array.from(crypto.getRandomValues(new Uint8Array(12)), function (b) { return b.toString(16).padStart(2, "0"); }).join("");
     S.items.push({ key: key, text: text, place: S.picked.place, box: S.picked.box, page: S.at });
     closeForm();
@@ -385,6 +595,11 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       function take(o) {
         var d = Math.abs(o.box[0] - b[0]) + Math.abs(o.box[1] - b[1]);
         if (d < best) { best = d; found = { page: p.page, box: o.box }; }
+      }
+      if (t.kind === "Annotation") {
+        var m = (map.marks || []).find(function (o) { return o.name === t.name && o.box; });
+        if (m) found = { page: p.page, box: m.box };
+        return !!m;
       }
       map.components.forEach(function (c, i) {
         if (c.kind !== t.kind || c.name !== t.name || (c.panel || "") !== (t.panel || "")) return;
@@ -437,7 +652,7 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     fill("open", open);
     fill("gone", gone);
     var b = $("send");
-    b.hidden = !canWrite();
+    b.hidden = !has("save_feedback");
     b.disabled = S.busy || !S.items.length;
     b.textContent = S.items.length > 1 ? "Send " + Math.min(S.items.length, MOST) + " remarks" : "Send feedback";
     renderPins();
@@ -454,7 +669,11 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       var now = locate(f);
       if (now && now.box && now.page === S.at) pin(now.box, " open", "•");
     });
-    S.items.forEach(function (it, i) { if (it.page === S.at) pin(it.box, "", String(i + 1)); });
+    S.items.forEach(function (it, i) {
+      // after an annotation the page can look different
+      var now = locate(it.place);
+      if (now ? now.page === S.at : it.page === S.at) pin((now && now.box) || it.box, "", String(i + 1));
+    });
     $("pins").replaceChildren.apply($("pins"), pins);
   }
 
@@ -544,22 +763,31 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
   }
 
   $("sheet").addEventListener("mousemove", function (ev) {
-    if (!S.picked) highlight(at(ev));
+    if (!S.picked || S.picking) highlight(at(ev));
   });
-  $("sheet").addEventListener("mouseleave", function () { if (!S.picked) highlight(null); });
+  $("sheet").addEventListener("mouseleave", function () { if (!S.picked || S.picking) highlight(null); });
   $("sheet").addEventListener("click", function (ev) {
     if ($("form").contains(ev.target)) return;
     // a click beside an open box closes it, unless something is written there
+    if (S.picking) { takeTo(at(ev)); return; }
     if (writing()) return;
-    if (canWrite()) openForm(at(ev));
+    var hit = at(ev);
+    if (canWrite() && (has("save_feedback") || !noAnnotation(hit))) openForm(hit);
   });
   $("form").addEventListener("mousemove", function (ev) { ev.stopPropagation(); });
   document.addEventListener("keydown", function (ev) {
-    if (ev.key === "Escape" && S.picked) { closeForm(); $("stage").focus({ preventScroll: true }); }
-    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && S.picked) add();
+    if (!S.picked || S.busy) return;
+    if (ev.key === "Escape" && S.picking) takeTo(null);
+    else if (ev.key === "Escape") { closeForm(); $("stage").focus({ preventScroll: true }); }
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && !S.picking) add();
   });
   $("cancel").addEventListener("click", closeForm);
   $("add").addEventListener("click", add);
+  $("delete").addEventListener("click", function () { annotate("delete"); });
+  $("as-feedback").addEventListener("click", function () { setMode(false); });
+  $("as-annotation").addEventListener("click", function () { setMode(true); });
+  $("mark").addEventListener("change", renderTo);
+  $("pick-to").addEventListener("click", pickTo);
   $("send").addEventListener("click", sendAll);
   $("prev").addEventListener("click", function () { show(S.at - 1); });
   $("next").addEventListener("click", function () { show(S.at + 1); });

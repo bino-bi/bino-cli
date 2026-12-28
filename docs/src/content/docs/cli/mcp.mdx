@@ -265,6 +265,16 @@ write a structurally invalid manifest. Writes are atomic (temp file + rename).
 | `list_feedback(status?)` | The feedback on the report: `open` (default), `resolved` or `all`. |
 | `resolve_feedback(id, note?)` | Mark one item as done, with a note on what changed. |
 
+### Annotations
+
+| Tool | What it does |
+| ---- | ------------ |
+| `annotate(action, name?, target?, to?, mark?, title?, text?, ...)` | Create, update or delete an [Annotation](/reference/annotation/). It picks the name and writes into the file of the target, checks the target and the point, and renders the report to say whether the mark is drawn (`drawn`, `pages`). A point that does not exist or that fits several elements is refused with points that work, and nothing stays written. It says when no `AnnotationList` prints the text. `skip_render` leaves out the slow render, `dry_run` writes nothing. |
+| `plan_annotation(action, ...)` | The same checks without a render, and it writes nothing: returns the file, its full new content, the sha256 of the file it read, and the messages. For a program that writes files itself. |
+
+`update` keeps every field you leave out. `remove: ["title"]` takes a field away. `delete` cuts one
+document out of its file and leaves the others as they are, comments too.
+
 #### Review and feedback
 
 `review_report` opens a page in clients that support MCP Apps (`io.modelcontextprotocol/ui`).
@@ -273,7 +283,8 @@ the agent in one message. Each one names the component, the data point, and the 
 manifest. In other clients the tool still returns the images and the open feedback as text.
 
 Feedback is a work item for the agent. It never becomes a manifest and never appears in the PDF. To
-print a remark in the report, write an [Annotation](/reference/annotation/). Each item is one JSON
+print a remark in the report, choose "Annotation" in the form instead of "Feedback": this writes an
+[Annotation](/reference/annotation/) and shows the new pages. A click on a mark changes or deletes it. Each item is one JSON
 file in `.bino/review/feedback/`, so it is still there when the chat is closed or the client refuses
 the message. The next review shows open items at their place. An item whose point is gone is listed
 as no longer on the page.
@@ -334,9 +345,9 @@ project it mounts read-only, for example a container in a hosted service. In thi
 
 - Only tools that change nothing are served: `list_kinds`, `describe_kind`, `outline_kind`,
   `scaffold_kind`, `describe_project`, `describe_document`, `validate_project`, `validate_draft`,
-  `get_columns`, `get_rows`, `query_data`, `profile_data` and `graph_deps`, plus the resources and
+  `get_columns`, `get_rows`, `query_data`, `profile_data`, `graph_deps` and `plan_annotation`, plus the resources and
   skills.
-- The authoring, registry, `build`, `get_layout_state`, `list_points`, review and feedback, publish, preview and `introspect_source`
+- The authoring, registry, `build`, `get_layout_state`, `list_points`, `annotate`, review and feedback, publish, preview and `introspect_source`
   tools are not registered. The daemon answers its `/build`, `/preview/*`, `/registry/*` and
   `/introspect-draft` routes with `403`.
 - The daemon writes no port file. Scratch files go to `$TMPDIR`, never to the project.

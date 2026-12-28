@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -159,4 +160,85 @@ func detectIndent(doc string) int {
 		return 2
 	}
 	return indent
+}
+
+// FindYAMLDocuments returns the 1-based positions of the documents with a kind
+// and metadata.name. A position from the loader does not fit here: the loader
+// does not count an empty document or one with only comments.
+func FindYAMLDocuments(content, kind, name string) ([]int, error) {
+	docs, err := decodeDocuments(content)
+	if err != nil {
+		return nil, err
+	}
+	var at []int
+	for i, doc := range docs {
+		var d struct {
+			Kind     string `yaml:"kind"`
+			Metadata struct {
+				Name string `yaml:"name"`
+			} `yaml:"metadata"`
+		}
+		// a document of another shape is not the one
+		if doc.Decode(&d) == nil && d.Kind == kind && d.Metadata.Name == name {
+			at = append(at, i+1)
+		}
+	}
+	return at, nil
+}
+
+// YAMLDocumentValue decodes the value at a dotted path of the 1-based document
+// position as it is written, before any ${VAR} is filled in. nil when it is absent.
+func YAMLDocumentValue(content string, position int, path string) (any, error) {
+	docs, err := decodeDocuments(content)
+	if err != nil {
+		return nil, err
+	}
+	root, err := documentRoot(docs, position)
+	if err != nil {
+		return nil, err
+	}
+	node, err := descendPath(root, path)
+	if err != nil {
+		return nil, nil //nolint:nilerr // the path is not there
+	}
+	var v any
+	if err := node.Decode(&v); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return v, nil
+}
+
+// RemoveYAMLDocument cuts the 1-based document position out of content, with
+// its own "---" line. Every other byte stays, but for the "---" line that the
+// first document would then start with. ok is false for a file shape the line
+// splitter does not handle.
+func RemoveYAMLDocument(content string, position int) (rest string, ok bool) {
+	docs, err := decodeDocuments(content)
+	if err != nil {
+		return "", false
+	}
+	r, ok := documentRange(content, position, len(docs))
+	if !ok {
+		return "", false
+	}
+	if len(docs) == 1 {
+		return "", true
+	}
+	if position > 1 {
+		previous, ok := documentRange(content, position-1, len(docs))
+		if !ok {
+			return "", false
+		}
+		return content[:previous.end] + content[r.end:], true
+	}
+	// what stands before the own marker stays
+	marker := strings.LastIndexByte(strings.TrimRight(content[:r.start], "\r\n"), '\n') + 1
+	rest = content[:marker] + content[r.end:]
+	if r.start == 0 {
+		line, after, _ := strings.Cut(rest, "\n")
+		if strings.TrimRight(line, " \t\r") == "---" {
+			rest = after
+		}
+	}
+	return rest, true
 }

@@ -140,22 +140,9 @@ func (h *handlers) reviewReport(ctx context.Context, req *mcpsdk.CallToolRequest
 	if err != nil {
 		return nil, reviewReportOutput{}, err
 	}
-	h.keepReview()
-	open, unreadable, err := h.feedback().list(feedbackOpen)
+	out, unreadable, err := h.reviewOutput(r)
 	if err != nil {
 		return nil, reviewReportOutput{}, err
-	}
-	out := reviewReportOutput{
-		Format: reviewFormat, Review: r.ID, Artefact: artefact, Rendered: time.Now().UTC().Truncate(time.Second),
-		Scope: map[string]any{}, Tools: []string{"review_page", "save_feedback"}, Feedback: []Feedback{},
-	}
-	for _, f := range open {
-		if f.Artefact == artefact {
-			out.Feedback = append(out.Feedback, f)
-		}
-	}
-	for i, p := range r.Pages {
-		out.Pages = append(out.Pages, reviewedPage{Page: i + 1, Name: p.Map.Page, Width: p.Map.Width, Height: p.Map.Height})
 	}
 
 	var text strings.Builder
@@ -183,6 +170,31 @@ func (h *handlers) reviewReport(ctx context.Context, req *mcpsdk.CallToolRequest
 		text.WriteString("\n" + note)
 	}
 	return &mcpsdk.CallToolResult{Content: append([]mcpsdk.Content{&mcpsdk.TextContent{Text: text.String()}}, images...)}, out, nil
+}
+
+// reviewOutput keeps a render and returns what the page needs to show it.
+func (h *handlers) reviewOutput(r *reviewRender) (reviewReportOutput, []string, error) {
+	h.keepReview()
+	open, unreadable, err := h.feedback().list(feedbackOpen)
+	if err != nil {
+		return reviewReportOutput{}, nil, err
+	}
+	out := reviewReportOutput{
+		Format: reviewFormat, Review: r.ID, Artefact: r.Artefact, Rendered: time.Now().UTC().Truncate(time.Second),
+		Scope: map[string]any{}, Tools: []string{"review_page", "save_feedback"}, Feedback: []Feedback{},
+	}
+	if h.deps.Annotations != nil {
+		out.Tools = append(out.Tools, "annotate")
+	}
+	for _, f := range open {
+		if f.Artefact == r.Artefact {
+			out.Feedback = append(out.Feedback, f)
+		}
+	}
+	for i, p := range r.Pages {
+		out.Pages = append(out.Pages, reviewedPage{Page: i + 1, Name: p.Map.Page, Width: p.Map.Width, Height: p.Map.Height})
+	}
+	return out, unreadable, nil
 }
 
 func (h *handlers) reviewPagePart(_ context.Context, _ *mcpsdk.CallToolRequest, in reviewPageInput) (*mcpsdk.CallToolResult, reviewPageOutput, error) {

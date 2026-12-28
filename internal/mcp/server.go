@@ -39,6 +39,9 @@ type Deps struct {
 	// write_manifest, scaffold_source, init_bundle, edit_manifest). Supplied by
 	// the CLI layer.
 	Authoring Authoring
+	// Annotations, when non-nil, enables plan_annotation, and annotate unless
+	// ReadOnly is set. Supplied by the CLI layer.
+	Annotations Annotations
 	// Packages, when non-nil, enables the registry tools (registry_packages,
 	// registry_search, registry_info, registry_auth_status, registry_add,
 	// registry_update, registry_remove, registry_install) and the
@@ -101,12 +104,12 @@ learn a dataset's columns -> draft YAML -> validate_draft -> create_manifest /
 write_manifest -> build. bino's schema and validation are your guardrails.
 
 Annotations: an Annotation document points at a component or one data point of it
-(target.point holds raw dataset values) and draws a marker, a frame or an arrow. Do not
-guess the point: list_points(component) renders the report and returns the points that
-component shows, in the form target.point takes. An
-AnnotationList child prints the numbered texts. The CLI gives the numbers. A point
-that is not in the data is the warning annotation-point-missing, reported by build
-and by validate_project with execute_queries. Live artefacts never show annotations.`
+(target.point holds raw dataset values) and prints a marker, a frame or an arrow. Set one
+with annotate(action, target, mark, title, text): it picks the file, checks the point
+and says whether the mark is drawn. Do not guess the point: list_points(component)
+renders the report and returns the points that component shows. An AnnotationList child
+prints the numbered texts. The CLI gives the numbers. Live artefacts never show
+annotations.`
 
 // reviewInstructions is left out on a read-only server, which has no review tools.
 const reviewInstructions = `
@@ -151,12 +154,14 @@ func NewServer(deps Deps) *mcpsdk.Server {
 	h.registerAuthoringTools(srv)
 	h.registerPackagesTools(srv)
 	h.registerPreviewTools(srv)
+	h.registerPlanAnnotationTool(srv)
 	if !deps.ReadOnly {
 		h.registerIntrospectTool(srv)
 		h.registerBuildTool(srv)
 		h.registerLayoutTool(srv)
 		h.registerPointsTool(srv)
 		h.registerReviewTools(srv)
+		h.registerAnnotateTool(srv)
 		h.registerPublishTool(srv)
 	}
 	return srv
