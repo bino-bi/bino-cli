@@ -186,7 +186,7 @@ func (a *cliAuthoring) sameAnnotation(docs []config.Document, fields map[string]
 		for field, value := range now.Spec {
 			now.Spec[field] = trimmed(value)
 		}
-		maps.DeleteFunc(now.Spec, func(_ string, v any) bool { return v == false })
+		maps.DeleteFunc(now.Spec, func(_ string, v any) bool { return v == false || v == nil || v == "" })
 		if sameJSON(now.Spec, want) {
 			return &docs[i]
 		}
@@ -363,7 +363,7 @@ func (a *cliAuthoring) findAnnotation(docs []config.Document, name string) (*con
 			continue
 		}
 		if found != nil {
-			return nil, fmt.Errorf("the project has more than one Annotation named %q: change it with edit_manifest", name)
+			return nil, fmt.Errorf("the project has more than one Annotation named %q: change it by hand", name)
 		}
 		found = d
 	}

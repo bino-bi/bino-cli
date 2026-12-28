@@ -74,7 +74,6 @@ Resources:
   bino://schema/{kind}   spec schema for one kind (self-contained, with $defs)
   bino://kinds           every manifest kind + its capability category
   bino://documents       project index: every document -> {kind, name, file, position}
-  bino://packages        the project's registry packages (bino.lock + bino.toml [dependencies])
   skill://{name}/SKILL.md  the bino/IBCS knowledge skills (MCP Skills extension: skills/list,
                          skills/get), e.g. skill://bino-ibcs/SKILL.md and its references/;
                          also served as prompts of the same name
@@ -108,6 +107,7 @@ scratch, registry_search for one; registry_info(spec) describes it;
 registry_auth_status says whether the human must run ` + "`bino registry login`" + `.
 registry_add(specs) installs packages and records them in bino.toml; registry_update,
 registry_remove and registry_install change the lock the same way ` + "`bino registry`" + ` does.
+The resource bino://packages lists the packages of the project (bino.lock + bino.toml).
 
 Preview: preview_server_start(name?) starts the live preview (no system browser)
 and returns its URL; with name, embedding_url shows that one document without the

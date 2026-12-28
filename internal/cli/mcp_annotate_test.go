@@ -385,7 +385,7 @@ func TestPlanAnnotationComparesWithWhatIsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.Content = strings.Replace(first.Content, "title: T\n", "title: T\n    percent: false\n", 1)
+	first.Content = strings.Replace(first.Content, "title: T\n", "title: T\n    percent: false\n    text:\n    sentiment: \"\"\n", 1)
 	if !strings.Contains(first.Content, "percent: false") {
 		t.Fatalf("content:\n%s", first.Content)
 	}

@@ -103,7 +103,21 @@ func TestReadOnlyNamesOnlyServedTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	texts := map[string]string{"instructions": serverInstructions}
+	client, server := mcpsdk.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, server, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test"}, nil).Connect(ctx, client, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	texts := map[string]string{"instructions": cs.InitializeResult().Instructions}
+	if !strings.Contains(texts["instructions"], "Report-as-Code") {
+		t.Fatalf("instructions %q", texts["instructions"])
+	}
 	for _, tool := range served {
 		raw, err := json.Marshal(tool)
 		if err != nil {
