@@ -197,6 +197,9 @@ export async function captureReviewMap(selector, maxAreas) {
       const key = JSON.stringify(point);
       if (!counts.has(key)) counts.set(key, countMatches(state, point));
       const area = { component, box: boxAt(at.left + rect.x, at.top + rect.y, rect.width, rect.height), point };
+      // what it shows, so two maps can be compared; a bar has the number, its label the text
+      if (Number.isFinite(element.value)) area.value = element.value;
+      if (element.text) area.text = String(element.text);
       if (!named || counts.get(key) !== 1 || isRest(host, point)) area.ambiguous = true;
       areas.push(area);
     }

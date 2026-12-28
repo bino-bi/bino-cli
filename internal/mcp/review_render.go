@@ -59,14 +59,24 @@ func (h *handlers) renderReview(ctx context.Context, req *mcpsdk.CallToolRequest
 		}
 	}()
 
-	out, err := h.binoBuild(ctx, req, dir, "--screenshot", "ReportArtefact/"+artefact, "--screenshot-scale", reviewScale, "--review-map", "--skip-post-build")
+	r, err := h.renderPages(ctx, req, artefact, dir, nil)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = id
+	return r, nil
+}
+
+// renderPages renders every page of a report with its review map into dir.
+func (h *handlers) renderPages(ctx context.Context, req *mcpsdk.CallToolRequest, artefact, dir string, env []string) (*reviewRender, error) {
+	out, err := h.binoBuildEnv(ctx, req, dir, env, "--screenshot", "ReportArtefact/"+artefact, "--screenshot-scale", reviewScale, "--review-map", "--skip-post-build")
 	if err != nil {
 		return nil, err
 	}
 	if !out.Success {
 		return nil, fmt.Errorf("render of %s failed with exit code %d:\n%s", artefact, out.ExitCode, out.Output)
 	}
-	r := &reviewRender{ID: id, Artefact: artefact, Build: out}
+	r := &reviewRender{Artefact: artefact, Build: out}
 	for _, shot := range out.Screenshots {
 		if shot.ReviewMap == "" {
 			return nil, fmt.Errorf("the render of %s has no map of page %d", artefact, shot.Page)

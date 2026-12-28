@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,16 +22,22 @@ import (
 // binary, so a child started as `<test binary> publish ...` must run the real command the way
 // cmd/bino/main.go does.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == "publish" || os.Args[1] == "build") {
+	if len(os.Args) > 1 && slices.Contains([]string{"publish", "build", "lint"}, os.Args[1]) {
 		os.Exit(runAsBino())
 	}
 	os.Exit(m.Run())
 }
 
 func runAsBino() int {
-	ctx := context.Background()
-	if err := New().Execute(ctx); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	app := New()
+	if err := app.Execute(ctx); err != nil {
 		msg, code := FormatError(ctx, err)
+		if jl, ok := app.JSONLogger(); ok {
+			LogErrorJSON(jl, err)
+			return code
+		}
 		fmt.Fprintf(os.Stderr, "bino: %s\n", msg)
 		return code
 	}

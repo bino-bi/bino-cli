@@ -132,6 +132,10 @@ func (h *handlers) resolveArtefact(ctx context.Context, requested string) (strin
 			names = append(names, doc.Name)
 		}
 	}
+	return onlyArtefact(names)
+}
+
+func onlyArtefact(names []string) (string, error) {
 	switch len(names) {
 	case 0:
 		return "", errors.New("no ReportArtefact in this project")

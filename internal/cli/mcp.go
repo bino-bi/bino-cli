@@ -151,11 +151,13 @@ func runMCPStandalone(ctx context.Context, logger logx.Logger, projectRoot strin
 }
 
 func newStandaloneDeps(project *lazyProject, allowPublish bool) mcp.Deps {
+	authoring := newCLIAuthoring(project.root, lazyKinds{project})
 	return mcp.Deps{
 		ProjectRoot:  project.root,
 		Load:         project.load,
-		Authoring:    newCLIAuthoring(project.root, lazyKinds{project}),
-		Annotations:  newCLIAuthoring(project.root, lazyKinds{project}),
+		Authoring:    authoring,
+		Annotations:  authoring,
+		LoadDraft:    authoring.LoadDraft,
 		Packages:     newLazyCLIPackages(project.root, project.state),
 		AllowPublish: allowPublish,
 	}

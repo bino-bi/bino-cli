@@ -67,7 +67,7 @@ This will:
 
 With this flag the points of [annotations](/reference/annotation/) are also checked against the data, see [`annotation-point-missing`](/appendix/lint-rules/#annotation-point-missing).
 
-Every data finding has the file and line of the field that is wrong, in the console and in the `--lint-log-format json` log. SQL errors and missing columns are errors, CSV findings are warnings. `[lint]` in `bino.toml` can disable or re-grade them like any other rule.
+Every data finding has the file and line of the field that is wrong, in the console and in the `--lint-log-format json` log. SQL errors and missing columns are errors, CSV findings are warnings. `[lint]` in `bino.toml` can disable or re-grade them like any other rule. The warnings of step 5 belong to a DataSet and not to a line: the JSON log lists them under `data_warnings`, each with `dataset` and `message`.
 
 With constraints in the project, the data checks run once for each ReportArtefact and ScreenshotArtefact in build mode and for each ReportArtefact a LiveReportArtefact route serves in serve mode, on the documents the constraints select there, as in the build and in serve. A DataSet or DataSource that no artefact selects is named in one info finding [`data-unchecked`](/appendix/lint-rules/#data-unchecked).
 

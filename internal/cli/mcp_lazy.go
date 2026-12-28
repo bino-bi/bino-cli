@@ -11,6 +11,7 @@ import (
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/schema"
 )
 
 // lazyProject opens the standalone MCP project state (plugins, DuckDB, first
@@ -102,4 +103,13 @@ func (k lazyKinds) GetKind(kindName string) (config.KindInfo, bool) {
 		return prov.GetKind(kindName)
 	}
 	return config.KindInfo{}, false
+}
+
+// DocumentValidator implements config.DocumentValidatorProvider. Without it
+// the built-in schema rejects plugin kinds as layout children.
+func (k lazyKinds) DocumentValidator(ctx context.Context) (*schema.Validator, error) {
+	if vp, ok := k.provider().(config.DocumentValidatorProvider); ok {
+		return vp.DocumentValidator(ctx)
+	}
+	return nil, nil
 }

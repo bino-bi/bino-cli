@@ -82,6 +82,8 @@ type Component struct {
 	MeasureUnit  string   `json:"measureUnit,omitempty"`
 	Error        string   `json:"error,omitempty"`
 	Values       []Value  `json:"values"`
+	// Check is set by Verify: the counts of this component alone.
+	Check *Summary `json:"check,omitempty"`
 
 	filter       string
 	dateInterval string
