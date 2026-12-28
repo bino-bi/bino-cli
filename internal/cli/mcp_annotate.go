@@ -183,11 +183,23 @@ func (a *cliAuthoring) sameAnnotation(docs []config.Document, fields map[string]
 		if now.Spec["mark"] == nil {
 			now.Spec["mark"] = "marker"
 		}
+		for field, value := range now.Spec {
+			now.Spec[field] = trimmed(value)
+		}
+		maps.DeleteFunc(now.Spec, func(_ string, v any) bool { return v == false })
 		if sameJSON(now.Spec, want) {
 			return &docs[i]
 		}
 	}
 	return nil
+}
+
+// trimmed is a value as the input would hold it: its texts are trimmed too.
+func trimmed(v any) any {
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return v
 }
 
 // What a person types is meant as it is, but the loader fills in ${NAME}
@@ -304,6 +316,12 @@ func (a *cliAuthoring) readPlanned(plan *mcp.AnnotationPlan, file string) error 
 		return fmt.Errorf("read %s: %w", plan.File, err)
 	}
 	plan.Before, plan.BaseSHA256 = string(raw), contentSHA256(string(raw))
+	if info, err := os.Stat(abs); err == nil {
+		plan.Mode = info.Mode().Perm()
+	}
+	if link, err := os.Readlink(abs); err == nil {
+		plan.Link = link
+	}
 	return nil
 }
 
@@ -395,7 +413,7 @@ func (a *cliAuthoring) planUpdate(ctx context.Context, docs []config.Document, i
 		if err != nil {
 			return err
 		}
-		if _, has := now.Spec[field]; has && written == nil {
+		if now.Spec[field] != nil && written == nil {
 			return fmt.Errorf("%s of annotation %s comes from another place in %s: change it by hand", field, in.Name, plan.File)
 		}
 		if s := variableIn(written); s != "" {
@@ -405,7 +423,7 @@ func (a *cliAuthoring) planUpdate(ctx context.Context, docs []config.Document, i
 	}
 	patch, paths := map[string]any{}, []string{}
 	for field, value := range fields {
-		if sameJSON(now.Spec[field], value) {
+		if sameJSON(trimmed(now.Spec[field]), value) {
 			continue
 		}
 		if err := keepsVariable(field); err != nil {
@@ -584,13 +602,16 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 	}
 	rows := diagnostics.AnnotationRows(ctx, docs, results)
 	for _, end := range ends {
-		name := bindingOf(docs, end)
-		if name == "" || (end.Point == nil && end.Panel == "") || rows(name) != nil {
+		names := bindingsOf(docs, end)
+		if len(names) == 0 || (end.Point == nil && end.Panel == "") || (len(names) == 1 && rows(names[0]) != nil) {
 			continue
 		}
-		message := fmt.Sprintf("The data of %s could not be read, so the point is not checked.", name)
+		message := fmt.Sprintf("%s/%s reads more than one dataset, so the point is not checked.", end.Kind, end.Name)
+		if len(names) == 1 {
+			message = fmt.Sprintf("The data of %s could not be read, so the point is not checked.", names[0])
+		}
 		for _, w := range warnings {
-			if w.DataSet == name {
+			if slices.Contains(names, w.DataSet) {
 				message += " " + w.Message
 			}
 		}
@@ -620,7 +641,7 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 		if panels := panelsThatExist(docs, rows, end); panels != "" {
 			problem += ". Panels: " + panels
 		} else if points := pointsThatExist(docs, rows, end); points != "" {
-			problem += ". The data has, for example: " + points + ". A component can group rows: list_points gives the points it draws"
+			problem += ". The data has, for example: " + points + ". A component can group rows, then it draws fewer points than the data has"
 		}
 		problems = append(problems, problem)
 	}
@@ -630,15 +651,23 @@ func (a *cliAuthoring) checkPoints(ctx context.Context, docs []config.Document, 
 	return nil
 }
 
-// bindingOf returns what a component reads its data from, "" when nothing.
+// bindingOf returns what a component reads its data from, "" when nothing or
+// more than one dataset.
 func bindingOf(docs []config.Document, end schema.AnnotationTarget) string {
+	if names := bindingsOf(docs, end); len(names) == 1 {
+		return names[0]
+	}
+	return ""
+}
+
+func bindingsOf(docs []config.Document, end schema.AnnotationTarget) []string {
 	raw := componentSpec(docs, end.Kind, end.Name)
 	if raw == nil {
-		return ""
+		return nil
 	}
-	binding := annotation.Binding(raw)
-	if binding != "" || end.Kind != schema.KindSmallMultiple {
-		return binding
+	names := annotation.Bindings(raw)
+	if len(names) > 0 || end.Kind != schema.KindSmallMultiple {
+		return names
 	}
 	var c struct {
 		Base struct {
@@ -648,13 +677,13 @@ func bindingOf(docs []config.Document, end schema.AnnotationTarget) string {
 		} `json:"base"`
 	}
 	if json.Unmarshal(raw, &c) != nil {
-		return ""
+		return nil
 	}
 	base := c.Base.Spec
 	if c.Base.Ref != "" {
 		base = componentSpec(docs, c.Base.Kind, c.Base.Ref)
 	}
-	return annotation.Binding(base)
+	return annotation.Bindings(base)
 }
 
 // panelsThatExist lists the panels of a SmallMultiple that a target must choose
@@ -768,16 +797,17 @@ func componentSpec(docs []config.Document, kind, name string) json.RawMessage {
 
 // ApplyAnnotation implements mcp.Annotations.
 func (a *cliAuthoring) ApplyAnnotation(plan mcp.AnnotationPlan) error {
-	return a.swapFile(plan.File, plan.Before, plan.Content, !plan.NewFile, !plan.DeleteFile)
+	return a.swapFile(plan, plan.Before, plan.Content, !plan.NewFile, !plan.DeleteFile)
 }
 
 // RevertAnnotation implements mcp.Annotations.
 func (a *cliAuthoring) RevertAnnotation(plan mcp.AnnotationPlan) error {
-	return a.swapFile(plan.File, plan.Content, plan.Before, !plan.DeleteFile, !plan.NewFile)
+	return a.swapFile(plan, plan.Content, plan.Before, !plan.DeleteFile, !plan.NewFile)
 }
 
 // swapFile replaces the content of a file, only when it still has the old one.
-func (a *cliAuthoring) swapFile(file, from, to string, exists, stays bool) error {
+func (a *cliAuthoring) swapFile(plan mcp.AnnotationPlan, from, to string, exists, stays bool) error {
+	file := plan.File
 	abs, err := pathutil.ResolveInRoot(a.root, file)
 	if err != nil {
 		return err
@@ -789,6 +819,9 @@ func (a *cliAuthoring) swapFile(file, from, to string, exists, stays bool) error
 		}
 	}
 	mode := os.FileMode(0o644)
+	if plan.Mode != 0 {
+		mode = plan.Mode
+	}
 	if info, err := os.Stat(abs); err == nil {
 		mode = info.Mode().Perm()
 	}
@@ -807,6 +840,13 @@ func (a *cliAuthoring) swapFile(file, from, to string, exists, stays bool) error
 	}
 	if err := pathutil.EnsureDir(filepath.Dir(abs)); err != nil {
 		return fmt.Errorf("create folder of %s: %w", file, err)
+	}
+	if !exists && plan.Link != "" {
+		// only the link was deleted, the file behind it is still there
+		if err := os.Symlink(plan.Link, abs); err != nil {
+			return fmt.Errorf("write %s: %w", file, err)
+		}
+		return nil
 	}
 	if err := atomicWriteFile(abs, []byte(to)); err != nil {
 		return fmt.Errorf("write %s: %w", file, err)

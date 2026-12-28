@@ -91,16 +91,21 @@ func DecodeRows(raw json.RawMessage) (Rows, error) {
 // DataSource. It is "" when the spec binds none or several: which of several a
 // component draws is up to the order of delivery, so its rows prove nothing.
 func Binding(componentSpec json.RawMessage) string {
+	if names := Bindings(componentSpec); len(names) == 1 {
+		return names[0]
+	}
+	return ""
+}
+
+// Bindings returns every dataset a component spec binds.
+func Bindings(componentSpec json.RawMessage) []string {
 	var p struct {
 		Dataset spec.DatasetList `json:"dataset"`
 	}
 	if json.Unmarshal(componentSpec, &p) != nil {
-		return ""
+		return nil
 	}
-	if names := p.Dataset.Strings(); len(names) == 1 {
-		return names[0]
-	}
-	return ""
+	return p.Dataset.Strings()
 }
 
 // Sums are the sum rows a ChartStructure draws below its data rows. A sum row

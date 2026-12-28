@@ -366,6 +366,54 @@ func TestPlanAnnotationTwiceWithDefaults(t *testing.T) {
 	}
 }
 
+// What a file holds counts as the same as the input, also when it is written in
+// another way.
+func TestPlanAnnotationComparesWithWhatIsWritten(t *testing.T) {
+	ctx, off := context.Background(), false
+	a := annotateProject(t, strings.Replace(annotateYAML, "  title: Old\n", "  title: Old\n  text: |\n    Hello ${ANN_T:Bob}\n", 1))
+	plan, err := a.PlanAnnotation(ctx, mcp.AnnotationInput{Action: "update", Name: "note", Title: "New", Text: "Hello Bob\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.Content, "Hello ${ANN_T:Bob}") || !strings.Contains(plan.Content, "title: New") {
+		t.Errorf("content:\n%s", plan.Content)
+	}
+
+	a = annotateProject(t, annotateYAML)
+	in := mcp.AnnotationInput{Action: "create", Target: tablePoint("Nordics"), Title: "T"}
+	first, err := a.PlanAnnotation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Content = strings.Replace(first.Content, "title: T\n", "title: T\n    percent: false\n", 1)
+	if !strings.Contains(first.Content, "percent: false") {
+		t.Fatalf("content:\n%s", first.Content)
+	}
+	if err := a.ApplyAnnotation(first); err != nil {
+		t.Fatal(err)
+	}
+	in.Percent = &off
+	if again, err := a.PlanAnnotation(ctx, in); err != nil || again.Name != first.Name {
+		t.Errorf("a second one: %s, %v", again.Name, err)
+	}
+
+	a = annotateProject(t, strings.Replace(annotateYAML, "  title: Old\n", "  title:\n", 1))
+	if _, err := a.PlanAnnotation(ctx, mcp.AnnotationInput{Action: "update", Name: "note", Title: "New"}); err != nil {
+		t.Errorf("an empty title: %v", err)
+	}
+}
+
+func TestPlanAnnotationSaysWhenThereAreSeveralDatasets(t *testing.T) {
+	a := annotateProject(t, strings.Replace(annotateYAML, "dataset: $sales", "dataset: [$sales, $sales]", 1))
+	plan, err := a.PlanAnnotation(context.Background(), mcp.AnnotationInput{Action: "create", Target: tablePoint("Spain")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.Messages, " "); !strings.Contains(got, "reads more than one dataset, so the point is not checked") {
+		t.Errorf("messages %q", got)
+	}
+}
+
 func TestPlanAnnotationSaysWhenThePointIsNotChecked(t *testing.T) {
 	yaml := strings.Replace(annotateYAML, "dataset: $sales", "dataset: broken", 1) + `---
 apiVersion: bino.bi/v1alpha1
@@ -417,5 +465,49 @@ func TestApplyAnnotationKeepsLinkAndMode(t *testing.T) {
 	}
 	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v", info.Mode(), err)
+	}
+}
+
+func TestRevertAnnotationOfADeletedFile(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		a := annotateProject(t, annotateYAML)
+		note, file := filepath.Join(a.root, "note.yaml"), filepath.Join(a.root, "note.yaml")
+		if linked {
+			file = filepath.Join(a.root, "note.txt")
+			if err := os.Symlink("note.txt", note); err != nil {
+				t.Skip(err)
+			}
+		}
+		const only = `apiVersion: bino.bi/v1alpha1
+kind: Annotation
+metadata: {name: alone}
+spec: {target: {kind: Table, name: t}}
+`
+		if err := os.WriteFile(file, []byte(only), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := a.PlanAnnotation(context.Background(), mcp.AnnotationInput{Action: "delete", Name: "alone"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.ApplyAnnotation(plan); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(note); !os.IsNotExist(err) {
+			t.Fatalf("still there: %v", err)
+		}
+		if err := a.RevertAnnotation(plan); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Lstat(note)
+		if err != nil || (info.Mode()&os.ModeSymlink != 0) != linked {
+			t.Errorf("linked %v: %v, %v", linked, info, err)
+		}
+		if info, err := os.Stat(note); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("linked %v: mode %v, %v", linked, info, err)
+		}
+		if got, err := os.ReadFile(note); err != nil || string(got) != only {
+			t.Errorf("linked %v: %v\n%s", linked, err, got)
+		}
 	}
 }

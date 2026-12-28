@@ -30,6 +30,11 @@ func TestCandidates(t *testing.T) {
 	if got := Candidates(schema.KindTable, []string{"ac1"}, deep, &schema.AnnotationPoint{Category: "Z", Scenario: "ac1"}, 5); len(got) != 1 || got[0] != (schema.AnnotationPoint{Category: "A", Scenario: "ac1"}) {
 		t.Errorf("deeper rows: %+v", got)
 	}
+	// the caller took a dimension that the data does not have
+	wrong := &schema.AnnotationPoint{RowGroup: "A", Scenario: "ac1"}
+	if got := Candidates(schema.KindTable, []string{"ac1"}, rows, wrong, 5); len(got) != 2 || got[0].Category != "A" {
+		t.Errorf("unknown dimension: %+v", got)
+	}
 	if got := Candidates(schema.KindText, nil, rows, nil, 5); got != nil {
 		t.Errorf("text has points: %+v", got)
 	}

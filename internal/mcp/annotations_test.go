@@ -2,9 +2,14 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"bino.bi/bino/internal/daemon"
 	"bino.bi/bino/internal/logx"
@@ -79,6 +84,41 @@ func TestReadOnlyServesOnlyReadTools(t *testing.T) {
 	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points", "review_report", "review_page", "save_feedback", "list_feedback", "resolve_feedback", "annotate"} {
 		if slices.Contains(names, gone) {
 			t.Errorf("read-only server lists %s", gone)
+		}
+	}
+}
+
+// A text of a read-only server that names a tool it does not have sends the agent
+// into an error.
+func TestReadOnlyNamesOnlyServedTools(t *testing.T) {
+	ctx := context.Background()
+	all, err := ListTools(ctx, NewServer(fullDeps(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := fullDeps(t)
+	deps.ReadOnly = true
+	srv := NewServer(deps)
+	served, err := ListTools(ctx, srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"instructions": serverInstructions}
+	for _, tool := range served {
+		raw, err := json.Marshal(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[tool.Name] = string(raw)
+	}
+	for _, tool := range all {
+		if slices.ContainsFunc(served, func(s *mcpsdk.Tool) bool { return s.Name == tool.Name }) || !strings.Contains(tool.Name, "_") {
+			continue
+		}
+		for where, text := range texts {
+			if regexp.MustCompile(`\b` + tool.Name + `\b`).MatchString(text) {
+				t.Errorf("%s names %s", where, tool.Name)
+			}
 		}
 	}
 }

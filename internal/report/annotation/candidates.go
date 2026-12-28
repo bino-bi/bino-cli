@@ -13,8 +13,9 @@ var scenarioColumn = regexp.MustCompile(`^(ac|pp|fc|pl|bu|py)[1-4]$`)
 
 // Candidates lists points that exist in the rows of a component, those that
 // share the most values with want first. They have the dimensions that want has:
-// a component can add up the deeper ones, which are then no point of it. scenarios are the ones the component
-// lists; empty means every scenario column of the data.
+// a component can add up the deeper ones, which are then no point of it. When
+// the data fills none of these, every dimension is used, so the caller sees which
+// one it is. scenarios are the ones the component lists; empty means every scenario column of the data.
 func Candidates(kind string, scenarios []string, rows Rows, want *schema.AnnotationPoint, limit int) []schema.AnnotationPoint {
 	fields := pointFields[kind]
 	if len(fields) == 0 {
@@ -23,9 +24,12 @@ func Candidates(kind string, scenarios []string, rows Rows, want *schema.Annotat
 	if want == nil {
 		want = &schema.AnnotationPoint{}
 	}
-	uses := func(field string) bool {
-		return fieldValue(want, field) != "" || want.RowGroup+want.Category+want.SubCategory == ""
-	}
+	known := slices.ContainsFunc(rows, func(row map[string]any) bool {
+		return slices.ContainsFunc([]string{"rowGroup", "category", "subCategory"}, func(field string) bool {
+			return fieldValue(want, field) != "" && cell(row, field) != ""
+		})
+	})
+	uses := func(field string) bool { return !known || fieldValue(want, field) != "" }
 	seen := map[schema.AnnotationPoint]bool{}
 	var out []schema.AnnotationPoint
 	add := func(p schema.AnnotationPoint) {

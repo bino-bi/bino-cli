@@ -42,12 +42,16 @@ func (h *handlers) registerPlanAnnotationTool(srv *mcpsdk.Server) {
 	if h.deps.Annotations == nil {
 		return
 	}
+	use := ""
+	if !h.deps.ReadOnly {
+		use = " To write it, use annotate."
+	}
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        "plan_annotation",
 		Title:       "Plan an annotation",
 		Annotations: readOnlyTool("Plan an annotation"),
-		Description: "Check a new, changed or deleted Annotation like annotate does, but write nothing: returns the file, its full new content, the sha256 of the file it was made from, and messages. " +
-			"It looks at the project and its data, not at a render, so it cannot see a point that more than one element answers to. For a server that writes files itself; with annotate at hand, use that.",
+		Description: "Check a new, changed or deleted Annotation and write nothing: returns the file, its full new content, the sha256 of the file it was made from, and messages. " +
+			"It looks at the project and its data, not at a render, so it cannot see a point that more than one element answers to." + use,
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in AnnotationInput) (*mcpsdk.CallToolResult, AnnotationPlan, error) {
 		plan, err := h.deps.Annotations.PlanAnnotation(ctx, in)
 		if err != nil {
@@ -66,7 +70,7 @@ func (h *handlers) registerAnnotateTool(srv *mcpsdk.Server) {
 		Title:       "Annotate the report",
 		Annotations: destructiveTool("Annotate the report"),
 		Description: "Create, change or delete an Annotation: a marker, frame, arrow, difference, pointer or bracket that PRINTS in the report at a component or one data point of it. " +
-			"Picks the name and the file (that of the target), checks the target and the point against the project and the data, writes, and then renders the report to say whether the mark is drawn (headless Chrome - slow; skip_render leaves that out). " +
+			"Take the point from list_points. Picks the name and the file (that of the target), checks the target and the point against the project and the data, writes, and then renders the report to say whether the mark is drawn (headless Chrome - slow; skip_render leaves that out). " +
 			"A point that is not in the data is refused. After the render also one that no element or more than one answers to, with the points that work: nothing stays written then. skip_render and dry_run cannot see that. " +
 			"A title or text prints only when the page has an AnnotationList: the result says when it has none. For a remark that must not print, see list_feedback.",
 	}, h.annotate)

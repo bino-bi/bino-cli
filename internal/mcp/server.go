@@ -84,6 +84,25 @@ Schema tools:
   scaffold_kind(kind)    minimal YAML document for a kind, required fields pre-filled
   describe_kind(kind)    full spec JSON Schema (large; only when the outline is ambiguous)
 
+Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
+name (no table functions, no file access); profile_data(name) gives row count, column
+statistics, top values and the gaps of date columns.
+
+Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
+learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
+validation are your guardrails.
+
+Annotations: an Annotation document points at a component or one data point of it
+(target.point holds raw dataset values) and prints a marker, a frame or an arrow.
+plan_annotation(action, target, mark, title, text) checks one against the project and the
+data and writes nothing. An AnnotationList child prints the numbered texts. The CLI gives the numbers. Live artefacts never show
+annotations.`
+
+// writeInstructions are about the tools that a read-only server does not have.
+const writeInstructions = `
+
+A draft that is valid is written with create_manifest or write_manifest, then build.
+
 Packages: published predefs live in a registry. Before authoring a component from
 scratch, registry_search for one; registry_info(spec) describes it;
 registry_auth_status says whether the human must run ` + "`bino registry login`" + `.
@@ -94,23 +113,6 @@ Preview: preview_server_start(name?) starts the live preview (no system browser)
 and returns its URL; with name, embedding_url shows that one document without the
 preview UI. If you can drive a browser, open the URL there to look at the result;
 otherwise give it to the human.
-
-Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
-name (no table functions, no file access); profile_data(name) gives row count, column
-statistics, top values and the gaps of date columns.
-
-Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
-learn a dataset's columns -> draft YAML -> validate_draft -> create_manifest /
-write_manifest -> build. bino's schema and validation are your guardrails.
-
-Annotations: an Annotation document points at a component or one data point of it
-(target.point holds raw dataset values) and prints a marker, a frame or an arrow.
-plan_annotation(action, target, mark, title, text) checks one against the project and the
-data and writes nothing. An AnnotationList child prints the numbered texts. The CLI gives the numbers. Live artefacts never show
-annotations.`
-
-// reviewInstructions is left out on a read-only server, which has no review tools.
-const reviewInstructions = `
 
 Set an Annotation with annotate(action, target, mark, title, text): it picks the file,
 checks the point and says whether the mark is drawn. Do not guess the point:
@@ -130,7 +132,7 @@ var ErrNotInitialized = errors.New("not a bino project yet: no bino.toml in the 
 func NewServer(deps Deps) *mcpsdk.Server {
 	instructions := serverInstructions
 	if !deps.ReadOnly {
-		instructions += reviewInstructions
+		instructions += writeInstructions
 	}
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "bino",
@@ -520,7 +522,7 @@ func (h *handlers) registerReadTools(srv *mcpsdk.Server) {
 		Name:        "validate_draft",
 		Title:       "Validate draft YAML",
 		Annotations: readOnlyTool("Validate draft YAML"),
-		Description: "Validate manifest YAML in memory (no disk write) and return schema/constraint diagnostics. Use this to check a draft before create_manifest or write_manifest.",
+		Description: "Validate manifest YAML in memory (no disk write) and return schema/constraint diagnostics. Use this to check a draft before you write it.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in validateDraftInput) (*mcpsdk.CallToolResult, daemon.ValidateResult, error) {
 		st, release, err := h.draftState(ctx)
 		if err != nil {

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"os"
 
 	"bino.bi/bino/internal/schema"
 )
@@ -25,7 +26,7 @@ type AnnotationInput struct {
 	Action string `json:"action" jsonschema:"create, update or delete"`
 	Name   string `json:"name,omitempty" jsonschema:"metadata.name of the Annotation. Required for update and delete; create makes one up from the target when it is left out"`
 
-	Target *schema.AnnotationTarget `json:"target,omitempty" jsonschema:"what the mark points at: kind and name of a component, for a SmallMultiple also panel, and point for one data point. Take the point from list_points. Required for create"`
+	Target *schema.AnnotationTarget `json:"target,omitempty" jsonschema:"what the mark points at: kind and name of a component, for a SmallMultiple also panel, and point for one data point, with the raw values of the data. Required for create"`
 	To     *schema.AnnotationTarget `json:"to,omitempty" jsonschema:"the second end, on the same page: the end of an arrow, the second value of a difference, the last row of a bracket, or the second data point of a frame"`
 	Mark   string                   `json:"mark,omitempty" jsonschema:"marker (default), frame, arrow, difference, pointer or bracket"`
 	Title  string                   `json:"title,omitempty" jsonschema:"printed in bold by an AnnotationList of the page"`
@@ -64,4 +65,7 @@ type AnnotationPlan struct {
 
 	// Before is the content of the file the plan was made from.
 	Before string `json:"-"`
+	// Mode and Link are those of the file, so a revert can bring them back.
+	Mode os.FileMode `json:"-"`
+	Link string      `json:"-"`
 }
