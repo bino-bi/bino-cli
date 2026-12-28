@@ -127,6 +127,7 @@ the PDF, look at where the mark landed: `get_layout_state` says nothing about th
 
 - Don't copy a kind's schema into your draft from memory - `outline_kind` every time.
 - Don't write SQL or data bindings before `get_columns` confirms the column names.
+- Don't set `spec.fillHeight` on a `Table` unless the user asks for it. If a table already has it, leave it.
 - Don't `build` before `validate_project` is clean.
 - Don't treat "validates + builds" as "correct" - that's what the human review is for. Your own look
   in the browser finds obvious faults early; it does not replace the human's check of the PDF.
