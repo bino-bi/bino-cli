@@ -548,3 +548,44 @@ spec:
 		}
 	}
 }
+
+// The row the engine sums the others up in is no target, and looking at points
+// hands nothing on.
+func TestListPointsRestRowAndHook(t *testing.T) {
+	requireRenderStack(t)
+	dir := reviewProject(t)
+	for name, change := range map[string][2]string{
+		"report.yaml": {"        variances: [dac1_pp1_pos]\n", "        variances: [dac1_pp1_pos]\n        limit: 1\n"},
+		"bino.toml":   {"\n", "\n\n[build.hooks]\npre-build = [\"touch pre\"]\npost-build = [\"touch post\"]\n"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(raw), change[0], change[1], 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got listedPoints
+	callReview(t, reviewClient(t, dir), "list_points", map[string]any{"component": "revenue_table"}, &got)
+	rest, others := 0, 0
+	for _, p := range got.Points {
+		if p.Point.Category == "REST" {
+			rest++
+			if !p.Ambiguous {
+				t.Errorf("%+v is offered as a target", p.Point)
+			}
+		} else if !p.Ambiguous {
+			others++
+		}
+	}
+	if rest == 0 || others == 0 {
+		t.Errorf("%d REST points, %d others", rest, others)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pre")); err != nil {
+		t.Error("the pre-build hook did not run")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "post")); err == nil {
+		t.Error("the post-build hook ran")
+	}
+}

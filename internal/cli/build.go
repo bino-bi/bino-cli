@@ -118,6 +118,7 @@ func newBuildCommand() *cobra.Command { //nolint:gocognit,funlen // grandfathere
 		screenshots     []string
 		screenshotScale int
 		reviewMap       bool
+		skipPostBuild   bool
 	)
 
 	cmd := &cobra.Command{
@@ -529,7 +530,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 			})
 
 			// Run post-build hooks
-			if err := env.HookRunner.Run(ctx, "post-build", buildHookEnv); err != nil {
+			if err := runPostBuildHook(ctx, env.HookRunner, buildHookEnv, skipPostBuild); err != nil {
 				return RuntimeError(err)
 			}
 
@@ -641,6 +642,10 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 		"Device scale factor for --screenshot: 1 or 2 (sharper, twice the pixels)")
 	cmd.Flags().BoolVar(&reviewMap, "review-map", false,
 		"With --screenshot: write <name>.map.json next to each PNG with the box of every component and data point on it")
+
+	cmd.Flags().BoolVar(&skipPostBuild, "skip-post-build", false,
+		"Do not run the post-build hook: the output is only looked at, not handed on")
+	_ = cmd.Flags().MarkHidden("skip-post-build") //nolint:errcheck // the flag exists
 
 	// Accept both UK and US spellings for artefact flags
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
@@ -1388,6 +1393,15 @@ func buildScreenshotArtefact(ctx context.Context, cfg buildScreenshotArtefactCon
 		spinner.Stop()
 	}
 	return results, nil
+}
+
+// runPostBuildHook runs the hook that often hands the output on, by an upload
+// or a mail. A render that is only looked at skips it.
+func runPostBuildHook(ctx context.Context, runner *hooks.Runner, env hooks.HookEnv, skip bool) error {
+	if skip {
+		return nil
+	}
+	return runner.Run(ctx, "post-build", env)
 }
 
 // buildExecutionConfig holds configuration for building all artifact types.

@@ -73,7 +73,8 @@ type Area struct {
 	// Point is what target.point of an Annotation takes.
 	Point schema.AnnotationPoint `json:"point"`
 	// Ambiguous marks a point that an Annotation cannot name: more than one
-	// element answers to it, or its chart has no name of its own.
+	// element answers to it, its chart has no name of its own, or it is the row
+	// REST that sums up what is over a limit.
 	Ambiguous bool `json:"ambiguous,omitempty"`
 }
 

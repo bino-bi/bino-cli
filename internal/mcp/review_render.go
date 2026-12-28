@@ -45,8 +45,8 @@ type reviewPage struct {
 }
 
 // renderReview renders every page of a report into its own folder below
-// reviewDir and deletes the oldest renders. Nothing is written to dist. The
-// caller holds buildMu.
+// reviewDir and deletes the oldest renders. Nothing is written to dist, and the
+// post-build hook does not run. The caller holds buildMu.
 func (h *handlers) renderReview(ctx context.Context, req *mcpsdk.CallToolRequest, artefact string) (_ *reviewRender, err error) {
 	id, err := newReviewID(time.Now())
 	if err != nil {
@@ -59,7 +59,7 @@ func (h *handlers) renderReview(ctx context.Context, req *mcpsdk.CallToolRequest
 		}
 	}()
 
-	out, err := h.binoBuild(ctx, req, dir, "--screenshot", "ReportArtefact/"+artefact, "--screenshot-scale", reviewScale, "--review-map")
+	out, err := h.binoBuild(ctx, req, dir, "--screenshot", "ReportArtefact/"+artefact, "--screenshot-scale", reviewScale, "--review-map", "--skip-post-build")
 	if err != nil {
 		return nil, err
 	}

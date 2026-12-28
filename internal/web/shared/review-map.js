@@ -39,6 +39,12 @@ function componentAt(path) {
   return { kind: slot.getAttribute('data-bino-kind'), name: '', slot, panel: cell && cell.getAttribute('data-bino-panel') };
 }
 
+/**
+ * With a limit the engine sums the other rows up in one row it names REST. No
+ * row of the data has that name, so the CLI refuses an annotation on it.
+ */
+const isRest = (host, point) => Number(host.limit) > 0 && Object.values(point).includes('REST');
+
 /** The point fields as an annotation takes them; element is the default part. */
 function pointOf(found) {
   const point = {};
@@ -191,7 +197,7 @@ export async function captureReviewMap(selector, maxAreas) {
       const key = JSON.stringify(point);
       if (!counts.has(key)) counts.set(key, countMatches(state, point));
       const area = { component, box: boxAt(at.left + rect.x, at.top + rect.y, rect.width, rect.height), point };
-      if (!named || counts.get(key) !== 1) area.ambiguous = true;
+      if (!named || counts.get(key) !== 1 || isRest(host, point)) area.ambiguous = true;
       areas.push(area);
     }
   }
