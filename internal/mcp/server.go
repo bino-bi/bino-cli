@@ -106,7 +106,10 @@ guess the point: list_points(component) renders the report and returns the point
 component shows, in the form target.point takes. An
 AnnotationList child prints the numbered texts. The CLI gives the numbers. A point
 that is not in the data is the warning annotation-point-missing, reported by build
-and by validate_project with execute_queries. Live artefacts never show annotations.
+and by validate_project with execute_queries. Live artefacts never show annotations.`
+
+// reviewInstructions is left out on a read-only server, which has no review tools.
+const reviewInstructions = `
 
 Review: when a report is ready to look at, call review_report(artefact). The person sees
 the pages, clicks what should change and writes to you. This is feedback: a work item for
@@ -120,12 +123,16 @@ var ErrNotInitialized = errors.New("not a bino project yet: no bino.toml in the 
 // NewServer constructs the MCP server. One of deps.State or deps.Load must be
 // set; deps.Registry may be nil (no plugins).
 func NewServer(deps Deps) *mcpsdk.Server {
+	instructions := serverInstructions
+	if !deps.ReadOnly {
+		instructions += reviewInstructions
+	}
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
 		Name:    "bino",
 		Title:   "bino - Report-as-Code",
 		Version: version.Version,
 	}, &mcpsdk.ServerOptions{
-		Instructions: serverInstructions,
+		Instructions: instructions,
 		Capabilities: Capabilities(!deps.ReadOnly),
 	})
 

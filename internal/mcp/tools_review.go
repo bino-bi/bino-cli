@@ -161,7 +161,7 @@ func (h *handlers) reviewReport(ctx context.Context, req *mcpsdk.CallToolRequest
 	var text strings.Builder
 	fmt.Fprintf(&text, "Review %s of %s, %d page(s):\n", r.ID, artefact, len(r.Pages))
 	for i, p := range r.Pages {
-		fmt.Fprintf(&text, "%d. %s: %s\n", i+1, p.Map.Page, p.Shot.Path)
+		fmt.Fprintf(&text, "%d. %s: %s\n", i+1, quoteName(p.Map.Page), p.Shot.Path)
 	}
 	for _, w := range r.Build.Warnings {
 		fmt.Fprintf(&text, "Warning: %s\n", w)

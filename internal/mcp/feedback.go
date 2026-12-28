@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -202,33 +203,44 @@ func (p FeedbackPlace) check(text string) error {
 	return nil
 }
 
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_.@/#=:-]{1,200}$`)
+
+// quoteName quotes a name that is more than a plain word. A name comes from
+// the report, so it must not pass for text of the person or the tool.
+func quoteName(s string) string {
+	if plainName.MatchString(s) {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
 // String names the place in words, for the agent.
 func (p FeedbackPlace) String() string {
 	var b strings.Builder
 	if t := p.Target; t == nil {
 		b.WriteString("the whole page")
 	} else {
-		b.WriteString(t.Kind)
+		b.WriteString(quoteName(t.Kind))
 		if t.Name == "" {
 			b.WriteString(" without a name")
-			if p.Box != nil {
-				fmt.Fprintf(&b, " at x %.0f, y %.0f px", p.Box[0], p.Box[1])
-			}
 		} else {
-			b.WriteString("/" + t.Name)
+			b.WriteString("/" + quoteName(t.Name))
 		}
 		if t.Panel != "" {
-			fmt.Fprintf(&b, ", panel %q", t.Panel)
+			b.WriteString(", panel " + quoteName(t.Panel))
 		}
 		if t.Point != nil {
 			if point, err := json.Marshal(t.Point); err == nil {
 				fmt.Fprintf(&b, ", point %s", point)
 			}
 		}
+		if p.Box != nil {
+			fmt.Fprintf(&b, ", at x %.0f, y %.0f px", p.Box[0], p.Box[1])
+		}
 	}
-	fmt.Fprintf(&b, ", page %s", p.Page)
+	b.WriteString(", page " + quoteName(p.Page))
 	if p.File != "" {
-		fmt.Fprintf(&b, " (%s:%d)", p.File, p.Line)
+		fmt.Fprintf(&b, " (%s:%d)", quoteName(p.File), p.Line)
 	}
 	return b.String()
 }

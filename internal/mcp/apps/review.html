@@ -188,8 +188,8 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       // an open item can be on any page
       if (!S.r.feedback.length) return;
       return S.r.pages.reduce(function (before, p) {
-        return before.then(function () { return loadMap(p.page); }).then(renderLists);
-      }, Promise.resolve()).catch(function () { /* the page itself says why */ });
+        return before.then(function () { return loadMap(p.page); }).then(renderLists, function () { /* the page itself says why */ });
+      }, Promise.resolve());
     });
   }
 
@@ -379,25 +379,20 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
       if (!t.name && !own) return false;
       var map = entry(p.page).map;
       if (!map) { unknown = true; return true; }
-      if (!t.name) {
-        // without a name only its kind and its place are left to go by
-        var b = place.box || [0, 0], best = Infinity;
-        map.components.forEach(function (c) {
-          var d = Math.abs(c.box[0] - b[0]) + Math.abs(c.box[1] - b[1]);
-          if (c.kind === t.kind && !c.name && d < best) { best = d; found = { page: p.page, box: c.box }; }
-        });
-        return true;
+      var drawn = false, b = place.box || [0, 0], best = Infinity;
+      // The nearest one: a component can be drawn twice, and one without a
+      // name is known by its kind and its place only.
+      function take(o) {
+        var d = Math.abs(o.box[0] - b[0]) + Math.abs(o.box[1] - b[1]);
+        if (d < best) { best = d; found = { page: p.page, box: o.box }; }
       }
-      var drawn = false;
-      map.components.some(function (c, i) {
-        if (c.kind !== t.kind || c.name !== t.name || (c.panel || "") !== (t.panel || "")) return false;
+      map.components.forEach(function (c, i) {
+        if (c.kind !== t.kind || c.name !== t.name || (c.panel || "") !== (t.panel || "")) return;
         drawn = true;
-        if (!t.point) { found = { page: p.page, box: c.box }; return true; }
-        var a = map.areas.find(function (o) {
-          return o.component === i && FIELDS.every(function (f) { return (o.point[f] || "") === (t.point[f] || ""); });
+        if (!t.point) { take(c); return; }
+        map.areas.forEach(function (o) {
+          if (o.component === i && FIELDS.every(function (f) { return (o.point[f] || "") === (t.point[f] || ""); })) take(o);
         });
-        if (a) found = { page: p.page, box: a.box };
-        return !!a;
       });
       // the component is still on the page of the remark: another page is not meant
       return !!found || (own && drawn);
@@ -463,13 +458,25 @@ li .what { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap
     $("pins").replaceChildren.apply($("pins"), pins);
   }
 
+  // A name comes from the report, not from the person: one that is more than a
+  // plain word is quoted, so it cannot pass for text of the message.
+  function quote(name) {
+    if (/^[A-Za-z0-9_.@/#=:-]{1,200}$/.test(name)) return name;
+    return json(name);
+  }
+  function json(value) {
+    return JSON.stringify(value).replace(/[^\x20-\x7e\u00a1-\u1fff\u2c00-\ud7ff\uf900-\ufdff]/g, function (c) {
+      return "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
+    });
+  }
   // describe names a place for the agent, exactly.
   function describe(place) {
-    var t = place.target, s = t ? t.kind + (t.name ? "/" + t.name : " without a name" + (place.box ? " at x " + Math.round(place.box[0]) + ", y " + Math.round(place.box[1]) + " px" : "")) : "the whole page";
-    if (t && t.panel) s += ", panel " + JSON.stringify(t.panel);
-    if (t && t.point) s += ", point " + JSON.stringify(t.point);
-    s += ", page " + place.page;
-    return place.file ? s + " (" + place.file + ":" + place.line + ")" : s;
+    var t = place.target, s = t ? quote(t.kind) + (t.name ? "/" + quote(t.name) : " without a name") : "the whole page";
+    if (t && t.panel) s += ", panel " + quote(t.panel);
+    if (t && t.point) s += ", point " + json(t.point);
+    if (t && place.box) s += ", at x " + Math.round(place.box[0]) + ", y " + Math.round(place.box[1]) + " px";
+    s += ", page " + quote(place.page);
+    return place.file ? s + " (" + quote(place.file) + ":" + place.line + ")" : s;
   }
   // Saved first, so nothing is lost when the chat refuses the message.
   function sendAll() {
