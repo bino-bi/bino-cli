@@ -242,6 +242,9 @@ type ScreenshotOptions struct {
 	AllowIncompletePlugins bool
 	// OnLayoutState works as in PDFOptions.
 	OnLayoutState func(snapshot []byte)
+	// OnReviewMap, when set, receives what is where on each captured image, as
+	// the JSON of captureReviewMap. Like OnLayoutState it never fails a build.
+	OnReviewMap func(result ScreenshotResult, reviewMap []byte)
 	// PaperViewport sizes the viewport to a paper Format (a4, letter, ...)
 	// instead of the XGA fallback, so a paper page lays out as in its PDF.
 	PaperViewport bool
@@ -369,6 +372,13 @@ func RenderScreenshots(ctx context.Context, opts ScreenshotOptions) ([]Screensho
 		}
 	}
 
+	if opts.OnReviewMap != nil {
+		if err := prepareReviewMap(taskCtx); err != nil {
+			logger.Warnf("review map skipped: %v", err)
+			opts.OnReviewMap = nil
+		}
+	}
+
 	// Capture screenshots for each ref
 	results := make([]ScreenshotResult, 0, len(opts.Refs))
 	for i, ref := range opts.Refs {
@@ -414,7 +424,7 @@ func RenderScreenshots(ctx context.Context, opts ScreenshotOptions) ([]Screensho
 			continue
 		}
 
-		results = append(results, captureElement(taskCtx, result, selector))
+		results = append(results, captureElement(taskCtx, opts, result, selector))
 	}
 
 	return results, nil
@@ -460,14 +470,14 @@ func capturePages(ctx context.Context, opts ScreenshotOptions, refIndex int, ref
 		}
 		result.FilePath = filepath.Join(opts.OutputDir, filename)
 		selector := `[data-bino-shot="` + tag + strconv.Itoa(i+1) + `"]`
-		results = append(results, captureElement(ctx, result, selector))
+		results = append(results, captureElement(ctx, opts, result, selector))
 	}
 	return results, nil
 }
 
 // captureElement screenshots the element at selector into result.FilePath and
-// records the image size.
-func captureElement(ctx context.Context, result ScreenshotResult, selector string) ScreenshotResult {
+// records the image size, and hands its review map to opts.OnReviewMap.
+func captureElement(ctx context.Context, opts ScreenshotOptions, result ScreenshotResult, selector string) ScreenshotResult {
 	buf, err := chromedp.Run(ctx, chromedp.Screenshot(chromedp.CSS(selector)))
 	if err != nil {
 		result.Error = fmt.Errorf("capture screenshot of %s: %w", selector, err)
@@ -478,6 +488,14 @@ func captureElement(ctx context.Context, result ScreenshotResult, selector strin
 	}
 	if err := os.WriteFile(result.FilePath, buf, 0o644); err != nil { //nolint:gosec // G306: screenshot output files need standard read perms
 		result.Error = fmt.Errorf("write screenshot %s: %w", result.FilePath, err)
+		return result
+	}
+	if opts.OnReviewMap != nil {
+		if raw, err := captureReviewMap(ctx, selector); err != nil {
+			logx.FromContext(ctx).Channel("chrome").Warnf("review map of %s skipped: %v", filepath.Base(result.FilePath), err)
+		} else if raw != nil {
+			opts.OnReviewMap(result, raw)
+		}
 	}
 	return result
 }

@@ -87,6 +87,8 @@ type ScreenshotEntry struct {
 	Height     int    `json:"height"`
 	// LayoutState is the layout snapshot of the render, with --layout-state.
 	LayoutState string `json:"layout_state,omitempty"`
+	// ReviewMap is the map of what is where on the PNG, with --review-map.
+	ReviewMap string `json:"review_map,omitempty"`
 }
 
 // QueryEntry represents a query execution in the build log.

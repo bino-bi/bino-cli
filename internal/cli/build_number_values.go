@@ -56,9 +56,12 @@ func (c *numberValuesCapture) apply(result *artefactResult, datasets []pipeline.
 	result.NumbersWarning = c.Warning(result.Name)
 }
 
-// checkStatelessDraftFlags rejects the overlay and number flags in stateless
-// mode, which has no project and writes no files.
-func checkStatelessDraftFlags(overlayDir string, numberValues, verifyNumbers bool) error {
+// checkStatelessDraftFlags rejects the overlay, number and review map flags in
+// stateless mode, which has no project and writes no files.
+func checkStatelessDraftFlags(overlayDir string, numberValues, verifyNumbers, reviewMap bool) error {
+	if reviewMap {
+		return ConfigErrorf("--review-map cannot be combined with --stateless")
+	}
 	if overlayDir != "" || numberValues || verifyNumbers {
 		return ConfigErrorf("--overlay, --number-values and --verify-numbers cannot be combined with --stateless")
 	}

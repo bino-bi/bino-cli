@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,6 +162,15 @@ func TestProxyForwarding(t *testing.T) {
 	// Tool call forwarded through: proxyClient -> local -> upstream -> daemon HTTP.
 	if got := callListKinds(t, pcs); !strings.Contains(got, "DataSet") {
 		t.Errorf("list_kinds through proxy missing DataSet: %s", got)
+	}
+
+	// The build tools pass through like any other.
+	tools, err := pcs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("list tools through proxy: %v", err)
+	}
+	if !slices.ContainsFunc(tools.Tools, func(tool *mcpsdk.Tool) bool { return tool.Name == "list_points" }) {
+		t.Error("list_points missing through proxy")
 	}
 
 	// Resource template forwarded through both hops.

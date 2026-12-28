@@ -14,7 +14,7 @@ import (
 
 //go:generate go run bundle.go
 
-//go:embed shared/tokens.css shared/fonts.css preview/preview.css preview/loading.html serve/serve.css static/preview.js static/serve.js static/layout-capture.js static/annotate.js static/fonts static/katex assets/bino-mark.png assets/favicon.png
+//go:embed shared/tokens.css shared/fonts.css preview/preview.css preview/loading.html serve/serve.css static/preview.js static/serve.js static/layout-capture.js static/annotate.js static/review-map.js static/fonts static/katex assets/bino-mark.png assets/favicon.png
 var assets embed.FS
 
 // AssetsVersion returns a short hash over all embedded assets. It changes
@@ -58,6 +58,13 @@ func LayoutCaptureScript() ([]byte, error) {
 // imports the same source.
 func AnnotateScript() ([]byte, error) {
 	return fs.ReadFile(assets, "static/annotate.js")
+}
+
+// ReviewMapScript returns the review-map bundle as an IIFE that exposes the
+// module on `binoReviewMap`. `bino build --review-map` injects it into
+// headless Chrome.
+func ReviewMapScript() ([]byte, error) {
+	return fs.ReadFile(assets, "static/review-map.js")
 }
 
 // mimeTypes maps file extensions to MIME types for embedded assets.

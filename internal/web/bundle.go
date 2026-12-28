@@ -95,6 +95,28 @@ func main() {
 		os.Exit(1)
 	}
 
+	// `bino build --review-map` injects this one next to the layout capture. It
+	// is its own bundle, so the layout state stays as it is.
+	reviewMap := api.Build(api.BuildOptions{
+		EntryPointsAdvanced: []api.EntryPoint{
+			{InputPath: "shared/review-map.js", OutputPath: "review-map"},
+		},
+		Outdir:            "static",
+		Bundle:            true,
+		Format:            api.FormatIIFE,
+		GlobalName:        "binoReviewMap",
+		Target:            api.ES2022,
+		Platform:          api.PlatformBrowser,
+		MinifyWhitespace:  true,
+		MinifyIdentifiers: true,
+		MinifySyntax:      true,
+		Write:             true,
+		LogLevel:          api.LogLevelWarning,
+	})
+	if len(reviewMap.Errors) > 0 {
+		os.Exit(1)
+	}
+
 	copyFonts(wd)
 	copyKatex(wd)
 }

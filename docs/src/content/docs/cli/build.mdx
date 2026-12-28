@@ -28,6 +28,7 @@ Common flags:
 - `--warn-on-query-errors` - downgrade a failed dataset query to a warning and render the report with the remaining data. By default a failed query fails the build.
 - `--screenshot` - write a PNG of a report, page or component to `<out-dir>/screenshots/`, with no `ScreenshotArtefact` needed (can be repeated). See [Screenshots](#screenshots).
 - `--screenshot-scale` - device scale factor for `--screenshot`: `1` (default) or `2` for twice the pixels.
+- `--review-map` - with `--screenshot`, write `<name>.map.json` next to each PNG: the box of every component and data point on it, see [Review map](#review-map).
 - `--overlay` - build with the files of a directory on top of the project, for this run only. See [Overlay](#overlay).
 - `--number-values` - write `<artefact>.values.json` with every number each table and chart shows. See [Number values](#number-values).
 - `--verify-numbers` - check those numbers against the DataSet rows (implies `--number-values`). See [Checking the numbers](#checking-the-numbers).
@@ -97,6 +98,48 @@ value captures more than one page, and `layout_page` names the page shown:
 bino build --screenshot ReportArtefact/monthly --build-log-format json
 bino build --screenshot overview --screenshot ChartStructure/revenue --screenshot-scale 2
 ```
+
+### Review map
+
+`--review-map` writes `<name>.map.json` next to each `--screenshot` PNG. It says what is where on
+the image, so a program can turn a position into a component and a data point:
+
+```json
+{
+  "version": 1,
+  "page": "sales-dashboard-page",
+  "width": 1024,
+  "height": 768,
+  "scale": 2,
+  "components": [
+    { "kind": "ChartTime", "name": "revenue_trend", "box": [512, 114.5, 512, 320.5], "file": "pages.yaml", "line": 35 }
+  ],
+  "areas": [
+    { "component": 0, "box": [596.2, 190.4, 21, 186], "point": { "date": "2026-01-01", "scenario": "ac1" } }
+  ],
+  "marks": [
+    { "name": "june_peak", "box": [740, 221, 16, 16], "file": "annotations.yaml", "line": 1 }
+  ]
+}
+```
+
+- `box` is x, y, width and height in CSS pixels from the top-left corner of the image. Multiply by
+  `scale` to get image pixels.
+- `page` is the name of the `LayoutPage`, with `#A=1` at the end when the report gives it `params`.
+- `components` has one entry per place a component is drawn at, with `panel` for a panel of a
+  `SmallMultiple`. `name` is empty for a child without a name; `file` and `line` are then those of
+  the page. `file` is relative to the project root, and missing when the place is not clear.
+- `areas` are the bars, value labels, table cells and table rows that can be seen: a row that is
+  cut off by its cell is left out. `component` is an index into `components`,
+  `point` is what `target.point` of an [Annotation](/reference/annotation/) takes. Boxes overlap:
+  the smallest one under a position is the one that is meant. `ambiguous` marks a point that cannot
+  be a target. At most 5000 areas are listed per image, `omittedAreas` counts the rest.
+- `marks` are the annotations of the page. One without a `box` was not drawn. The image of a single
+  component has only the marks that lie on it.
+- `note` says why data points are missing, for example with a template engine that is too old.
+
+With `--build-log-format json`, each entry of `screenshots` names the file in `review_map`.
+Without `--screenshot`, or with `--stateless`, the flag is an error.
 
 ## Overlay
 

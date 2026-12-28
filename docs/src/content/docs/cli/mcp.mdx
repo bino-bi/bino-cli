@@ -252,6 +252,7 @@ write a structurally invalid manifest. Writes are atomic (temp file + rename).
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `build(artefacts?, out_dir?, screenshots?)` | Render artefacts by running `bino build` - streams progress and returns the exit code, output, and produced artefacts. With `screenshots` (values as for [`--screenshot`](/cli/build/#screenshots)) it renders PNGs instead and returns each one up to 1 MB as an image, at most 10 images and 4 MB in one result, the rest by path. Subject to the usual engine-compatibility check. |
 | `get_layout_state(artefact?, component?)` | Build with a layout capture and report what actually rendered: per component the box, row/bar counts, resolved scaling and diagnostics, plus findings (empty components, overflow, auto-fitted fonts, diverging scales, warnings and errors of a component). Slow (headless Chrome). Requires template engine v1.0.0-next.24 or newer. |
+| `list_points(component, artefact?, panel?)` | Render the report and list the data points one component really shows, in the form `target.point` of an [Annotation](/reference/annotation/) takes. A point marked `ambiguous` matches more than one element and cannot be a target. Slow (headless Chrome). The images go to `.bino/review/`, of which the last five renders are kept. The `post-build` [hook](/guides/hooks-and-etl/) does not run. Needs template engine v1.0.0-next.30 or newer. |
 
 ### Registry
 
@@ -302,7 +303,7 @@ project it mounts read-only, for example a container in a hosted service. In thi
   `scaffold_kind`, `describe_project`, `describe_document`, `validate_project`, `validate_draft`,
   `get_columns`, `get_rows`, `query_data`, `profile_data` and `graph_deps`, plus the resources and
   skills.
-- The authoring, registry, `build`, `get_layout_state`, publish, preview and `introspect_source`
+- The authoring, registry, `build`, `get_layout_state`, `list_points`, publish, preview and `introspect_source`
   tools are not registered. The daemon answers its `/build`, `/preview/*`, `/registry/*` and
   `/introspect-draft` routes with `403`.
 - The daemon writes no port file. Scratch files go to `$TMPDIR`, never to the project.

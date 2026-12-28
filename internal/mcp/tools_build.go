@@ -71,26 +71,41 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 	buildMu.Lock()
 	defer buildMu.Unlock()
 
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, buildOutput{}, fmt.Errorf("resolve executable: %w", err)
-	}
-
-	outDir := in.OutDir
-	if outDir == "" {
-		outDir = "dist"
-	}
-
-	// --log-format json makes the logger emit JSON lines (parsed for progress);
-	// --build-log-format json makes build write the bino-build-*.json file
-	// parsed below for artefacts and warnings.
-	args := []string{"build", "--work-dir", h.root(), "--out-dir", outDir, "--log-format", "json", "--build-log-format", "json"}
+	args := make([]string, 0, 2*(len(in.Artefacts)+len(in.Screenshots)))
 	for _, a := range in.Artefacts {
 		args = append(args, "--artefact", a)
 	}
 	for _, s := range in.Screenshots {
 		args = append(args, "--screenshot", s)
 	}
+	outDir := in.OutDir
+	if outDir == "" {
+		outDir = "dist"
+	}
+	out, err := h.binoBuild(ctx, req, outDir, args...)
+	if err != nil {
+		return nil, buildOutput{}, err
+	}
+	if len(in.Screenshots) == 0 {
+		out.Screenshots = nil
+	}
+	res := screenshotResult(&out) // sets out.ScreenshotNote
+	return res, out, nil
+}
+
+// binoBuild runs `bino build` of this binary with args and reads the build log
+// it writes to outDir (relative to the project root, or absolute). The caller
+// holds buildMu. A failed build is a result, not an error.
+func (h *handlers) binoBuild(ctx context.Context, req *mcpsdk.CallToolRequest, outDir string, extra ...string) (buildOutput, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return buildOutput{}, fmt.Errorf("resolve executable: %w", err)
+	}
+
+	// --log-format json makes the logger emit JSON lines (parsed for progress);
+	// --build-log-format json makes build write the bino-build-*.json file
+	// parsed below for artefacts and warnings.
+	args := append([]string{"build", "--work-dir", h.root(), "--out-dir", outDir, "--log-format", "json", "--build-log-format", "json"}, extra...)
 
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // G204: exe is our own binary, args are controlled
 	cmd.Env = config.ChildEnv("BINO_DISABLE_UPDATE_CHECK=1", "NO_COLOR=1")
@@ -99,7 +114,7 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 	// stream it as progress line by line.
 	pr, pw, err := os.Pipe()
 	if err != nil {
-		return nil, buildOutput{}, fmt.Errorf("pipe: %w", err)
+		return buildOutput{}, fmt.Errorf("pipe: %w", err)
 	}
 	cmd.Stdout = pw
 	cmd.Stderr = pw
@@ -107,13 +122,16 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 	// Snapshot existing build logs so we can identify the one this run writes
 	// without relying on wall-clock vs filesystem mtime resolution (which varies
 	// by platform).
-	logDir := filepath.Join(h.root(), outDir)
+	logDir := outDir
+	if !filepath.IsAbs(logDir) {
+		logDir = filepath.Join(h.root(), outDir)
+	}
 	preexisting := buildLogSet(logDir)
 
 	if err := cmd.Start(); err != nil {
 		_ = pw.Close() //nolint:errcheck // best-effort pipe cleanup; the start error is returned
 		_ = pr.Close() //nolint:errcheck // best-effort pipe cleanup; the start error is returned
-		return nil, buildOutput{}, fmt.Errorf("start build: %w", err)
+		return buildOutput{}, fmt.Errorf("start build: %w", err)
 	}
 	_ = pw.Close() //nolint:errcheck // parent drops its write end; the child keeps its copy
 
@@ -160,12 +178,9 @@ func (h *handlers) runBuild(ctx context.Context, req *mcpsdk.CallToolRequest, in
 		out.Artefacts = log.Artifacts
 		out.Warnings = log.Warnings
 		out.LogPath = logPath
-		if len(in.Screenshots) > 0 {
-			out.Screenshots = log.Screenshots
-		}
+		out.Screenshots = log.Screenshots
 	}
-	res := screenshotResult(&out)
-	return res, out, nil
+	return out, nil
 }
 
 // screenshotResult returns the screenshots as image content after the JSON

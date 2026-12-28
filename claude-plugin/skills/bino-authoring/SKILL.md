@@ -110,7 +110,8 @@ this works on a package's component too. `outline_kind("Annotation")` shows the 
 
 1. `target.kind` and `target.name` are the component: the document a child refs, or `metadata.name` of
    an inline child. A child of a `Grid` or `Tree` cannot be a target.
-2. `target.point` holds raw values from `get_rows`, not formatted labels. Leave out a field and it is a
+2. `target.point` holds raw values, not formatted labels. Take it from `list_points(component)`: it
+   renders the report and returns the points the component shows, ready to paste. Leave out a field and it is a
    wildcard, but the point must match exactly one element. A `ChartTime` point has only `date` (the first
    day of the period) and `scenario`, `part: total` is a stack total. A table point without `scenario`
    is the whole row.

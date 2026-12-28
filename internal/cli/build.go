@@ -117,6 +117,8 @@ func newBuildCommand() *cobra.Command { //nolint:gocognit,funlen // grandfathere
 		// PNGs without a ScreenshotArtefact (see build_screenshot.go).
 		screenshots     []string
 		screenshotScale int
+		reviewMap       bool
+		skipPostBuild   bool
 	)
 
 	cmd := &cobra.Command{
@@ -154,7 +156,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				if len(screenshots) > 0 {
 					return ConfigErrorf("--screenshot cannot be combined with --stateless")
 				}
-				if err := checkStatelessDraftFlags(overlayDir, numberValues, verifyNumbers); err != nil {
+				if err := checkStatelessDraftFlags(overlayDir, numberValues, verifyNumbers, reviewMap); err != nil {
 					return err
 				}
 				var inputArg string
@@ -240,8 +242,8 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 			include = env.Resolver.ResolveStringSlice("artefact", "artefact", include)
 			exclude = env.Resolver.ResolveStringSlice("exclude-artefact", "exclude-artefact", exclude)
 
-			if screenshotScale != 1 && screenshotScale != 2 {
-				return ConfigErrorf("invalid --screenshot-scale %d: expected 1 or 2", screenshotScale)
+			if err := checkScreenshotFlags(screenshots, screenshotScale, reviewMap); err != nil {
+				return err
 			}
 			// Only an explicit --artefact adds normal artefacts to a screenshot
 			// run; an artefact list in bino.toml does not.
@@ -432,8 +434,15 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				DatasetShape:             !noFactSheet,
 			}
 
+			var projectPath func(string) string
+			if overlay != nil {
+				projectPath = overlay.ProjectPath
+			}
 			execCfg := buildExecutionConfig{
 				CaptureLayoutState: layoutState,
+				ReviewMap:          reviewMap,
+				ProjectRoot:        env.ProjectRoot,
+				ProjectPath:        projectPath,
 				NumberValues:       numberValues || verifyNumbers,
 				SyncOverlay:        overlay.Sync,
 				ConfineOutput:      overlay != nil,
@@ -521,7 +530,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 			})
 
 			// Run post-build hooks
-			if err := env.HookRunner.Run(ctx, "post-build", buildHookEnv); err != nil {
+			if err := runPostBuildHook(ctx, env.HookRunner, buildHookEnv, skipPostBuild); err != nil {
 				return RuntimeError(err)
 			}
 
@@ -631,6 +640,12 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 		"Write a PNG of ReportArtefact/<name> (every page), LayoutPage/<name>, <ComponentKind>/<name>, or a bare page or report name to <out-dir>/screenshots (repeatable; without --artefact only screenshots are built)")
 	cmd.Flags().IntVar(&screenshotScale, "screenshot-scale", 1,
 		"Device scale factor for --screenshot: 1 or 2 (sharper, twice the pixels)")
+	cmd.Flags().BoolVar(&reviewMap, "review-map", false,
+		"With --screenshot: write <name>.map.json next to each PNG with the box of every component and data point on it")
+
+	cmd.Flags().BoolVar(&skipPostBuild, "skip-post-build", false,
+		"Do not run the post-build hook: the output is only looked at, not handed on")
+	_ = cmd.Flags().MarkHidden("skip-post-build") //nolint:errcheck // the flag exists
 
 	// Accept both UK and US spellings for artefact flags
 	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
@@ -1380,21 +1395,35 @@ func buildScreenshotArtefact(ctx context.Context, cfg buildScreenshotArtefactCon
 	return results, nil
 }
 
+// runPostBuildHook runs the hook that often hands the output on, by an upload
+// or a mail. A render that is only looked at skips it.
+func runPostBuildHook(ctx context.Context, runner *hooks.Runner, env hooks.HookEnv, skip bool) error {
+	if skip {
+		return nil
+	}
+	return runner.Run(ctx, "post-build", env)
+}
+
 // buildExecutionConfig holds configuration for building all artifact types.
 type buildExecutionConfig struct {
 	CaptureLayoutState bool
-	NumberValues       bool
-	VerifyNumbers      bool
-	Builder            *pipeline.Builder
-	Logger             logx.Logger
-	OutputDir          string
-	ChromePath         string
-	Debug              bool
-	NoColor            bool
-	Stdout             io.Writer
-	HookRunner         *hooks.Runner
-	HookEnv            hooks.HookEnv
-	HostService        *plugin.BinoHostServer
+	// ReviewMap writes a map next to each --screenshot PNG, with paths below
+	// ProjectRoot. ProjectPath is set with --overlay.
+	ReviewMap     bool
+	ProjectRoot   string
+	ProjectPath   func(file string) string
+	NumberValues  bool
+	VerifyNumbers bool
+	Builder       *pipeline.Builder
+	Logger        logx.Logger
+	OutputDir     string
+	ChromePath    string
+	Debug         bool
+	NoColor       bool
+	Stdout        io.Writer
+	HookRunner    *hooks.Runner
+	HookEnv       hooks.HookEnv
+	HostService   *plugin.BinoHostServer
 	// SyncOverlay, with --overlay, adds files a hook wrote to the project.
 	SyncOverlay func() error
 	// ConfineOutput, with --overlay, refuses an artefact file name that

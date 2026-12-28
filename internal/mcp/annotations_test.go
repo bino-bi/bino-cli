@@ -75,7 +75,7 @@ func TestReadOnlyServesOnlyReadTools(t *testing.T) {
 			t.Errorf("read-only server misses %s", want)
 		}
 	}
-	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state"} {
+	for _, gone := range []string{"introspect_source", "registry_search", "registry_publish_check", "build", "get_layout_state", "list_points"} {
 		if slices.Contains(names, gone) {
 			t.Errorf("read-only server lists %s", gone)
 		}

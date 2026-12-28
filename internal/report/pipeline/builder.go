@@ -390,6 +390,8 @@ type ScreenshotRenderOptions struct {
 	AllowIncompletePlugins bool
 	// OnLayoutState works as in PDFRenderOptions.
 	OnLayoutState func(snapshot []byte)
+	// OnReviewMap, when set, receives what is where on each captured image.
+	OnReviewMap func(result ScreenshotCaptureResult, reviewMap []byte)
 	// PaperViewport works as in chrome.ScreenshotOptions.
 	PaperViewport bool
 }
@@ -435,6 +437,12 @@ func (b *Builder) CaptureScreenshotsWithData(ctx context.Context, html []byte, a
 		PaperViewport:          opts.PaperViewport,
 	}
 
+	if opts.OnReviewMap != nil {
+		chromeOpts.OnReviewMap = func(r chrome.ScreenshotResult, reviewMap []byte) {
+			opts.OnReviewMap(screenshotCaptureResult(r), reviewMap)
+		}
+	}
+
 	chromeResults, screenshotErr := chrome.RenderScreenshots(ctx, chromeOpts)
 	closeErr := srv.Close()
 
@@ -448,15 +456,7 @@ func (b *Builder) CaptureScreenshotsWithData(ctx context.Context, html []byte, a
 	// Convert chrome results to our type
 	results := make([]ScreenshotCaptureResult, len(chromeResults))
 	for i, r := range chromeResults {
-		results[i] = ScreenshotCaptureResult{
-			Ref:      ScreenshotRef{Kind: r.Ref.Kind, Name: r.Ref.Name, FileBase: r.Ref.FileBase},
-			FilePath: r.FilePath,
-			Page:     r.Page,
-			PageName: r.PageName,
-			Width:    r.Width,
-			Height:   r.Height,
-			Error:    r.Error,
-		}
+		results[i] = screenshotCaptureResult(r)
 	}
 	return results, nil
 }
@@ -542,5 +542,17 @@ func (s *ephemeralServer) Close() error {
 		return err
 	case <-time.After(5 * time.Second):
 		return fmt.Errorf("server shutdown timed out")
+	}
+}
+
+func screenshotCaptureResult(r chrome.ScreenshotResult) ScreenshotCaptureResult {
+	return ScreenshotCaptureResult{
+		Ref:      ScreenshotRef{Kind: r.Ref.Kind, Name: r.Ref.Name, FileBase: r.Ref.FileBase},
+		FilePath: r.FilePath,
+		Page:     r.Page,
+		PageName: r.PageName,
+		Width:    r.Width,
+		Height:   r.Height,
+		Error:    r.Error,
 	}
 }
