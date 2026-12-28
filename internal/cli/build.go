@@ -172,6 +172,10 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				return nil
 			}
 
+			if err := checkScreenshotFlags(screenshots, screenshotScale, reviewMap); err != nil {
+				return err
+			}
+
 			logger := logx.FromContext(ctx).Channel("build")
 			startTime := time.Now()
 
@@ -242,9 +246,6 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 			include = env.Resolver.ResolveStringSlice("artefact", "artefact", include)
 			exclude = env.Resolver.ResolveStringSlice("exclude-artefact", "exclude-artefact", exclude)
 
-			if err := checkScreenshotFlags(screenshots, screenshotScale, reviewMap); err != nil {
-				return err
-			}
 			// Only an explicit --artefact adds normal artefacts to a screenshot
 			// run; an artefact list in bino.toml does not.
 			screenshotOnly := len(screenshots) > 0 && !cmd.Flags().Changed("artefact")
