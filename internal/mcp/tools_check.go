@@ -19,6 +19,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/buildlog"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/numbervalues"
@@ -236,7 +237,17 @@ func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *
 	if err != nil {
 		return "", nil, err
 	}
-	docs, err := config.LoadDirWithOptions(ctx, t.path("draft"), config.LoadOptions{Lenient: true})
+	opts, err := h.draftOptions(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	dropIgnore, err := h.lendIgnore(t.path("draft"))
+	if err != nil {
+		return "", nil, err
+	}
+	defer dropIgnore()
+	opts.Lenient = true
+	docs, err := config.LoadDirWithOptions(ctx, t.path("draft"), opts)
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()
 	}
@@ -261,7 +272,8 @@ func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *
 	if len(names) == 0 {
 		// the lenient load skips what it cannot read, this one says why
 		var problems []error
-		if _, err := config.LoadDirWithOptions(ctx, t.path("draft"), config.LoadOptions{CollectErrors: &problems}); err != nil {
+		opts.Lenient, opts.CollectErrors = false, &problems
+		if _, err := config.LoadDirWithOptions(ctx, t.path("draft"), opts); err != nil {
 			problems = append(problems, err)
 		}
 		var broken []draftDiagnostic
@@ -274,6 +286,43 @@ func (h *handlers) artefactWithDraft(ctx context.Context, files []draftFile, t *
 	}
 	artefact, err := onlyArtefact(names)
 	return artefact, nil, err
+}
+
+// draftOptions load a draft as `bino build` does: with the kinds of the plugins
+// and the [build.env] of bino.toml, where the real environment wins.
+func (h *handlers) draftOptions(ctx context.Context) (config.LoadOptions, error) {
+	var opts config.LoadOptions
+	reg, err := h.registry(ctx)
+	if err != nil {
+		return opts, err
+	}
+	if reg != nil {
+		opts.KindProvider = reg
+	}
+	// the build reports a bino.toml that cannot be read
+	if cfg, err := pathutil.LoadProjectConfig(h.root()); err == nil {
+		opts.Lookup = config.ChainLookup(config.EnvLookup(), config.MapLookup(cfg.Build.Env.Values))
+	}
+	return opts, nil
+}
+
+// lendIgnore puts the .bnignore of the project into a draft that has none,
+// because the loader reads it from the folder it loads. The returned function
+// takes it out again.
+func (h *handlers) lendIgnore(draft string) (func(), error) {
+	const name = ".bnignore"
+	file := filepath.Join(draft, name)
+	if _, err := os.Lstat(file); err == nil {
+		return func() {}, nil
+	}
+	rules, err := os.ReadFile(filepath.Join(h.root(), name))
+	if err != nil {
+		return func() {}, nil //nolint:nilerr // the loader goes on without rules it cannot read
+	}
+	if err := os.WriteFile(file, rules, 0o600); err != nil { //nolint:gosec // G703: a fixed name in our own folder
+		return nil, fmt.Errorf("write draft: %w", err)
+	}
+	return func() { os.Remove(file) }, nil //nolint:errcheck,gosec // the folder is temporary
 }
 
 // writeDraft writes the files of a draft. bino build checks the rest: the
@@ -719,6 +768,7 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 	}
 	noPoints := func(m *reviewmap.Map) bool { return m.Note != "" && len(m.Areas) == 0 }
 	oldFormat := false
+	unlisted := false // something differs or was not compared, and only a note says it
 	var notes []string
 	note := func(m *reviewmap.Map) {
 		said := m.Note
@@ -753,11 +803,13 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 			continue
 		}
 		if noPoints(old.Map) != noPoints(p.Map) {
+			unlisted = true
 			continue // one side has none to compare with, its note says why
 		}
 		numbers, repeated := diffNumbers(old.Map, p.Map)
 		out.Numbers = append(out.Numbers, numbers...)
 		if repeated > 0 {
+			unlisted = true
 			notes = append(notes, fmt.Sprintf("Page %s has %d changed data points that it shows more than once. Their numbers are not listed.", name, repeated))
 		}
 	}
@@ -773,7 +825,7 @@ func diffReviews(base, now *reviewRender) (diffBuildsOutput, error) {
 	out.Note = strings.Join(notes, " ")
 	out.TotalNumbers = len(out.Numbers)
 	out.Numbers = out.Numbers[:min(out.TotalNumbers, maxListed)]
-	out.Same = len(out.Pages) == 0 && out.TotalNumbers == 0 && !oldFormat
+	out.Same = len(out.Pages) == 0 && out.TotalNumbers == 0 && !oldFormat && !unlisted
 	return out, nil
 }
 
@@ -890,22 +942,29 @@ func diffNumbers(old, now *reviewmap.Map) (out []changedNumber, repeated int) {
 	before, oldOrder := numbers(old)
 	after, order := numbers(now)
 	distinct := func(shown []string) []string { return slices.Compact(slices.Sorted(slices.Values(shown))) }
+	// a point over the limit of the map is not in it, but it is on the page
+	allBefore, allNow := old.OmittedAreas == 0, now.OmittedAreas == 0
 	for key, both := range twice {
-		if both && !slices.Equal(distinct(before[key]), distinct(after[key])) {
+		if !both || !allBefore || !allNow {
+			continue
+		}
+		was, is := before[key], after[key]
+		if len(was) != len(is) { // shown more or less often is not a changed number
+			was, is = distinct(was), distinct(is)
+		}
+		if !slices.Equal(was, is) {
 			repeated++
 		}
 	}
-	// a point over the limit of the map is not in it, but it is on the page
-	complete := old.OmittedAreas == 0 && now.OmittedAreas == 0
 	for _, key := range order {
 		was, known := before[key]
-		if twice[key] || (!known && !complete) || slices.Equal(was, after[key]) {
+		if twice[key] || (!known && !allBefore) || slices.Equal(was, after[key]) {
 			continue
 		}
 		out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: strings.Join(was, ""), After: after[key][0]})
 	}
 	for _, key := range oldOrder {
-		if _, still := after[key]; !twice[key] && !still && complete {
+		if _, still := after[key]; !twice[key] && !still && allNow {
 			out = append(out, changedNumber{Page: now.Page, Component: key.component, Point: key.point, Before: before[key][0]})
 		}
 	}

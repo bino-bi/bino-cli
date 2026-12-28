@@ -135,7 +135,7 @@ func TestDiffReviews(t *testing.T) {
 		}
 	}
 	other := &reviewRender{Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "1", nil), area(0, "x", "900", nil))}}
-	if out, err := diffReviews(twice, other); err != nil || out.TotalNumbers != 0 || !strings.Contains(out.Note, "more than once") {
+	if out, err := diffReviews(twice, other); err != nil || out.TotalNumbers != 0 || out.Same || !strings.Contains(out.Note, "more than once") {
 		t.Errorf("a changed number got lost: %+v, %v", out, err)
 	}
 
@@ -143,15 +143,43 @@ func TestDiffReviews(t *testing.T) {
 	none := &reviewRender{ID: "none", Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5))}}
 	none.Pages[0].Map.Note = "too old"
 	for _, pair := range [][2]*reviewRender{{none, once}, {once, none}} {
-		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 0 || out.Note != "too old" {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 0 || out.Same || out.Note != "too old" {
 			t.Errorf("got %+v, %v", out, err)
 		}
 	}
-	// a point over the limit did not appear or go away, but a changed one counts
+	// as often as before, with other numbers or in another order
+	three := func(shown ...string) *reviewRender {
+		areas := make([]reviewmap.Area, 0, len(shown))
+		for _, s := range shown {
+			areas = append(areas, area(0, "x", s, nil))
+		}
+		return &reviewRender{Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), areas...)}}
+	}
+	for _, pair := range [][2]*reviewRender{{three("1", "1", "2"), three("1", "2", "2")}, {three("100", "200"), three("200", "100")}} {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.Same || !strings.Contains(out.Note, "more than once") {
+			t.Errorf("a changed number got lost: %+v, %v", out, err)
+		}
+	}
+	// the second one is over the limit, so nothing says that it changed
+	short := three("1")
+	short.Pages[0].Map.OmittedAreas = 1
+	if out, err := diffReviews(three("1", "2"), short); err != nil || strings.Contains(out.Note, "more than once") {
+		t.Errorf("got %+v, %v", out, err)
+	}
+
+	// a point that only the cut map has is new or gone for sure, one that only
+	// the whole map has is not
 	cut := &reviewRender{ID: "cut", Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "x", "2", nil), area(0, "y", "3", nil))}}
 	cut.Pages[0].Map.OmittedAreas = 1
 	for _, pair := range [][2]*reviewRender{{once, cut}, {cut, once}} {
-		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 1 || out.Numbers[0].Point.Category != "x" {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 2 {
+			t.Errorf("got %+v, %v", out, err)
+		}
+	}
+	less := &reviewRender{ID: "less", Artefact: "r", Pages: []reviewPage{page("p", image.Pt(5, 5), area(0, "y", "3", nil))}}
+	less.Pages[0].Map.OmittedAreas = 1
+	for _, pair := range [][2]*reviewRender{{once, less}, {less, once}} {
+		if out, err := diffReviews(pair[0], pair[1]); err != nil || out.TotalNumbers != 1 || out.Numbers[0].Point.Category != "y" {
 			t.Errorf("got %+v, %v", out, err)
 		}
 	}

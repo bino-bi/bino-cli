@@ -126,6 +126,33 @@ func TestRenderDraft(t *testing.T) {
 		t.Errorf("a name with a variable, and a file in an ignored folder: %+v", out)
 	}
 	draft := []map[string]any{{"path": "report.yaml", "content": report}}
+
+	// the name and the ignored folders come from the project, as in a build
+	toml := filepath.Join(dir, "bino.toml")
+	config, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := filepath.Join(dir, ".bnignore")
+	if err := os.WriteFile(toml, []byte(string(config)+"\n[build.env]\nBINO_TEST_UNSET = \"from-toml\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ignore, []byte("drafts/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out = drafted{}
+	callReview(t, cs, "render_draft", map[string]any{"files": []map[string]any{
+		{"path": "report.yaml", "content": variable}, {"path": "drafts/x.yaml", "content": renamed},
+	}}, &out)
+	if !out.Success || out.Artefact != "from-toml" {
+		t.Errorf("a name from bino.toml, and a file .bnignore excludes: %+v", out)
+	}
+	if err := os.WriteFile(toml, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ignore); err != nil {
+		t.Fatal(err)
+	}
 	out = drafted{}
 	callReview(t, cs, "render_draft", map[string]any{"artefact": "sample-report", "page": "second-page", "files": draft}, &out)
 	if !out.Success || out.Artefact != "sample-report" || len(out.Pages) != 1 || out.Pages[0].Name != "second-page" {
