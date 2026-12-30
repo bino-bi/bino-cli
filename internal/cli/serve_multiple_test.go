@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,6 +190,39 @@ func TestServeRoutes_MultipleNothingChosen(t *testing.T) {
 			wantRegions(t, server.page(t, route, url.Values{"NOTE": {""}}), "O'Brien", "Nord", "EU")
 			wantRegions(t, server.page(t, route, url.Values{"NOTE": {value}}), "Nord")
 		}
+	}
+}
+
+// TestServeRoutes_MultipleOptions chooses each option that the panel gets from a
+// DataSet, for columns that are no text. The query and the DataSet of the
+// options cast the column in the same way.
+func TestServeRoutes_MultipleOptions(t *testing.T) {
+	unsetServeValueEnv(t)
+	option := regexp.MustCompile(`"value":"([^"]*)"`)
+	for column, want := range map[string][]string{
+		"(DATE '2024-01-01' + amount::INTEGER)":     {"2024-01-02", "2024-01-03", "2024-01-06"},
+		"make_timestamp(2024, amount, 1, 8, 30, 0)": {"2024-01-01 08:30:00", "2024-02-01 08:30:00", "2024-05-01 08:30:00"},
+		"amount::DECIMAL(10,2)":                     {"1.00", "2.00", "5.00"},
+		"amount::DOUBLE":                            {"1.0", "2.0", "5.0"},
+	} {
+		manifests := serveValueQuery("SELECT * FROM sales WHERE ('' IN ('${NOTE}') OR "+column+"::VARCHAR IN ('${NOTE}'))") +
+			serveValueDoc("DataSet", "regions", "  dependencies: [sales]\n  query: SELECT "+column+"::VARCHAR AS region FROM sales ORDER BY amount")
+		server := newServeTestServer(t, writeServeValueProject(t, multipleParam("optional: true, "), "main", manifests))
+		raw, _, err := server.routes["/"](t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var options []string
+		for _, m := range option.FindAllSubmatch(raw, -1) {
+			options = append(options, string(m[1]))
+		}
+		if !slices.Equal(options, want) {
+			t.Fatalf("%s: options = %q, want %q", column, options, want)
+		}
+		for i, region := range []string{"O'Brien", "Nord", "EU"} {
+			wantRegions(t, server.page(t, "/", url.Values{"NOTE": {options[i]}}), region)
+		}
+		wantRegions(t, server.page(t, "/", url.Values{"NOTE": options[1:]}), "Nord", "EU")
 	}
 }
 

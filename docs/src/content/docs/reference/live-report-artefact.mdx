@@ -316,7 +316,7 @@ Bino knows the usual functions that run their text as a query. Do not put a refe
 
 | Place                                                                                     | Free text can be                                                                                                                                                                                |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| In single quotes: `region = '${REGION}'`                                                  | Any text. Bino doubles each `'`, so `O'Brien` finds its row. A `\` is refused in a `filter` and in the query of a DataSource.                                                                   |
+| In single quotes: `region = '${REGION}'`                                                  | Any text. Bino doubles each `'`, so `O'Brien` finds its row. A `\` is refused in a `filter` and in the query of a DataSource. In the brackets of an `IN` in a `filter`, a `"` and a line break are refused too. |
 | Without quotes: `year = ${YEAR}`                                                          | A decimal number.                                                                                                                                                                               |
 | In `"..."`, `E'...'`, `$$...$$`, a comment, or the text of a function like `query('...')` | A decimal number.                                                                                                                                                                               |
 | A query with a column like `_spec_table_filter`, which sets the filter of a component     | A decimal number, in all of the query.                                                                                                                                                          |
@@ -362,14 +362,14 @@ SELECT * FROM sales WHERE region IN ('${REGION}')
 
 With the address above it becomes `region IN ('France','Germany')`. Bino puts each value in quotes and doubles each `'` in it. `NOT IN` works too, and other strings can stand next to the reference: `IN ('Other', '${REGION}')`. The rules of this form:
 
-- The string has only the reference in it, `'${REGION}'` or `'${REGION:Germany}'` with an inline default.
+- The string has only the reference in it, `'${REGION}'` or `'${REGION:Germany}'` with an inline default. A second reference is refused also when it is empty.
 - The string stands directly in the brackets of the `IN`, with other strings, numbers and comments next to it, but no function, no operator and no subquery. A number next to it can make the database compare numbers.
 - The `IN` compares a column or another value with the list. The `IN` of a `PIVOT` or `UNPIVOT`, of `COLUMNS(...)`, of `POSITION(...)` and of a loop like `[x FOR x IN ...]` does not count.
 - The query does not set a column like `_spec_table_filter`.
 
-This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. Each other place in a query is refused, also when only one value is chosen.
+This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. A `filter` also refuses a value with a `"`, a line break, a space at its start, or a comma without a space behind it, like `a,b`. When the options have such values, filter in the query of the DataSet. Each other place in a query is refused, also when only one value is chosen.
 
-The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`.
+The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`. Give the parameter the same value as its `default`. Otherwise the panel says "No selection" while the page shows the rows of the inline default.
 
 **Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the panel says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. To show all rows instead, write:
 
@@ -378,15 +378,23 @@ SELECT * FROM sales
 WHERE ('' IN ('${REGION}') OR region IN ('${REGION}'))
 ```
 
-On a column with numbers or dates, cast the column to text for this pattern, for example `year::VARCHAR IN ('${YEAR}')`, `year::text` in PostgreSQL or `CAST(year AS CHAR)` in MySQL. PostgreSQL cannot read the empty value as a number. Without `optional: true` an empty value counts as not sent, so the default applies.
+On a column with numbers or dates, cast the column to text for this pattern, for example `year::VARCHAR IN ('${YEAR}')`, `year::text` in PostgreSQL or `CAST(year AS CHAR)` in MySQL. PostgreSQL cannot read the empty value as a number. When the options come from a DataSet, cast their column there in the same way:
+
+```sql
+SELECT DISTINCT day::VARCHAR AS day FROM sales
+```
+
+Without this cast the value of an option can be another text than the one of the query, `2024-01-03T00:00:00Z` for a date or `2` for the decimal number `2.00`, and the query finds no rows.
+
+Without `optional: true` an empty value counts as not sent, so the default applies.
 
 In the `filter` of a component a number in quotes does not match a column with numbers. Filter such a column in the query of the DataSet.
 
-**In a text** the values have a comma between them, so `value: "Sales in ${REGION}"` shows "Sales in France, Germany". `${REGION_LABEL}` has the labels of static `items` in the same way. The fields that show a text are `value`, `text`, `title`, `chartTitle`, `caption`, `label`, `description`, `footerText`, `messageText`, `markText`, `sumTitle`, `totalTitle`, `titleBusinessUnit`, `author`, `subject` and `keywords`, the `content` of an `Internationalization` and the `constants` of a DataSet. The `label` of a panel of a `SmallMultiple` takes one value only, because `${panel.label}` can be a part of a filter. So do all other fields, for example `limit`, `thereof`, `dataset`, constraints and the fields of a DataSource other than `query`.
+**In a text** the values have a comma between them, so `value: "Sales in ${REGION}"` shows "Sales in France, Germany". `${REGION_LABEL}` has the labels of static `items` in the same way. The fields that show a text are `value`, `text`, `title`, `chartTitle`, `caption`, `label`, `description`, `footerText`, `messageText`, `markText`, `sumTitle`, `totalTitle`, `titleBusinessUnit`, `author`, `subject` and `keywords`, the `content` of an `Internationalization` and the `constants` of a DataSet. Do not compare such a constant with a column: with two values it is one text, "France, Germany". The `label` of a panel of a `SmallMultiple` takes one value only, because `${panel.label}` can be a part of a filter. So do all other fields, for example `limit`, `thereof`, `dataset`, constraints and the fields of a DataSource other than `query`.
 
 **In `params`** of a page or a component write only the reference, `REGION: "${REGION}"`. All values arrive, and the rules above count where the page uses its parameter.
 
-`bino serve` does not start when a route has such a parameter in a place that does not take it. The error names each place with its file, the document and the field. `bino lint` reports the same places as [`live-artefact-invalid`](/appendix/lint-rules/#live-artefact-invalid). They look at the pages and components of the route, and at every DataSet and DataSource of the project, also those that the route does not use.
+`bino serve` does not start when a route has such a parameter in a place that does not take it. The error names each place with its file, the document and the field. `bino lint` reports the same places as [`live-artefact-invalid`](/appendix/lint-rules/#live-artefact-invalid). They look at the pages and components of the route, and at every DataSet and DataSource of the project, also those that the route does not use. The other parameters of the route have their `default` in this check, or an example value when they are required. A page or a component that only another value picks, for example with `ref: "${CHART}"`, is checked when a request picks it.
 
 ### Parameters without a request value
 
