@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -34,6 +35,9 @@ spec:
         - {name: SLOW, type: number, default: "0"}
     /sales: {title: Sales, artefact: sales, queryParams: *params}
     /broken: {title: Broken, layoutPages: broken}
+    /table: {title: Table, layoutPages: table, queryParams: *params}
+    /text: {title: Text, layoutPages: text, queryParams: *params}
+    /image: {title: Image, layoutPages: image, queryParams: *params}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: ReportArtefact
@@ -60,6 +64,31 @@ spec: {titleBusinessUnit: "Region ${REGION}", pageLayout: 1-over-2, children: *v
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
+metadata: {name: table}
+spec: {pageLayout: full, children: [&table {kind: Table, spec: {dataset: rows, scenarios: [ac1]}}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: text}
+spec: {pageLayout: split-horizontal, children: [*table, {kind: Text, spec: {selectedStyle: mono, value: A text}}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: ComponentStyle
+metadata: {name: mono}
+spec: {content: {bn-text: {fontFamily: IBM Plex Mono}}}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: image}
+spec: {pageLayout: split-horizontal, children: [*table, {kind: Image, spec: {source: "asset:logo"}}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Asset
+metadata: {name: logo}
+spec: {type: image, mediaType: image/svg+xml, source: {localPath: logo.svg}}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
 metadata: {name: broken}
 spec: {children: [{kind: Table, spec: {dataset: "$gone"}}]}
 ---
@@ -81,12 +110,15 @@ spec:
 func startServeSwap(t *testing.T, settings, manifests string) string {
 	t.Helper()
 	workdir := t.TempDir()
-	writeFiles(t, workdir, map[string]string{"main.yaml": serveSwapManifests + manifests, "bino.toml": serveToml(t) + settings})
+	writeFiles(t, workdir, map[string]string{
+		"main.yaml": serveSwapManifests + manifests, "bino.toml": serveToml(t) + settings,
+		"logo.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"/>`,
+	})
 	return startServeCommand(t, workdir)
 }
 
-// serveReportJS is the texts and the boxes of a report, also in shadow roots.
-// The boxes are relative to the report.
+// serveReportJS is the texts, the loaded images and the boxes of a report, also in
+// shadow roots. The boxes are relative to the report.
 const serveReportJS = `(report => {
 	const origin = report.getBoundingClientRect(), texts = [], boxes = [];
 	(function walk(root) {
@@ -95,6 +127,7 @@ const serveReportJS = `(report => {
 			const box = el.getBoundingClientRect();
 			boxes.push(...[box.x - origin.x, box.y - origin.y, box.width, box.height].map(n => Math.round(n * 10) / 10));
 			el.childNodes.forEach(node => { if (node.nodeType === 3 && node.data.trim()) texts.push(node.data.trim()); });
+			if (el.localName === 'img') texts.push('image of ' + el.naturalWidth + ' px');
 			if (el.shadowRoot) walk(el.shadowRoot);
 		});
 	})(report);
@@ -136,14 +169,64 @@ func waitServeLoaded(ctx context.Context, t *testing.T, path string) {
 		!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
 }
 
+// watchServeReports starts to note every state of a report that the reader sees.
+func watchServeReports(ctx context.Context, t *testing.T) {
+	t.Helper()
+	evalVoid(ctx, t, `(() => {
+		window.seen = [];
+		const cover = document.querySelector('bino-serve-shell').shadowRoot.querySelector('#frame');
+		(function look() {
+			document.querySelectorAll('bn-context').forEach(report => {
+				if (getComputedStyle(report).opacity === '0' || cover.classList.contains('shown')) return;
+				const state = JSON.stringify(`+serveReportJS+`(report));
+				if (!seen.includes(state)) seen.push(state);
+			});
+			requestAnimationFrame(look);
+		})();
+	})()`)
+}
+
+// checkSeenReports checks that the reader saw the wanted reports and no others.
+func checkSeenReports(ctx context.Context, t *testing.T, what string, want ...serveReport) {
+	t.Helper()
+	time.Sleep(700 * time.Millisecond) // the numbers of the engine come late when they change again
+	var seen []serveReport
+	for _, state := range evalJS[[]string](ctx, t, `window.seen`) {
+		var report serveReport
+		if err := json.Unmarshal([]byte(state), &report); err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, report)
+	}
+	if len(seen) != len(want) {
+		t.Errorf("%s: the reader sees %d reports, want %d:", what, len(seen), len(want))
+		for _, report := range seen {
+			t.Logf("%s\n%v", report.Texts, report.Boxes)
+		}
+		return
+	}
+	for i, want := range want {
+		if seen[i].Texts != want.Texts {
+			t.Errorf("%s: report %d has the texts\n%s\nwant\n%s", what, i+1, seen[i].Texts, want.Texts)
+		}
+		// Two fresh loads of one report can differ a bit in a chart.
+		if !slices.EqualFunc(seen[i].Boxes, want.Boxes, func(a, b float64) bool { return math.Abs(a-b) <= 1 }) {
+			t.Errorf("%s: report %d has the boxes\n%v\nwant\n%v", what, i+1, seen[i].Boxes, want.Boxes)
+		}
+	}
+}
+
+// serveFilterSeparator makes the German numbers look like 1EU234 or 1US234.
+var serveFilterSeparator = serveValueDoc("Internationalization", "de", "  code: de\n  groupSeparator: ${REGION:space}\n  content: {}")
+
 // A reader sees the old report and then the new one, nothing in between. The new
 // one is the same as after a fresh load of its address.
 func TestIntegration_ServeSwapStates(t *testing.T) {
-	separator := serveValueDoc("Internationalization", "en", "  code: en\n  groupSeparator: thin-space\n  content: {}")
 	for name, app := range map[string]struct{ settings, manifests string }{
 		"inline data":               {"", ""},
 		"data by url":               {"[serve.args]\ndata-mode = \"url\"\n", ""},
-		"separator in one language": {"", separator},
+		"separator in one language": {"", serveValueDoc("Internationalization", "en", "  code: en\n  groupSeparator: thin-space\n  content: {}")},
+		"separator of a filter":     {"", serveFilterSeparator},
 	} {
 		t.Run(name, func(t *testing.T) {
 			address := startServeSwap(t, app.settings, app.manifests)
@@ -154,47 +237,52 @@ func TestIntegration_ServeSwapStates(t *testing.T) {
 				want := openServeReport(ctx, t, address+step.to)
 				old := openServeReport(ctx, t, address+step.from)
 				evalVoid(ctx, t, late)
-				evalVoid(ctx, t, `(() => {
-					window.seen = [];
-					const cover = document.querySelector('bino-serve-shell').shadowRoot.querySelector('#frame');
-					(function look() {
-						document.querySelectorAll('bn-context').forEach(report => {
-							if (getComputedStyle(report).opacity === '0' || cover.classList.contains('shown')) return;
-							const state = JSON.stringify(`+serveReportJS+`(report));
-							if (!seen.includes(state)) seen.push(state);
-						});
-						requestAnimationFrame(look);
-					})();
-				})()`)
+				watchServeReports(ctx, t)
 				navigate(ctx, t, step.to)
 				waitServeLoaded(ctx, t, step.to)
-				time.Sleep(700 * time.Millisecond) // the numbers of the engine come late when they change again
-				var seen []serveReport
-				for _, state := range evalJS[[]string](ctx, t, `window.seen`) {
-					var report serveReport
-					if err := json.Unmarshal([]byte(state), &report); err != nil {
-						t.Fatal(err)
-					}
-					seen = append(seen, report)
-				}
-				if len(seen) != 2 {
-					t.Errorf("%s to %s: the reader sees %d reports, want 2:", step.from, step.to, len(seen))
-					for _, report := range seen {
-						t.Logf("%s\n%v", report.Texts, report.Boxes)
-					}
-					continue
-				}
-				for i, want := range []serveReport{old, want} {
-					if seen[i].Texts != want.Texts {
-						t.Errorf("%s to %s: report %d has the texts\n%s\nwant\n%s", step.from, step.to, i+1, seen[i].Texts, want.Texts)
-					}
-					// Two fresh loads of one report can differ a bit in a chart.
-					if !slices.EqualFunc(seen[i].Boxes, want.Boxes, func(a, b float64) bool { return math.Abs(a-b) <= 1 }) {
-						t.Errorf("%s to %s: report %d has the boxes\n%v\nwant\n%v", step.from, step.to, i+1, seen[i].Boxes, want.Boxes)
-					}
-				}
+				checkSeenReports(ctx, t, step.from+" to "+step.to, old, want)
 			}
 		})
+	}
+}
+
+// After a load that is cancelled while the next report waits, the reader has seen
+// only the old report. The engine draws it again with its own separator.
+func TestIntegration_ServeSwapCancelStates(t *testing.T) {
+	address := startServeSwap(t, "", serveFilterSeparator)
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	for _, to := range []string{"/?REGION=US", "/sales"} {
+		old := openServeReport(ctx, t, address+"/")
+		evalVoid(ctx, t, holdSwapJS)
+		watchServeReports(ctx, t)
+		navigate(ctx, t, to)
+		// The engine draws the old report with the separator of the next one.
+		waitTrue(ctx, t, `!!document.querySelector('.bino-next') && !`+serveReportJS+`(document.querySelector('bn-context:not(.bino-next)')).Texts.includes('1EU234')`)
+		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad()`)
+		waitServeLoaded(ctx, t, "/")
+		checkSeenReports(ctx, t, "/ to "+to, old)
+	}
+}
+
+// The next report can need files that the browser does not have yet: a font, an
+// image, and the part of the engine that draws a Text or an Image.
+func TestIntegration_ServeSwapWaitsForFiles(t *testing.T) {
+	address := startServeSwap(t, "", "")
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	if _, err := chromedp.Call(ctx, network.SetCacheDisabled, network.SetCacheDisabledParams{CacheDisabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"/text", "/image"} {
+		want := openServeReport(ctx, t, address+to)
+		old := openServeReport(ctx, t, address+"/table")
+		slowly := network.EmulateNetworkConditionsByRuleParams{MatchedNetworkConditions: []*network.Conditions{{Latency: 300, DownloadThroughput: -1, UploadThroughput: -1}}}
+		if _, err := chromedp.Call(ctx, network.EmulateNetworkConditionsByRule, slowly); err != nil {
+			t.Fatal(err)
+		}
+		watchServeReports(ctx, t)
+		navigate(ctx, t, to)
+		waitServeLoaded(ctx, t, to)
+		checkSeenReports(ctx, t, "/table to "+to, old, want)
 	}
 }
 
@@ -248,9 +336,14 @@ func TestIntegration_ServeSwapPageSize(t *testing.T) {
 			evalVoid(ctx, t, `history.back()`)
 		}
 		waitTrue(ctx, t, `!!document.querySelector('.bino-next bn-layout-page')`)
+		size("while the next report waits", screen)
 		// A change in the old report. The engine takes its paper size away.
 		evalVoid(ctx, t, `document.querySelector('bn-context:not(.bino-next)').append(document.createComment(''))`)
 		waitTrue(ctx, t, `document.querySelectorAll('style[data-bn-page-size]').length === 1`)
+		size("while the next report waits, after a change in the old one", screen)
+		if !evalJS[bool](ctx, t, `!!document.querySelector('.bino-next')`) {
+			t.Fatal("the report did not wait long enough for this test")
+		}
 	}
 	gone := `document.querySelectorAll('bn-context').length === 1 && !document.querySelector('.bino-next')`
 	hidden("/", false)

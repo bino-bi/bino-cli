@@ -555,7 +555,8 @@ class BinoServeShell extends LitElement {
     initialContextBase64 = '';
     var old = this._shownReport();
     this._oldSeparator = old && old.getAttribute('group-separator');
-    if (old && this._oldSeparator !== report.getAttribute('group-separator')) {
+    this._mustCover = !!old && this._oldSeparator !== report.getAttribute('group-separator');
+    if (this._mustCover) {
       // The engine has one group separator for the document: it would draw the
       // old report again with the new one. So the old report goes out of view
       // and gives its separator up.
@@ -565,6 +566,11 @@ class BinoServeShell extends LitElement {
     report.classList.add('bino-next');
     report.inert = true;
     this._next = report;
+    // The engine adds the paper size of this report to the document. The one of the
+    // report in view has to count until the swap.
+    this._paper = document.createElement('style');
+    this._paper.textContent = Array.from(document.querySelectorAll('style[data-bn-page-size]'), function(style) { return style.textContent; }).pop() || '';
+    report.append(this._paper);
     // Before the old report: the engine takes the paper size from the first one in the document.
     this.prepend(report);
     this._fit.rebind();
@@ -579,6 +585,7 @@ class BinoServeShell extends LitElement {
     var scrollTop = keepScroll ? outlet.scrollTop : 0;
     var oldTop = old && old.getBoundingClientRect().top;
     this._next = null;
+    this._paper.remove();
     this._removeBanners();
     next.classList.remove('bino-next');
     next.inert = false;
@@ -620,10 +627,11 @@ class BinoServeShell extends LitElement {
     this._timers.forEach(clearTimeout);
     this._loadingText = '';
     this._late = false;
+    this._mustCover = false;
     this._timers = [
       setTimeout(function() {
         self._busy = true;
-        self._covered = !samePath && self._measurePage();
+        self._covered = (!samePath || self._mustCover) && self._measurePage();
         var report = self._shownReport();
         if (report) report.classList.toggle('bino-pale', !self._covered);
       }, 100),
@@ -681,12 +689,19 @@ class BinoServeShell extends LitElement {
   }
 
   // Ends the load, and the controls go back to the page that is shown.
-  _giveUp() {
+  async _giveUp() {
     this._stopLoad();
     this._endFeedback();
     this._controlPanel.currentPath = currentPath;
     this._controlPanel.query = new URL(this._shownURL, window.location.origin).search;
     this._controlPanel.setLoading(false);
+    if (this._mustCover) {
+      // The engine draws the old report again, now with its own separator.
+      this._covered = this._measurePage();
+      await whenQuiet(this._shownReport());
+      if (this._load) return;
+      this._covered = false;
+    }
   }
 
   // Like _giveUp, and the address goes back too: Back and Forward change it before the page loads.
