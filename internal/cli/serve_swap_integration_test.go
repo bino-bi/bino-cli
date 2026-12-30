@@ -190,8 +190,9 @@ func watchServeReports(ctx context.Context, t *testing.T) {
 func checkSeenReports(ctx context.Context, t *testing.T, what string, want ...serveReport) {
 	t.Helper()
 	time.Sleep(700 * time.Millisecond) // the numbers of the engine come late when they change again
-	var seen []serveReport
-	for _, state := range evalJS[[]string](ctx, t, `window.seen`) {
+	states := evalJS[[]string](ctx, t, `window.seen`)
+	seen := make([]serveReport, 0, len(states))
+	for _, state := range states {
 		var report serveReport
 		if err := json.Unmarshal([]byte(state), &report); err != nil {
 			t.Fatal(err)
@@ -258,7 +259,7 @@ func TestIntegration_ServeSwapCancelStates(t *testing.T) {
 		navigate(ctx, t, to)
 		// The engine draws the old report with the separator of the next one.
 		waitTrue(ctx, t, `!!document.querySelector('.bino-next') && !`+serveReportJS+`(document.querySelector('bn-context:not(.bino-next)')).Texts.includes('1EU234')`)
-		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad()`)
+		evalVoid(ctx, t, releaseSwapJS+`; document.querySelector('bino-serve-shell')._cancelLoad()`)
 		waitServeLoaded(ctx, t, "/")
 		checkSeenReports(ctx, t, "/ to "+to, old)
 	}
@@ -303,11 +304,39 @@ func TestIntegration_ServeSwapStopsOlderPage(t *testing.T) {
 	}
 }
 
-// holdSwapJS keeps the next report busy, so that it waits hidden for 2 s.
-const holdSwapJS = `window.busy = setInterval(() => {
-	const el = document.querySelector('.bino-next bn-layout-page');
-	if (el) el.style.paddingTop = (window.busyStep = (window.busyStep || 0) + 1) % 2 + 'px';
-}, 10)`
+// A report that never gets quiet is shown after 2 s.
+func TestIntegration_ServeSwapBusyReport(t *testing.T) {
+	address := startServeSwap(t, "", "")
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	openServeReport(ctx, t, address+"/")
+	evalVoid(ctx, t, `(() => {
+		let step = 0, start;
+		const busy = setInterval(() => {
+			const waiting = document.querySelector('.bino-next bn-layout-page');
+			if (waiting) {
+				start ??= performance.now();
+				waiting.style.paddingTop = ++step + 'px';
+			} else if (start) {
+				window.waited = performance.now() - start;
+				clearInterval(busy);
+			}
+		}, 10);
+	})()`)
+	navigate(ctx, t, "/sales")
+	waitServeLoaded(ctx, t, "/sales")
+	waitTrue(ctx, t, `window.waited > 0`)
+	// The limit counts from the insert, a bit before the first look here.
+	if waited := evalJS[float64](ctx, t, `window.waited`); waited < 1800 || waited > 4000 {
+		t.Errorf("the report was shown after %.0f ms, want about 2000", waited)
+	}
+}
+
+// holdSwapJS stops the clock of the page, so that the next report waits hidden
+// until releaseSwapJS.
+const (
+	holdSwapJS    = `(now => { performance.now = () => now; })(performance.now())`
+	releaseSwapJS = `void delete performance.now`
+)
 
 // The paper has the size of the report that the reader sees, also after a load
 // that did not end.
@@ -342,7 +371,7 @@ func TestIntegration_ServeSwapPageSize(t *testing.T) {
 		waitTrue(ctx, t, `document.querySelectorAll('style[data-bn-page-size]').length === 1`)
 		size("while the next report waits, after a change in the old one", screen)
 		if !evalJS[bool](ctx, t, `!!document.querySelector('.bino-next')`) {
-			t.Fatal("the report did not wait long enough for this test")
+			t.Fatal("the next report does not wait any more")
 		}
 	}
 	gone := `document.querySelectorAll('bn-context').length === 1 && !document.querySelector('.bino-next')`
@@ -354,7 +383,7 @@ func TestIntegration_ServeSwapPageSize(t *testing.T) {
 	navigate(ctx, t, "/broken")
 	waitTrue(ctx, t, gone+` && !!document.querySelector('.bino-missing-params-banner')`)
 	size("after a click that fails", screen)
-	evalVoid(ctx, t, `clearInterval(window.busy)`)
+	evalVoid(ctx, t, releaseSwapJS)
 	navigate(ctx, t, "/")
 	waitServeLoaded(ctx, t, "/")
 	size("after a load that works again", paper)
@@ -408,12 +437,12 @@ func TestIntegration_ServeSwapHiddenReportHasNoFocus(t *testing.T) {
 	waitTrue(ctx, t, `!!document.querySelector('.bino-next')`)
 	hidden, shown := tabs()
 	if !evalJS[bool](ctx, t, `!!document.querySelector('.bino-next')`) {
-		t.Fatal("the report did not wait long enough for this test")
+		t.Fatal("the next report does not wait any more")
 	}
 	if hidden > 0 || shown == 0 {
 		t.Errorf("Tab went %d times into the hidden report and %d times into the one in view", hidden, shown)
 	}
-	evalVoid(ctx, t, `clearInterval(window.busy)`)
+	evalVoid(ctx, t, releaseSwapJS)
 	waitServeLoaded(ctx, t, "/?REGION=US")
 	if _, shown := tabs(); shown == 0 {
 		t.Error("Tab does not reach the new report")
