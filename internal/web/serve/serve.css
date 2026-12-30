@@ -63,6 +63,40 @@ bn-context.bino-next > *,
 bn-context.bino-old > * {
   flex-shrink: 0;
 }
+/* The paged view, see report-pages.js. On paper all pages stand below each other. */
+@media screen {
+  bn-context.bino-paged {
+    position: relative;
+    flex: 1;
+    min-height: 260px;
+    justify-content: center;
+    padding: 32px 24px 82px; /* the pager stands at the bottom */
+    overflow: hidden;
+    overflow: clip; /* a link to a #place cannot scroll it */
+  }
+  bn-context.bino-paged:is(.bino-next, .bino-old) {
+    position: absolute;
+    height: 100%;
+  }
+  bn-context.bino-paged > bn-layout-page:not(.bino-current) {
+    position: absolute;
+    visibility: hidden;
+  }
+  .bino-not-printed {
+    display: none;
+  }
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  bn-context.bino-paged[data-turned] > .bino-current {
+    animation: bino-turn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  bn-context[data-turned="back"] {
+    --bino-turn: -28px;
+  }
+}
+@keyframes bino-turn {
+  from { opacity: 0; translate: var(--bino-turn, 28px); }
+}
 /* Fit-to-width: serve-app.js sets --bino-fit-* inline per page. transform
    doesn't shrink the layout box, so negative margins reclaim the excess. */
 bn-layout-page {
@@ -80,6 +114,9 @@ bn-layout-page {
   bn-context {
     gap: 14px;
     padding: 12px;
+  }
+  bn-context.bino-paged {
+    padding: 14px 12px 76px;
   }
 }
 /* Missing params banner (light DOM, shown in content area) */
@@ -167,6 +204,15 @@ bn-layout-page {
   bn-context.bino-next,
   bn-context.bino-old {
     display: none;
+  }
+  bn-layout-page.bino-waits {
+    display: none;
+  }
+  /* on a sheet of its own in front of the pages that are ready */
+  .bino-not-printed:not(:empty) {
+    padding: 2cm;
+    font-size: 14pt;
+    break-after: page;
   }
   bn-layout-page {
     zoom: var(--bino-print-zoom);

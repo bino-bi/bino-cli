@@ -4,7 +4,8 @@
  * Report pages (bn-layout-page) are fixed-size boxes (e.g. 1024px XGA). The
  * scaler measures each page and writes --bino-fit-scale/-w/-h as inline
  * custom properties; serve.css applies the transform + margin compensation.
- * Scale is capped at 1 (no upscaling - pinch-zoom covers that).
+ * Scale is capped at 1 (no upscaling - pinch-zoom covers that). In the paged
+ * view a page fits the height too, and gets up to 1.2 times its size.
  *
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
@@ -37,12 +38,15 @@ export function createFitScaler(outlet) {
     var cs = getComputedStyle(ctx);
     var avail = ctx.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     if (avail <= 0) return;
+    var isPaged = ctx.classList.contains('bino-paged');
+    var availHeight = ctx.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     var pages = ctx.querySelectorAll(':scope > bn-layout-page');
     pages.forEach(function(page) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
-      page.style.setProperty('--bino-fit-scale', String(Math.min(1, avail / pw)));
+      var fit = isPaged ? Math.max(0.2, Math.min(1.2, avail / pw, availHeight / ph)) : Math.min(1, avail / pw);
+      page.style.setProperty('--bino-fit-scale', String(fit));
       page.style.setProperty('--bino-fit-w', pw + 'px');
       page.style.setProperty('--bino-fit-h', ph + 'px');
       // The paper has the size of the first page. A little less, so that rounding does not add a sheet.
@@ -56,12 +60,13 @@ export function createFitScaler(outlet) {
   outletObserver.observe(outlet);
 
   // Pages are sized late by engine hydration (0 -> 1024px), so observe them too.
+  // In the paged view a message above the report takes some of its height.
   var pageObserver = new ResizeObserver(schedule);
 
   function rebind() {
     pageObserver.disconnect();
-    document.querySelectorAll('bn-context > bn-layout-page').forEach(function(page) {
-      pageObserver.observe(page);
+    document.querySelectorAll('bn-context > bn-layout-page, bn-context.bino-paged').forEach(function(el) {
+      pageObserver.observe(el);
     });
     apply(); // now, so that no frame shows the report in another size
   }

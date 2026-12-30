@@ -13,5 +13,9 @@ export var icons = {
   down: icon(svg`<path d="M6 9.5l6 6 6-6"/>`),
   check: icon(svg`<path d="M5 12.5l4.5 4.5L19 7.5"/>`),
   less: icon(svg`<path d="M5.5 12h13"/>`),
+  previous: icon(svg`<path d="M14.5 5l-7 7 7 7"/>`),
+  next: icon(svg`<path d="M9.5 5l7 7-7 7"/>`),
+  fluent: icon(svg`<path d="M5 4h14v6H5zM5 14h14v6H5z"/>`),
+  paged: icon(svg`<path d="M5 4h14v16H5z"/>`),
   more: icon(svg`<path d="M5.5 12h13M12 5.5v13"/>`),
 };
