@@ -1,0 +1,704 @@
+//go:build integration
+
+package cli
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
+)
+
+// sidebarServer serves the routes of the sidebar tests. The report is the value of
+// REGION, CITY, STORE, COUNT and NOTE that the server used, and a link to /detail.
+type sidebarServer struct {
+	*httptest.Server
+	artefact config.LiveArtefact
+
+	mu      sync.Mutex
+	fixed   string   // what a proxy sends as X-Bino-Fixed-Params
+	hold    bool     // a request of the shell waits until the client stops it
+	asked   []string // the requests of the shell: the address, and "stopped" after it
+	askedAt time.Time
+}
+
+func startSidebarServer(t *testing.T, shell config.ShellSpec) *sidebarServer {
+	t.Helper()
+	items := func(values ...string) *config.LiveQueryParamOptions {
+		options := &config.LiveQueryParamOptions{}
+		for _, value := range values {
+			options.Items = append(options.Items, config.LiveQueryParamOptionItem{Value: value})
+		}
+		return options
+	}
+	three, storeB := "3", "Store B"
+	cities := items("Berlin", "Bremen", "Dresden", "Erfurt", "Hamburg", "Kiel", "Köln", "Mainz")
+	stores := items("Store A", "Store B", "Store C", "Store D", "Store E", "Store F", "Store G", "Store H")
+	region := config.LiveQueryParamSpec{Name: "REGION", Label: "Region", Type: "select", Multiple: true, Optional: true, Options: items("North", "South", "West", "Export")}
+	params := []config.LiveQueryParamSpec{
+		region,
+		{Name: "CITY", Label: "City", Type: "select", Multiple: true, Optional: true, Options: cities},
+		{Name: "STORE", Label: "Store", Type: "select", Default: &storeB, Options: stores},
+		{Name: "COUNT", Label: "Count", Type: "number", Default: &three, Options: &config.LiveQueryParamOptions{Min: f64(1), Max: f64(5)}},
+		{Name: "NOTE", Label: "Note", Optional: true},
+		{Name: "SPAN", Label: "Span", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(9)}},
+	}
+	routes := map[string]config.LiveRouteSpec{
+		"/start":  {Title: "Start", QueryParams: params},
+		"/detail": {Title: "Detail", Group: "Details", QueryParams: []config.LiveQueryParamSpec{region, {Name: "NOTE", Optional: true}}},
+		"/plain":  {Title: "Plain", QueryParams: nil},
+		"/zoom":   {Title: "Zoom", Group: "Details"},
+		"/form":   {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "YEAR", Label: "Year", Type: "select", Options: items("2025", "2026")}}},
+		"/de":     {Title: "Übersicht", Language: "de", QueryParams: params},
+	}
+	srv := &sidebarServer{artefact: config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "Sales", Shell: shell, Routes: routes}}}
+	srv.artefact.Document.RouteOrder = []string{"/start", "/detail", "/plain", "/zoom", "/form", "/de"}
+	if _, err := serve.BuildShell(&srv.artefact, nil); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	for path, route := range routes {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			srv.mu.Lock()
+			fixedParams, hold := srv.fixed, srv.hold
+			isShell := r.Header.Get("X-Requested-With") != ""
+			if isShell {
+				srv.asked = append(srv.asked, r.URL.String())
+				srv.askedAt = time.Now()
+			}
+			srv.mu.Unlock()
+			if isShell && hold {
+				<-r.Context().Done()
+				srv.mu.Lock()
+				defer srv.mu.Unlock()
+				srv.asked = append(srv.asked, r.URL.String()+" stopped")
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
+			fixed := serve.FixedParams(route, []string{fixedParams}, got.Params)
+			frame := serve.WithStyles([]byte(strings.Replace(string(shellFrame()), "<html>", `<html lang="`+cmp.Or(route.Language, "en")+`">`, 1)))
+			if !got.IsValid() {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(serve.BuildMissingParamsHTML(srv.artefact, path, route, r.URL.RawQuery, fixed, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
+				return
+			}
+			var values []string
+			for _, name := range []string{"REGION", "CITY", "STORE", "COUNT", "NOTE"} {
+				values = append(values, strings.ReplaceAll(got.Params[name], "\x00", "+"))
+			}
+			contextHTML := `<bn-context><p id="r">` + html.EscapeString(strings.Join(values, "|")) + `</p><a href="/detail">all</a> <a href="/detail?REGION=West">West</a></bn-context>`
+			_, _ = w.Write(serve.BuildHTML(frame, []byte(contextHTML), srv.artefact, path, route, r.URL.RawQuery, fixed, serve.DatasetOptions{}, time.Time{}, ""))
+		})
+	}
+	srv.Server = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (s *sidebarServer) set(change func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change()
+}
+
+// requests returns what the shell has asked for, as soon as there are atLeast.
+func (s *sidebarServer) requests(atLeast int) []string {
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		asked := slices.Clone(s.asked)
+		s.mu.Unlock()
+		if len(asked) >= atLeast || time.Now().After(deadline) {
+			return asked
+		}
+	}
+}
+
+func openSidebar(t *testing.T, address string, width int64) context.Context {
+	t.Helper()
+	ctx, _ := a11yBrowser(t, address, width)
+	waitTrue(ctx, t, serveStartedJS)
+	return ctx
+}
+
+// waitSidebar waits until the page at the address is loaded.
+func waitSidebar(ctx context.Context, t *testing.T, address string) {
+	t.Helper()
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		got = evalJS[string](ctx, t, `decodeURIComponent(location.pathname + location.search) + (`+loadedJS+` ? '' : ' (loading)')`)
+		if got == address {
+			return
+		}
+	}
+	t.Fatalf("the page is %s, want %s", got, address)
+}
+
+const (
+	chipsJS     = serveShellJS + `.querySelector('bino-chips').shadowRoot`
+	chipTextsJS = `[...` + chipsJS + `.querySelectorAll('li')].map(li => li.textContent.trim() + (li.querySelector('button') ? '' : ' (stays)')).join(', ')`
+)
+
+func checkText(ctx context.Context, t *testing.T, what, js, want string) {
+	t.Helper()
+	if got := evalJS[string](ctx, t, js); got != want {
+		t.Errorf("%s:\n got %s\nwant %s", what, got, want)
+	}
+}
+
+// The menu has the order of the manifest, and a group stands where its first
+// route stands. Without a header the title of the artefact is there.
+func TestIntegration_ServeSidebarMenu(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start?NOTE=n&CITY=Kiel", 1300)
+	const menuTextJS = `[...` + menuJS + `.querySelectorAll('h2, a')].map(el => el.matches('h2') ? '[' + el.textContent + ']' :
+		(el.getAttribute('aria-current') === 'page' ? '*' : '') + el.querySelector('.title').textContent + ' ' + el.getAttribute('href')).join('\n')`
+	checkText(ctx, t, "menu", menuTextJS, "*Start /start?CITY=Kiel&NOTE=n\n[Details]\nDetail /detail?NOTE=n\nZoom /zoom\nPlain /plain\nForm /form\nÜbersicht /de?CITY=Kiel&NOTE=n")
+	checkText(ctx, t, "header", serveShellJS+`.querySelector('#head bino-markup').shadowRoot.textContent.trim()`, "Sales")
+	if evalJS[bool](ctx, t, serveShellJS+`.querySelector('#footer').offsetHeight > 0`) {
+		t.Error("there is a footer without a text")
+	}
+
+	// The marker glides to the new entry.
+	const marker = menuJS + `.querySelector('#marker')`
+	const atActive = `((a, b) => Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1 && a.width > 200)(` + marker + `.getBoundingClientRect(), ` + menuJS + `.querySelector('[aria-current]').getBoundingClientRect())`
+	waitTrue(ctx, t, atActive)
+	checkText(ctx, t, "time of the marker", `getComputedStyle(`+marker+`).transitionDuration`, "0.26s, 0.26s, 0.26s, 0.26s")
+	evalVoid(ctx, t, `(async () => {
+		const marker = `+marker+`, from = marker.getBoundingClientRect().top;
+		`+clickRouteJS("Zoom")+`
+		await new Promise(r => setTimeout(r, 60));
+		window.between = marker.getBoundingClientRect().top - from;
+	})()`)
+	waitSidebar(ctx, t, "/zoom")
+	waitTrue(ctx, t, atActive)
+	whole := evalJS[float64](ctx, t, marker+`.getBoundingClientRect().top - `+menuJS+`.querySelector('a').getBoundingClientRect().top`)
+	if between := evalJS[float64](ctx, t, `window.between`); between <= 0 || between >= whole {
+		t.Errorf("60 ms after the click the marker has moved %.0f px, want a part of %.0f px", between, whole)
+	}
+	checkText(ctx, t, "title in the bar", serveShellJS+`.querySelector('h1').textContent`, "Zoom")
+}
+
+// A link in the report takes the filters along too. Its own value counts more.
+func TestIntegration_ServeSidebarKeepsFilters(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North&REGION=South&NOTE=n&COUNT=4", 1300)
+	click := func(link string) {
+		t.Helper()
+		evalVoid(ctx, t, `[...document.querySelectorAll('bn-context a')].find(a => a.textContent === '`+link+`').click()`)
+	}
+	click("all")
+	waitSidebar(ctx, t, "/detail?REGION=North&REGION=South&NOTE=n")
+	click("West")
+	waitSidebar(ctx, t, "/detail?REGION=West")
+	evalVoid(ctx, t, `history.go(-2)`)
+	waitSidebar(ctx, t, "/start?REGION=North&REGION=South&NOTE=n&COUNT=4")
+	click("West")
+	waitSidebar(ctx, t, "/detail?NOTE=n&REGION=West")
+	checkText(ctx, t, "chips", chipTextsJS, "West, NOTE: n")
+	evalVoid(ctx, t, clickRouteJS("Plain"))
+	waitSidebar(ctx, t, "/plain")
+	if evalJS[bool](ctx, t, filtersJS+`.offsetHeight > 0 || `+serveShellJS+`.querySelector('bino-chips').offsetHeight > 0`) {
+		t.Error("a route without parameters shows filters")
+	}
+}
+
+// The theme is for the shell. A report looks the same with each one.
+func TestIntegration_ServeSidebarTheme(t *testing.T) {
+	const look = `(el => (style => ['color', 'backgroundColor', 'fontFamily', 'fontSize', 'lineHeight', 'colorScheme', 'letterSpacing'].map(name => style[name]).join(' | '))(getComputedStyle(el)))`
+	report := make([]string, 0, 2)
+	for _, tt := range []struct {
+		theme                       config.ShellTheme
+		side, text, canvas, pressed string
+	}{
+		{config.ShellTheme{}, "rgb(255, 255, 255)", "rgb(17, 22, 26)", "rgb(238, 242, 243)", "rgb(11, 114, 126) rgb(255, 255, 255)"},
+		{config.ShellTheme{Accent: "#ffd400", Background: "#101418", Text: "#f4f6f7", Canvas: "#20262b"},
+			"rgb(16, 20, 24)", "rgb(244, 246, 247)", "rgb(32, 38, 43)", "rgb(255, 212, 0) rgb(17, 22, 26)"},
+	} {
+		srv := startSidebarServer(t, config.ShellSpec{Theme: tt.theme})
+		ctx := openSidebar(t, srv.URL+"/start?REGION=North", 1300)
+		waitTrue(ctx, t, `!!document.querySelector('#r')`)
+		report = append(report, evalJS[string](ctx, t, `['bn-context', '#r', 'bn-context a'].map(s => `+look+`(document.querySelector(s))).join('\n')`))
+		for _, check := range [][3]string{
+			{"sidebar", `getComputedStyle(` + serveShellJS + `.querySelector('#side')).backgroundColor`, tt.side},
+			{"bar", `getComputedStyle(` + serveShellJS + `.querySelector('#bar')).backgroundColor`, tt.side},
+			{"text", `getComputedStyle(` + menuJS + `.querySelector('a')).color`, tt.text},
+			{"canvas", `getComputedStyle(document.querySelector('bino-serve-shell')).backgroundColor`, tt.canvas},
+			{"pressed button", `(style => style.backgroundColor + ' ' + style.color)(getComputedStyle(` + filterJS("REGION") + `.querySelector('[aria-pressed=true]')))`, tt.pressed},
+			{"status line", `getComputedStyle(` + statusJS + `.querySelector('p')).color`, "rgb(255, 255, 255)"},
+		} {
+			checkText(ctx, t, check[0], check[1], check[2])
+		}
+	}
+	if report[0] != report[1] {
+		t.Errorf("the theme changes the report:\n%s\nand\n%s", report[0], report[1])
+	}
+}
+
+// Few options are buttons. A longer list is a button that opens a menu with a
+// search field, here used by keyboard only.
+func TestIntegration_ServeSidebarPicker(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start", 1300)
+	button := func(name string) string { return filterJS(name) + `.querySelector('.picker')` }
+	popup := func(name string) string { return filterJS(name) + `.querySelector('.popup')` }
+	texts := func(name string) string {
+		return `[` + button(name) + `.textContent.trim(), ` + button(name) + `.ariaExpanded, [...` + popup(name) + `?.querySelectorAll('li') || []].map(li =>
+			(li.querySelector(':checked, [aria-pressed=true]') ? '*' : '') + li.textContent.trim()).join(' ')].join(' | ')`
+	}
+	focus := func(name string) string {
+		return `(el => el === ` + button(name) + ` ? 'button' : el.type === 'search' ? 'search' : el.value || el.tagName)(` + deepActive + `)`
+	}
+	checkText(ctx, t, "nothing chosen", texts("CITY"), "City: No selection | false | ")
+	checkText(ctx, t, "count as buttons", filterJS("REGION")+`.querySelector('.side').textContent`, "No selection")
+
+	evalVoid(ctx, t, button("CITY")+`.focus()`)
+	pressKey(ctx, t, kb.Enter)
+	waitTrue(ctx, t, focus("CITY")+` === 'search'`)
+	checkText(ctx, t, "opened", texts("CITY"), "City: No selection | true | Berlin Bremen Dresden Erfurt Hamburg Kiel Köln Mainz")
+	pressKey(ctx, t, "B")
+	pressKey(ctx, t, "r")
+	checkText(ctx, t, "searched", texts("CITY"), "City: No selection | true | Bremen")
+	pressKey(ctx, t, kb.Backspace)
+	checkText(ctx, t, "searched for b", texts("CITY"), "City: No selection | true | Berlin Bremen Hamburg")
+	pressKey(ctx, t, kb.ArrowDown)
+	pressKey(ctx, t, " ")
+	pressKey(ctx, t, kb.ArrowDown)
+	pressKey(ctx, t, kb.ArrowDown)
+	pressKey(ctx, t, " ")
+	// The list stays open while the page loads and after it.
+	waitSidebar(ctx, t, "/start?CITY=Berlin&CITY=Hamburg")
+	checkText(ctx, t, "two chosen", texts("CITY"), "City: 2 | true | *Berlin Bremen *Hamburg")
+	checkText(ctx, t, "focus", focus("CITY"), "Hamburg")
+	checkText(ctx, t, "report", `document.querySelector('#r').textContent`, "|Berlin+Hamburg|Store B|3|")
+	pressKey(ctx, t, kb.Escape)
+	checkText(ctx, t, "closed", texts("CITY"), "City: 2 | false | ")
+	checkText(ctx, t, "focus after Escape", focus("CITY"), "button")
+
+	// One value: a pick closes the list. Enter in the search picks the first one.
+	evalVoid(ctx, t, button("STORE")+`.focus()`)
+	pressKey(ctx, t, " ")
+	waitTrue(ctx, t, focus("STORE")+` === 'search'`)
+	checkText(ctx, t, "one value", texts("STORE"), "Store: Store B | true | Store A *Store B Store C Store D Store E Store F Store G Store H")
+	for _, key := range "e d" {
+		pressKey(ctx, t, string(key))
+	}
+	// As a real keyboard does it: the button gets the focus while the key is down,
+	// and must not take it as a click.
+	for _, event := range []input.DispatchKeyEventParams{{Type: input.DispatchKeyEventTypeRawKeyDown}, {Type: kb.KeyChar, Text: "\r"}, {Type: kb.KeyUp}} {
+		event.Key, event.Code, event.WindowsVirtualKeyCode = "Enter", "Enter", 13
+		if _, err := chromedp.Call(ctx, input.DispatchKeyEvent, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitSidebar(ctx, t, "/start?CITY=Berlin&CITY=Hamburg&STORE=Store+D")
+	checkText(ctx, t, "one value picked", texts("STORE"), "Store: Store D | false | ")
+	checkText(ctx, t, "focus after the pick", focus("STORE"), "button")
+
+	// A click outside closes it, a search without a result says so.
+	evalVoid(ctx, t, button("STORE")+`.click()`)
+	waitTrue(ctx, t, focus("STORE")+` === 'search'`)
+	pressKey(ctx, t, "x")
+	checkText(ctx, t, "no result", popup("STORE")+`.querySelector('[role=status]').textContent`, "Nothing found")
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(900, 600)); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, `!`+popup("STORE"))
+}
+
+// More than one value: the page waits 0.4 s for the next tick.
+func TestIntegration_ServeSidebarTicks(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start", 1300)
+	tick := func(value string) time.Time {
+		t.Helper()
+		evalVoid(ctx, t, pickJS("REGION", value))
+		return time.Now()
+	}
+	tick("North")
+	time.Sleep(200 * time.Millisecond)
+	tick("South")
+	time.Sleep(200 * time.Millisecond)
+	last := tick("West")
+	checkText(ctx, t, "count", filterJS("REGION")+`.querySelector('.side').textContent`, "3 chosen")
+	waitSidebar(ctx, t, "/start?REGION=North&REGION=South&REGION=West")
+	if got := srv.requests(1); len(got) != 1 {
+		t.Errorf("requests = %q, want one", got)
+	}
+	var wait time.Duration
+	srv.set(func() { wait = srv.askedAt.Sub(last) })
+	if wait < 350*time.Millisecond || wait > time.Second {
+		t.Errorf("the request came %s after the last tick, want 0.4 s", wait)
+	}
+
+	// Taken back in time, there is nothing to load.
+	tick("North")
+	tick("North")
+	waitTrue(ctx, t, loadedJS)
+	time.Sleep(600 * time.Millisecond)
+	if got := srv.requests(1); len(got) != 1 {
+		t.Errorf("requests after a tick that was taken back = %q, want no new one", got)
+	}
+
+	// A newer tick stops the request of the older one.
+	srv.set(func() { srv.hold, srv.asked = true, nil })
+	tick("South")
+	srv.requests(1)
+	tick("West")
+	want := []string{"/start?REGION=North&REGION=West", "/start?REGION=North&REGION=West stopped", "/start?REGION=North"}
+	if got := srv.requests(3); !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+// Each of the other filters applies by itself, without a button for it.
+func TestIntegration_ServeSidebarApplies(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start", 1300)
+	click := func(js string) {
+		t.Helper()
+		at := evalJS[[]float64](ctx, t, `(b => [b.left + b.width / 2, b.top + b.height / 2])(`+js+`.getBoundingClientRect())`)
+		if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The buttons of a number. At the end of its range one of them is off.
+	more := filterJS("COUNT") + `.querySelector('[aria-label="Count: more"]')`
+	click(more)
+	waitSidebar(ctx, t, "/start?COUNT=4")
+	click(more)
+	waitSidebar(ctx, t, "/start?COUNT=5")
+	if !evalJS[bool](ctx, t, more+`.disabled`) {
+		t.Error("the button goes on after the maximum")
+	}
+	// Enter in a number and in a text.
+	evalVoid(ctx, t, controlJS("COUNT")+`.select()`)
+	pressKey(ctx, t, "2")
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/start?COUNT=2")
+	click(controlJS("NOTE"))
+	pressKey(ctx, t, "a")
+	time.Sleep(300 * time.Millisecond)
+	waitSidebar(ctx, t, "/start?COUNT=2") // still typing
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a")
+	// Leaving the field sends it too, also by a click in the menu.
+	pressKey(ctx, t, "b")
+	click(menuJS + `.querySelectorAll('a')[1]`)
+	waitSidebar(ctx, t, "/detail?NOTE=ab")
+	evalVoid(ctx, t, `history.back()`)
+	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a")
+	// A slider moves with the arrow keys.
+	evalVoid(ctx, t, controlJS("SPAN_max")+`.focus()`)
+	pressKey(ctx, t, kb.ArrowLeft)
+	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a&SPAN=0&SPAN_max=8")
+	checkText(ctx, t, "label of the sliders", filterJS("SPAN")+`.querySelector('.side').textContent`, "0 to 8")
+}
+
+// A filter that the host fixed shows the value of the page, and not the one of
+// the address.
+func TestIntegration_ServeSidebarFixedFilter(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	srv.fixed = " REGION ,COUNT,,UNKNOWN"
+	ctx := openSidebar(t, srv.URL+"/start?REGION=South&REGION=North&COUNT=4&NOTE=a", 1300)
+	locked := func(name string) string {
+		return `(root => root.querySelector('.locked')?.textContent.trim() + ' ' + root.querySelectorAll('button, input').length + ' ' + !!root.querySelector('.locked svg'))(` + filterJS(name) + `)`
+	}
+	checkText(ctx, t, "REGION", locked("REGION"), "North, South (cannot be changed here) 0 true")
+	checkText(ctx, t, "COUNT", locked("COUNT"), "4 (cannot be changed here) 0 true")
+	checkText(ctx, t, "NOTE", locked("NOTE"), "undefined 1 false")
+	checkText(ctx, t, "chips", chipTextsJS, "Note: a")
+
+	// The proxy sends other values than the address says.
+	evalVoid(ctx, t, `window.fetch = (fetch => (url, options) => fetch(url.replace('COUNT=4', 'COUNT=1').replace('REGION=South&', ''), options))(window.fetch)`)
+	evalVoid(ctx, t, typeJS("NOTE", "b")+sendJS("NOTE"))
+	waitSidebar(ctx, t, "/start?REGION=South&REGION=North&COUNT=4&NOTE=b")
+	checkText(ctx, t, "REGION of the server", locked("REGION"), "North (cannot be changed here) 0 true")
+	checkText(ctx, t, "COUNT of the server", locked("COUNT"), "1 (cannot be changed here) 0 true")
+
+	// Reset leaves them.
+	evalVoid(ctx, t, resetJS)
+	waitSidebar(ctx, t, "/start?REGION=South&REGION=North&COUNT=4")
+	if evalJS[bool](ctx, t, `!!`+chipsJS+`.querySelector('button')`) {
+		t.Error("Reset shows without a filter that can go back")
+	}
+	// Without the header the reader can change them.
+	srv.set(func() { srv.fixed = "" })
+	evalVoid(ctx, t, typeJS("NOTE", "c")+sendJS("NOTE"))
+	waitSidebar(ctx, t, "/start?REGION=South&REGION=North&COUNT=4&NOTE=c")
+	checkText(ctx, t, "without the header", locked("REGION"), "undefined 4 false")
+	// A fixed value that is missing does not come from the reader.
+	srv.set(func() { srv.fixed = "YEAR" })
+	evalVoid(ctx, t, clickRouteJS("Form"))
+	waitSidebar(ctx, t, "/form")
+	checkText(ctx, t, "YEAR", locked("YEAR"), "No selection (cannot be changed here) 0 true")
+}
+
+// The active filters stand in the bar, each with a button that takes it away.
+func TestIntegration_ServeSidebarChips(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North&REGION=South&STORE=Store+D&COUNT=3&SPAN=2&SPAN_max=5", 1300)
+	checkText(ctx, t, "chips", chipTextsJS, "North, South, Store D, Span: 2 to 5") // COUNT has its default
+	const names = `[...` + chipsJS + `.querySelectorAll('li button')].map(b => b.ariaLabel).join(', ')`
+	checkText(ctx, t, "names", names, "Remove Region: North, Remove Region: South, Remove Store: Store D, Remove Span: 2 to 5")
+
+	evalVoid(ctx, t, chipsJS+`.querySelector('li button').focus()`)
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/start?REGION=South&STORE=Store+D&COUNT=3&SPAN=2&SPAN_max=5")
+	checkText(ctx, t, "focus after one is gone", `(`+deepActive+`).ariaLabel`, "Remove Region: South")
+	pressKey(ctx, t, " ")
+	waitSidebar(ctx, t, "/start?STORE=Store+D&COUNT=3&SPAN=2&SPAN_max=5")
+	evalVoid(ctx, t, chipsJS+`.querySelector('[aria-label="Remove Span: 2 to 5"]').click()`)
+	waitSidebar(ctx, t, "/start?STORE=Store+D&COUNT=3")
+	// Reset is there and below the filters. The focus stays in the page when it goes.
+	evalVoid(ctx, t, filtersJS+`.shadowRoot.querySelector('.link').focus()`)
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/start")
+	checkText(ctx, t, "chips after Reset", chipTextsJS, "")
+	checkText(ctx, t, "focus after Reset", `(`+deepActive+`).tagName`, "H1")
+	evalVoid(ctx, t, `history.back()`)
+	waitSidebar(ctx, t, "/start?STORE=Store+D&COUNT=3")
+
+	// A page that needs a value has no button to take it away.
+	evalVoid(ctx, t, clickRouteJS("Form")+`void 0`)
+	waitSidebar(ctx, t, "/form")
+	evalVoid(ctx, t, pickJS("YEAR", "2026"))
+	waitSidebar(ctx, t, "/form?YEAR=2026")
+	checkText(ctx, t, "chips of a required value", chipTextsJS, "2026 (stays)")
+}
+
+// The options of a DataSet that failed.
+func TestIntegration_ServeSidebarOptionsFailed(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx := openSidebar(t, srv.URL+"/failed?REGION=XX&REGION=EU", 1300)
+	checkText(ctx, t, "text", `(root => root.getElementById(root.getElementById('param-REGION').getAttribute('aria-describedby')).textContent)(`+filterJS("REGION")+`)`, "Options could not be loaded.")
+	checkText(ctx, t, "value", filterTextsJS, "[XX + EU]")
+}
+
+// The folded sidebar has the first letters of each route, with its title next to
+// them. The browser keeps it folded.
+func TestIntegration_ServeSidebarFolded(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North&REGION=South&COUNT=5", 1300)
+	const width = `Math.round(` + serveShellJS + `.querySelector('#side').getBoundingClientRect().width)`
+	const visible = `['#head bino-markup', 'bino-menu', 'bino-filters', '#open-filters', '#footer'].filter(s => ` + serveShellJS + `.querySelector(s).offsetHeight > 0).join(' ')`
+	fold := serveShellJS + `.querySelector('#fold')`
+	if got := evalJS[int](ctx, t, width); got != 272 {
+		t.Errorf("sidebar is %d px wide, want 272", got)
+	}
+	checkText(ctx, t, "parts", visible, "#head bino-markup bino-menu bino-filters #footer")
+	evalVoid(ctx, t, fold+`.click()`)
+	waitTrue(ctx, t, width+` === 64`)
+	checkText(ctx, t, "folded parts", visible, "bino-menu #open-filters")
+	checkText(ctx, t, "state", fold+`.ariaExpanded + ' ' + `+fold+`.ariaLabel`, "false Open the sidebar")
+	checkText(ctx, t, "letters", `[...`+menuJS+`.querySelectorAll('.initials')].map(i => i.offsetHeight > 0 && i.textContent).join(' ')`, "St De Zo Pl Fo Üb")
+
+	evalVoid(ctx, t, menuJS+`.querySelectorAll('a')[2].focus()`)
+	waitTrue(ctx, t, `(tip => tip?.textContent === 'Zoom' && tip.getBoundingClientRect().left > 64)(`+menuJS+`.querySelector('#tip'))`)
+	pressKey(ctx, t, kb.Escape)
+	waitTrue(ctx, t, `!`+menuJS+`.querySelector('#tip')`)
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/zoom")
+
+	if err := chromedp.Do(ctx, chromedp.Navigate(srv.URL+"/start?REGION=North&REGION=South&COUNT=5")); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, serveStartedJS)
+	if got := evalJS[int](ctx, t, width); got != 64 {
+		t.Errorf("after a reload the sidebar is %d px wide, want 64", got)
+	}
+	open := serveShellJS + `.querySelector('#open-filters button')`
+	checkText(ctx, t, "button of the filters", open+`.ariaLabel + ' ' + `+open+`.textContent.trim()`, "Open the filters, 2 active 2")
+	evalVoid(ctx, t, open+`.click()`)
+	waitTrue(ctx, t, width+` === 272 && `+filtersJS+`.offsetHeight > 0`)
+	checkText(ctx, t, "focus", `(`+deepActive+`).id`, "fold")
+}
+
+// On a phone the menu and the filters are in a sheet.
+func TestIntegration_ServeSidebarPhone(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North", 390)
+	const isOpen = `(side => !side.inert && side.getAttribute('role') === 'dialog' && Math.round(side.getBoundingClientRect().left) === 0)(` + serveShellJS + `.querySelector('#side'))`
+	const isClosed = `(side => side.inert && side.getBoundingClientRect().right <= 0 && getComputedStyle(side).visibility === 'hidden')(` + serveShellJS + `.querySelector('#side'))`
+	openButton := serveShellJS + `.querySelector('#open-sheet')`
+	open := func() {
+		t.Helper()
+		evalVoid(ctx, t, openButton+`.focus()`)
+		pressKey(ctx, t, kb.Enter)
+		waitTrue(ctx, t, isOpen+` && (`+deepActive+`).id === 'close'`)
+	}
+	waitTrue(ctx, t, isClosed)
+	checkText(ctx, t, "bar", `['#open-sheet', 'h1', 'bino-chips', '#fold'].filter(s => `+serveShellJS+`.querySelector(s).offsetHeight > 0).join(' ')`, "#open-sheet h1 bino-chips")
+
+	open()
+	if !evalJS[bool](ctx, t, serveShellJS+`.querySelector('#content').inert && `+serveShellJS+`.querySelector('#bar').inert && `+openButton+`.ariaExpanded === 'true'`) {
+		t.Error("the page behind the sheet can be used")
+	}
+	pressKey(ctx, t, kb.Escape)
+	waitTrue(ctx, t, isClosed+` && (`+deepActive+`).id === 'open-sheet'`)
+
+	// The sheet stays for the next filter, and goes with a click in the menu.
+	open()
+	evalVoid(ctx, t, pickJS("REGION", "South"))
+	waitSidebar(ctx, t, "/start?REGION=North&REGION=South")
+	waitTrue(ctx, t, isOpen)
+	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	waitTrue(ctx, t, `(b => !!b && b.left >= 0 && b.right <= 390 && b.bottom <= 800 && b.height > 200)(`+filterJS("CITY")+`.querySelector('.popup')?.getBoundingClientRect())`)
+	pressKey(ctx, t, kb.Escape) // only the list
+	waitTrue(ctx, t, isOpen+` && !`+filterJS("CITY")+`.querySelector('.popup')`)
+	evalVoid(ctx, t, clickRouteJS("Form"))
+	waitSidebar(ctx, t, "/form")
+	waitTrue(ctx, t, isClosed)
+
+	// A form that is filled in becomes a report, so the sheet goes.
+	open()
+	evalVoid(ctx, t, pickJS("YEAR", "2026"))
+	waitSidebar(ctx, t, "/form?YEAR=2026")
+	waitTrue(ctx, t, isClosed)
+
+	open()
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(370, 400)); err != nil { // next to the sheet
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, isClosed)
+
+	// Many chips scroll in their own row, the page does not get wider.
+	navigate(ctx, t, "/start?REGION=North&REGION=South&REGION=West&REGION=Export&CITY=Berlin&CITY=Bremen&CITY=Dresden&STORE=Store+D&COUNT=5")
+	waitTrue(ctx, t, loadedJS+` && `+chipsJS+`.querySelectorAll('li').length === 9`)
+	if evalJS[bool](ctx, t, `document.documentElement.scrollWidth > 390 || `+serveShellJS+`.querySelector('.link, bino-chips').getBoundingClientRect().right > 390`) {
+		t.Error("the page is wider than the screen")
+	}
+	// A wide window has the sidebar again, without a sheet.
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1300, 800)); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, `(side => !side.inert && !side.hasAttribute('role') && side.getBoundingClientRect().left === 0)(`+serveShellJS+`.querySelector('#side'))`)
+}
+
+// The texts have the language of the route.
+func TestIntegration_ServeSidebarLanguage(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	srv.fixed = "NOTE"
+	ctx := openSidebar(t, srv.URL+"/start?CITY=Kiel&COUNT=5&SPAN=1&SPAN_max=5", 1300)
+	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	const allTexts = `(function texts(root) {
+		return [...root.querySelectorAll('*')].flatMap(el => el.matches('style, script, bn-context *, .title, .initials') ? [] : [
+			el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder'),
+			...[...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()),
+			...(el.shadowRoot ? texts(el.shadowRoot) : [])]).filter(Boolean);
+	})(document.body).filter((text, i, all) => /\p{L}{2}/u.test(text) && all.indexOf(text) === i).sort().join('\n')`
+	names := []string{"Berlin", "Bremen", "City", "Count", "Details", "Dresden", "Erfurt", "Export", "Hamburg", "Kiel", "Köln", "Mainz", "North", "Note", "Region", "Sales", "South", "Span", "Store", "Store B", "West"}
+	check := func(lang string, want ...string) {
+		t.Helper()
+		want = append(want, names...)
+		slices.Sort(want)
+		checkText(ctx, t, "language", `document.documentElement.lang`, lang)
+		checkText(ctx, t, "texts in "+lang, allTexts, strings.Join(want, "\n"))
+	}
+	check("en", "Menu and filters", "Fold the sidebar", "Close", "Pages", "Filters", "Open the filters", "Open the filters, 3 active", "Open menu and filters",
+		"No selection", "Search", "Count: less", "Count: more", "1 to 5", "Span minimum", "Span maximum", "empty", "cannot be changed here",
+		"Reset all filters", "Active filters", "Count: 5", "Span: 1 to 5", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5", "Reset", "Start")
+	evalVoid(ctx, t, clickRouteJS("Übersicht"))
+	waitTrue(ctx, t, `location.pathname === '/de' && `+loadedJS)
+	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	check("de", "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Seiten", "Filter", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen",
+		"Keine Auswahl", "Suchen", "Count: weniger", "Count: mehr", "1 bis 5", "Span Minimum", "Span Maximum", "leer", "hier nicht änderbar",
+		"Alle Filter zurücksetzen", "Aktive Filter", "Count: 5", "Span: 1 bis 5", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen", "Zurücksetzen", "Übersicht")
+
+	// The messages and the steps of a load.
+	evalVoid(ctx, t, typeJS("COUNT", "9")+sendJS("COUNT"))
+	waitTrue(ctx, t, `document.querySelector('.bino-missing-text')?.textContent.replace(/\s+/g, ' ').trim() === 'Dieser Wert ist nicht möglich Count: „9“ ist nicht erlaubt. Bitte eine Zahl von 1 bis 5 eingeben.'`)
+	srv.set(func() { srv.hold = true })
+	evalVoid(ctx, t, typeJS("COUNT", "2")+sendJS("COUNT"))
+	waitTrue(ctx, t, statusJS+`.textContent.replace(/\s+/g, ' ').trim() === 'Lädt Übersicht. Das dauert länger als sonst. Abbrechen'`)
+}
+
+// Tab reaches every control, and the reader sees where the focus is. Each one is
+// large enough to hit.
+func TestIntegration_ServeSidebarKeyboard(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "[Help](https://example.com)"})
+	for _, width := range []int64{1300, 390} {
+		ctx := openSidebar(t, srv.URL+"/start?REGION=North", width)
+		if width < 1024 {
+			evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click()`)
+			waitTrue(ctx, t, `(`+deepActive+`).id === 'close'`)
+		}
+		var got []string
+		for i := range 40 {
+			if i > 0 || width > 1024 { // the sheet starts with the focus on its button
+				pressKey(ctx, t, kb.Tab)
+			}
+			stop := evalJS[string](ctx, t, `(el => {
+				if (el === document.body || el.closest('bn-context')) return '';
+				const box = (el.type === 'checkbox' ? el.closest('label') : el).getBoundingClientRect(), ring = getComputedStyle(el, el.type === 'range' ? '::-webkit-slider-thumb' : null);
+				return [el.ariaLabel || el.id || el.querySelector('.title')?.textContent || el.textContent.trim(),
+					box.width < 24 || box.height < 24 ? 'only ' + box.width + ' x ' + box.height : '',
+					el.type !== 'range' && (ring.outlineStyle === 'none' || parseFloat(ring.outlineWidth) < 2) ? 'no focus ring' : ''].filter(Boolean).join(', ');
+			})(`+deepActive+`)`)
+			if stop == "" {
+				break
+			}
+			got = append(got, stop)
+		}
+		want := []string{"Fold the sidebar", "Start", "Detail", "Zoom", "Plain", "Form", "Übersicht", "North", "South", "West", "Export",
+			"param-CITY", "param-STORE", "param-COUNT", "param-NOTE", "Span minimum", "Span maximum", "Reset all filters", "Help"}
+		if width < 1024 {
+			want[0] = "Close"
+		} else {
+			want = append(want, "Remove Region: North", "Reset")
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%d px: stops\n%s\nwant\n%s", width, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// Nothing glides for a reader who does not want it.
+func TestIntegration_ServeSidebarReducedMotion(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{})
+	ctx := openSidebar(t, srv.URL+"/start", 390)
+	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	moving := evalJS[string](ctx, t, fmt.Sprintf(`[%s, %s, %s, %s].map(el => (s => [s.transitionDuration, s.animationName].join(' '))(getComputedStyle(el))).join(' | ')`,
+		menuJS+`.querySelector('#marker')`, serveShellJS+`.querySelector('#side')`, serveShellJS+`.querySelector('#scrim')`, filterJS("CITY")+`.querySelector('.popup')`))
+	if strings.Contains(moving, "0.") || strings.Contains(moving, "grow") {
+		t.Errorf("movements: %s, want none", moving)
+	}
+}
+
+// Only the report is printed, also while the next one loads.
+func TestIntegration_ServeSidebarPrint(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North", 390)
+	srv.set(func() { srv.hold = true })
+	evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click(); `+pickJS("REGION", "South"))
+	const visible = `['#side', '#bar', '#frame', '#progress', '#scrim', 'bino-status', '#outlet'].filter(s => ` + serveShellJS + `.querySelector(s)?.offsetHeight > 0).join(' ')`
+	waitTrue(ctx, t, `!!`+statusJS+`.querySelector('p').textContent`)
+	checkText(ctx, t, "on the screen", visible, "#side #bar #frame #progress #scrim bino-status #outlet")
+	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Media: "print"}); err != nil {
+		t.Fatal(err)
+	}
+	checkText(ctx, t, "on paper", visible, "#outlet")
+}
