@@ -165,8 +165,7 @@ func openServeReport(ctx context.Context, t *testing.T, address string) serveRep
 // waitServeLoaded waits until the page at path is there and the old one is gone.
 func waitServeLoaded(ctx context.Context, t *testing.T, path string) {
 	t.Helper()
-	waitTrue(ctx, t, `location.pathname + location.search === '`+path+`' && document.querySelectorAll('bn-context').length === 1 &&
-		!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
+	waitTrue(ctx, t, `location.pathname + location.search === '`+path+`' && document.querySelectorAll('bn-context').length === 1 && `+loadedJS)
 }
 
 // watchServeReports starts to note every state of a report that the reader sees.

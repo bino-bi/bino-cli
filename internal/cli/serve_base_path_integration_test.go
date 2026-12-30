@@ -109,6 +109,17 @@ func TestIntegration_ServeBasePathBrowser(t *testing.T) {
 	writeFiles(t, workdir, map[string]string{
 		"bino.toml": serveToml(t) + "[serve.args]\nbase-path = \"/dash\"\ndata-mode = \"url\"\n",
 		"logo.svg":  `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`,
+		// The header and the footer have an image that no report has.
+		"main.yaml": strings.Replace(serveLinksManifests, "  pwa:\n", `  shell:
+    header: "![Mark](asset:mark) [All regions](/regions)"
+    footer: "[Help](https://example.com/help)"
+  pwa:
+`, 1) + `---
+apiVersion: bino.bi/v1alpha1
+kind: Asset
+metadata: {name: mark}
+spec: {type: image, mediaType: image/svg+xml, source: {localPath: ./logo.svg}}
+`,
 	})
 	app, err := url.Parse(startServeCommand(t, workdir))
 	if err != nil {
@@ -140,20 +151,27 @@ func TestIntegration_ServeBasePathBrowser(t *testing.T) {
 
 			clickRoute(ctx, t, "Regions")
 			waitPage(ctx, t, "/dash/regions", "Regions | Dash", "", "")
-			evalVoid(ctx, t, `(() => {
-				const root = `+panelJS+`.shadowRoot;
-				root.querySelector('#param-REGION').value = 'US';
-				root.querySelector('.apply-btn').click();
-			})()`)
+			evalVoid(ctx, t, typeJS("REGION", "US")+sendJS("REGION"))
 			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
 			// The address changes before the page is loaded.
-			const loadedJS = `!` + panelJS + `.shadowRoot.querySelector('.apply-btn').disabled`
 			evalVoid(ctx, t, `history.back()`)
 			waitPage(ctx, t, "/dash/regions", "Regions | Dash", "", "")
 			waitTrue(ctx, t, loadedJS)
 			evalVoid(ctx, t, `history.forward()`)
 			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
 			waitTrue(ctx, t, loadedJS)
+
+			// The header and the footer.
+			markup := func(place string) string {
+				return serveShellJS + `.querySelector('` + place + `').shadowRoot`
+			}
+			waitTrue(ctx, t, markup("#head bino-markup")+`.querySelector('img').naturalWidth > 0`)
+			evalVoid(ctx, t, `window.sameTab = true; `+markup("#head bino-markup")+`.querySelector('a').click()`)
+			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
+			waitTrue(ctx, t, loadedJS)
+			if got := evalJS[string](ctx, t, `(a => [a.href, a.target, a.rel, window.sameTab].join(' '))(`+markup("#footer")+`.querySelector('a'))`); got != "https://example.com/help _blank noopener true" {
+				t.Errorf("link in the footer = %q", got)
+			}
 
 			waitTrue(ctx, t, drawnJS)
 			evalVoid(ctx, t, `[...`+textJS+`.querySelectorAll('a')].find(a => a.textContent === 'Quarter').click()`)
@@ -193,7 +211,7 @@ func TestIntegration_ServeBasePathBrowser(t *testing.T) {
 			for _, path := range []string{
 				"/dash/__bino/data/dataset/rows", "/dash/__bino/data/datasource/sales",
 				"/dash/__bino/static/fonts/ibm-plex-mono-latin-400-normal.woff2",
-				"/dash/assets/files/logo", "/dash/assets/files/@acme/kit/logo", "/dash/sw.js",
+				"/dash/assets/files/logo", "/dash/assets/files/@acme/kit/logo", "/dash/assets/files/mark", "/dash/sw.js",
 			} {
 				if asked[path] == 0 {
 					t.Errorf("the browser did not ask for %s", path)

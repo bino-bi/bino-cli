@@ -56,7 +56,7 @@ func themeStyle(theme config.ShellTheme) string {
 		scheme = "dark"
 	}
 	return fmt.Sprintf("<style>:root { --bino-shell-accent: %s; --bino-shell-background: %s; --bino-shell-text: %s; --bino-shell-canvas: %s; "+
-		"--bino-shell-on-accent: %s; --bino-shell-focus: %s; --bino-shell-scheme: %s; }</style>\n",
+		"--bino-shell-on-accent: %s; --bino-shell-focus: %s; --bino-shell-scheme: %s; --bino-shell-soft: color-mix(in srgb, %[1]s 14%%, %[2]s); }</style>\n",
 		theme.Accent, theme.Background, theme.Text, theme.Canvas, onAccent, focus, scheme)
 }
 

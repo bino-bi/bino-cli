@@ -1,0 +1,485 @@
+import { LitElement, html, css, nothing } from 'lit';
+import { live } from 'lit/directives/live.js';
+import { icons } from '../icons.js';
+import { describe, hasSliders, itemsOf, labelOf, positions } from '../filter-state.js';
+import { base } from './base.js';
+import { pickerStyles } from './bino-picker.js';
+
+// More options, or longer ones, are a list with a search field.
+var maxButtons = 6;
+var maxButtonLength = 20;
+
+/**
+ * bino-filter: the control for one parameter of the route. It sends bino-change
+ * with the new values as soon as the reader has set them.
+ */
+class BinoFilter extends LitElement {
+  static properties = {
+    param: { type: Object },
+    // values and max: what the page uses. refused: the answer of the server to
+    // them. missing: the page needs a value. fixed: the reader cannot change it.
+    state: { type: Object },
+    epoch: { type: Number }, // a new one is a new page: what is typed goes away
+    texts: { type: Object },
+    _halfTyped: { state: true }, // the reader left a field that has no full value
+  };
+
+  static styles = [base, pickerStyles, css`
+    :host {
+      display: block;
+    }
+    .label {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      margin-bottom: 6px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .label > :first-child {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .label .side {
+      flex: none;
+      margin-left: auto;
+      font-weight: 400;
+      color: var(--bino-shell-muted);
+    }
+    .note {
+      margin: 6px 0 0;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--bino-shell-muted);
+    }
+    .label + .note {
+      margin: -2px 0 6px;
+    }
+    .note.error, .required {
+      color: var(--bino-shell-error);
+    }
+    .locked {
+      display: flex;
+      gap: 8px;
+      margin: 0;
+      font-size: 14px;
+      color: var(--bino-shell-muted);
+    }
+    .locked span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pills button {
+      min-height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--bino-shell-line);
+      border-radius: 99px;
+      transition: background-color 0.12s, color 0.12s, transform 0.12s;
+    }
+    .pills button:hover {
+      border-color: var(--bino-shell-muted);
+    }
+    .pills button:active {
+      transform: scale(0.95);
+    }
+    .pills button[aria-pressed="true"] {
+      border-color: var(--bino-shell-accent);
+      background: var(--bino-shell-accent);
+      color: var(--bino-shell-on-accent);
+      font-weight: 600;
+    }
+    .segments {
+      position: relative;
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      padding: 2px;
+      border: 1px solid var(--bino-shell-line);
+      border-radius: 9px;
+    }
+    .segments button {
+      position: relative;
+      min-height: 32px;
+      padding: 0 8px;
+      border-radius: 7px;
+      white-space: nowrap;
+      transition: color 0.18s;
+    }
+    .segments button[aria-pressed="true"] {
+      color: var(--bino-shell-on-accent);
+      font-weight: 600;
+    }
+    .segments .marker {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      left: calc(2px + (100% - 4px) * var(--at) / var(--count));
+      width: calc((100% - 4px) / var(--count));
+      border-radius: 7px;
+      background: var(--bino-shell-accent);
+      transition: left var(--bino-shell-glide);
+    }
+    .field {
+      width: 100%;
+      min-width: 0;
+      min-height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--bino-shell-control);
+      border-radius: 9px;
+      background: var(--bino-shell-background);
+    }
+    .field[aria-invalid="true"] {
+      border-color: var(--bino-shell-error);
+    }
+    .field::placeholder {
+      color: var(--bino-shell-muted);
+      opacity: 1;
+    }
+    .fields {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    input[type="number"] {
+      appearance: textfield;
+    }
+    input[type="number"]::-webkit-outer-spin-button,
+    input[type="number"]::-webkit-inner-spin-button {
+      appearance: none;
+      margin: 0;
+    }
+    .fields .icon-button {
+      width: 36px;
+      height: 36px;
+      border: 1px solid var(--bino-shell-control);
+    }
+    .sliders {
+      position: relative;
+      isolation: isolate;
+      height: 28px;
+    }
+    .sliders::before, .sliders::after {
+      content: '';
+      position: absolute;
+      top: 11px;
+      height: 6px;
+      border-radius: 3px;
+      left: 0;
+      right: 0;
+      background: var(--bino-shell-line);
+    }
+    .sliders::after {
+      left: var(--from);
+      right: var(--rest);
+      background: var(--bino-shell-accent);
+    }
+    .sliders input {
+      position: absolute;
+      z-index: 1;
+      inset: 2px 0;
+      width: 100%;
+      height: 24px;
+      margin: 0;
+      appearance: none;
+      background: transparent;
+      pointer-events: none;
+    }
+    /* With both at the end only the first one can move. */
+    .sliders input.above {
+      z-index: 2;
+    }
+    .sliders input::-webkit-slider-thumb {
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border: 4px solid transparent;
+      border-radius: 50%;
+      background: var(--bino-shell-accent) padding-box;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    .sliders input::-moz-range-thumb {
+      box-sizing: border-box;
+      width: 24px;
+      height: 24px;
+      border: 4px solid transparent;
+      border-radius: 50%;
+      background: var(--bino-shell-accent) padding-box;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    .sliders input:focus-visible {
+      outline: none;
+    }
+    .sliders input:focus-visible::-webkit-slider-thumb {
+      outline: 2px solid var(--bino-shell-focus);
+    }
+    .sliders input:focus-visible::-moz-range-thumb {
+      outline: 2px solid var(--bino-shell-focus);
+    }
+    @media (pointer: coarse) {
+      .field {
+        min-height: 44px;
+        font-size: 16px; /* with a smaller one iOS zooms into the page */
+      }
+      .pills button, .segments button {
+        min-height: 44px;
+      }
+      .fields .icon-button {
+        width: 44px;
+        height: 44px;
+      }
+    }
+  `];
+
+  constructor() {
+    super();
+    this._typed = new Map(); // by the name of the field: not sent yet
+    this._halfTyped = false;
+  }
+
+  willUpdate(changed) {
+    if (!changed.has('epoch')) return;
+    this._typed.clear();
+    this._halfTyped = false;
+    // The value of a half typed number or date is '', so live() does not see it.
+    this.renderRoot.querySelectorAll('input').forEach(function(input) {
+      if (input.validity.badInput) input.value = '';
+    });
+    this.renderRoot.querySelector('bino-picker')?.close();
+  }
+
+  render() {
+    var { param, state, texts } = this;
+    var id = 'param-' + param.name;
+    var isTyping = this._typed.size > 0;
+    var error = this._halfTyped ? texts.badValue
+      : isTyping ? ''
+      : state.refused ? state.refused.reason
+      : state.missing ? texts.badValue : '';
+    var describedBy = [param.description ? id + '-desc' : '', param.optionsFailed ? id + '-options' : '', error ? id + '-error' : '']
+      .filter(Boolean).join(' ') || nothing;
+    var control = { id: id, label: labelOf(param), describedBy: describedBy, invalid: !!error };
+    return html`
+      ${state.fixed ? this._renderLocked(control) : this._renderControl(control)}
+      ${param.optionsFailed ? html`<p class="note error" id="${id}-options">${texts.optionsFailed}</p>` : ''}
+      ${error ? html`<p class="note error" id="${id}-error">${error}</p>` : ''}
+    `;
+  }
+
+  // forId: the field of the label, else a group of buttons takes its name from it.
+  _renderLabel({ id, label }, side, forId) {
+    var name = html`${label}${this.param.required && !this.state.fixed ? html`<span class="required" aria-hidden="true">*</span>` : ''}`;
+    return html`
+      <div class="label">
+        ${forId ? html`<label for=${forId}>${name}</label>` : html`<span id="${id}-label">${name}</span>`}
+        ${side ? html`<span class="side">${side}</span>` : ''}
+      </div>
+      ${this._renderDescription(id)}`;
+  }
+
+  _renderDescription(id) {
+    return this.param.description ? html`<p class="note" id="${id}-desc">${this.param.description}</p>` : '';
+  }
+
+  _renderLocked(control) {
+    var { param, state, texts } = this;
+    return html`
+      ${this._renderLabel(control)}
+      <p class="locked" id=${control.id}>${icons.lock}<span>${describe(param, state.values, state.max, texts)} (${texts.locked})</span></p>`;
+  }
+
+  _renderControl(control) {
+    var { param, state } = this;
+    var options = param.options || {};
+    switch (param.type) {
+      case 'select':
+        return this._renderSelect(control);
+      case 'number_range':
+        return hasSliders(param) ? this._renderSliders(control) : this._renderRange(control, options);
+      case 'number':
+        return html`
+          ${this._renderLabel(control, '', control.id)}
+          <div class="fields">
+            ${this._renderStep(control, -1, options.min)}
+            ${this._renderField(control, 'number', param.name, state.values[0], options)}
+            ${this._renderStep(control, 1, options.max)}
+          </div>`;
+      default: {
+        var type = param.type === 'date' ? 'date' : param.type === 'date_time' ? 'datetime-local' : 'text';
+        return html`
+          ${this._renderLabel(control, '', control.id)}
+          ${this._renderField(control, type, param.name, state.values[0], options)}`;
+      }
+    }
+  }
+
+  _renderField(control, type, name, value, options) {
+    // live: the reader changes the field too, and lit skips a value that it set before.
+    return html`<input type=${type} class="field" id=${control.id} name=${name} aria-label=${control.name || nothing}
+      .value=${live(this._typed.get(name) ?? (value || ''))}
+      placeholder=${this.param.default ?? ''} min=${options.min ?? nothing} max=${options.max ?? nothing} step=${options.step ?? nothing}
+      aria-required=${this.param.required && name === this.param.name ? 'true' : nothing} aria-invalid=${control.invalid ? 'true' : 'false'}
+      aria-describedby=${control.describedBy} autocomplete="off"
+      @input=${this._onType} @change=${(e) => this._send(e.target, false)} @blur=${(e) => this._send(e.target, true)} @keydown=${this._onKeydown}>`;
+  }
+
+  // The arrow keys in the field do the same.
+  _renderStep({ label }, direction, end) {
+    var { param, state, texts } = this;
+    var value = parseFloat(this._typed.get(param.name) ?? state.values[0]);
+    return html`<button type="button" class="icon-button" tabindex="-1" aria-label="${label}: ${direction < 0 ? texts.less : texts.more}"
+      ?disabled=${end !== undefined && value * direction >= end * direction} @click=${() => this._onStep(direction)}>
+      ${direction < 0 ? icons.less : icons.more}</button>`;
+  }
+
+  _renderRange(control, options) {
+    var { param, state, texts } = this;
+    // The server names the refused end, or both as "5 to 3".
+    var badMax = control.invalid && !!state.refused && state.refused.value !== state.values[0];
+    var badMin = control.invalid && !(badMax && state.refused.value === state.max);
+    var end = (id, name, invalid) => ({ ...control, id: id, name: control.label + ' ' + name, invalid: invalid });
+    return html`
+      ${this._renderLabel(control, '', control.id)}
+      <div class="fields">
+        ${this._renderField(end(control.id, texts.minimum, badMin), 'number', param.name, state.values[0], options)}
+        <span>${texts.to}</span>
+        ${this._renderField(end(control.id + '-max', texts.maximum, badMax), 'number', param.name + '_max', state.max, options)}
+      </div>`;
+  }
+
+  _renderSliders(control) {
+    var { param, state, texts } = this;
+    var { min, max, step } = param.options;
+    var [from, to] = positions(param, this._typed.get(param.name) ?? state.values[0], this._typed.get(param.name + '_max') ?? state.max);
+    var part = value => (max > min ? (value - min) / (max - min) * 100 : 0);
+    // lit sets in this order: a value before min and max is cut to the browser default of 0 to 100.
+    var slider = (id, name, value, end, isAbove) => html`
+      <input type="range" id=${id} name=${name} class=${isAbove ? 'above' : ''} aria-label="${control.label} ${end}"
+        min=${min} max=${max} step=${step ?? 1} .value=${live(String(value))}
+        aria-describedby=${control.describedBy} @input=${this._onSlide} @change=${this._onSlid}>`;
+    return html`
+      ${this._renderLabel(control, texts.number(String(from)) + ' ' + texts.to + ' ' + texts.number(String(to)), control.id)}
+      <div class="sliders" style="--from: ${part(from)}%; --rest: ${100 - part(to)}%">
+        ${slider(control.id, param.name, from, texts.minimum, part(from) > 50)}
+        ${slider(control.id + '-max', param.name + '_max', to, texts.maximum, false)}
+      </div>`;
+  }
+
+  _renderSelect(control) {
+    var { param, state, texts } = this;
+    var items = itemsOf(param, state.values, texts);
+    var isNone = !state.values.length;
+    var none = param.required && !param.multiple ? texts.choose : describe(param, [], '', texts);
+    var isChosen = item => (isNone ? item.value === '' : state.values.includes(item.value));
+    if (items.length <= maxButtons && items.every(item => item.label.length <= maxButtonLength)) {
+      var length = Math.max(0, ...items.map(item => item.label.length));
+      // Equal parts of one row, when the longest text fits into its part.
+      var inRow = !param.multiple && items.length > 1 && items.length * (length * 8 + 20) <= 236;
+      var at = items.findIndex(isChosen);
+      return html`
+        ${this._renderLabel(control, isNone && at < 0 ? none : param.multiple ? texts.chosen(state.values.length) : '')}
+        <div id=${control.id} class=${inRow ? 'segments' : 'pills'} role="group" aria-labelledby="${control.id}-label" aria-describedby=${control.describedBy}
+          style="--count: ${items.length}; --at: ${at}">
+          ${inRow && at >= 0 ? html`<span class="marker"></span>` : ''}
+          ${items.map(item => html`<button type="button" value=${item.value} aria-pressed=${isChosen(item) ? 'true' : 'false'}
+            @click=${() => this._onPick(item.value, true)}>${item.label}</button>`)}
+        </div>`;
+    }
+    if (this._canBeNone() && !param.multiple && !items.some(item => item.value === '')) items.unshift({ value: '', label: texts.none });
+    return html`
+      ${this._renderDescription(control.id)}
+      <bino-picker .buttonId=${control.id} .label=${control.label} .required=${!!param.required}
+        .text=${isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts)}
+        .items=${items} .values=${isNone ? [''] : state.values} .multiple=${!!param.multiple} .describedBy=${control.describedBy === nothing ? '' : control.describedBy}
+        .texts=${texts} @pick=${(e) => this._onPick(e.detail)}></bino-picker>`;
+  }
+
+  // Without a value the page has none, and not the default.
+  _canBeNone() {
+    return !this.param.required && !this.param.default;
+  }
+
+  _onPick(value, isButton) {
+    var { param, state, texts } = this;
+    var others = state.values.filter(other => other !== value);
+    var isChosen = others.length < state.values.length;
+    var values;
+    if (param.multiple) {
+      // In the order of the list, so that the same choice has one address.
+      values = itemsOf(param, isChosen ? others : others.concat(value), texts).map(item => item.value)
+        .filter(item => (item === value ? !isChosen : others.includes(item)));
+    } else {
+      if (isChosen && !(isButton && this._canBeNone())) return;
+      values = isChosen || !value ? [] : [value];
+    }
+    // Nothing is chosen. Without an empty value in the address the default counts.
+    if (!values.length && param.allowEmpty && (param.multiple || param.default)) values = [''];
+    this.state = { ...state, values: values.filter(Boolean), refused: null };
+    this._change({ [param.name]: values }, param.multiple ? 400 : 0);
+  }
+
+  _onType(e) {
+    this._typed.set(e.target.name, e.target.value);
+    this._halfTyped = false;
+    this.requestUpdate();
+  }
+
+  _onKeydown(e) {
+    if (e.key === 'Enter' && !e.isComposing) this._send(e.target, true);
+  }
+
+  // isDone: the reader pressed Enter or left the field. Before that a date can
+  // be without its day, or in the year 2 on the way to 2026.
+  _send(input, isDone) {
+    var { name, value, type, validity } = input;
+    if (!this._typed.has(name) && !validity.badInput) return;
+    if (validity.badInput) {
+      this._halfTyped = isDone;
+      return;
+    }
+    if (!isDone && type.startsWith('date') && value && value < '1000') return;
+    this._typed.delete(name);
+    this.requestUpdate();
+    value = value.trim();
+    var shown = (name === this.param.name ? this.state.values[0] : this.state.max) || '';
+    if (value !== shown) this._change({ [name]: value ? [value] : null }, 0);
+  }
+
+  _onStep(direction) {
+    var input = this.renderRoot.getElementById('param-' + this.param.name);
+    if (direction < 0) input.stepDown();
+    else input.stepUp();
+    this._typed.set(input.name, input.value);
+    this._send(input, true);
+  }
+
+  _onSlide(e) {
+    var [min, max] = this.renderRoot.querySelectorAll('.sliders input');
+    if (parseFloat(min.value) > parseFloat(max.value)) {
+      if (e.target === min) min.value = max.value;
+      else max.value = min.value;
+    }
+    this._typed.set(min.name, min.value);
+    this._typed.set(max.name, max.value);
+    this.requestUpdate();
+  }
+
+  _onSlid() {
+    var changes = Object.fromEntries(Array.from(this._typed, ([name, value]) => [name, [value]]));
+    this._typed.clear();
+    this._change(changes, 0);
+  }
+
+  // wait: the reader may go on, so the page loads after this time in ms.
+  _change(changes, wait) {
+    this.dispatchEvent(new CustomEvent('bino-change', { detail: { changes: changes, wait: wait }, bubbles: true, composed: true }));
+  }
+}
+
+customElements.define('bino-filter', BinoFilter);

@@ -62,13 +62,13 @@ func serveOldThenNew(t *testing.T) (address string, update func()) {
 			switch {
 			case path == "/broken":
 				status = http.StatusInternalServerError
-				page = serve.BuildErrorHTML(artefact, path, route, r.URL.RawQuery, serve.PageError{Status: status, ID: "1a2b3c4d"}, "v1")
+				page = serve.BuildErrorHTML(artefact, path, route, r.URL.RawQuery, nil, serve.PageError{Status: status, ID: "1a2b3c4d"}, "v1")
 			case !got.IsValid():
 				status = http.StatusBadRequest
-				page = serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, "v1")
+				page = serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, nil, got.MissingNames, got.Invalid, serve.DatasetOptions{}, "v1")
 			default:
 				page = serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">`+route.Title+" "+got.Params["REGION"]+`</p></bn-context>`),
-					artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}, "v1")
+					artefact, path, route, r.URL.RawQuery, nil, serve.DatasetOptions{}, time.Time{}, "v1")
 			}
 			if !updated.Load() {
 				page = serveVersionRe.ReplaceAll([]byte(strings.ReplaceAll(string(page), web.VersionQuery(), "")), nil)
@@ -101,7 +101,10 @@ func openOldServe(t *testing.T, address string) context.Context {
 	return ctx
 }
 
-const serveIsNewJS = `!!document.querySelector('bino-serve-shell').shadowRoot.querySelector('#loading')`
+const (
+	serveIsNewJS = `!!document.querySelector('bino-serve-shell').shadowRoot.querySelector('bino-menu')`
+	oldPanelJS   = serveShellJS + `.querySelector('bino-control-panel').shadowRoot`
+)
 
 // The worker of v0.138.1 answers the web files from its cache by address. The
 // new page has new addresses, so it gets the new script.
@@ -135,22 +138,26 @@ func TestIntegration_ServeUpdateOldTab(t *testing.T) {
 	ctx := openOldServe(t, address)
 	evalVoid(ctx, t, `window.sameTab = true`)
 	update()
+	clickOld := func(title string) {
+		t.Helper()
+		evalVoid(ctx, t, `[...`+oldPanelJS+`.querySelectorAll('.route-list a')].find(a => a.textContent === '`+title+`').click()`)
+	}
 	for _, step := range []struct {
 		do   func()
 		want []string
 	}{
-		{func() { clickRoute(ctx, t, "B") }, []string{"/b", "B | App", "", "B "}},
+		{func() { clickOld("B") }, []string{"/b", "B | App", "", "B "}},
 		{func() { navigate(ctx, t, "/a?REGION=EU") }, []string{"/a?REGION=EU", "A | App", "", "A EU"}},
-		{func() { clickRoute(ctx, t, "Form") }, []string{"/form", "Form | App", serveMissingText, ""}},
-		{func() { clickRoute(ctx, t, "Broken") }, []string{"/broken", "Broken | App", serveBrokenText, ""}},
+		{func() { clickOld("Form") }, []string{"/form", "Form | App", serveMissingText, ""}},
+		{func() { clickOld("Broken") }, []string{"/broken", "Broken | App", serveBrokenText, ""}},
 		{func() { evalVoid(ctx, t, `history.go(-2)`) }, []string{"/a?REGION=EU", "A | App", "", "A EU"}},
 	} {
 		step.do()
 		waitPage(ctx, t, step.want...)
 		title, _, _ := strings.Cut(step.want[1], " | ")
-		waitTrue(ctx, t, panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+title+`'`)
+		waitTrue(ctx, t, oldPanelJS+`.querySelector('.active a').textContent === '`+title+`'`)
 	}
-	if got := evalJS[string](ctx, t, panelJS+`.shadowRoot.querySelector('#param-REGION').value`); got != "EU" {
+	if got := evalJS[string](ctx, t, oldPanelJS+`.querySelector('#param-REGION').value`); got != "EU" {
 		t.Errorf("REGION = %q, want EU", got)
 	}
 	if evalJS[bool](ctx, t, serveIsNewJS+` || !window.sameTab`) {

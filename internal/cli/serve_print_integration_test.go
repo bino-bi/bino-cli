@@ -24,10 +24,13 @@ import (
 	"bino.bi/bino/internal/web"
 )
 
-// Each page of a report prints on one sheet, and nothing of it is cut off.
+// Each page of a report prints on one sheet, and nothing of it is cut off. Nothing
+// of the shell is printed.
 func TestIntegration_ServeShellPrint(t *testing.T) {
 	const xga, portrait, landscape = "1024px 768px", "8.27in 11.69in", "11.69in 8.27in"
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{"/a": {Title: "A"}}}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{
+		"/a": {Title: "A", QueryParams: []config.LiveQueryParamSpec{{Name: "NOTE", Optional: true}}},
+	}}, HeaderHTML: `<a href="http://header/">header</a>`, FooterHTML: `<a href="http://footer/">footer</a>`}
 	for _, tt := range []struct {
 		name  string
 		pages []string
@@ -54,13 +57,13 @@ func TestIntegration_ServeShellPrint(t *testing.T) {
 			mux.Handle("/__bino/", web.Handler("/__bino/"))
 			mux.HandleFunc("/a", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, "/a", artefact.Spec.Routes["/a"], "", serve.DatasetOptions{}, time.Time{}, ""))
+				_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, "/a", artefact.Spec.Routes["/a"], "NOTE=x", nil, serve.DatasetOptions{}, time.Time{}, ""))
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 
 			for _, width := range []int64{1300, 390} {
-				ctx, done := a11yBrowser(t, srv.URL+"/a", width)
+				ctx, done := a11yBrowser(t, srv.URL+"/a?NOTE=x", width)
 				waitTrue(ctx, t, `document.querySelectorAll('bn-layout-page').length === 3`)
 				// Like the engine: a chart adds an svg to the body for its measurements.
 				evalVoid(ctx, t, `document.body.insertAdjacentHTML('beforeend', '<svg width="2" height="0" style="opacity: 0; position: absolute; left: -100%; top: -100%"></svg>')`)
@@ -72,6 +75,12 @@ func TestIntegration_ServeShellPrint(t *testing.T) {
 				waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
 				if got := printedLinks(ctx, t); !slices.Equal(got, want) {
 					t.Errorf("%d px, with a message: sheets %q, want %q", width, got, want)
+				}
+				if width < 1024 {
+					evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click()`)
+					if got := printedLinks(ctx, t); !slices.Equal(got, want) {
+						t.Errorf("%d px, with the open sheet: sheets %q, want %q", width, got, want)
+					}
 				}
 				done()
 			}

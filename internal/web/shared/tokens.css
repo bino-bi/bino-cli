@@ -51,7 +51,6 @@
   --bino-border-light: var(--bino-gray-300);
   --bino-primary: var(--bino-celeste-700);
   --bino-primary-hover: var(--bino-celeste-800);
-  --bino-primary-ring: var(--bino-celeste-400);
   --bino-warning: var(--bino-yellow-500);
   --bino-warning-bg: var(--bino-yellow-200);
   --bino-warning-border: var(--bino-yellow-400);
@@ -84,7 +83,6 @@
   /* Z-index layers */
   --bino-z-toolbar: 10000;
   --bino-z-panel: 10001;
-  --bino-z-dropdown: 10002;
   --bino-z-modal: 10003;
 
   /* Typography */
@@ -126,12 +124,14 @@
   --bino-shell-canvas: #eef2f3;
   --bino-shell-on-accent: #ffffff;
   --bino-shell-focus: var(--bino-shell-accent);
+  --bino-shell-soft: #dff6f8;
   --bino-shell-scheme: light;
 
   --bino-shell-muted: color-mix(in srgb, var(--bino-shell-text) 76%, var(--bino-shell-background));
   --bino-shell-line: color-mix(in srgb, var(--bino-shell-text) 14%, var(--bino-shell-background));
   --bino-shell-control: color-mix(in srgb, var(--bino-shell-text) 45%, var(--bino-shell-background));
-  --bino-shell-soft: color-mix(in srgb, var(--bino-shell-accent) 14%, var(--bino-shell-background));
+  --bino-shell-error: color-mix(in srgb, var(--bino-bad) 75%, var(--bino-shell-text));
+  --bino-shell-glide: 260ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 ::selection {
@@ -143,5 +143,6 @@
   :root {
     --bino-transition-fast: 0s;
     --bino-transition-normal: 0s;
+    --bino-shell-glide: 0s;
   }
 }
