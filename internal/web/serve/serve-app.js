@@ -25,6 +25,13 @@ function pathOf(address) {
   return new URL(address, window.location.origin).pathname;
 }
 
+// The element with the focus, also in a shadow root.
+function focusedElement() {
+  var el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
+
 function sleep(ms) {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
@@ -458,6 +465,7 @@ class BinoServeShell extends LitElement {
   // push: add a history entry once the content is shown. Back/forward loads
   // pass false, since the browser has already moved the URL.
   async _loadContent(url, push) {
+    if (!this._load) this._focused = focusedElement();
     // The latest click wins. The server stops the older request too.
     this._stopLoad();
     var stop = new AbortController();
@@ -506,6 +514,7 @@ class BinoServeShell extends LitElement {
     this._endFeedback();
     this._pageIsShown();
     this._syncChrome();
+    this._restoreFocus();
   }
 
   // The page at url. Throws when the answer is no page or an error page.
@@ -702,6 +711,13 @@ class BinoServeShell extends LitElement {
       if (this._load) return;
       this._covered = false;
     }
+    this._restoreFocus();
+  }
+
+  // The covered report, Cancel and the disabled Apply lose the focus while a page loads.
+  async _restoreFocus() {
+    await Promise.all([this.updateComplete, this._controlPanel.updateComplete]);
+    if (document.activeElement === document.body) this._focused.focus({ preventScroll: true });
   }
 
   // Like _giveUp, and the address goes back too: Back and Forward change it before the page loads.

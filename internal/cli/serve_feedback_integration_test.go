@@ -158,6 +158,42 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 	}
 }
 
+// The empty page, Cancel and the disabled Apply take the focus away. After the load
+// it is back where it was.
+func TestIntegration_ServeShellFocus(t *testing.T) {
+	srv, _, _ := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	openTallPage(ctx, t, srv.URL+"/a")
+	evalVoid(ctx, t, `void document.querySelector('#r').insertAdjacentHTML('afterend', '<button id="inside">x</button>')`)
+	focusIs := func(when, want string) {
+		t.Helper()
+		waitTrue(ctx, t, `!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
+		time.Sleep(100 * time.Millisecond)
+		if !evalJS[bool](ctx, t, deepActive+` === `+want) {
+			t.Errorf("%s the focus is on %s, want %s", when, evalJS[string](ctx, t, deepActive+`.outerHTML.slice(0, 60)`), want)
+		}
+	}
+	const inside, apply = `document.querySelector('#inside')`, panelJS + `.shadowRoot.querySelector('.apply-btn')`
+	const click = `document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=1')`
+	const lost = serveOutletJS + `.inert && ` + deepActive + ` === document.body`
+	for _, from := range []string{inside, apply} {
+		evalVoid(ctx, t, from+`.focus({preventScroll: true}); `+click)
+		waitTrue(ctx, t, lost+` && !!`+serveShellJS+`.querySelector('#loading button')`)
+		evalVoid(ctx, t, serveShellJS+`.querySelector('#loading button').focus()`)
+		pressKey(ctx, t, "\r")
+		focusIs("after Cancel", from)
+	}
+	evalVoid(ctx, t, `window.fetch = () => new Promise((ok, fail) => { window.failLoad = fail; }); `+inside+`.focus({preventScroll: true}); `+click)
+	waitTrue(ctx, t, lost)
+	evalVoid(ctx, t, `window.failLoad()`)
+	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
+	focusIs("after a load that failed", inside)
+	openTallPage(ctx, t, srv.URL+"/a")
+	evalVoid(ctx, t, apply+`.focus(); document.querySelector('bino-serve-shell')._navigateTo('/a?REGION=US')`)
+	waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US'`)
+	focusIs("after a load that worked", apply)
+}
+
 // Other values keep the place in the report. Another page starts at the top, and
 // so do Back and Forward.
 func TestIntegration_ServeShellScroll(t *testing.T) {
