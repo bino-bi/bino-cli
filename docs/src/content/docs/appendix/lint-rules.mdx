@@ -50,6 +50,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `annotation-list-off-page` | Annotation List Off Page | Error | An AnnotationList must only name annotations whose target is on its page. |
 | `annotation-unlisted` | Annotation Unlisted | Info | An annotation with a title or a text should be shown by an AnnotationList on its page. |
 | `annotation-list-in-live` | Annotation List In Live | Warning | A page with an AnnotationList that a LiveReportArtefact serves has an empty slot there. |
+| `live-shell-contrast` | Live Shell Contrast | Warning | In `shell.theme` of a LiveReportArtefact, `text` on `background` needs a contrast of at least 4.5:1. |
 | `live-artefact-invalid` | Live Artefact Invalid | Error | `bino serve` does not start with this LiveReportArtefact. Reported by `bino lint` only. |
 | `live-artefact-undeclared-param` | Live Artefact Undeclared Param | Warning | A LiveReportArtefact or a document of its project uses a `${NAME}` that gets no value in `bino serve`. Reported by `bino lint` only. |
 | `annotation-point-missing` | Annotation Point Missing | Warning | The `point` of an Annotation must exist in the data. Needs the data: `--execute-queries`, build and preview. |
@@ -972,6 +973,27 @@ A page with an `AnnotationList` is served by a `LiveReportArtefact`, through `ar
 
 **Fix:** use a page without the list for the live route, or accept the empty slot.
 
+### live-shell-contrast
+
+The `shell.theme` of a `LiveReportArtefact` has a `text` that is hard to read on its `background`. WCAG asks for a contrast of at least 4.5:1. A color that the theme does not set has its default, so a dark `background` alone has the dark default `text`.
+
+**Example problem:**
+
+```yaml
+shell:
+  theme:
+    background: "#1f3a2f"
+```
+
+**Fix:** set both colors:
+
+```yaml
+shell:
+  theme:
+    background: "#1f3a2f"
+    text: "#f5f2e4"
+```
+
 ### live-artefact-invalid
 
 `bino serve` does not start with this `LiveReportArtefact`. The message is the one of `bino serve`, for example:
@@ -985,7 +1007,7 @@ A page with an `AnnotationList` is served by a `LiveReportArtefact`, through `ar
 
 [Validation](/reference/live-report-artefact/#validation) lists all of them. Apart from the places of a parameter with `multiple`, the finding names the first mistake of a LiveReportArtefact, so run `bino lint` again after a fix. This finding and `live-artefact-undeclared-param` come only when all documents of the project load.
 
-`bino lint` often runs without the environment variables of the server. It uses the values of `[serve.env]` in `bino.toml`, and it does not check a LiveReportArtefact with a `${VAR}` that has no value and no inline default. A `${VAR}` in a `title`, a `description`, a `label` or the `params` of a page does not matter. When another document has such a `${VAR}` in its name, or an Asset has it in its path, the finding can be wrong. Add the variable to `[serve.env]` or give it an inline default.
+`bino lint` often runs without the environment variables of the server. It uses the values of `[serve.env]` in `bino.toml`, and it does not check a LiveReportArtefact with a `${VAR}` that has no value and no inline default. A `${VAR}` in a `title`, a `description`, a `label`, a `group` or the `params` of a page does not matter. When another document has such a `${VAR}` in its name, or an Asset has it in its path, the finding can be wrong. Add the variable to `[serve.env]` or give it an inline default.
 
 **Example problem:**
 
@@ -1012,7 +1034,7 @@ A route of a `LiveReportArtefact` uses a `${NAME}` that it does not declare. `bi
 The finding is on the document that uses the name, one for each route. Two more cases have a finding:
 
 - A document that no route uses, a style, a translation, an asset or a comment uses a name that nothing in the app declares. `bino serve` does not start here either. The finding names the file.
-- A title (of the LiveReportArtefact, of a route or of its ReportArtefact) or the `queryParams` of a route, like a `label` or a `default`, use a name. No parameter fills these places, also when the route declares the name. Write the text without it, give it an inline default, or set the environment variable. Without a value the text has a gap or `bino serve` does not start.
+- A title (of the LiveReportArtefact, of a route or of its ReportArtefact), the `shell` or the `queryParams` of a route, like a `label` or a `default`, use a name. No parameter fills these places, also when the route declares the name. Write the text without it, give it an inline default, or set the environment variable. Without a value the text has a gap or `bino serve` does not start.
 
 **Example problem:**
 

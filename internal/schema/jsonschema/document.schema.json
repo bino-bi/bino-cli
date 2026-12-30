@@ -1617,6 +1617,10 @@
         "pwa": {
           "$ref": "#/$defs/pwaSpec",
           "description": "Optional Progressive Web App configuration. When present, the served live report exposes a web app manifest, home screen icons, and a service worker so it can be installed on a device."
+        },
+        "shell": {
+          "$ref": "#/$defs/shellSpec",
+          "description": "Optional layout, colors, header and footer of what bino serve shows around the report. It never changes a report page."
         }
       },
       "additionalProperties": false
@@ -1660,6 +1664,10 @@
         "title": {
           "type": "string",
           "description": "Title of the route in the menu and in the browser. If omitted, the title of the ReportArtefact is used, or the path of a route with layoutPages."
+        },
+        "group": {
+          "type": "string",
+          "description": "Heading in the menu that the route stands below. Routes with the same group stand together, where the first of them stands."
         },
         "queryParams": {
           "type": "array",
@@ -1783,6 +1791,62 @@
         "label": {
           "type": "string",
           "description": "Human-readable label for this option. If omitted, value is used."
+        }
+      },
+      "additionalProperties": false
+    },
+    "shellSpec": {
+      "description": "What bino serve shows around the pages of a live report: the layout, the colors, a header and a footer.",
+      "type": "object",
+      "properties": {
+        "layout": {
+          "type": "string",
+          "enum": ["sidebar"],
+          "default": "sidebar",
+          "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left."
+        },
+        "theme": {
+          "$ref": "#/$defs/shellTheme",
+          "description": "Colors of the menu, the filters and the area behind the report pages. The report pages keep their own colors."
+        },
+        "header": {
+          "type": "string",
+          "description": "Markdown above the menu, for example a logo with ![Logo](asset:logo) and a company name. If omitted, spec.title is shown."
+        },
+        "footer": {
+          "type": "string",
+          "description": "Markdown below the filters, for example a contact link."
+        }
+      },
+      "additionalProperties": false
+    },
+    "shellTheme": {
+      "description": "Colors of the shell of a live report. All other tones come from these four.",
+      "type": "object",
+      "properties": {
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#0b727e",
+          "description": "Color of chosen buttons, of the marker in the menu and of the progress line, as #rrggbb."
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#ffffff",
+          "description": "Color behind the menu, the filters, the header and the footer, as #rrggbb."
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#11161a",
+          "description": "Color of the text on background, as #rrggbb. Its contrast to background should be at least 4.5:1."
+        },
+        "canvas": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#eef2f3",
+          "description": "Color behind the report pages, as #rrggbb."
         }
       },
       "additionalProperties": false

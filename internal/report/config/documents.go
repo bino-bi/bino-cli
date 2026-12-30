@@ -23,6 +23,7 @@ type Document struct {
 	MissingEnvVars []string              // Environment variables referenced but not set (no default).
 	PageParams     map[string]string     // Effective param values of a LayoutPage expanded with params.
 	Given          Given                 // What the use of the document gives it, for OpenReferences.
+	RouteOrder     []string              // The paths of spec.routes in the order of the text.
 
 	source  string           // Text of File as the loader read it, shared by its documents.
 	request *documentRequest // Set on a document that takes params and was filled for a request.

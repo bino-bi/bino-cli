@@ -181,9 +181,9 @@ func (r *serveRequest) listPlaces(ctx context.Context, values config.QueryValues
 	return values.Lists.Places
 }
 
-// openFixedText returns the references without a value in the titles of the app
-// and in the queryParams of its routes. They do not take parameters, also not
-// those that the route declares. route says where the reference is.
+// openFixedText returns the references without a value in the titles of the app,
+// in its shell and in the queryParams of its routes. They do not take parameters,
+// also not those that the route declares. route says where the reference is.
 func openFixedText(live config.LiveArtefact, docs []config.Document, provider config.KindProvider) ([]undeclaredParam, error) {
 	templates, err := config.NewRequestTemplates(docs, live.Spec.QueryParamNames(), config.OpenNames(docs), provider)
 	if err != nil {
@@ -196,6 +196,7 @@ func openFixedText(live config.LiveArtefact, docs []config.Document, provider co
 		}
 	}
 	add("the title", live.Document, "spec", "title")
+	add("the shell", live.Document, "spec", "shell")
 	for _, path := range slices.Sorted(maps.Keys(live.Spec.Routes)) {
 		route := live.Spec.Routes[path]
 		add(fmt.Sprintf("the queryParams of route %q", path), live.Document, "spec", "routes", path, "queryParams")

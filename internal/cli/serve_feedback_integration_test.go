@@ -51,12 +51,12 @@ func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, 
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
 			if !got.IsValid() {
 				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, engine))
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, nil, got.MissingNames, got.Invalid, serve.DatasetOptions{}, engine))
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><bn-layout-page style="display: block; width: 600px; height: 800px"><p id="r">%s %s</p></bn-layout-page>`+
 				`<bn-layout-page style="display: block; width: 500px; height: 700px">2</bn-layout-page></bn-context>`, route.Title, got.Params["REGION"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}, engine))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, nil, serve.DatasetOptions{}, time.Time{}, engine))
 		})
 	}
 	srv = httptest.NewServer(mux)
@@ -85,17 +85,17 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	// Each fact is noted when it is true for the first time.
 	const watch = `(facts => {
-		const start = performance.now(), root = ` + serveShellJS + `, panel = ` + panelJS + `.shadowRoot;
-		const report = document.querySelector('bn-context'), loading = root.querySelector('#loading');
+		const start = performance.now(), status = ` + statusJS + `, root = ` + serveShellJS + `;
+		const report = document.querySelector('bn-context');
 		window.times = {};
 		window.watch = setInterval(() => {
 			const now = {
-				control: panel.querySelector('.active a').textContent + ' ' + panel.querySelector('#param-REGION').value,
+				control: ` + activeJS + ` + ' ' + ` + filterTextsJS + `.split(',')[0],
 				line: root.querySelector('#progress')?.offsetHeight === 3,
 				pale: Number(getComputedStyle(report).opacity) < 0.9 && Number(getComputedStyle(report).opacity) > 0.5,
 				frame: root.querySelector('#frame').matches('.shown') && getComputedStyle(root.querySelector('#frame')).opacity === '1',
-				text: loading.querySelector('[role=status][aria-live=polite]').textContent.trim(),
-				cancel: !!loading.querySelector('button'),
+				text: status.querySelector('[role=status][aria-live=polite]').textContent.trim(),
+				cancel: !!status.querySelector('button'),
 			};
 			for (const [fact, value] of Object.entries(facts)) if (now[fact] === value && !(fact in times)) times[fact] = performance.now() - start;
 		}, 5);
@@ -128,7 +128,7 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 			if (got.Pale > 0) != tt.pale || (got.Frame > 0) != tt.frame {
 				t.Errorf("pale after %.0f ms, empty page after %.0f ms, want pale %t, empty page %t", got.Pale, got.Frame, tt.pale, tt.frame)
 			}
-			if text := evalJS[string](ctx, t, serveShellJS+`.querySelector('#loading p').textContent`); text != "Loading "+map[bool]string{true: "Page A", false: "Page B"}[tt.pale]+". This takes longer than usual." {
+			if text := evalJS[string](ctx, t, statusJS+`.querySelector('p').textContent`); text != "Loading "+map[bool]string{true: "Page A", false: "Page B"}[tt.pale]+". This takes longer than usual." {
 				t.Errorf("text after 3 s = %q", text)
 			}
 			if tt.frame {
@@ -136,18 +136,19 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 				if fmt.Sprint(frame) != fmt.Sprint(page) {
 					t.Errorf("the empty page is at %v, want %v like the first page", frame, page)
 				}
+				checkText(ctx, t, "color of the empty page", `getComputedStyle(`+serveShellJS+`.querySelector('#frame > div')).backgroundColor`, "rgb(255, 255, 255)")
 				if evalJS[string](ctx, t, serveShellJS+`.querySelector('#frame').textContent`) != "" || !evalJS[bool](ctx, t, serveOutletJS+`.inert`) {
 					t.Error("the empty page has a text or the report under it can be used")
 				}
 			}
 
 			before := stopped.Load()
-			evalVoid(ctx, t, serveShellJS+`.querySelector('#loading button').click()`)
-			waitTrue(ctx, t, `!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
-			state := evalJS[string](ctx, t, `[location.pathname + location.search, document.querySelector('#r').textContent, `+panelJS+`.shadowRoot.querySelector('.active a').textContent,
-				`+panelJS+`.shadowRoot.querySelector('#param-REGION').value, getComputedStyle(document.querySelector('bn-context')).opacity, `+serveOutletJS+`.scrollTop, `+serveOutletJS+`.inert,
-				!!`+serveShellJS+`.querySelector('#progress'), `+serveShellJS+`.querySelector('#loading').textContent.trim(), document.querySelectorAll('.bino-missing-params-banner').length].join(' | ')`)
-			if want := "/a | Page A EU | Page A | EU | 1 | 300 | false | false |  | 0"; state != want {
+			evalVoid(ctx, t, statusJS+`.querySelector('button').click()`)
+			waitTrue(ctx, t, loadedJS)
+			state := evalJS[string](ctx, t, `[location.pathname + location.search, document.querySelector('#r').textContent, `+activeJS+`,
+				`+filterTextsJS+`, getComputedStyle(document.querySelector('bn-context')).opacity, `+serveOutletJS+`.scrollTop, `+serveOutletJS+`.inert,
+				!!`+serveShellJS+`.querySelector('#progress'), `+statusJS+`.textContent.trim(), document.querySelectorAll('.bino-missing-params-banner').length].join(' | ')`)
+			if want := "/a | Page A EU | Page A | EU,  | 1 | 300 | false | false |  | 0"; state != want {
 				t.Errorf("after Cancel:\n%s\nwant\n%s", state, want)
 			}
 			waitStopped(t, stopped, before)
@@ -165,8 +166,8 @@ func waitStopped(t *testing.T, stopped *atomic.Int32, before int32) {
 	}
 }
 
-// The empty page, Cancel and the disabled Apply take the focus away. After the load
-// it is back where it was.
+// The empty page and Cancel take the focus away. After the load it is back where
+// it was. A filter keeps it while the page loads.
 func TestIntegration_ServeShellFocus(t *testing.T) {
 	srv, _, _ := serveTallPages(t)
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
@@ -174,19 +175,19 @@ func TestIntegration_ServeShellFocus(t *testing.T) {
 	evalVoid(ctx, t, `void document.querySelector('#r').insertAdjacentHTML('afterend', '<button id="inside">x</button>')`)
 	focusIs := func(when, want string) {
 		t.Helper()
-		waitTrue(ctx, t, `!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
+		waitTrue(ctx, t, loadedJS)
 		time.Sleep(100 * time.Millisecond)
 		if !evalJS[bool](ctx, t, deepActive+` === `+want) {
 			t.Errorf("%s the focus is on %s, want %s", when, evalJS[string](ctx, t, deepActive+`.outerHTML.slice(0, 60)`), want)
 		}
 	}
-	const inside, apply = `document.querySelector('#inside')`, panelJS + `.shadowRoot.querySelector('.apply-btn')`
+	inside, filter := `document.querySelector('#inside')`, filterJS("REGION")+`.querySelector('[value=US]')`
 	const click = `document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=1')`
 	const lost = serveOutletJS + `.inert && ` + deepActive + ` === document.body`
-	for _, from := range []string{inside, apply} {
+	for from, during := range map[string]string{inside: lost, filter: deepActive + ` === ` + filter} {
 		evalVoid(ctx, t, from+`.focus({preventScroll: true}); `+click)
-		waitTrue(ctx, t, lost+` && !!`+serveShellJS+`.querySelector('#loading button')`)
-		evalVoid(ctx, t, serveShellJS+`.querySelector('#loading button').focus()`)
+		waitTrue(ctx, t, during+` && !!`+statusJS+`.querySelector('button')`)
+		evalVoid(ctx, t, statusJS+`.querySelector('button').focus()`)
 		pressKey(ctx, t, "\r")
 		focusIs("after Cancel", from)
 	}
@@ -196,9 +197,9 @@ func TestIntegration_ServeShellFocus(t *testing.T) {
 	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
 	focusIs("after a load that failed", inside)
 	openTallPage(ctx, t, srv.URL+"/a")
-	evalVoid(ctx, t, apply+`.focus(); document.querySelector('bino-serve-shell')._navigateTo('/a?REGION=US')`)
+	evalVoid(ctx, t, filter+`.focus(); `+filter+`.click()`)
 	waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US'`)
-	focusIs("after a load that worked", apply)
+	focusIs("after a load that worked", filter)
 }
 
 // A report in a frame does not take the focus from the page around it when a load ends.
@@ -217,26 +218,25 @@ func TestIntegration_ServeShellFocusInFrame(t *testing.T) {
 	inFrame := func(js string) string {
 		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`
 	}
-	const apply = panelJS + `.shadowRoot.querySelector('.apply-btn')`
+	filter := filterJS("REGION") + `.querySelector('[value=US]')`
 	for _, tt := range []struct{ name, during, focus string }{
-		{"reader stays in the frame", `void 0`, `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+apply)},
+		{"reader stays in the frame", inFrame(filter + `.blur()`), `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+filter)},
 		{"reader goes to the page around it", `document.querySelector('#field').focus()`, `document.activeElement.id === 'field'`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Navigate(around.URL+"/around")); err != nil {
 				t.Fatal(err)
 			}
-			waitTrue(ctx, t, inFrame(`document.querySelector('#r')?.textContent === 'Page A EU' && !!`+apply))
+			waitTrue(ctx, t, inFrame(`document.querySelector('#r')?.textContent === 'Page A EU' && !!`+filter))
 			evalVoid(ctx, t, inFrame(`{
 				const load = window.fetch, wait = new Promise((ok) => { window.answer = ok; });
 				window.fetch = (...args) => wait.then(() => load(...args));
-				`+apply+`.focus();
+				`+filter+`.focus();
 				document.querySelector('bino-serve-shell')._navigateTo('/a?REGION=US');
 			}`))
-			waitTrue(ctx, t, inFrame(deepActive+` === document.body`))
 			evalVoid(ctx, t, tt.during)
 			evalVoid(ctx, t, inFrame(`window.answer()`))
-			waitTrue(ctx, t, inFrame(`document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US' && !`+apply+`.disabled`))
+			waitTrue(ctx, t, inFrame(`document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US' && `+loadedJS))
 			time.Sleep(100 * time.Millisecond)
 			if !evalJS[bool](ctx, t, tt.focus) {
 				t.Errorf("the focus is on %s", evalJS[string](ctx, t, `document.activeElement.outerHTML.slice(0, 60)`))
@@ -353,8 +353,8 @@ func TestIntegration_ServeShellNewVersion(t *testing.T) {
 func TestIntegration_ServeShellNewVersionFeedback(t *testing.T) {
 	srv, version, stopped := serveTallPages(t)
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
-	const state = `[location.pathname, document.querySelector('#r').textContent, ` + panelJS + `.shadowRoot.querySelector('.active a').textContent,
-		!!` + serveShellJS + `.querySelector('#progress'), ` + serveShellJS + `.querySelector('#loading').textContent.trim()].join(' | ')`
+	const state = `[location.pathname, document.querySelector('#r').textContent, ` + activeJS + `,
+		!!` + serveShellJS + `.querySelector('#progress'), ` + statusJS + `.textContent.trim()].join(' | ')`
 	const pageA, pageB = "/a | Page A EU | Page A | false | ", "/b | Page B EU | Page B | false | "
 	openTallPage(ctx, t, srv.URL+"/a")
 	navigate(ctx, t, "/b?WAIT=page")

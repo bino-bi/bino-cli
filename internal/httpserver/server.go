@@ -55,6 +55,7 @@ type RequestInfo struct {
 	Path     string
 	RawQuery string
 	Query    url.Values
+	Header   http.Header
 
 	status *int // see SetStatus
 }
@@ -1027,6 +1028,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		Path:     r.URL.Path,
 		RawQuery: r.URL.RawQuery,
 		Query:    r.URL.Query(),
+		Header:   r.Header,
 		status:   &status,
 	}
 	s.contentMu.RLock()

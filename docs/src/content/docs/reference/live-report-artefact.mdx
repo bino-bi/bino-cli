@@ -41,7 +41,7 @@ Optional description of the application.
 
 ### spec.language
 
-Optional language of the routes that use `layoutPages`: `de` (default) or `en`. It sets the locale of the page, so it selects the built-in labels and your [translations](/reference/internationalization/). A route with an `artefact` always uses the `spec.language` of its `ReportArtefact`.
+Optional language of the routes that use `layoutPages`: `de` (default) or `en`. It sets the locale of the page, so it selects the built-in labels and your [translations](/reference/internationalization/). A route with an `artefact` always uses the `spec.language` of its `ReportArtefact`. From Bino v0.139.0, the menu, the filters and the messages around the report have the language of the shown route too.
 
 ```yaml
 spec:
@@ -51,6 +51,44 @@ spec:
     "/":
       layoutPages: overview-page
 ```
+
+### spec.shell
+
+Optional, from Bino v0.139.0. It sets how the part around the report looks: the menu, the filters and the bar above the report. Every application has them, also without `spec.shell`. See [Menu and filters](/cli/serve/#menu-and-filters) for how a reader uses them.
+
+```yaml
+spec:
+  title: "Sales Dashboard"
+  shell:
+    layout: sidebar
+    theme:
+      accent: "#0B5FFF"
+    header: |
+      ![Logo](asset:logo) **Example Company** <small>Sales Dashboard</small>
+    footer: |
+      Questions? [Controlling](https://intranet.example.com/controlling)
+  routes:
+    "/":
+      artefact: overview-report
+```
+
+- `layout` - where the menu and the filters are. The only value for now is `sidebar` (default), a column on the left of the report.
+- `theme` - up to four colors, each as `#rrggbb`. All other tones come from these four:
+  - `accent` - chosen buttons, the active entry of the menu and the progress line. Default `#0b727e`.
+  - `background` - behind the menu, the filters, the header and the footer. Default `#ffffff`.
+  - `text` - the text on `background`. Default `#11161a`. `bino lint` warns with [`live-shell-contrast`](/appendix/lint-rules/#live-shell-contrast) when the contrast of the two is below 4.5:1.
+  - `canvas` - behind the report pages. Default `#eef2f3`.
+- `header` - Markdown above the menu. Without it the `spec.title` is there.
+- `footer` - Markdown below the menu and the filters.
+
+The theme does not change a report page. `spec.pwa.themeColor` and `spec.pwa.backgroundColor` are for the installed app and do not follow it.
+
+The header and the footer take the same Markdown as a [Text](/reference/text/), also with HTML in it:
+
+- An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line.
+- A link to another site opens in a new tab. A link that starts with `/` stays inside the app, also with [`--base-path`](/cli/serve/#run-below-a-path-of-a-host).
+- They are the same for every viewer and each route. A query parameter does not fill a `${NAME}` in them, only an environment variable or the inline default does.
+- They are not printed.
 
 ### spec.pwa
 
@@ -140,9 +178,24 @@ Each route must specify **either** `artefact` **or** `layoutPages` (but not both
 - `artefact` - name of a `ReportArtefact` to render for this route.
 - `layoutPages` - a single `LayoutPage` name, or an array whose entries are either a name, a glob pattern matching `LayoutPage` names, or an object with `page` and `params`, rendered directly (without a ReportArtefact wrapper).
 - `title` - title of the route in the menu and in the browser. Without it, a route with an `artefact` has the `spec.title` of its `ReportArtefact`, and a route with `layoutPages` has its path. A title does not take query parameters.
+- `group` - heading in the menu that the route stands below, from Bino v0.139.0.
 - `queryParams` - array of query parameters allowed for this route.
 
 Routes are accessible at their defined paths, e.g., `/sales` renders `sales-report`.
+
+From Bino v0.139.0, the menu has the routes in the order of the manifest. Before, they were sorted by their paths. Routes with the same `group` stand together below their heading, at the place of the first one:
+
+```yaml
+routes:
+  "/":
+    artefact: overview-report
+  "/regions":
+    artefact: region-report
+    group: Details
+  "/products":
+    artefact: product-report
+    group: Details
+```
 
 **Using artefact:**
 
@@ -182,8 +235,8 @@ Array of query parameters allowed for this specific route.
 Each parameter has:
 
 - `name` (required) - parameter name, used as `${name}` in documents.
-- `label` - text shown in the serve UI instead of `name`. The address still has the `name`.
-- `type` - input type for the serve UI. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
+- `label` - text shown at the filter instead of `name`. The address still has the `name`.
+- `type` - kind of the filter. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
 - `multiple` - if `true`, the viewer can choose more than one value of a `select`, see [More than one value](#more-than-one-value).
 - `default` - default value if parameter is not provided. It must be a value that a request could send, see [Validation](#validation). With `multiple` it can be a list.
 - `optional` - if `true`, the parameter is optional even without a default value. See [Parameters without a request value](#parameters-without-a-request-value).
@@ -197,9 +250,9 @@ Each parameter has:
 | Type           | Input control     | Description                                                                     |
 | -------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `string`       | Text input        | Default type. Free-text input.                                                  |
-| `number`       | Number input      | Numeric input with optional min/max/step.                                       |
-| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. Without `options.min` or `options.max` the panel has two number fields, and an empty one is not sent. |
-| `select`       | Dropdown          | Selection from predefined options (static or from a DataSet). With `multiple: true` a list of checkboxes. |
+| `number`       | Number input with buttons for less and more | Numeric input with optional min/max/step.                                       |
+| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. When the parameter is required, a button below the slider takes the full range. Without `options.min` or `options.max` there are two number fields, and an empty one is not sent. |
+| `select`       | Buttons or a list | Selection from predefined options (static or from a DataSet). Up to six short options are buttons. More or longer ones are a list with a search field. With `multiple: true` several can be on together. |
 | `date`         | Date picker       | Date selection (YYYY-MM-DD format).                                             |
 | `date_time`    | DateTime picker   | Date and time selection (`YYYY-MM-DDTHH:MM`, seconds optional, or RFC 3339).    |
 
@@ -339,7 +392,7 @@ The `default` of a parameter and environment variables are the author's own text
 
 ### More than one value
 
-From Bino v0.139.0, a `select` with `multiple: true` takes more than one value. The panel shows its options as checkboxes.
+From Bino v0.139.0, a `select` with `multiple: true` takes more than one value. Up to six short options are buttons that can be on together. More or longer ones are a list with a search field and checkboxes, and its button shows how many are chosen, like "Region: 3". The report changes 0.4 seconds after the last choice.
 
 ```yaml
 queryParams:
@@ -369,9 +422,9 @@ With the address above it becomes `region IN ('France','Germany')`. Bino puts ea
 
 This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. The query must stand in the manifest, because the text of a `$file` gets no parameters. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. A `filter` also refuses a value with a `"`, a line break, a space at its start, or a comma without a space behind it, like `a,b`. When the options have such values, filter in the query of the DataSet. Each other place in a query is refused, also when only one value is chosen.
 
-The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`. Give the parameter the same value as its `default`. Otherwise the panel says "No selection" while the page shows the rows of the inline default.
+The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`. Give the parameter the same value as its `default`. Otherwise the filter says "No selection" while the page shows the rows of the inline default.
 
-**Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the panel says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. To show all rows instead, write:
+**Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the filter says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. To show all rows instead, write:
 
 ```sql
 SELECT * FROM sales
@@ -424,9 +477,9 @@ The check reads the documents before any request, so it has limits:
 - It can stop at a name that the page does not show in the end, for example in a param that nothing reads, or in a page that the `format` of the report leaves out. Give this reference a default, like `${NAME:x}`.
 - It finds a DataSource in the SQL only after `FROM` or `JOIN`, or in `dependencies`.
 - In styles, translations and assets it does not see that only another route declares the name. The reference is then empty.
-- No query parameter fills a title (`spec.title`, the `title` of a route and the one of its ReportArtefact) or the `queryParams` of a route, for example a `label` or a `default`. A `${NAME}` there takes an environment variable or its inline default. Without both, the server does not start when nothing in the app declares the name. When the app declares it, the text has a gap or shows `${NAME}`, and the server still does not start when what is left is no valid value, like `default: "${YEAR}-12-31"` of a `date`.
+- No query parameter fills a title (`spec.title`, the `title` of a route and the one of its ReportArtefact), the `spec.shell` or the `queryParams` of a route, for example a `label` or a `default`. A `${NAME}` there takes an environment variable or its inline default. Without both, the server does not start when nothing in the app declares the name. When the app declares it, the text has a gap or shows `${NAME}`, and the server still does not start when what is left is no valid value, like `default: "${YEAR}-12-31"` of a `date`.
 
-`bino lint` reports what this check finds, and a parameter in a title or in the `queryParams`, as the warning [`live-artefact-undeclared-param`](/appendix/lint-rules/#live-artefact-undeclared-param).
+`bino lint` reports what this check finds, and a parameter in a title, in the `spec.shell` or in the `queryParams`, as the warning [`live-artefact-undeclared-param`](/appendix/lint-rules/#live-artefact-undeclared-param).
 
 ### Using labels in display text
 
@@ -596,6 +649,9 @@ LiveReportArtefact applications include built-in navigation. When navigating bet
 1. The browser URL updates via History API.
 2. Only the report content is fetched and swapped.
 3. Assets (CSS, fonts, scripts) are not reloaded, except after an update of `bino serve`.
+4. From Bino v0.139.0, the filters come along. A value goes into the new address when the new route has a parameter with the same name. This counts for the menu and for a link in a report. A parameter that the link names itself keeps the value of the link.
+
+So give the same `name`, `type` and options to a parameter that several routes share.
 
 The old report stays until the new one is complete. See [From one page to the next](/cli/serve/#from-one-page-to-the-next) for what the reader sees while a page loads, and when it cannot be loaded.
 
@@ -858,6 +914,7 @@ Access patterns:
 - `multiple`, and a list as the `default`, need the type `select`. A list also needs `multiple: true` and has at most 200 entries. With `multiple`, each of the static `items` needs a `value` that is not empty.
 - A parameter with `multiple` must be in places that take more than one value, see [More than one value](#more-than-one-value).
 - `options.dataset` must name an existing `DataSet`, also one of an installed package.
+- Every image in the `header` and the `footer` of `spec.shell` must name an existing `Asset` manifest with `spec.type: image`.
 - Every `spec.pwa.icons[].asset` must name an existing `Asset` manifest with `spec.type: image` and a `source.localPath`.
 
 ## Attribute Reference
@@ -881,6 +938,14 @@ Access patterns:
 | `spec.title`                                            | string            | yes                               | -                  | Human-readable title of the live report application. Must not be empty.                                                                                                                              | `title: "Sales Dashboard"`                                      |
 | `spec.description`                                      | string            | no                                | -                  | Description of the application. Also the fallback for `spec.pwa.description`.                                                                                                                        | `description: "Interactive sales reporting application"`        |
 | `spec.language`                                         | string            | no                                | `de`               | Language of the routes with `layoutPages`. Values: `de`, `en`. A route with an `artefact` uses the language of its `ReportArtefact`. See [spec.language](#speclanguage).                             | `language: en`                                                  |
+| `spec.shell`                                            | object            | no                                | -                  | Layout, colors, header and footer around the report. From Bino v0.139.0. See [spec.shell](#specshell).                                                                                               | `shell: { theme: { accent: "#0B5FFF" } }`                       |
+| `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`.                                                                                                                                               | `layout: sidebar`                                               |
+| `spec.shell.theme.accent`                               | string            | no                                | `#0b727e`          | Color of chosen buttons, of the active menu entry and of the progress line, as `#rrggbb`.                                                                                                            | `accent: "#0B5FFF"`                                             |
+| `spec.shell.theme.background`                           | string            | no                                | `#ffffff`          | Color behind the menu, the filters, the header and the footer.                                                                                                                                       | `background: "#101418"`                                         |
+| `spec.shell.theme.text`                                 | string            | no                                | `#11161a`          | Color of the text on `background`. The contrast of the two should be at least 4.5:1.                                                                                                                 | `text: "#f4f6f7"`                                               |
+| `spec.shell.theme.canvas`                               | string            | no                                | `#eef2f3`          | Color behind the report pages.                                                                                                                                                                       | `canvas: "#20262b"`                                             |
+| `spec.shell.header`                                     | string            | no                                | `spec.title`       | Markdown above the menu.                                                                                                                                                                             | `header: "![Logo](asset:logo) **Example Company**"`             |
+| `spec.shell.footer`                                     | string            | no                                | -                  | Markdown below the menu and the filters.                                                                                                                                                             | `footer: "Questions? [Controlling](https://example.com)"`       |
 | `spec.pwa`                                              | object            | no                                | -                  | Progressive Web App configuration. When present, `bino serve` adds a web app manifest, a service worker, and the related tags; when absent, serving behavior is unchanged. See [spec.pwa](#specpwa). | `pwa: { shortName: Sales, icons: [...] }`                       |
 | `spec.pwa.name`                                         | string            | no                                | `spec.title`       | Full application name shown during installation and on splash screens.                                                                                                                               | `name: "Sales Dashboard"`                                       |
 | `spec.pwa.shortName`                                    | string            | no                                | `pwa.name`         | Short name shown under the home screen icon.                                                                                                                                                         | `shortName: Sales`                                              |
@@ -900,10 +965,11 @@ Access patterns:
 | `spec.routes[path].layoutPages[].page`                  | string            | yes (in object form)              | -                  | Exact `LayoutPage` name, no glob pattern. See [Parameterized LayoutPages in routes](#parameterized-layoutpages-in-routes).                                                                           | `page: regional-sales`                                          |
 | `spec.routes[path].layoutPages[].params`                | object of strings | no                                | -                  | Parameter values passed to the LayoutPage; keys must match its `metadata.params`. Values may be static or `${QUERY_PARAM}` references.                                                               | `params: { REGION: "${REGION}" }`                               |
 | `spec.routes[path].title`                               | string            | no                                | see description    | Title of the route in the menu and in the browser. The default is the `spec.title` of the `ReportArtefact`, or the path of a route with `layoutPages`. Titled non-root routes also become PWA app shortcuts. | `title: "Regional Breakdown"`                                   |
+| `spec.routes[path].group`                               | string            | no                                | -                  | Heading in the menu that the route stands below. Routes with the same group stand together. From Bino v0.139.0.                                                                                      | `group: Details`                                                |
 | `spec.routes[path].queryParams`                         | array             | no                                | -                  | Query parameters allowed for this route, substituted as `${VAR}` in the documents. Names must be unique per route. See [spec.routes[path].queryParams](#specroutespathqueryparams).                  | `queryParams: [{ name: YEAR, default: "2024" }]`                |
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
-| `spec.routes[path].queryParams[].label`                 | string            | no                                | the `name`         | Text shown in the serve UI instead of the name. Not the same as `${NAME_LABEL}`, the label of the chosen option.                                                                                     | `label: "Sales region"`                                         |
-| `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
+| `spec.routes[path].queryParams[].label`                 | string            | no                                | the `name`         | Text shown at the filter instead of the name. Not the same as `${NAME_LABEL}`, the label of the chosen option.                                                                                     | `label: "Sales region"`                                         |
+| `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Kind of the filter. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
 | `spec.routes[path].queryParams[].multiple`              | boolean           | no                                | `false`            | If `true`, a `select` takes more than one value. From Bino v0.139.0. See [More than one value](#more-than-one-value).                                                                                | `multiple: true`                                                |
 | `spec.routes[path].queryParams[].default`               | string, or array of strings with `multiple` | no      | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default, without `optional: true` and without a value the page answers with HTTP 400.                                                                       | `default: "2024"`                                               |
 | `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |

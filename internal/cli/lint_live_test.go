@@ -56,6 +56,9 @@ func TestLintCommand_LiveArtefact(t *testing.T) {
 		// text of the LiveReportArtefact, which is checked still.
 		{"reserved path", "    /: {artefact: r}\n    /assets/sales: {artefact: r}\n", `route path "/assets/sales" is reserved`},
 		{"unknown ReportArtefact", "    /: {artefact: x}\n", `route "/" references unknown ReportArtefact "x"`},
+		{"unknown image in the header", "    /: {artefact: r}\n  shell: {header: '![Logo](asset:logo)'}\n", `shell.header references unknown Asset "logo"`},
+		{"image in the header for a build only", "    /: {artefact: r}\n  shell: {header: '![Logo](asset:logo)'}\n---\n" +
+			constrained("Asset", "logo", "[mode==build]", "  type: image\n  mediaType: image/png\n  source: {inlineBase64: eA==}"), `shell.header references unknown Asset "logo"`},
 	}
 
 	for _, tt := range tests {
@@ -214,6 +217,8 @@ func TestLintCommand_LiveArtefactUndeclaredParam(t *testing.T) {
 			want: []string{`all.yaml #4: the queryParams of route "/" `}},
 		{name: "title of a route", routes: "    /: {artefact: r, title: \"${LINT_NAME}\", queryParams: [{name: REGION, optional: true}]}\n",
 			want: []string{`all.yaml #4: the title of route "/" `}},
+		{name: "header of the shell, declared", routes: "    /: {artefact: r, queryParams: [{name: REGION, optional: true}, {name: LINT_NAME, default: x}]}\n  shell: {header: \"${LINT_NAME}\"}\n",
+			want: []string{`all.yaml #4: the shell `}},
 		{name: "title of the ReportArtefact, declared", routes: "    /: {artefact: named, queryParams: [{name: REGION, optional: true}, {name: LINT_NAME, default: x}]}\n",
 			manifests: named, want: []string{`all.yaml #5: the title of route "/" `}},
 		{name: "title of the route in its place", routes: "    /: {artefact: named, title: T, queryParams: [{name: REGION, optional: true}, {name: LINT_NAME, default: x}]}\n", manifests: named},

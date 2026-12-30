@@ -510,6 +510,8 @@ func TestDefaultRulesIncludesAllRules(t *testing.T) {
 		"annotation-list-off-page",
 		"annotation-unlisted",
 		"annotation-list-in-live",
+		// Live artefacts
+		"live-shell-contrast",
 		// Small multiples
 		"small-multiple-scale",
 		"small-multiple-base-dataset",

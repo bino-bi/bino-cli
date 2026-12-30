@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   font-family: var(--bino-font-sans);
-  background-color: var(--bino-bg);
+  background-color: var(--bino-shell-canvas);
 }
 *, *::before, *::after {
   box-sizing: border-box;
@@ -19,12 +19,12 @@ body {
   height: 100vh;
   height: 100dvh; /* tracks the collapsing iOS Safari URL bar; vh above is the fallback */
   overflow: hidden;
-  background: var(--bino-bg);
+  background: var(--bino-shell-canvas);
   font-family: inherit;
   color: var(--bino-text);
 }
 bino-serve-shell {
-  display: flex;
+  display: grid;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -33,7 +33,7 @@ bn-context {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.75rem;
+  gap: 26px;
   width: 100%;
   margin: 0 auto;
   padding: var(--bino-space-lg);
@@ -68,7 +68,7 @@ bn-context.bino-old > * {
 bn-layout-page {
   box-sizing: border-box;
   background: var(--bino-surface);
-  box-shadow: var(--bino-shadow-page);
+  box-shadow: 0 10px 28px rgb(17 22 26 / 0.16);
   flex-shrink: 0;
   transform: scale(var(--bino-fit-scale, 1));
   transform-origin: top center;
@@ -78,9 +78,8 @@ bn-layout-page {
 }
 @media (max-width: 1023px) {
   bn-context {
-    padding: var(--bino-space-md);
-    /* clear the floating sidebar toggle */
-    padding-top: calc(44px + var(--bino-space-md) + env(safe-area-inset-top, 0px));
+    gap: 14px;
+    padding: 12px;
   }
 }
 /* Missing params banner (light DOM, shown in content area) */
@@ -98,7 +97,7 @@ bn-layout-page {
 @media (max-width: 1023px) {
   .bino-missing-params-banner {
     width: calc(100% - 2 * var(--bino-space-md));
-    margin-top: calc(44px + var(--bino-space-md) + env(safe-area-inset-top, 0px));
+    margin-top: var(--bino-space-md);
   }
 }
 .bino-missing-icon {
@@ -128,6 +127,7 @@ bn-layout-page {
   html {
     height: auto;
     overflow: visible;
+    background: none !important; /* a smaller page would have the canvas around it */
 
     *, *::before, *::after {
       box-sizing: border-box;
@@ -150,9 +150,6 @@ bn-layout-page {
      (display:none on the shell would hide the report entirely) */
   bino-serve-shell {
     display: contents !important;
-  }
-  bino-control-panel {
-    display: none !important;
   }
   /* a chart leaves a helper element in the body, it would take one more sheet */
   body > :not(bino-serve-shell) {

@@ -38,7 +38,7 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 
 ## How old a page can be
 
-`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once, but one whose `select` options could not be read waits until they are read again. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last. The panel next to the page shows when the data of the page was read, in the time zone of the viewer.
+`bino serve` keeps each rendered page, together with the options of its `select` parameters, and answers the next requests for the same route and parameter values with it. When the data of the page is more than 5 minutes old, the next request renders it again. `--cache-ttl` sets another time, and with `0` no page is used again. The age counts from the start of the render, just before the data is read, up to the moment the request comes in. A DataSource of type `gateway` can add one minute, because its answer is reused for that long. A page that is ready is sent at once, but one whose `select` options could not be read waits until they are read again. Renders run one after the other, so other requests wait for their turn. Requests that come at the same time for the same page share one render, but not with `--cache-ttl 0`. At most 100 pages are kept, the ones that were sent last. Below the filters stands when the data of the page was read, in the time zone of the viewer.
 
 ## Run below a path of a host
 
@@ -123,12 +123,12 @@ See [Query parameter substitution](/reference/live-report-artefact/#query-parame
 
 Each route in a `LiveReportArtefact` can define its own query parameters that are substituted into report documents using `${VAR}` syntax. This allows dynamic filtering and customization of reports on a per-route basis.
 
-The panel next to the page has one field for each parameter. It shows the `label` of the parameter, or its `name` when it has no label. The `type` sets the kind of the field:
+The page has one filter for each parameter. It shows the `label` of the parameter, or its `name` when it has no label. The `type` sets the kind of the filter:
 
 - `string` (default) - text input
-- `number` - numeric input with optional min/max/step
+- `number` - numeric input with optional min/max/step, and buttons for less and more
 - `number_range` - dual range slider for range filtering, or two number fields without `min` or `max`
-- `select` - dropdown with static items or options from a DataSet. A required one starts with "Please choose". With `multiple: true` a list of checkboxes, see [More than one value](/reference/live-report-artefact/#more-than-one-value)
+- `select` - static items or options from a DataSet. Up to six short ones are buttons, more or longer ones are a list with a search field. A required one starts with "Please choose". With `multiple: true` several can be on together, see [More than one value](/reference/live-report-artefact/#more-than-one-value)
 - `date` - date picker
 - `date_time` - date and time picker
 
@@ -180,22 +180,54 @@ Access with: `http://localhost:8080/region?REGION=EU&YEAR=2024`
 
 See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-types) for full documentation of parameter types and options.
 
+## Menu and filters
+
+From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer.
+
+A button folds the sidebar to a narrow bar with the first letters of each route. The browser remembers this. On a screen below 1024 pixels there is only the bar at the top. Its button opens the menu and the filters over the report.
+
+There is no **Apply**. The report changes on its own:
+
+- at once after a choice, a new date and a click on less or more,
+- when the reader lets a slider go,
+- after Enter in a text or a number, or when the reader leaves the field,
+- with `multiple: true`, 0.4 seconds after the last choice.
+
+While a required filter has no value, the parameter form stays.
+
+A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". **Reset** sets all filters back to their defaults. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
+
+The texts are in German when the shown route is in German, and in English for all others. At an unknown address the route `/` sets the language.
+
+### Filters that a proxy sets
+
+A proxy in front of `bino serve` can set a query parameter for the viewer, for example the region that belongs to the login. Then the viewer should see this filter, but not change it. For this the proxy adds the request header `X-Bino-Fixed-Params` with the names of the parameters, separated by commas:
+
+```http
+GET /region?REGION=EU&YEAR=2026 HTTP/1.1
+X-Bino-Fixed-Params: REGION
+```
+
+The filter then has a lock and shows the value that the page was made with, also when the address in the browser has another one. For a `number_range` the name without `_max` is enough. Names that the route does not have do not count. The header is there from Bino v0.139.0.
+
+The header only locks the control. It protects nothing: the proxy itself must put its value into every request and remove the one of the viewer, see [the recipe](/recipes/live-dashboard-deployment/#parameters-that-the-proxy-sets).
+
 ## From one page to the next
 
-A click in the menu or on a link to another route, and **Apply** in the panel, change the report without a reload. The next report is drawn where the reader does not see it, and takes the place of the old one when it is complete, or after 2 seconds of drawing. Only the latest click counts. The server stops the render for an older click.
+A click in the menu or on a link to another route, and a change of a filter, change the report without a reload. The next report is drawn where the reader does not see it, and takes the place of the old one when it is complete, or after 2 seconds of drawing. Only the latest click counts. The server stops the render for an older click.
 
 While the next page loads, the reader sees after the click:
 
 | After       | What the reader sees                                                                                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| at once     | The menu and the panel show the new choice.                                                                                                                             |
-| 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty grey page takes its place. |
+| at once     | The menu and the filters show the new choice.                                                                                                                           |
+| 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty page takes its place.      |
 | 0.6 seconds | A line that says what loads.                                                                                                                                            |
 | 3 seconds   | The line says that it takes longer than usual, and has a **Cancel** button that leads back to the report from before.                                                   |
 
 Other values on the same route keep the place in the report. Another route starts at the top.
 
-When the next page cannot be loaded, the old report stays, and a message above it says why. The menu, the panel and the address go back to the old report, also after a click on Back or Forward.
+When the next page cannot be loaded, the old report stays, and a message above it says why. The menu, the filters and the address go back to the old report, also after a click on Back or Forward.
 
 After an update of `bino serve` or of the template engine, a page that is still open loads the next page as a whole.
 
@@ -209,7 +241,7 @@ A click in the menu can also get an answer that does not come from `bino serve`,
 
 ## Printing
 
-Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The panel, and a message above the report, are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
+Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The sidebar, the bar with the title and a message above the report are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
 
 ## Default Arguments via bino.toml
 

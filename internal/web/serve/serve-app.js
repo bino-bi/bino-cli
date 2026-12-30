@@ -1,19 +1,30 @@
-import { LitElement, html, css, render } from 'lit';
+import { LitElement, html, css, nothing, render } from 'lit';
 import { styleMap } from 'lit/directives/style-map.js';
 import { decodeBase64, swapContext, waitForEngine } from '../shared/dom-utils.js';
 import { createFitScaler } from './fit-scale.js';
 import { whenQuiet } from './quiet.js';
-import './components/bino-control-panel.js';
+import { chipsOf, isMissing, labelOf, namesOf, pick, resetChanges, withChanges } from './filter-state.js';
+import { icons } from './icons.js';
+import { textsFor } from './texts.js';
+import { base } from './components/base.js';
+import './components/bino-chips.js';
+import './components/bino-filters.js';
+import './components/bino-markup.js';
+import './components/bino-menu.js';
+import './components/bino-status.js';
 
 var config = window.__binoServeConfig || {};
-var routes = config.routes || {};
+var menu = config.menu || [];
 var queryParams = config.queryParams || [];
 var missingParams = config.missingParams || [];
 var invalidParams = config.invalidParams || [];
+var fixedParams = config.fixedParams || {};
 var currentPath = config.currentPath || '/';
 var currentURL = config.currentURL || '/';
 var readAt = config.readAt;
 var initialContextBase64 = config.initialContextBase64 || '';
+var texts = textsFor(document.documentElement.lang);
+var foldedKey = 'bino-serve-folded'; // in the storage of the browser
 
 // The address without a #place in the page.
 function addressURL() {
@@ -25,11 +36,34 @@ function pathOf(address) {
   return new URL(address, window.location.origin).pathname;
 }
 
+// The menu entry at a path.
+function entryAt(path) {
+  return menu.find(function(entry) { return pathOf(entry.path) === pathOf(path); });
+}
+
+function withQuery(path, query) {
+  return query ? path + '?' + query : path;
+}
+
 // The element with the focus, also in a shadow root.
 function focusedElement() {
   var el = document.activeElement;
   while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
   return el;
+}
+
+function escapeHTML(text) {
+  var element = document.createElement('p');
+  element.textContent = text;
+  return element.outerHTML;
+}
+
+function isStoredFolded() {
+  try {
+    return !!window.localStorage.getItem(foldedKey);
+  } catch {
+    return false;
+  }
 }
 
 function sleep(ms) {
@@ -46,7 +80,7 @@ async function request(url, signal) {
     var response = await fetch(url, { headers: { 'X-Requested-With': 'bino-serve' }, signal: signal });
     return { response: response, text: await response.text() };
   } catch {
-    throw loadError('The server did not answer.');
+    throw loadError(texts.noAnswer);
   }
 }
 
@@ -62,32 +96,158 @@ async function loadData(report, signal) {
 }
 
 /**
- * bino-serve-shell: top-level layout that renders the sidebar + outlet.
+ * bino-serve-shell: what stands around a report, and the way from one report to
+ * the next.
  *
- * The shell owns the responsive state: >=1024px the panel is pinned in-flow
- * (collapsible), below that it becomes an off-canvas drawer with a scrim.
+ * The parts are components of their own. This one places them: from 1024px on a
+ * column with the menu and the filters, that folds to a narrow bar. Below that
+ * the column is a sheet that opens over the report.
  * The document never scrolls - #outlet owns all report scrolling.
  */
 class BinoServeShell extends LitElement {
   static properties = {
     narrow: { type: Boolean, reflect: true },
-    sidebarOpen: { type: Boolean, reflect: true, attribute: 'sidebar-open' },
+    folded: { type: Boolean, reflect: true },
+    sheetOpen: { type: Boolean, reflect: true, attribute: 'sheet-open' },
     chromeless: { type: Boolean, reflect: true },
+    // What the menu and the filters show. While a page loads it is that page.
+    _path: { state: true },
+    _query: { state: true },
+    _epoch: { state: true }, // see bino-filter
     // What the reader sees while a page loads.
+    _loading: { state: true },
     _busy: { state: true },
     _covered: { state: true }, // an empty page hides the report
     _loadingText: { state: true },
     _late: { state: true },
   };
 
-  static styles = css`
+  // Text color and font are only on the parts, not on the host: a report page
+  // would inherit them.
+  static styles = [base, css`
     :host {
-      display: flex;
+      display: grid;
+      grid: 'side bar' auto 'side content' minmax(0, 1fr) / 272px minmax(0, 1fr);
       width: 100%;
       height: 100%;
+      background: var(--bino-shell-canvas);
+      transition: grid-template-columns var(--bino-shell-glide);
+    }
+    :host([folded]) {
+      grid-template-columns: 64px minmax(0, 1fr);
+    }
+    :host([narrow]) {
+      grid: 'bar' auto 'content' minmax(0, 1fr) / minmax(0, 1fr);
+    }
+    :host([chromeless]) {
+      grid: 'content' minmax(0, 1fr) / minmax(0, 1fr);
+    }
+    :host([chromeless]) :is(#side, #bar) {
+      display: none;
+    }
+    #side, #bar, bino-status {
+      font: 15px/1.45 var(--bino-font-sans);
+    }
+    #side, #bar {
+      color: var(--bino-shell-text);
+      color-scheme: var(--bino-shell-scheme);
+      background: var(--bino-shell-background);
+    }
+    #side {
+      grid-area: side;
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden auto;
+      border-right: 1px solid var(--bino-shell-line);
+      padding-left: env(safe-area-inset-left, 0px);
+    }
+    #head {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex: none;
+      padding: calc(14px + env(safe-area-inset-top, 0px)) 8px 14px 16px;
+    }
+    #head bino-markup {
+      flex: 1;
+      min-width: 0;
+    }
+    #middle {
+      position: relative; /* a hidden text in a filter scrolls with it */
+      flex: 1;
+      min-height: 160px;
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+    #middle > * {
+      padding: 14px 16px;
+      border-top: 1px solid var(--bino-shell-line);
+    }
+    #read-at {
+      margin: 0;
+      font-size: 13px;
+      color: var(--bino-shell-muted);
+    }
+    #footer {
+      flex: none;
+      padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--bino-shell-line);
+    }
+    :host([folded]) #head, :host([folded]) #middle > * {
+      padding-left: 12px;
+      padding-right: 12px;
+    }
+    :host([folded]) #fold {
+      width: 40px;
+    }
+    #open-filters {
+      position: relative;
+    }
+    #open-filters button {
+      position: relative;
+      width: 40px;
+    }
+    #open-filters .count {
+      position: absolute;
+      top: 1px;
+      right: 0;
+      min-width: 16px;
+      padding: 0 4px;
+      border-radius: 99px;
+      background: var(--bino-shell-accent);
+      color: var(--bino-shell-on-accent);
+      font-size: 11px;
+      line-height: 16px;
+      text-align: center;
+    }
+    #bar {
+      grid-area: bar;
+      z-index: 1;
+      display: flex;
+      gap: 6px 10px;
+      align-items: center;
+      min-height: 52px;
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+      border-bottom: 1px solid var(--bino-shell-line);
+    }
+    h1 {
+      flex: none;
+      max-width: 50%;
+      margin: 0;
+      overflow: hidden;
+      font-size: 17px;
+      line-height: 1.3;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    h1:focus-visible {
+      outline-offset: -2px;
     }
     #content {
-      flex: 1;
+      grid-area: content;
       min-width: 0;
       position: relative;
       isolation: isolate;
@@ -99,14 +259,11 @@ class BinoServeShell extends LitElement {
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
     }
-    :host([narrow][sidebar-open]) #outlet {
-      overflow: hidden;
-    }
     #frame {
       position: absolute;
       inset: 0;
       overflow: hidden;
-      background: var(--bino-bg);
+      background: var(--bino-shell-canvas);
     }
     #frame:not(.shown) {
       opacity: 0;
@@ -115,9 +272,8 @@ class BinoServeShell extends LitElement {
     }
     #frame > div {
       position: absolute;
-      box-sizing: border-box;
-      background: var(--bino-gray-100);
-      border: 1px solid var(--bino-border);
+      background: var(--bino-surface);
+      box-shadow: 0 10px 28px rgb(17 22 26 / 0.16);
     }
     #progress {
       position: absolute;
@@ -126,19 +282,19 @@ class BinoServeShell extends LitElement {
       right: 0;
       height: 3px;
       overflow: hidden;
-      background: var(--bino-celeste-200);
     }
     #progress::before {
       content: '';
       display: block;
-      width: 30%;
+      width: 38%;
       height: 100%;
-      background: var(--bino-primary);
-      animation: progress 1.2s linear infinite;
+      border-radius: 3px;
+      background: var(--bino-shell-accent);
+      animation: progress 1s ease-in-out infinite;
     }
     @keyframes progress {
       from { transform: translateX(-100%); }
-      to { transform: translateX(334%); }
+      to { transform: translateX(270%); }
     }
     @media (prefers-reduced-motion: reduce) {
       #progress::before {
@@ -146,215 +302,198 @@ class BinoServeShell extends LitElement {
         animation: none;
       }
     }
-    #loading {
-      position: absolute;
-      left: 50%;
-      bottom: calc(var(--bino-space-lg) + env(safe-area-inset-bottom, 0px));
-      transform: translateX(-50%);
-      display: flex;
-      align-items: center;
-      gap: var(--bino-space-md);
-      box-sizing: border-box;
-      width: max-content;
-      max-width: calc(100% - 2 * var(--bino-space-md));
-      font-size: var(--bino-font-size-md);
-    }
-    #loading.shown {
-      padding: var(--bino-space-sm) var(--bino-space-md);
-      border: 1px solid var(--bino-border);
-      border-radius: var(--bino-radius);
-      background: var(--bino-surface);
-      box-shadow: var(--bino-shadow-dropdown);
-    }
-    #loading p {
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
-    #loading button {
-      flex-shrink: 0;
-      min-height: 36px;
-      padding: 0 var(--bino-space-md);
-      border: 1px solid var(--bino-border);
-      border-radius: var(--bino-radius);
-      background: var(--bino-surface);
-      color: var(--bino-text);
-      font: inherit;
-      cursor: pointer;
-    }
-    #loading button:hover {
-      background: var(--bino-surface-hover);
-    }
-    #sidebar-toggle {
-      position: fixed;
-      top: calc(var(--bino-space-sm) + env(safe-area-inset-top, 0px));
-      left: calc(var(--bino-space-sm) + env(safe-area-inset-left, 0px));
-      width: 44px;
-      height: 44px;
-      z-index: var(--bino-z-modal);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0;
-      border: 1px solid var(--bino-border);
-      border-radius: var(--bino-radius);
-      background: var(--bino-surface);
-      color: var(--bino-text-muted);
-      box-shadow: var(--bino-shadow-header);
-      cursor: pointer;
-      -webkit-tap-highlight-color: transparent;
-    }
-    #sidebar-toggle:hover {
-      background: var(--bino-surface-hover);
-    }
-    :host([chromeless]) #sidebar-toggle {
-      display: none;
+    bino-status {
+      grid-area: content;
+      place-self: start center;
+      z-index: 12;
+      margin-top: 16px;
+      max-width: min(520px, 92%);
     }
     #scrim {
       position: fixed;
       inset: 0;
-      background: var(--bino-scrim);
-      z-index: var(--bino-z-panel);
+      z-index: 10;
+      background: rgb(10 13 15 / 0.5);
       opacity: 0;
       pointer-events: none;
-      transition: opacity var(--bino-transition-normal);
+      transition: opacity var(--bino-shell-glide);
     }
-    :host([narrow][sidebar-open]) #scrim {
+    :host([narrow][sheet-open]) #scrim {
       opacity: 1;
       pointer-events: auto;
     }
+    :host([narrow]) #side {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 11;
+      width: min(300px, 86%);
+      visibility: hidden;
+      transform: translateX(-102%);
+      transition: transform var(--bino-shell-glide), visibility var(--bino-shell-glide);
+    }
+    :host([narrow][sheet-open]) #side {
+      visibility: visible;
+      transform: none;
+      transition-property: transform; /* else it cannot take the focus yet */
+    }
+    /* The sheet covers the place above. */
+    :host([narrow][sheet-open]) bino-status {
+      place-self: end center;
+      margin-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    }
+    :host([narrow]) #bar {
+      flex-wrap: wrap;
+      padding-left: calc(8px + env(safe-area-inset-left, 0px));
+      padding-right: 12px;
+    }
+    :host([narrow]) h1 {
+      flex: 1;
+      max-width: none;
+    }
+    :host([narrow]) bino-chips:not([hidden]) {
+      flex: 0 0 100%;
+      padding-left: 4px;
+    }
     @media print {
+      #side,
+      #bar,
       #frame,
       #progress,
-      #loading,
-      #sidebar-toggle,
-      #scrim {
+      #scrim,
+      bino-status {
         display: none !important;
       }
     }
-  `;
+  `];
 
   constructor() {
     super();
-    this.narrow = false;
-    this.sidebarOpen = true;
+    this._mq = window.matchMedia('(min-width: 1024px)');
+    this._syncMode();
     this.chromeless = false;
+    this._path = currentPath;
+    this._query = window.location.search;
+    this._epoch = 0;
+    this._loading = false;
     this._busy = false;
     this._covered = false;
     this._emptyPage = {}; // its position and size
     this._loadingText = '';
     this._late = false;
     this._timers = [];
-    this._load = null; // the load that runs: its AbortController, and if it is a Back or Forward
+    this._load = null; // the load that runs: its AbortController, its address, and if it is a Back or Forward
     this._next = null; // the report that waits hidden for its swap
   }
 
   render() {
+    var entry = entryAt(this._path);
+    var chips = chipsOf(queryParams, this._query, fixedParams, texts);
+    var canReset = chips.some(function(chip) { return chip.changes; });
+    var active = new Set(chips.map(function(chip) { return chip.param; })).size;
+    var isCovered = this.narrow && this.sheetOpen;
     return html`
-      <bino-control-panel id="panel"></bino-control-panel>
-      <div id="content">
-        <div id="outlet" ?inert=${this._covered}><slot></slot></div>
+      <aside id="side" aria-label=${texts.sidebar} role=${this.narrow ? 'dialog' : nothing} aria-modal=${this.narrow ? 'true' : nothing}
+        ?inert=${this.narrow && !this.sheetOpen}>
+        <div id="head">
+          <bino-markup place="header" ?hidden=${this.folded} .markup=${config.shell?.header || escapeHTML(config.shell?.title || '')}></bino-markup>
+          <button id="fold" type="button" class="icon-button" ?hidden=${this.narrow}
+            aria-controls="side" aria-expanded=${this.folded ? 'false' : 'true'} title=${this.folded ? texts.unfold : texts.fold}
+            aria-label=${this.folded ? texts.unfold : texts.fold} @click=${() => this._setFolded(!this.folded)}>${icons.sidebar}</button>
+          <button id="close" type="button" class="icon-button" ?hidden=${!this.narrow} aria-label=${texts.close} @click=${this._closeSheet}>${icons.close}</button>
+        </div>
+        <div id="middle">
+          <bino-menu .entries=${menu} .current=${entry} .loading=${this._loading && entry !== entryAt(currentPath)} .query=${this._query}
+            .folded=${this.folded} .texts=${texts}></bino-menu>
+          <bino-filters ?hidden=${this.folded || !queryParams.length} .params=${queryParams} .query=${this._query}
+            .pageQuery=${new URL(this._shownURL || currentURL, window.location.origin).search} .invalid=${invalidParams} .fixed=${fixedParams}
+            .canReset=${canReset} .epoch=${this._epoch} .texts=${texts}></bino-filters>
+          <div id="open-filters" ?hidden=${!this.folded || !queryParams.length}>
+            <button type="button" class="icon-button" title=${texts.openFilters(0)} aria-label=${texts.openFilters(active)}
+              @click=${this._openFilters}>${icons.filter}${active ? html`<span class="count">${active}</span>` : ''}</button>
+          </div>
+          <p id="read-at" ?hidden=${this.folded || !readAt}>${readAt ? html`${texts.readAt} <time datetime=${readAt}>${new Date(readAt).toLocaleString(texts.locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>` : ''}</p>
+        </div>
+        <bino-markup id="footer" ?hidden=${this.folded || !config.shell?.footer} .markup=${config.shell?.footer}></bino-markup>
+      </aside>
+      <header id="bar" ?inert=${isCovered}>
+        <button id="open-sheet" type="button" class="icon-button" ?hidden=${!this.narrow} aria-haspopup="dialog" aria-controls="side"
+          aria-expanded=${this.sheetOpen ? 'true' : 'false'} aria-label=${texts.openSheet} @click=${this._openSheet}>${icons.menu}</button>
+        <h1 tabindex="-1">${entry ? entry.title : texts.notFoundTitle}</h1>
+        <bino-chips ?hidden=${!chips.length} .chips=${chips} .texts=${texts}></bino-chips>
+      </header>
+      <main id="content" ?inert=${isCovered}>
+        <div id="outlet" aria-busy=${this._loading ? 'true' : 'false'} ?inert=${this._covered}><slot></slot></div>
         <div id="frame" class=${this._covered ? 'shown' : ''} aria-hidden="true"><div style=${styleMap(this._emptyPage)}></div></div>
         ${this._busy ? html`<div id="progress" aria-hidden="true"></div>` : ''}
-        <div id="loading" class=${this._loadingText ? 'shown' : ''}>
-          <p role="status" aria-live="polite">${this._loadingText}${this._late ? ' This takes longer than usual.' : ''}</p>
-          ${this._late ? html`<button type="button" @click=${this._cancelLoad}>Cancel</button>` : ''}
-        </div>
-      </div>
-      <div id="scrim" @click=${this._closeSidebar}></div>
-      <button id="sidebar-toggle" type="button"
-        aria-controls="panel"
-        aria-expanded=${this.sidebarOpen ? 'true' : 'false'}
-        aria-label=${this.sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-        @click=${this._toggleSidebar}>
-        ${this.sidebarOpen
-          ? html`<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
-            </svg>`
-          : html`<svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
-            </svg>`}
-      </button>
+      </main>
+      <bino-status ?shown=${!!this._loadingText} .text=${this._loadingText} .late=${this._late} .texts=${texts}></bino-status>
+      <div id="scrim" @click=${this._closeSheet}></div>
     `;
   }
 
   firstUpdated() {
-    this._controlPanel = this.renderRoot.querySelector('bino-control-panel');
     this._outlet = this.renderRoot.getElementById('outlet');
     this._fit = createFitScaler(this._outlet);
     this._pageIsShown();
-    this._syncChrome();
 
-    // Responsive mode: pinned sidebar >=1024px, off-canvas drawer below
-    this._mq = window.matchMedia('(min-width: 1024px)');
     this._mq.addEventListener('change', this._syncMode.bind(this));
-    this._syncMode();
-
     document.addEventListener('keydown', this._onKeydown.bind(this));
-
-    // Listen for control panel events
-    this.addEventListener('bino-apply-params', this._onApplyParams.bind(this));
-    this.addEventListener('bino-navigate', this._onNavigate.bind(this));
+    this.addEventListener('bino-change', this._onChange.bind(this));
+    this.addEventListener('bino-reset', this._onReset.bind(this));
+    this.addEventListener('bino-cancel', this._cancelLoad.bind(this));
 
     // Handle initial content
     this._initContent();
   }
 
-  // The panel gets the data of the page, and the page is the one that a failed
+  // The controls get the data of the page, and the page is the one that a failed
   // load goes back to.
   _pageIsShown() {
     this._shownURL = addressURL();
     this._shownEntry = history.state;
-    this._controlPanel.updateConfig({
-      routes: routes,
-      queryParams: queryParams,
-      missingParams: missingParams,
-      invalidParams: invalidParams,
-      currentPath: currentPath,
-      query: window.location.search,
-      readAt: readAt
-    });
-    this._controlPanel.setLoading(false);
+    this._path = currentPath;
+    this._query = window.location.search;
+    this._loading = false;
+    this.chromeless = !menu.length && !queryParams.length;
+    this.requestUpdate();
   }
 
   _syncMode() {
-    var wide = this._mq.matches;
-    this.narrow = !wide;
-    // Breakpoint defaults: pinned starts open, drawer starts closed
-    this.sidebarOpen = wide;
-    if (this._controlPanel) {
-      this._controlPanel.mode = wide ? 'pinned' : 'drawer';
-      this._controlPanel.open = this.sidebarOpen;
+    this.narrow = !this._mq.matches;
+    this.sheetOpen = false;
+    this.folded = !this.narrow && isStoredFolded();
+  }
+
+  _setFolded(folded) {
+    this.folded = folded;
+    try {
+      window.localStorage.setItem(foldedKey, folded ? '1' : '');
+    } catch {
+      // Without a storage it holds until the next page.
     }
   }
 
-  _syncChrome() {
-    this.chromeless = Object.keys(routes).length === 0 && queryParams.length === 0;
+  async _openFilters() {
+    this._setFolded(false);
+    await this.updateComplete;
+    this.renderRoot.getElementById('fold').focus();
   }
 
-  _toggleSidebar() {
-    this.sidebarOpen = !this.sidebarOpen;
-    if (this._controlPanel) {
-      this._controlPanel.open = this.sidebarOpen;
-      if (this.narrow && this.sidebarOpen) {
-        this._controlPanel.focusFirst();
-      }
-    }
+  async _openSheet() {
+    this.sheetOpen = true;
+    await this.updateComplete;
+    this.renderRoot.getElementById('close').focus();
   }
 
-  _closeSidebar() {
-    if (!this.sidebarOpen) return;
-    this.sidebarOpen = false;
-    if (this._controlPanel) {
-      this._controlPanel.open = false;
-    }
-    var toggle = this.renderRoot.getElementById('sidebar-toggle');
-    if (toggle) toggle.focus();
+  async _closeSheet() {
+    if (!this.sheetOpen) return;
+    this.sheetOpen = false;
+    await this.updateComplete;
+    this.renderRoot.getElementById('open-sheet').focus();
   }
 
   _onKeydown(e) {
-    if (e.key === 'Escape' && this.narrow && this.sidebarOpen) {
-      this._closeSidebar();
-    }
+    if (e.key === 'Escape') this._closeSheet();
   }
 
   _initContent() {
@@ -415,15 +554,13 @@ class BinoServeShell extends LitElement {
 
   _showMissingParamsMessage() {
     this._clearPage();
-    var title = invalidParams.length === 0 ? 'Required parameters missing'
-      : invalidParams.length === 1 ? 'This value cannot be used' : 'These values cannot be used';
     this._addBanner(html`
-      <strong>${title}</strong>
+      <strong>${invalidParams.length ? texts.refusedTitle(invalidParams.length) : texts.missingTitle}</strong>
       ${invalidParams.map(function(invalid) {
         var param = queryParams.find(function(p) { return p.name === invalid.name; });
-        return html`<p>${param.label || param.name}: "${invalid.value}" is not allowed. ${invalid.reason}</p>`;
+        return html`<p>${texts.refused(labelOf(param), invalid.value)} ${invalid.reason}</p>`;
       })}
-      ${missingParams.length > invalidParams.length ? html`<p>Please fill in the required fields marked with <span class="required">*</span> to view the report.</p>` : ''}`);
+      ${missingParams.length > invalidParams.length ? html`<p>${texts.fillIn[0]} <span class="required">*</span> ${texts.fillIn[1]}</p>` : ''}`);
   }
 
   // error is what the server says when it has no report for the address.
@@ -431,49 +568,90 @@ class BinoServeShell extends LitElement {
     this._clearPage();
     this._addBanner(html`
       ${error.status === 404
-        ? html`<strong>Page not found</strong><p>There is no page at this address. Choose a page in the menu.</p>`
-        : html`<strong>This page could not be loaded</strong><p>Something went wrong on the server. Try again later.</p>`}
-      <p>Error ID: ${error.id}. Please add it when you report this problem.</p>`);
+        ? html`<strong>${texts.notFoundTitle}</strong><p>${texts.notFound} ${texts.chooseInMenu}</p>`
+        : html`<strong>${texts.failedTitle}</strong><p>${texts.failed} ${texts.tryLater}</p>`}
+      <p>${texts.errorID(error.id)}</p>`);
   }
 
-  _onApplyParams(e) {
-    if (this.narrow) this._closeSidebar();
-    var params = e.detail.params;
-    var newURL = currentPath;
-    var queryString = params.toString();
-    if (queryString) {
-      newURL += '?' + queryString;
+  // The reader changed a filter.
+  _onChange(e) {
+    this._apply(e.detail.changes, e.detail.wait);
+  }
+
+  _onReset() {
+    this._epoch++;
+    this._apply(resetChanges(queryParams, fixedParams), 0);
+  }
+
+  async _apply(changes, wait) {
+    var query = withChanges(queryParams.flatMap(namesOf), this._query, changes);
+    var url = withQuery(currentPath, query);
+    var hadFocus = document.activeElement !== document.body;
+    if (this._path !== currentPath) {
+      // Another route loads, and the filters are still the ones of the old route.
+      // The reader stays on the way to the new one.
+      this._query = query;
+      var next = new URL(this._load.url, window.location.origin);
+      var names = entryAt(this._path)?.params || [];
+      query = withChanges(names, next.search, changes);
+      if (query !== pick(next.search, names)) this._loadContent(withQuery(next.pathname, query), true, wait);
+    } else if (queryParams.some(function(param) { return !fixedParams[param.name] && isMissing(param, query); })) {
+      // The page needs one more value. It loads when the reader has set it.
+      this._stopLoad();
+      this._endFeedback();
+      this._loading = false;
+      this._path = currentPath;
+      this._query = query;
+    } else if (url === this._shownURL && !config.error) {
+      if (this._load) this._cancelLoad(); // a tick that is taken back
+      this._query = query;
+    } else if (url !== this._load?.url) {
+      this._loadContent(url, true, wait);
     }
-    this._navigateTo(newURL);
+    // The button that had the focus can be gone.
+    await this.updateComplete;
+    await this.renderRoot.querySelector('bino-chips').updateComplete;
+    if (hadFocus && document.activeElement === document.body) this._focusStart();
   }
 
-  _onNavigate(e) {
-    if (this.narrow) this._closeSidebar();
-    var path = e.detail.path;
-    this._navigateTo(path);
+  // A click on a link to a route. The filters come along when the route changes.
+  _follow(entry, search) {
+    this._closeSheet();
+    if (entry !== entryAt(currentPath)) {
+      var own = new URLSearchParams(search);
+      // The two ends of a range belong together.
+      var ends = queryParams.map(namesOf).filter(function(names) { return own.has(names[0]) || own.has(names[1]); }).flat();
+      var names = (entry.params || []).filter(function(name) { return !own.has(name) && !ends.includes(name); });
+      search = [pick(this._query, names), own.toString()].filter(Boolean).join('&');
+    }
+    this._navigateTo(withQuery(entry.path, search.replace(/^\?/, '')));
   }
 
   _navigateTo(url) {
-    if (config.error) {
-      // The head of an error page has no fonts and no scripts of the report.
-      window.location.assign(url);
-      return;
-    }
     this._loadContent(url, true);
   }
 
   // push: add a history entry once the content is shown. Back/forward loads
   // pass false, since the browser has already moved the URL.
-  async _loadContent(url, push) {
+  // wait: only for a change of a filter, the time in ms in which the reader may
+  // change it again.
+  async _loadContent(url, push, wait) {
     if (!this._load) this._focused = focusedElement();
     // The latest click wins. The server stops the older request too.
     this._stopLoad();
     var stop = new AbortController();
-    this._load = { stop: stop, isBack: !push };
+    this._load = { stop: stop, url: url, isBack: !push };
     var samePath = pathOf(url) === pathOf(currentPath);
     this._showTarget(url, samePath);
     this._startFeedback(url, samePath);
     try {
+      if (wait) await sleep(wait);
+      if (stop.signal.aborted) return;
+      if (config.error) {
+        // The head of an error page has no fonts and no scripts of the report.
+        this._loadWhole(url, push);
+        return;
+      }
       var page = await this._fetchPage(url, stop.signal, true);
       if (stop.signal.aborted) return;
       if (page.config.version !== config.version) {
@@ -496,15 +674,19 @@ class BinoServeShell extends LitElement {
 
     missingParams = page.config.missingParams || [];
     invalidParams = page.config.invalidParams || [];
+    fixedParams = page.config.fixedParams || {};
     queryParams = page.config.queryParams || [];
     currentPath = page.config.currentPath || currentPath;
     readAt = page.config.readAt;
+    document.documentElement.lang = page.language;
+    texts = textsFor(page.language);
     if (page.report) {
+      if (!this._shownReport()) this._closeSheet(); // the form is filled in
       this._swap(samePath && push);
     } else {
       this._showMissingParamsMessage();
     }
-    if (push) {
+    if (push && url !== addressURL()) {
       history.pushState(history.state + 1, '', url);
     }
     // Not before pushState: the entry of the old page would get this title.
@@ -512,7 +694,7 @@ class BinoServeShell extends LitElement {
     this._load = null;
     this._endFeedback();
     this._pageIsShown();
-    this._syncChrome();
+    if (wait === undefined || !samePath) this._epoch++;
     this._restoreFocus();
   }
 
@@ -540,7 +722,7 @@ class BinoServeShell extends LitElement {
       return this._fetchPage(url, signal, false);
     }
     if (response.status === 429) {
-      throw loadError('Too many requests.', wait > 0 ? 'Try again in ' + wait + (wait === '1' ? ' second.' : ' seconds.') : 'Try again later.');
+      throw loadError(texts.tooMany, wait > 0 ? texts.tryIn(wait) : texts.tryLater);
     }
 
     // Extract the config script data from the new page. The parameter form
@@ -550,17 +732,16 @@ class BinoServeShell extends LitElement {
     var configText = doc.getElementById('bino-serve-config')?.textContent || '';
     var configMatch = configText.match(/window\.__binoServeConfig\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
     if (!configMatch) {
-      throw loadError(response.ok ? 'The answer is no page of this report.'
-        : 'The server answered with HTTP ' + response.status + '.');
+      throw loadError(response.ok ? texts.noReportPage : texts.status(response.status));
     }
     var newConfig = JSON.parse(configMatch[1]);
     if (newConfig.error) {
       throw newConfig.error.status === 404
-        ? loadError('There is no page at this address.', 'Choose a page in the menu.', newConfig.error.id)
-        : loadError('Something went wrong on the server.', 'Try again later.', newConfig.error.id);
+        ? loadError(texts.notFound, texts.chooseInMenu, newConfig.error.id)
+        : loadError(texts.failed, texts.tryLater, newConfig.error.id);
     }
     var report = parser.parseFromString(decodeBase64(newConfig.initialContextBase64), 'text/html').querySelector('bn-context');
-    return { config: newConfig, title: doc.title, report: report };
+    return { config: newConfig, title: doc.title, language: doc.documentElement.lang, report: report };
   }
 
   // The report that the reader sees, not the one that waits or fades out.
@@ -633,18 +814,15 @@ class BinoServeShell extends LitElement {
 
   // The controls show where the click goes to, before the page is there.
   _showTarget(url, samePath) {
-    if (samePath) {
-      this._controlPanel.updateConfig({ currentPath: currentPath, query: new URL(url, window.location.origin).search, readAt: readAt });
-    } else {
-      this._controlPanel.currentPath = Object.keys(routes).find(function(path) { return pathOf(path) === pathOf(url); });
-    }
-    this._controlPanel.setLoading(true);
+    this._path = samePath ? currentPath : pathOf(url);
+    if (samePath) this._query = new URL(url, window.location.origin).search;
+    this._loading = true;
   }
 
   // What the reader sees while the page loads, counted from the click.
   _startFeedback(url, samePath) {
     var self = this;
-    var title = routes[this._controlPanel.currentPath] || 'the page';
+    var title = entryAt(url)?.title;
     this._timers.forEach(clearTimeout);
     this._loadingText = '';
     this._late = false;
@@ -656,7 +834,7 @@ class BinoServeShell extends LitElement {
         var report = self._shownReport();
         if (report) report.classList.toggle('bino-pale', !self._covered);
       }, 100),
-      setTimeout(function() { self._loadingText = 'Loading ' + title + '.'; }, 600),
+      setTimeout(function() { self._loadingText = texts.loading(title); }, 600),
       setTimeout(function() { self._late = true; }, 3000),
     ];
   }
@@ -713,9 +891,9 @@ class BinoServeShell extends LitElement {
   async _giveUp() {
     this._stopLoad();
     this._endFeedback();
-    this._controlPanel.currentPath = currentPath;
-    this._controlPanel.query = new URL(this._shownURL, window.location.origin).search;
-    this._controlPanel.setLoading(false);
+    this._path = currentPath;
+    this._query = new URL(this._shownURL, window.location.origin).search;
+    this._loading = false;
     if (this._mustCover) {
       // The engine draws the old report again, now with its own separator.
       this._covered = this._measurePage();
@@ -726,12 +904,18 @@ class BinoServeShell extends LitElement {
     this._restoreFocus();
   }
 
-  // The covered report, Cancel and the disabled Apply lose the focus while a page loads.
+  // The covered report and Cancel lose the focus while a page loads.
   async _restoreFocus() {
-    await Promise.all([this.updateComplete, this._controlPanel.updateComplete]);
+    await this.updateComplete;
     // In a frame, focus() would take the focus from the page around it.
-    var here = window.parent === window || document.hasFocus();
-    if (here && document.activeElement === document.body) this._focused.focus({ preventScroll: true });
+    var isHere = window.parent === window || document.hasFocus();
+    if (!isHere || document.activeElement !== document.body) return;
+    this._focused.focus({ preventScroll: true });
+    if (this._focused !== document.body && document.activeElement === document.body) this._focusStart();
+  }
+
+  _focusStart() {
+    this.renderRoot.querySelector(this.sheetOpen ? '#close' : 'h1').focus({ preventScroll: true });
   }
 
   // Like _giveUp, and the address goes back too: Back and Forward change it before the page loads.
@@ -761,32 +945,31 @@ class BinoServeShell extends LitElement {
   _showLoadError(error) {
     if (this._loadError) this._loadError.remove();
     this._loadError = this._addBanner(html`
-      <strong>The page could not be loaded</strong>
-      <p>${error.message} ${error.help || 'Try again, or reload this page.'}</p>
-      ${error.id ? html`<p>Error ID: ${error.id}. Please add it when you report this problem.</p>` : ''}
-      <p>The page below has not changed.</p>`);
+      <strong>${texts.loadFailedTitle}</strong>
+      <p>${error.message} ${error.help || texts.tryAgain}</p>
+      ${error.id ? html`<p>${texts.errorID(error.id)}</p>` : ''}
+      <p>${texts.notChanged}</p>`);
   }
 }
 
 customElements.define('bino-serve-shell', BinoServeShell);
 
-// Intercept link clicks for seamless navigation
+// A click on a link to a route loads it without a new page. The link can be in the
+// menu, in the header or in a component of the report.
 document.addEventListener('click', function(e) {
-  var link = e.target.closest('a[href]');
-  if (!link) return;
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  var link = e.composedPath().find(function(el) { return el.matches?.('a[href]'); });
+  if (!link || (link.getAttribute('target') || '_self') !== '_self') return;
 
   var href = link.getAttribute('href');
   if (!href || href.startsWith('http') || href.startsWith('//') || href.startsWith('#')) return;
 
   var url = new URL(href, window.location.origin);
-  var path = url.pathname;
-
-  if (routes.hasOwnProperty(path)) {
+  var entry = entryAt(url.pathname);
+  var shell = document.querySelector('bino-serve-shell');
+  if (entry && shell) {
     e.preventDefault();
-    var shell = document.querySelector('bino-serve-shell');
-    if (shell) {
-      shell._navigateTo(path + url.search);
-    }
+    shell._follow(entry, url.search);
   }
 });
 

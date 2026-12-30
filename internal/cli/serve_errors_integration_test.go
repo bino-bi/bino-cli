@@ -64,7 +64,7 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 	errorPage := func(w http.ResponseWriter, r *http.Request, route config.LiveRouteSpec, status int) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(status)
-		_, _ = w.Write(serve.BuildErrorHTML(artefact, r.URL.Path, route, r.URL.RawQuery, serve.PageError{Status: status, ID: "1a2b3c4d"}, ""))
+		_, _ = w.Write(serve.BuildErrorHTML(artefact, r.URL.Path, route, r.URL.RawQuery, nil, serve.PageError{Status: status, ID: "1a2b3c4d"}, ""))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, r, config.LiveRouteSpec{Title: "Page not found"}, http.StatusNotFound)
@@ -93,11 +93,11 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
 			if !got.IsValid() {
 				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, nil, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, route.Title, got.Params["REGION"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}, ""))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, nil, cats, time.Time{}, ""))
 		})
 	}
 	srv = httptest.NewServer(mux)
@@ -111,13 +111,13 @@ func openServePage(t *testing.T, address string) context.Context {
 	t.Helper()
 	ctx, _ := a11yBrowser(t, address, 1200)
 	evalVoid(ctx, t, `window.dialogs = 0; window.alert = () => { window.dialogs++; }`)
-	waitTrue(ctx, t, `!!`+panelJS+`?.shadowRoot.querySelector('.route-list a')`)
+	waitTrue(ctx, t, serveStartedJS)
 	return ctx
 }
 
 func clickRoute(ctx context.Context, t *testing.T, title string) {
 	t.Helper()
-	evalVoid(ctx, t, `[...`+panelJS+`.shadowRoot.querySelectorAll('.route-list a')].find(a => a.textContent === '`+title+`').click()`)
+	evalVoid(ctx, t, clickRouteJS(title))
 }
 
 // waitPage waits for the address, the browser title, the text of the message
@@ -151,8 +151,8 @@ func TestIntegration_ServeShellForm(t *testing.T) {
 	navigate(ctx, t, "/form?TOP=11")
 	waitPage(ctx, t, "/form?TOP=11", "Form | App",
 		`This value cannot be used / TOP: "11" is not allowed. Enter a number of at most 10. / Please fill in the required fields marked with * to view the report.`, "")
-	errorTexts := evalJS[string](ctx, t, `[...`+panelJS+`.shadowRoot.querySelectorAll('.param-error')].map(e => e.hidden ? '-' : e.textContent).join(' / ')`)
-	if want := "Enter a valid value. / Enter a number of at most 10. / - / -"; errorTexts != want {
+	errorTexts := evalJS[string](ctx, t, allFiltersJS+`.map(f => f.shadowRoot.querySelector('.error')?.textContent || '-').join(' / ')`)
+	if want := "Choose a value. / Enter a number of at most 10. / - / -"; errorTexts != want {
 		t.Errorf("texts at the fields = %q, want %q", errorTexts, want)
 	}
 	evalVoid(ctx, t, `history.back()`)
@@ -170,7 +170,7 @@ func TestIntegration_ServeShellRefusedValueIsText(t *testing.T) {
 	ctx := openServePage(t, srv.URL+query)
 	for range 2 { // the first page, and one that the shell loads
 		waitTrue(ctx, t, `document.querySelector('.bino-missing-text p')?.textContent.includes('"'+`+"`"+value+"`"+`+'"')`)
-		if evalJS[bool](ctx, t, `!!document.querySelector('#x') || !!`+panelJS+`.shadowRoot.querySelector('#x')`) {
+		if evalJS[bool](ctx, t, `(function hasX(root) { return [...root.querySelectorAll('*')].some(el => el.id === 'x' || (el.shadowRoot && hasX(el.shadowRoot))); })(document)`) {
 			t.Fatal("the value is HTML in the page")
 		}
 		navigate(ctx, t, "/home")
@@ -201,7 +201,7 @@ func TestIntegration_ServeShellErrorPage(t *testing.T) {
 	ctx := openServePage(t, srv.URL+"/home")
 	active := func(title string) {
 		t.Helper()
-		waitTrue(ctx, t, panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+title+`'`)
+		waitTrue(ctx, t, activeJS+` === '`+title+`'`)
 	}
 	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
 	clickRoute(ctx, t, "Broken")
@@ -239,22 +239,22 @@ func TestIntegration_ServeShellStartsWithErrorPage(t *testing.T) {
 	}
 }
 
-// After a value that fails the panel shows the value of the report again. A first
+// After a value that fails the filter shows the value of the report again. A first
 // page that fails has no options of a DataSet.
 func TestIntegration_ServeShellErrorPageOptions(t *testing.T) {
 	srv, _ := serveFailingPages(t)
-	const options = `[...` + panelJS + `.shadowRoot.querySelector('#param-CAT').options].map(o => (o.selected ? '*' : '') + o.textContent.trim()).join(', ')`
+	options := `[...` + filterJS("CAT") + `.querySelectorAll('button')].map(b => (b.ariaPressed === 'true' ? '*' : '') + b.textContent.trim()).join(', ')`
 	ctx := openServePage(t, srv.URL+"/broken?CAT=A")
-	waitTrue(ctx, t, options+` === '-- Select --, *Cat A, Cat B'`)
+	waitTrue(ctx, t, options+` === '*Cat A, Cat B'`)
 	navigate(ctx, t, "/broken?CAT=B")
 	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
 	waitPage(ctx, t, "/broken?CAT=A", "Broken | App",
 		serveLoadErrorText("Something went wrong on the server. Try again later. / Error ID: 1a2b3c4d. Please add it when you report this problem."), "Broken ")
-	waitTrue(ctx, t, options+` === '-- Select --, *Cat A, Cat B'`)
+	waitTrue(ctx, t, options+` === '*Cat A, Cat B'`)
 
 	ctx = openServePage(t, srv.URL+"/broken?CAT=B")
 	waitPage(ctx, t, "/broken?CAT=B", "Broken | App", serveBrokenText, "")
-	waitTrue(ctx, t, options+` === '-- Select --, *B'`)
+	waitTrue(ctx, t, options+` === '*B'`)
 }
 
 // Only the field with the refused end of a range is marked.
@@ -269,10 +269,7 @@ func TestIntegration_ServeShellRangeFields(t *testing.T) {
 	} {
 		navigate(ctx, t, "/form?REGION=EU&"+tt.query)
 		waitTrue(ctx, t, `location.search.endsWith('`+tt.query+`')`)
-		got := evalJS[string](ctx, t, `['OPEN', 'OPEN_max'].map(n => {
-			const field = `+panelJS+`.shadowRoot.querySelector('[name=' + n + ']');
-			return field.getAttribute('aria-invalid') === String(field.classList.contains('invalid')) ? field.getAttribute('aria-invalid') : 'class and state differ';
-		}).join(' ')`)
+		got := evalJS[string](ctx, t, `[`+controlJS("OPEN")+`, `+controlJS("OPEN_max")+`].map(field => field.getAttribute('aria-invalid')).join(' ')`)
 		if got != tt.want {
 			t.Errorf("%s: invalid fields = %s, want %s", tt.query, got, tt.want)
 		}
@@ -322,7 +319,7 @@ func TestIntegration_ServeShellForeignAnswer(t *testing.T) {
 			t.Errorf("%s: %d requests, want %d", tt.route, n, tt.asked)
 		}
 		waitTrue(ctx, t, `document.querySelector('[role=alert]')?.textContent.includes('could not be loaded') &&
-			getComputedStyle(document.querySelector('bn-context')).opacity === '1' && `+panelJS+`.shadowRoot.querySelector('#param-REGION').value === 'EU'`)
+			getComputedStyle(document.querySelector('bn-context')).opacity === '1' && `+filterTextsJS+`.startsWith('EU, ')`)
 	}
 	clickRoute(ctx, t, "/soon")
 	waitPage(ctx, t, "/soon", "/soon | App", "", "/soon ")
@@ -349,15 +346,15 @@ func TestIntegration_ServeShellRetryIsReplaced(t *testing.T) {
 	}
 }
 
-// On a phone the menu button floats above the content.
+// On a phone the bar with the menu button is above the content.
 func TestIntegration_ServeShellMessageOnPhone(t *testing.T) {
 	srv, _ := serveFailingPages(t)
 	ctx, _ := a11yBrowser(t, srv.URL+"/form", 390)
 	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
-	const buttonEnd = `document.querySelector('bino-serve-shell').shadowRoot.querySelector('#sidebar-toggle').getBoundingClientRect().bottom`
+	const barEnd = serveShellJS + `.querySelector('#bar').getBoundingClientRect().bottom`
 	const bannerTop = `document.querySelector('.bino-missing-params-banner').getBoundingClientRect().top`
-	if button, banner := evalJS[float64](ctx, t, buttonEnd), evalJS[float64](ctx, t, bannerTop); banner < button {
-		t.Errorf("the message starts at %v px, under the menu button that ends at %v px", banner, button)
+	if bar, banner := evalJS[float64](ctx, t, barEnd), evalJS[float64](ctx, t, bannerTop); banner < bar {
+		t.Errorf("the message starts at %v px, under the bar that ends at %v px", banner, bar)
 	}
 
 	navigate(ctx, t, "/form?REGION="+strings.Repeat("x", 200))

@@ -50,13 +50,13 @@ func TestPagesWithBasePath(t *testing.T) {
 		name, page string
 		want       []string
 	}{
-		{"report", string(BuildHTML(frame, nil, live, "/sales", route, "REGION=US", DatasetOptions{}, time.Time{}, "v1.2.3")),
+		{"report", string(BuildHTML(frame, nil, live, "/sales", route, "REGION=US", nil, DatasetOptions{}, time.Time{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/sales","currentURL":"/dash/sales?REGION=US"`)},
-		{"root", string(BuildHTML(frame, nil, live, "/", route, "", DatasetOptions{}, time.Time{}, "v1.2.3")),
+		{"root", string(BuildHTML(frame, nil, live, "/", route, "", nil, DatasetOptions{}, time.Time{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/","currentURL":"/dash/"`)},
-		{"form", string(BuildMissingParamsHTML(live, "/sales", route, "x=1", []string{"REGION"}, nil, DatasetOptions{}, "v1.2.3")),
+		{"form", string(BuildMissingParamsHTML(live, "/sales", route, "x=1", nil, []string{"REGION"}, nil, DatasetOptions{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/sales","currentURL":"/dash/sales?x=1"`)},
-		{"error", string(BuildErrorHTML(live, "/dash/unknown", route, "", PageError{Status: 404}, "v1.2.3")),
+		{"error", string(BuildErrorHTML(live, "/dash/unknown", route, "", nil, PageError{Status: 404}, "v1.2.3")),
 			[]string{`"currentPath":"/dash/dash/unknown","currentURL":"/dash/dash/unknown"`}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

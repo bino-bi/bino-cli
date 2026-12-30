@@ -169,6 +169,7 @@ metadata:
 spec:
   filename: report.pdf
   title: Report
+  language: en
   layoutPages: [` + entry + `]
 `,
 		"live.yaml": `apiVersion: bino.bi/v1alpha1
@@ -177,6 +178,7 @@ metadata:
   name: dash
 spec:
   title: Dash
+  language: en
   routes:
     /:
       artefact: report

@@ -58,6 +58,8 @@ func DefaultRules() []Rule {
 		annotationListOffPage,
 		annotationUnlisted,
 		annotationListInLive,
+		// Live artefacts
+		liveShellContrast,
 		// Small multiples
 		smallMultipleScale,
 		smallMultipleBaseDataset,

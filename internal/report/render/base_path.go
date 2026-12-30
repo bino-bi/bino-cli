@@ -18,11 +18,13 @@ func AddBasePath(basePath, addr string) string {
 }
 
 var (
-	htmlTagRe  = regexp.MustCompile(`<[a-zA-Z](?:[^<>"']|"[^"]*"|'[^']*')*>`)
+	htmlTagRe = regexp.MustCompile(`<[a-zA-Z](?:[^<>"']|"[^"]*"|'[^']*')*>`)
+	// A candidate is an address with a size. An address can have a comma inside, as in a data URI.
+	srcsetRe   = regexp.MustCompile(`([^\s,](?:\S*[^\s,])?)(\s+[^\s,]+)?`)
 	htmlAttrRe = regexp.MustCompile(`([^\s"'>/=]+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)`)
 )
 
-// AddBasePathToHTML does the same for every href and src in markup. It only
+// AddBasePathToHTML does the same for every href, src and srcset in markup. It only
 // adds text: a parser would write the quotes in a ${...} in another way.
 func AddBasePathToHTML(basePath, markup string) string {
 	if basePath == "" {
@@ -31,11 +33,17 @@ func AddBasePathToHTML(basePath, markup string) string {
 	return htmlTagRe.ReplaceAllStringFunc(markup, func(tag string) string {
 		return htmlAttrRe.ReplaceAllStringFunc(tag, func(attr string) string {
 			m := htmlAttrRe.FindStringSubmatch(attr)
-			if name := strings.ToLower(m[1]); name != "href" && name != "src" {
-				return attr
-			}
 			addr := strings.Trim(m[3], `"'`)
-			return strings.Replace(attr, addr, AddBasePath(basePath, addr), 1)
+			switch strings.ToLower(m[1]) {
+			case "href", "src":
+				return strings.Replace(attr, addr, AddBasePath(basePath, addr), 1)
+			case "srcset":
+				return strings.Replace(attr, addr, srcsetRe.ReplaceAllStringFunc(addr, func(candidate string) string {
+					m := srcsetRe.FindStringSubmatch(candidate)
+					return AddBasePath(basePath, m[1]) + m[2]
+				}), 1)
+			}
+			return attr
 		})
 	})
 }

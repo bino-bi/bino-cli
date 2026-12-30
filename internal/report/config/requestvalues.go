@@ -550,6 +550,36 @@ func ServeConstraintContext(doc Document) (*spec.ConstraintContext, error) {
 	}, nil
 }
 
+// AssetsForServe returns the Assets with name that the constraints keep for
+// live, for an image that belongs to no route. Each has an address of its own
+// when the project has several of the name, because a route can show another one.
+func AssetsForServe(docs []Document, live Document, name string) ([]Document, error) {
+	constraintCtx, err := ServeConstraintContext(live)
+	if err != nil {
+		return nil, err
+	}
+	constraintCtx.KeepUnknown = false
+	var kept []Document
+	count := 0
+	for _, doc := range docs {
+		if doc.Kind != "Asset" || doc.Name != name {
+			continue
+		}
+		count++
+		match, err := spec.EvaluateParsedConstraintsWithContext(doc.Constraints, constraintCtx, doc.Kind, doc.Name)
+		if err != nil {
+			return nil, err
+		}
+		if match {
+			kept = append(kept, doc)
+		}
+	}
+	for i := range kept {
+		kept[i].varies = count > 1
+	}
+	return kept, nil
+}
+
 // constraintContext returns what the pipeline checks constraints against when
 // it renders a route of the artefact, or nil without one.
 func (t *RequestTemplates) constraintContext(kind, name string, values QueryValues, validator *schema.Validator) *spec.ConstraintContext {
@@ -1476,7 +1506,7 @@ func (t *RequestTemplates) eachReference(doc Document, artefact *spec.Constraint
 
 // uncheckedLiveFields are the fields of a LiveReportArtefact that
 // ValidateLiveArtefact does not read: its texts and the params of a page.
-var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "params": true}
+var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "group": true, "params": true}
 
 // LiveCheckNeedsServer reports whether ValidateLiveArtefact reads a field of the
 // LiveReportArtefact doc with a reference that has no value here. The server can

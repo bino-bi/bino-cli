@@ -72,7 +72,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{}, shellReadAt[p], "")
+			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", nil, serve.DatasetOptions{}, shellReadAt[p], "")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})
@@ -100,7 +100,7 @@ func readShell(ctx context.Context, t *testing.T) shellState {
 		Title: document.title,
 		Report: document.querySelector('#r')?.textContent || '',
 		Error: document.querySelector('.bino-missing-params-banner')?.textContent || '',
-		ReadAt: `+panelJS+`?.shadowRoot.querySelector('.read-at')?.textContent.trim() || '',
+		ReadAt: document.querySelector('bino-serve-shell')?.shadowRoot?.querySelector('#read-at')?.textContent.trim() || '',
 	})`))
 	if err != nil {
 		t.Fatalf("read shell: %v", err)
@@ -161,7 +161,7 @@ func TestIntegration_ServeShellTitles(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Title == "A | App" })
 }
 
-// The panel shows when the data of the report was read, as long as the report
+// The sidebar shows when the data of the report was read, as long as the report
 // is there.
 func TestIntegration_ServeShellReadAt(t *testing.T) {
 	ctx, _, fail, done := serveShell(t)
@@ -295,7 +295,7 @@ func TestIntegration_ServeShellBackToHash(t *testing.T) {
 		waitShell(ctx, t, func(s shellState) bool {
 			return s.Path == "/"+name && s.Report == name+" "+shellText && s.Title == strings.ToUpper(name)+" | App"
 		})
-		waitTrue(ctx, t, `location.hash === '`+hash+`' && `+panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+strings.ToUpper(name)+`'`)
+		waitTrue(ctx, t, `location.hash === '`+hash+`' && `+activeJS+` === '`+strings.ToUpper(name)+`'`)
 	}
 	loads := func() int {
 		t.Helper()

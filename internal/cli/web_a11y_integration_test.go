@@ -108,47 +108,45 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	mux.HandleFunc("/p", func(w http.ResponseWriter, r *http.Request) {
-		page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">p</p></bn-context>`), artefact, "/p", route, "", serve.DatasetOptions{}, time.Time{}, "")
+		page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">p</p></bn-context>`), artefact, "/p", route, r.URL.RawQuery, nil, serve.DatasetOptions{}, time.Time{}, "")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("/m", func(w http.ResponseWriter, r *http.Request) {
-		page := serve.BuildMissingParamsHTML(artefact, "/m", route, "", []string{"s"}, nil, serve.DatasetOptions{}, "")
+		page := serve.BuildMissingParamsHTML(artefact, "/m", route, "", nil, []string{"s"}, nil, serve.DatasetOptions{}, "")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})
 	return httptest.NewServer(mux)
 }
 
-const panelJS = `document.querySelector('bino-serve-shell').shadowRoot.querySelector('bino-control-panel')`
-
-func TestIntegration_ControlPanelLabels(t *testing.T) {
+func TestIntegration_ServeFiltersLabels(t *testing.T) {
 	srv := serveParamsPage(t)
 	defer srv.Close()
-	ctx, done := a11yBrowser(t, srv.URL+"/p", 1200)
+	ctx, done := a11yBrowser(t, srv.URL+"/p?s=x", 1200)
 	defer done()
-	waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+	waitTrue(ctx, t, serveStartedJS)
 
 	got := evalJS[map[string]string](ctx, t, `(() => {
-		const root = `+panelJS+`.shadowRoot;
 		const out = {};
-		for (const l of root.querySelectorAll('label.param-label')) {
-			const c = l.control;
-			out[l.textContent.replace('*', '').trim()] = c ? c.name + '|' + (c.getAttribute('aria-label') || '') : '';
+		const nameOf = input => input.name + '|' + (input.getAttribute('aria-label') || '');
+		for (const filter of `+allFiltersJS+`) {
+			const root = filter.shadowRoot, label = root.querySelector('label'), group = root.querySelector('[role=group]');
+			if (group) out[root.getElementById(group.getAttribute('aria-labelledby')).textContent] = 'group';
+			else out[label.textContent.replace('*', '').trim()] = label.control ? nameOf(label.control) : '';
+			const max = root.querySelector('[name$=_max]');
+			if (max) out[max.name] = nameOf(max) + '|' + max.min;
 		}
-		const max = root.querySelector('.range-max');
-		out['r_max'] = max.name + '|' + max.getAttribute('aria-label');
-		out['open_max'] = root.querySelector('[name=open_max]').getAttribute('aria-label') + '|' + root.querySelector('[name=open_max]').min;
-		out['lr_max'] = root.querySelector('[name=lr_max]').getAttribute('aria-label');
-		out['s.required'] = root.getElementById('param-s').getAttribute('aria-required');
-		out['s.desc'] = root.getElementById('param-s').getAttribute('aria-describedby');
+		const s = `+controlJS("s")+`;
+		out['s.required'] = s.getAttribute('aria-required');
+		out['s.desc'] = s.getAttribute('aria-describedby');
 		return out;
 	})()`)
 	want := map[string]string{
-		"s": "s|", "n": "n|", "r": "r|r minimum", "sel": "sel|", "d": "d|", "dt": "dt|",
-		"Price in EUR": "lr|Price in EUR minimum", "lr_max": "Price in EUR maximum",
-		"Open end": "open|Open end minimum", "open_max": "Open end maximum|3",
-		"r_max": "r_max|r maximum", "s.required": "true", "s.desc": "param-s-desc",
+		"s": "s|", "n": "n|", "r": "r|r minimum", "sel": "group", "d": "d|", "dt": "dt|",
+		"Price in EUR": "lr|Price in EUR minimum", "lr_max": "lr_max|Price in EUR maximum|0",
+		"Open end": "open|Open end minimum", "open_max": "open_max|Open end maximum|3",
+		"r_max": "r_max|r maximum|0", "s.required": "true", "s.desc": "param-s-desc",
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -156,77 +154,51 @@ func TestIntegration_ControlPanelLabels(t *testing.T) {
 		}
 	}
 
-	// Apply with the required field empty: the input is marked invalid and
-	// points at a visible error text; typing clears it again. A re-render in
-	// between (setLoading) must keep border, ARIA and text in step.
-	evalVoid(ctx, t, panelJS+`.shadowRoot.querySelector('.apply-btn').click()`)
-	checkParamError(ctx, t, "after apply with empty required param", true, false)
-	rerenderPanel(ctx, t)
-	checkParamError(ctx, t, "after apply and a re-render", true, false)
-	typeParam(ctx, t)
-	checkParamError(ctx, t, "after typing a value", false, false)
-	rerenderPanel(ctx, t)
-	checkParamError(ctx, t, "after typing and a re-render", false, false)
+	// Without a value the page has no report, so it waits: the input is marked
+	// invalid and points at a visible error text; typing clears it again. A
+	// re-render in between must keep border, ARIA and text in step.
+	evalVoid(ctx, t, typeJS("s", "")+sendJS("s"))
+	checkParamError(ctx, t, "after the required value is removed", true)
+	evalVoid(ctx, t, redrawJS)
+	checkParamError(ctx, t, "after the value is removed and a re-render", true)
+	evalVoid(ctx, t, typeJS("s", "v"))
+	checkParamError(ctx, t, "after typing a value", false)
+	evalVoid(ctx, t, redrawJS)
+	checkParamError(ctx, t, "after typing and a re-render", false)
 }
 
-// A param the server reports as missing starts in the error state, with the
-// group highlighted, and leaves it once the user types.
-func TestIntegration_ControlPanelServerMissing(t *testing.T) {
+// A param the server reports as missing starts in the error state, and leaves it
+// once the user types.
+func TestIntegration_ServeFiltersServerMissing(t *testing.T) {
 	srv := serveParamsPage(t)
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/m", 1200)
 	defer done()
-	waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+	waitTrue(ctx, t, serveStartedJS)
 
-	checkParamError(ctx, t, "server missing", true, true)
-	rerenderPanel(ctx, t)
-	checkParamError(ctx, t, "server missing after a re-render", true, true)
-	typeParam(ctx, t)
-	checkParamError(ctx, t, "server missing after typing", false, false)
-	rerenderPanel(ctx, t)
-	checkParamError(ctx, t, "server missing after typing and a re-render", false, false)
-}
-
-func rerenderPanel(ctx context.Context, t *testing.T) {
-	t.Helper()
-	evalVoid(ctx, t, `(async () => {
-		const p = `+panelJS+`;
-		p.setLoading(true); await p.updateComplete;
-		p.setLoading(false); await p.updateComplete;
-	})()`)
-}
-
-func typeParam(ctx context.Context, t *testing.T) {
-	t.Helper()
-	evalVoid(ctx, t, `(async () => {
-		const p = `+panelJS+`;
-		const s = p.shadowRoot.getElementById('param-s');
-		s.value = 'v';
-		s.dispatchEvent(new Event('input', {bubbles: true, composed: true}));
-		await p.updateComplete;
-	})()`)
+	checkParamError(ctx, t, "server missing", true)
+	evalVoid(ctx, t, redrawJS)
+	checkParamError(ctx, t, "server missing after a re-render", true)
+	evalVoid(ctx, t, typeJS("s", "v"))
+	checkParamError(ctx, t, "server missing after typing", false)
+	evalVoid(ctx, t, redrawJS)
+	checkParamError(ctx, t, "server missing after typing and a re-render", false)
 }
 
 // checkParamError asserts the error state of the required param s in every
-// place it shows: border, group highlight, ARIA and error text.
-func checkParamError(ctx context.Context, t *testing.T, step string, invalid, group bool) {
+// place it shows: border, ARIA and error text.
+func checkParamError(ctx context.Context, t *testing.T, step string, invalid bool) {
 	t.Helper()
-	evalVoid(ctx, t, panelJS+`.updateComplete`)
+	evalVoid(ctx, t, redrawJS)
 	got := evalJS[map[string]string](ctx, t, `(() => {
-		const root = `+panelJS+`.shadowRoot;
-		const s = root.getElementById('param-s');
-		const err = root.getElementById('param-s-error');
-		return {border: String(s.classList.contains('invalid')),
-			group: String(s.closest('.param-group').classList.contains('missing')),
+		const s = `+controlJS("s")+`, border = field => getComputedStyle(field).borderTopColor;
+		return {border: String(border(s) !== border(`+controlJS("d")+`)),
 			invalid: s.getAttribute('aria-invalid'), desc: s.getAttribute('aria-describedby'),
-			shown: String(!err.hidden && err.textContent.trim() !== '')};
+			shown: String(!!`+filterJS("s")+`.getElementById('param-s-error')?.offsetHeight)};
 	})()`)
-	want := map[string]string{"border": "false", "group": "false", "invalid": "false", "desc": "param-s-desc", "shown": "false"}
+	want := map[string]string{"border": "false", "invalid": "false", "desc": "param-s-desc", "shown": "false"}
 	if invalid {
-		want = map[string]string{"border": "true", "group": "false", "invalid": "true", "desc": "param-s-desc param-s-error", "shown": "true"}
-	}
-	if group {
-		want["group"] = "true"
+		want = map[string]string{"border": "true", "invalid": "true", "desc": "param-s-desc param-s-error", "shown": "true"}
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -235,39 +207,46 @@ func checkParamError(ctx context.Context, t *testing.T, step string, invalid, gr
 	}
 }
 
-func TestIntegration_ClosedPanelNotFocusable(t *testing.T) {
+// What is folded away or in the closed sheet cannot get the focus.
+func TestIntegration_ServeClosedPartsNotFocusable(t *testing.T) {
 	srv := serveParamsPage(t)
 	defer srv.Close()
 
-	for _, width := range []int64{700, 1200} {
-		ctx, done := a11yBrowser(t, srv.URL+"/p", width)
-		waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
-		if width > 1024 {
-			// Pinned mode starts open; close it with the shell's toggle.
-			evalVoid(ctx, t, `document.querySelector('bino-serve-shell').shadowRoot.getElementById('sidebar-toggle').click()`)
+	for _, tt := range []struct {
+		width                int64
+		part, button, closed string
+	}{
+		{700, "#side", "open-sheet", serveShellJS + `.querySelector('#side').inert`},
+		{1200, "bino-filters", "fold", filtersJS + `.offsetHeight === 0`},
+	} {
+		ctx, done := a11yBrowser(t, srv.URL+"/p?s=x", tt.width)
+		waitTrue(ctx, t, serveStartedJS)
+		click := serveShellJS + `.querySelector('#` + tt.button + `').click()`
+		if tt.width > 1024 {
+			evalVoid(ctx, t, click) // it starts open
 		}
-		waitTrue(ctx, t, panelJS+`.inert === true`)
+		waitTrue(ctx, t, tt.closed)
 
-		reachedToggle := false
+		inPart := `(() => { for (let el = ` + deepActive + `; el; el = el.parentNode || el.host) if (el.matches?.('` + tt.part + `')) return true; return false; })()`
+		reachedButton := false
 		for i := 0; i < 15; i++ {
 			pressKey(ctx, t, kb.Tab)
-			inPanel := evalJS[bool](ctx, t, `(() => { const el = `+deepActive+`; return !!el && `+panelJS+`.shadowRoot.contains(el); })()`)
-			if inPanel {
-				t.Fatalf("width %d: Tab %d focused an element in the closed panel", width, i+1)
+			if evalJS[bool](ctx, t, inPart) {
+				t.Fatalf("width %d: Tab %d focused an element in the closed %s", tt.width, i+1, tt.part)
 			}
-			if evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id : ''; })()`) == "sidebar-toggle" {
-				reachedToggle = true
+			if evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id : ''; })()`) == tt.button {
+				reachedButton = true
 			}
 		}
-		if !reachedToggle {
-			t.Fatalf("width %d: Tab never reached the sidebar toggle, so focus did not move", width)
+		if !reachedButton {
+			t.Fatalf("width %d: Tab never reached #%s, so focus did not move", tt.width, tt.button)
 		}
 
-		// Opening by the toggle removes inert and moves focus into the panel.
-		evalVoid(ctx, t, `document.querySelector('bino-serve-shell').shadowRoot.getElementById('sidebar-toggle').click()`)
-		waitTrue(ctx, t, panelJS+`.inert === false`)
-		if width < 1024 {
-			waitTrue(ctx, t, `(() => { const el = `+deepActive+`; return !!el && `+panelJS+`.shadowRoot.contains(el); })()`)
+		// The button opens the part again. The sheet also takes the focus.
+		evalVoid(ctx, t, click)
+		waitTrue(ctx, t, `!(`+tt.closed+`)`)
+		if tt.width < 1024 {
+			waitTrue(ctx, t, inPart)
 		}
 		done()
 	}
