@@ -307,7 +307,6 @@ func TestCollectLiveArtefactsMultiple(t *testing.T) {
 		{"optional", "multiple: true, optional: true", nil, nil, false},
 		{"without multiple", "default: Germany", ptrString("Germany"), nil, false},
 		{"multiple is off", "multiple: false, default: Germany", ptrString("Germany"), nil, false},
-		{"list without multiple", "default: [Germany]", nil, []string{"Germany"}, false}, // an error of ValidateLiveArtefact
 	}
 	t.Setenv("LIVE_LAND", "Italy")
 

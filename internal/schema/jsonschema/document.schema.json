@@ -1716,6 +1716,23 @@
           "description": "Options for select type parameters. Either static items or a dataset reference."
         }
       },
+      "if": {
+        "properties": {
+          "multiple": { "const": true }
+        },
+        "required": ["multiple"]
+      },
+      "then": {
+        "properties": {
+          "type": { "const": "select" }
+        },
+        "required": ["type"]
+      },
+      "else": {
+        "properties": {
+          "default": { "type": "string" }
+        }
+      },
       "additionalProperties": false
     },
     "liveQueryParamOptions": {

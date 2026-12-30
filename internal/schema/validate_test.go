@@ -1401,6 +1401,40 @@ spec:
 	}
 }
 
+// TestValidate_LiveQueryParamMultiple allows multiple only on a select, and a
+// list as default only with multiple.
+func TestValidate_LiveQueryParamMultiple(t *testing.T) {
+	for param, want := range map[string]string{
+		"type: select, multiple: true, default: [EU, US]": "",
+		"type: select, multiple: true, default: EU":       "",
+		"type: select, multiple: true":                    "",
+		"type: select, multiple: false, default: EU":      "",
+		"type: number, default: '1'":                      "",
+		"default: EU":                                     "",
+		"default: [EU, US]":                               "default: got array, want string",
+		"type: select, default: [EU]":                     "default: got array, want string",
+		"type: select, multiple: false, default: [EU]":    "default: got array, want string",
+		"type: select, multiple: true, default: []":       "default: minItems",
+		"type: select, multiple: true, default: [1]":      "default.0: got number, want string",
+		"type: number, multiple: true, default: '1'":      "type: value must be 'select'",
+		"multiple: true":                                  "missing property 'type'",
+	} {
+		err := Validate([]byte(`apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata: {name: dash}
+spec:
+  title: Dash
+  routes:
+    "/":
+      layoutPages: [main]
+      queryParams: [{name: REGION, ` + param + `}]
+`))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: error = %v, want %q", param, err, want)
+		}
+	}
+}
+
 func TestValidate_DataSetConstants(t *testing.T) {
 	accepted := []struct {
 		name string
