@@ -184,7 +184,8 @@ Each parameter has:
 - `name` (required) - parameter name, used as `${name}` in documents.
 - `label` - text shown in the serve UI instead of `name`. The address still has the `name`.
 - `type` - input type for the serve UI. One of: `string` (default), `number`, `number_range`, `select`, `date`, `date_time`. The server also checks request values against the type, see [Parameter types](#parameter-types).
-- `default` - default value if parameter is not provided. It must be a value that a request could send, see [Validation](#validation).
+- `multiple` - if `true`, the viewer can choose more than one value of a `select`, see [More than one value](#more-than-one-value).
+- `default` - default value if parameter is not provided. It must be a value that a request could send, see [Validation](#validation). With `multiple` it can be a list.
 - `optional` - if `true`, the parameter is optional even without a default value. See [Parameters without a request value](#parameters-without-a-request-value).
 - `description` - human-readable description.
 - `options` - configuration for `select`, `number`, and `number_range` types: `items` for a static option list (each item requires a `value`, its `label` defaults to that value), `dataset` with `valueColumn` and `labelColumn` for options loaded from a `DataSet`, and `min`, `max`, `step` for numeric inputs.
@@ -198,7 +199,7 @@ Each parameter has:
 | `string`       | Text input        | Default type. Free-text input.                                                  |
 | `number`       | Number input      | Numeric input with optional min/max/step.                                       |
 | `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. Without `options.min` or `options.max` the panel has two number fields, and an empty one is not sent. |
-| `select`       | Dropdown          | Selection from predefined options (static or from a DataSet).                   |
+| `select`       | Dropdown          | Selection from predefined options (static or from a DataSet). With `multiple: true` a list of checkboxes. |
 | `date`         | Date picker       | Date selection (YYYY-MM-DD format).                                             |
 | `date_time`    | DateTime picker   | Date and time selection (`YYYY-MM-DDTHH:MM`, seconds optional, or RFC 3339).    |
 
@@ -334,7 +335,58 @@ Fields with text, like `value`, `chartTitle` or `footerText`, fields that name r
 
 A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), answers with HTTP 400 and shows the parameter form, like a value of a wrong type does.
 
-The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. Only spaces and line breaks around a `default` can go away, see [Validation](#validation). So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`.
+The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. Only spaces and line breaks around a `default` can go away, see [Validation](#validation). So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`. The `default` of a parameter with `multiple` is data like a request value: write `O'Brien`, not `O''Brien`.
+
+### More than one value
+
+From Bino v0.139.0, a `select` with `multiple: true` takes more than one value. The panel shows its options as checkboxes.
+
+```yaml
+queryParams:
+  - name: REGION
+    type: select
+    multiple: true
+    default: [Germany, France]
+    options:
+      dataset: regions
+      valueColumn: region
+```
+
+The address has the name once for each value: `?REGION=Germany&REGION=France`. The order does not matter, and a value that is sent twice counts once. Each value is checked like the value of any other `select`, and one wrong value refuses the request. More than 200 values are refused too. A `default` that is one text is a list with one entry.
+
+A query takes the values in exactly one form, as a string in the brackets of an `IN`:
+
+```sql
+SELECT * FROM sales WHERE region IN ('${REGION}')
+```
+
+With the address above it becomes `region IN ('France','Germany')`. Bino puts each value in quotes and doubles each `'` in it. `NOT IN` works too, and other strings can stand next to the reference: `IN ('Other', '${REGION}')`. The rules of this form:
+
+- The string has only the reference in it, `'${REGION}'` or `'${REGION:Germany}'` with an inline default.
+- The string stands directly in the brackets of the `IN`, with other strings, numbers and comments next to it, but no function, no operator and no subquery. A number next to it can make the database compare numbers.
+- The `IN` compares a column or another value with the list. The `IN` of a `PIVOT` or `UNPIVOT`, of `COLUMNS(...)`, of `POSITION(...)` and of a loop like `[x FOR x IN ...]` does not count.
+- The query does not set a column like `_spec_table_filter`.
+
+This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. Each other place in a query is refused, also when only one value is chosen.
+
+The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`.
+
+**Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the panel says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. To show all rows instead, write:
+
+```sql
+SELECT * FROM sales
+WHERE ('' IN ('${REGION}') OR region IN ('${REGION}'))
+```
+
+On a column with numbers or dates, cast the column to text for this pattern, for example `year::VARCHAR IN ('${YEAR}')`, `year::text` in PostgreSQL or `CAST(year AS CHAR)` in MySQL. PostgreSQL cannot read the empty value as a number. Without `optional: true` an empty value counts as not sent, so the default applies.
+
+In the `filter` of a component a number in quotes does not match a column with numbers. Filter such a column in the query of the DataSet.
+
+**In a text** the values have a comma between them, so `value: "Sales in ${REGION}"` shows "Sales in France, Germany". `${REGION_LABEL}` has the labels of static `items` in the same way. The fields that show a text are `value`, `text`, `title`, `chartTitle`, `caption`, `label`, `description`, `footerText`, `messageText`, `markText`, `sumTitle`, `totalTitle`, `titleBusinessUnit`, `author`, `subject` and `keywords`, the `content` of an `Internationalization` and the `constants` of a DataSet. The `label` of a panel of a `SmallMultiple` takes one value only, because `${panel.label}` can be a part of a filter. So do all other fields, for example `limit`, `thereof`, `dataset`, constraints and the fields of a DataSource other than `query`.
+
+**In `params`** of a page or a component write only the reference, `REGION: "${REGION}"`. All values arrive, and the rules above count where the page uses its parameter.
+
+`bino serve` does not start when a route has such a parameter in a place that does not take it. The error names each place with its file, the document and the field. `bino lint` reports the same places as [`live-artefact-invalid`](/appendix/lint-rules/#live-artefact-invalid). They look at the pages and components of the route, and at every DataSet and DataSource of the project, also those that the route does not use.
 
 ### Parameters without a request value
 
@@ -795,6 +847,8 @@ Access patterns:
 - All referenced LayoutPages in `layoutPages` must exist.
 - Query parameter names must be unique within each route.
 - A `default` must match the `type` of its parameter, its `min` and `max`, and its static `items`, see [Parameter types](#parameter-types). The `default` of a `number_range` is one number, the lower end. An empty `default` is allowed. Spaces and line breaks around a `default` are removed, but not for a `string` and not when the text is exactly one of the static `items`. For a `select` with `options.dataset` only the line breaks are removed.
+- `multiple`, and a list as the `default`, need the type `select`. A list also needs `multiple: true` and has at most 200 entries. With `multiple`, each of the static `items` needs a `value` that is not empty.
+- A parameter with `multiple` must be in places that take more than one value, see [More than one value](#more-than-one-value).
 - `options.dataset` must name an existing `DataSet`, also one of an installed package.
 - Every `spec.pwa.icons[].asset` must name an existing `Asset` manifest with `spec.type: image` and a `source.localPath`.
 
@@ -842,7 +896,8 @@ Access patterns:
 | `spec.routes[path].queryParams[].name`                  | string            | yes                               | -                  | Parameter name, used as `${name}` in documents. Must match `^[A-Za-z_][A-Za-z0-9_]*$`.                                                                                                               | `name: REGION`                                                  |
 | `spec.routes[path].queryParams[].label`                 | string            | no                                | the `name`         | Text shown in the serve UI instead of the name. Not the same as `${NAME_LABEL}`, the label of the chosen option.                                                                                     | `label: "Sales region"`                                         |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Input control in the serve UI. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
-| `spec.routes[path].queryParams[].default`               | string            | no                                | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default, without `optional: true` and without a value the page answers with HTTP 400.                                                                       | `default: "2024"`                                               |
+| `spec.routes[path].queryParams[].multiple`              | boolean           | no                                | `false`            | If `true`, a `select` takes more than one value. From Bino v0.139.0. See [More than one value](#more-than-one-value).                                                                                | `multiple: true`                                                |
+| `spec.routes[path].queryParams[].default`               | string, or array of strings with `multiple` | no      | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default, without `optional: true` and without a value the page answers with HTTP 400.                                                                       | `default: "2024"`                                               |
 | `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |
 | `spec.routes[path].queryParams[].description`           | string            | no                                | -                  | Human-readable description of what the parameter controls.                                                                                                                                           | `description: "Year to display"`                                |
 | `spec.routes[path].queryParams[].options`               | object            | no                                | -                  | Input configuration for `select`, `number`, and `number_range`. See [Options configuration](#options-configuration).                                                                                 | `options: { min: 2000, max: 2030 }`                             |
