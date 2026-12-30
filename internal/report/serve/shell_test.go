@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/spec"
 )
 
 // The images are registered with the server, and every address on the server
@@ -39,6 +42,43 @@ func TestBuildShell(t *testing.T) {
 	empty := config.LiveArtefact{}
 	if files, err := BuildShell(&empty, nil); err != nil || files != nil || empty.HeaderHTML != "" || empty.FooterHTML != "" {
 		t.Errorf("without a shell: %v, %v, %+v", files, err, empty)
+	}
+}
+
+// The image is the one that a page of serve shows, not the one for a build. It
+// has an address of its own, because the name stands for two files.
+func TestBuildShell_ImageForServe(t *testing.T) {
+	live := config.LiveArtefact{
+		Document: config.Document{Kind: "LiveReportArtefact", Name: "dash", Labels: map[string]string{"customer": "a"}},
+		Spec:     config.LiveReportArtefactSpec{Shell: config.ShellSpec{Header: "![Logo](asset:logo)"}},
+	}
+	logo := func(constraint string) config.Document {
+		doc := localIconAssetDoc(t, "logo")
+		parsed, err := spec.ParseConstraint(constraint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Constraints = []*spec.Constraint{parsed}
+		return doc
+	}
+	for _, constraints := range [][2]string{{"mode==build", "mode==serve"}, {"labels.customer==b", "labels.customer==a"}} {
+		build, serve := logo(constraints[0]), logo(constraints[1])
+		files, err := BuildShell(&live, []config.Document{build, serve})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 1 || filepath.Dir(files[0].FilePath) != filepath.Dir(serve.File) {
+			t.Fatalf("%v: files = %+v, want the one in %s", constraints, files, filepath.Dir(serve.File))
+		}
+		if files[0].URLPath == "/assets/files/logo" || !strings.Contains(live.HeaderHTML, `src="`+files[0].URLPath+`"`) {
+			t.Errorf("%v: address %s, header %s", constraints, files[0].URLPath, live.HeaderHTML)
+		}
+	}
+	if _, err := BuildShell(&live, []config.Document{logo("mode==build")}); err == nil || !strings.Contains(err.Error(), `asset "logo" not found`) {
+		t.Errorf("image for a build only: error = %v", err)
+	}
+	if _, err := BuildShell(&live, []config.Document{logo("labels.region==a")}); err == nil || !strings.Contains(err.Error(), "region") {
+		t.Errorf("constraint without an answer: error = %v", err)
 	}
 }
 
@@ -85,6 +125,31 @@ func TestThemeStyle(t *testing.T) {
 	}
 }
 
+// The red of the errors is a text on the background too.
+func TestThemeStyle_ErrorColor(t *testing.T) {
+	red := regexp.MustCompile(`--bino-shell-error: (#[0-9a-f]{6});`)
+	for _, tt := range []struct {
+		theme config.ShellTheme
+		want  string // the mix of tokens.css, or "" for one with more of the text
+	}{
+		{config.ShellTheme{Accent: "#1f3a2f"}, "#943027"},
+		{config.ShellTheme{Background: "#171c1f", Text: "#ffffff"}, "#d06b60"},
+		{config.ShellTheme{Background: "#1f3a2f", Text: "#f5f2e4"}, ""},
+		{config.ShellTheme{Background: "#7a1f1f", Text: "#ffffff"}, ""},
+	} {
+		m := red.FindStringSubmatch(themeStyle(tt.theme))
+		if m == nil {
+			t.Fatalf("%+v: no color for errors in %s", tt.theme, themeStyle(tt.theme))
+		}
+		if tt.want != "" && m[1] != tt.want {
+			t.Errorf("%+v: error color = %s, want %s", tt.theme, m[1], tt.want)
+		}
+		if contrast := config.ContrastRatio(m[1], tt.theme.WithDefaults().Background); contrast < 4.5 {
+			t.Errorf("%+v: error color %s has a contrast of %.2f", tt.theme, m[1], contrast)
+		}
+	}
+}
+
 // Without a theme the page takes the colors of tokens.css. They are the
 // defaults that lint and the documentation know.
 func TestDefaultThemeInTokens(t *testing.T) {
@@ -98,6 +163,11 @@ func TestDefaultThemeInTokens(t *testing.T) {
 			t.Errorf("no %q in tokens.css", want)
 		}
 	}
+	for _, want := range []string{"--bino-bad: " + badColor + ";", "--bino-shell-error: color-mix(in srgb, var(--bino-bad) 75%, var(--bino-shell-text));"} {
+		if !strings.Contains(string(tokens), want) {
+			t.Errorf("no %q in tokens.css", want)
+		}
+	}
 }
 
 // The header names what the proxy sets. The values are the ones of the page.
@@ -108,6 +178,8 @@ func TestFixedParams(t *testing.T) {
 		{Name: "PRICE", Type: "number_range", Options: &config.LiveQueryParamOptions{Min: &lo, Max: &hi}},
 		{Name: "NOTE", Optional: true},
 		{Name: "YEAR"},
+		{Name: "SIZE", Type: "number"},
+		{Name: "SIZE_max", Type: "number"},
 	}}
 	for _, tt := range []struct {
 		name, query string
@@ -118,6 +190,7 @@ func TestFixedParams(t *testing.T) {
 		{"values", "REGION=US&REGION=DE&PRICE=2&PRICE_max=5&YEAR=1", []string{"REGION, PRICE"},
 			map[string][]string{"REGION": {"DE", "US"}, "PRICE": {"2"}, "PRICE_max": {"5"}}},
 		{"two headers", "YEAR=1", []string{"REGION", "YEAR"}, map[string][]string{"REGION": {"EU"}, "YEAR": {"1"}}},
+		{"another parameter with _max", "YEAR=1&SIZE=2&SIZE_max=5", []string{"SIZE"}, map[string][]string{"SIZE": {"2"}}},
 		{"no value", "YEAR=1", []string{"NOTE"}, map[string][]string{"NOTE": {}}},
 		{"refused value", "PRICE=x", []string{"PRICE"}, map[string][]string{"PRICE": {}}},
 		{"unknown and broken", "YEAR=1", []string{"region,,TENANT, PRICE_max ;=\x00"}, map[string][]string{}},
@@ -149,7 +222,7 @@ func TestInvalidParams_German(t *testing.T) {
 		{"B", "5 bis 3", "Die erste Zahl darf nicht größer sein als die zweite."},
 		{"C", "x", "Bitte ein Datum eingeben, zum Beispiel 2026-12-31."},
 		{"D", "x", "Bitte einen Wert aus der Liste wählen."},
-		{"E", "x", `Bitte Werte aus der Liste wählen. "x" gehört nicht dazu.`},
+		{"E", "x", "Bitte Werte aus der Liste wählen."},
 	}
 	if got := ValidateAndMergeQueryParams(route, query).Invalid; !slices.Equal(got, want) {
 		t.Errorf("invalid = %+v, want %+v", got, want)

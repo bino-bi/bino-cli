@@ -14,6 +14,7 @@ func TestLiveShellContrast(t *testing.T) {
 		{"no theme", `,"shell":{"header":"x"}`, ""},
 		{"dark theme", `,"shell":{"theme":{"background":"#1f3a2f","text":"#f5f2e4"}}`, ""},
 		{"light text on the default background", `,"shell":{"theme":{"text":"#9aa7ad"}}`, "text #9aa7ad on background #ffffff has a contrast of 2.5:1"},
+		{"just too little", `,"shell":{"theme":{"text":"#777777"}}`, "has a contrast of 4.4:1"},
 		{"default text on a dark background", `,"shell":{"theme":{"background":"#1f3a2f"}}`, "text #11161a on background #1f3a2f has a contrast of 1.5:1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

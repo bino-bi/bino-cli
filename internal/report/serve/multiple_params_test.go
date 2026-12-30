@@ -47,9 +47,9 @@ func TestValidateAndMergeQueryParams_Multiple(t *testing.T) {
 		{"default", "", config.LiveQueryParamSpec{Options: items, Defaults: []string{"DE", "FR", "DE"}}, []string{"FR", "DE"}, sent, nil},
 		{"empty default", "", config.LiveQueryParamSpec{Options: items, Defaults: []string{""}}, []string{""}, sent, nil},
 		{"a wrong value", "P=DE&P=US&P=XX", config.LiveQueryParamSpec{Options: items}, nil, missing,
-			&InvalidParam{Name: "P", Value: "US", Reason: `Choose values from the list. "US" is not one of them.`}},
+			&InvalidParam{Name: "P", Value: "US", Reason: "Choose values from the list."}},
 		{"a character that is not allowed", "P=a&P=a%00b", config.LiveQueryParamSpec{Options: dataSet}, nil, missing,
-			&InvalidParam{Name: "P", Value: "a\x00b", Reason: `Choose values from the list. "a\x00b" is not one of them.`}},
+			&InvalidParam{Name: "P", Value: "a\x00b", Reason: "Choose values from the list."}},
 		{"201 values", many(201), config.LiveQueryParamSpec{Options: dataSet}, nil, missing,
 			&InvalidParam{Name: "P", Value: "201 values", Reason: "Choose at most 200 values."}},
 	}

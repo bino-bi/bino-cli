@@ -794,16 +794,24 @@ func validateLiveArtefact(live config.LiveArtefact, artifacts []config.Artifact,
 	if err := config.ValidateLiveArtefact(live, artifacts, layoutPageNames, dataSetNames, assetInfos); err != nil {
 		return err
 	}
-	return validateShellImages(live, assetInfos)
+	return validateShellImages(live, docs)
 }
 
 // validateShellImages checks that the images in the header and the footer of
 // the shell are Asset documents.
-func validateShellImages(live config.LiveArtefact, assets map[string]config.AssetInfo) error {
+func validateShellImages(live config.LiveArtefact, docs []config.Document) error {
 	shell := live.Spec.Shell
 	for _, part := range []struct{ field, text string }{{"header", shell.Header}, {"footer", shell.Footer}} {
 		for _, name := range render.CollectAssetRefs(part.text) {
-			info, ok := assets[name]
+			assets, err := config.AssetsForServe(docs, live.Document, name)
+			if err != nil {
+				return fmt.Errorf("LiveReportArtefact %q: shell.%s: %w", live.Document.Name, part.field, err)
+			}
+			infos, err := collectAssetInfos(assets)
+			if err != nil {
+				return err
+			}
+			info, ok := infos[name]
 			if !ok {
 				return fmt.Errorf("LiveReportArtefact %q: shell.%s references unknown Asset %q", live.Document.Name, part.field, name)
 			}

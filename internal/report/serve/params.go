@@ -205,8 +205,8 @@ func requestList(p config.LiveQueryParamSpec, values []string, language string) 
 	spec := config.ValueCheckSpec(p)
 	for _, value := range values {
 		if value != "" && (!config.ValidRequestText(value) || config.CheckParamValue("query", p.Name, value, spec) != nil) {
-			reason := inLanguage(language, "Choose values from the list. %q is not one of them.", "Bitte Werte aus der Liste wählen. %q gehört nicht dazu.")
-			return nil, &InvalidParam{Name: p.Name, Value: value, Reason: fmt.Sprintf(reason, value)}
+			reason := inLanguage(language, "Choose values from the list.", "Bitte Werte aus der Liste wählen.")
+			return nil, &InvalidParam{Name: p.Name, Value: value, Reason: reason}
 		}
 	}
 	list = sortedValues(p, values)
@@ -268,7 +268,7 @@ func valueRule(p config.LiveQueryParamSpec, language string) string {
 	case "select":
 		return say("Choose a value from the list.", "Bitte einen Wert aus der Liste wählen.")
 	default:
-		return say("The text has a character that is not allowed.", "Der Text hat ein Zeichen, das nicht erlaubt ist.")
+		return say("The text has a character that is not allowed.", "Der Text enthält ein Zeichen, das nicht erlaubt ist.")
 	}
 }
 

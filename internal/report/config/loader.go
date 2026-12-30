@@ -510,7 +510,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 			Params:         header.Metadata.Params,
 			Raw:            rawJSON,
 			MissingEnvVars: filteredMissingVars,
-			RouteOrder:     routeOrder(&node),
+			RouteOrder:     routeOrder(&node, lookup),
 			source:         source,
 		})
 	}

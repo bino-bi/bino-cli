@@ -37,7 +37,7 @@ var liveShellContrast = Rule{
 			findings = append(findings, Finding{
 				RuleID: "live-shell-contrast",
 				Message: fmt.Sprintf("text %s on background %s has a contrast of %.1f:1, the menu and the filters are hard to read; use colors with at least 4.5:1",
-					theme.Text, theme.Background, contrast),
+					theme.Text, theme.Background, min(contrast, 4.4)), // not 4.5 for 4.48
 				File:   doc.File,
 				DocIdx: doc.Position,
 				Path:   "spec.shell.theme",

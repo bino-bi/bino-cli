@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,6 +41,10 @@ spec:
 		{"with params in the file", page + live(two), []string{"/z", "/b", "/", "/a"}},
 		{"path from the environment", live("    \"${LIVE_PATH}\": {artefact: r}\n    /: {artefact: r}\n    /a: {artefact: r}\n"), []string{"/m", "/", "/a"}},
 		{"merge", live("    /c: {artefact: r}\n    <<: {/b: {artefact: r}, /a: {artefact: r}}\n    /: {artefact: r}\n    /a: {artefact: r}\n"), []string{"/c", "/b", "/a", "/"}},
+		{"path from the environment that is also a param in the file", strings.Replace(page, "TITLE", "LIVE_PATH", 2) +
+			live("    /z: {artefact: r}\n    \"${LIVE_PATH}\": {artefact: r}\n    /: {artefact: r}\n"), []string{"/z", "/m", "/"}},
+		{"routes of a merge do not count next to own ones", live(two) + "  <<: {language: en, routes: {/: {artefact: r}}}\n", []string{"/z", "/b", "/", "/a"}},
+		{"first merge of a list", strings.Replace(live(""), "  routes:\n", "  <<: [{routes: {/z: {artefact: r}, /: {artefact: r}}}, {routes: {/: {artefact: r}, /z: {artefact: r}}}]\n", 1), []string{"/z", "/"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()

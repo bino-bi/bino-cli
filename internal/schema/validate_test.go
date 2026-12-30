@@ -1422,6 +1422,7 @@ spec:
   shell: ` + shell + `
   routes:
     "/": {layoutPages: home, group: Details}
+    "/b": {layoutPages: home, group: ""}
 `))
 		if (err == nil) != valid {
 			t.Errorf("shell %s: got error %v, want valid = %v", shell, err, valid)

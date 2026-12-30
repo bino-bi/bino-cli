@@ -1667,7 +1667,6 @@
         },
         "group": {
           "type": "string",
-          "minLength": 1,
           "description": "Heading in the menu that the route stands below. Routes with the same group stand together, where the first of them stands."
         },
         "queryParams": {

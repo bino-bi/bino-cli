@@ -57,6 +57,8 @@ func TestLintCommand_LiveArtefact(t *testing.T) {
 		{"reserved path", "    /: {artefact: r}\n    /assets/sales: {artefact: r}\n", `route path "/assets/sales" is reserved`},
 		{"unknown ReportArtefact", "    /: {artefact: x}\n", `route "/" references unknown ReportArtefact "x"`},
 		{"unknown image in the header", "    /: {artefact: r}\n  shell: {header: '![Logo](asset:logo)'}\n", `shell.header references unknown Asset "logo"`},
+		{"image in the header for a build only", "    /: {artefact: r}\n  shell: {header: '![Logo](asset:logo)'}\n---\n" +
+			constrained("Asset", "logo", "[mode==build]", "  type: image\n  mediaType: image/png\n  source: {inlineBase64: eA==}"), `shell.header references unknown Asset "logo"`},
 	}
 
 	for _, tt := range tests {

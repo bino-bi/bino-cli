@@ -16,7 +16,11 @@ func BuildShell(live *config.LiveArtefact, docs []config.Document) ([]render.Loc
 	markup := func(text string) (string, error) {
 		images := make(map[string]string)
 		for _, name := range render.CollectAssetRefs(text) {
-			value, _, file, err := render.ResolveNamedAsset(docs, name)
+			assets, err := config.AssetsForServe(docs, live.Document, name)
+			if err != nil {
+				return "", fmt.Errorf("LiveReportArtefact %q: image of the shell: %w", live.Document.Name, err)
+			}
+			value, _, file, err := render.ResolveNamedAsset(assets, name)
 			if err != nil {
 				return "", fmt.Errorf("LiveReportArtefact %q: image of the shell: %w", live.Document.Name, err)
 			}
@@ -37,6 +41,9 @@ func BuildShell(live *config.LiveArtefact, docs []config.Document) ([]render.Loc
 	return files, nil
 }
 
+// badColor is --bino-bad in tokens.css.
+const badColor = "#c0392b"
+
 // themeStyle returns the style element with the colors of the shell, or "" for
 // the ones of tokens.css.
 func themeStyle(theme config.ShellTheme) string {
@@ -55,9 +62,15 @@ func themeStyle(theme config.ShellTheme) string {
 	if config.ContrastRatio(light, theme.Background) > config.ContrastRatio(dark, theme.Background) {
 		scheme = "dark"
 	}
+	// Less red until it is as easy to read as WCAG asks for text. 75 percent is the share in tokens.css.
+	red := 75
+	for red > 0 && config.ContrastRatio(config.MixColors(badColor, theme.Text, red), theme.Background) < 4.5 {
+		red -= 5
+	}
 	return fmt.Sprintf("<style>:root { --bino-shell-accent: %s; --bino-shell-background: %s; --bino-shell-text: %s; --bino-shell-canvas: %s; "+
-		"--bino-shell-on-accent: %s; --bino-shell-focus: %s; --bino-shell-scheme: %s; --bino-shell-soft: color-mix(in srgb, %[1]s 14%%, %[2]s); }</style>\n",
-		theme.Accent, theme.Background, theme.Text, theme.Canvas, onAccent, focus, scheme)
+		"--bino-shell-on-accent: %s; --bino-shell-focus: %s; --bino-shell-scheme: %s; --bino-shell-soft: color-mix(in srgb, %[1]s 14%%, %[2]s); "+
+		"--bino-shell-error: %[8]s; }</style>\n",
+		theme.Accent, theme.Background, theme.Text, theme.Canvas, onAccent, focus, scheme, config.MixColors(badColor, theme.Text, red))
 }
 
 // menuEntry is a route in the menu.
@@ -108,14 +121,15 @@ func FixedParams(routeSpec config.LiveRouteSpec, header []string, params map[str
 	fixed := make(map[string][]string)
 	for _, name := range strings.Split(strings.Join(header, ","), ",") {
 		name = strings.TrimSpace(name)
-		if !slices.ContainsFunc(routeSpec.QueryParams, func(p config.LiveQueryParamSpec) bool { return p.Name == name }) {
+		i := slices.IndexFunc(routeSpec.QueryParams, func(p config.LiveQueryParamSpec) bool { return p.Name == name })
+		if i < 0 {
 			continue
 		}
 		fixed[name] = []string{}
 		if value, ok := params[name]; ok {
 			fixed[name] = strings.Split(value, "\x00")
 		}
-		if value, ok := params[name+"_max"]; ok {
+		if value, ok := params[name+"_max"]; ok && routeSpec.QueryParams[i].Type == "number_range" {
 			fixed[name+"_max"] = []string{value}
 		}
 	}
