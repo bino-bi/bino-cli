@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -189,5 +190,195 @@ func TestFillQuery_Order(t *testing.T) {
 	got, refused = fillQuery(markReferences("SELECT 1 FROM t WHERE a = '${A}${N}'", names, nil), langMySQL, values.resolve)
 	if !slices.Contains(refused, "N") {
 		t.Errorf("got %q, want the value refused", got)
+	}
+}
+
+// TestFillQuery_List fills ${X} with the values of a parameter with multiple.
+// A place that does not take them refuses one value too.
+func TestFillQuery_List(t *testing.T) {
+	const accepted, refused = true, false
+	tests := []struct {
+		name string
+		lang queryLang
+		text string
+		want bool
+	}{
+		{"IN", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}')", accepted},
+		{"IN, lower case and no space", langDuckDB, "select 1 from t where region in('${X}')", accepted},
+		{"NOT IN", langDuckDB, "SELECT 1 FROM t WHERE region NOT IN ('${X}')", accepted},
+		{"inline default", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X:Germany}')", accepted},
+		{"comments and line breaks", langDuckDB, "SELECT 1 FROM t WHERE region IN -- a\n ( /* ( */ '${X}' /* || */\n)", accepted},
+		{"other items", langDuckDB, "SELECT 1 FROM t WHERE region IN ('it''s', 1, 2.5, '${X}', upper('a'))", accepted},
+		{"twice", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}', '${X}')", accepted},
+		{"nothing chosen means all", langDuckDB, "SELECT 1 FROM t WHERE ('' IN ('${X}') OR region IN ('${X}'))", accepted},
+		{"cast in front", langDuckDB, "SELECT 1 FROM t WHERE CAST(year AS VARCHAR) IN ('${X}') OR year::VARCHAR IN ('${X}')", accepted},
+		{"HAVING", langDuckDB, "SELECT region FROM t GROUP BY region HAVING region IN ('${X}')", accepted},
+		{"CASE", langDuckDB, "SELECT CASE WHEN region IN ('${X}') THEN 1 END FROM t", accepted},
+		{"FILTER", langDuckDB, "SELECT sum(a) FILTER (WHERE region IN ('${X}')) FROM t", accepted},
+		{"join condition", langDuckDB, "SELECT 1 FROM t JOIN u ON t.id = u.id AND u.region IN ('${X}')", accepted},
+		{"CTE", langDuckDB, "WITH a AS (SELECT 1 FROM t WHERE region IN ('${X}')) FROM a", accepted},
+		{"after a column that is named like IN", langDuckDB, `SELECT "in", t.in FROM t WHERE region IN ('${X}')`, accepted},
+		{"after FOR in brackets", langDuckDB, "SELECT 1 FROM t WHERE substring(region FROM 1 FOR 2) IN ('${X}')", accepted},
+		{"after a list comprehension", langDuckDB, "SELECT [x FOR x IN l] FROM t WHERE region IN ('${X}')", accepted},
+		{"WHERE in a subquery of a PIVOT", langDuckDB, "PIVOT (SELECT * FROM t WHERE region IN ('${X}')) ON year USING sum(a)", accepted},
+		{"WHERE after a PIVOT", langDuckDB, "SELECT * FROM t PIVOT (sum(a) FOR year IN (2024, 2025)) WHERE region IN ('${X}')", accepted},
+		{"PostgreSQL", langPostgres, "SELECT 1 FROM t WHERE region IN ('${X}') AND a::text IN ('${X}')", accepted},
+		{"MySQL", langMySQL, "SELECT 1 FROM t WHERE region IN ('${X}') # it's", accepted},
+		{"MySQL, a comment in the brackets", langMySQL, "SELECT 1 FROM t WHERE region IN ('${X}' # )\n)", accepted},
+		{"filter", langAlaSQL, "region IN ('${X}') AND year = 2024", accepted},
+		{"filter, nothing chosen means all", langAlaSQL, "('' IN ('${X}') OR region IN ('${X}'))", accepted},
+
+		{"equals", langDuckDB, "SELECT 1 FROM t WHERE region = '${X}'", refused},
+		{"LIKE", langDuckDB, "SELECT 1 FROM t WHERE region LIKE '%${X}%'", refused},
+		{"IN without brackets", langDuckDB, "SELECT 1 FROM t WHERE region IN '${X}'", refused},
+		{"no quotes", langDuckDB, "SELECT 1 FROM t WHERE region IN (${X})", refused},
+		{"double quotes", langDuckDB, `SELECT 1 FROM t WHERE region IN ("${X}")`, refused},
+		{"dollar quotes", langDuckDB, "SELECT 1 FROM t WHERE region IN ($$${X}$$)", refused},
+		{"escape string", langDuckDB, "SELECT 1 FROM t WHERE region IN (E'${X}')", refused},
+		{"typed string", langDuckDB, "SELECT 1 FROM t WHERE day IN (DATE '${X}')", refused},
+		{"text in front", langDuckDB, "SELECT 1 FROM t WHERE region IN ('x${X}')", refused},
+		{"text behind", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}x')", refused},
+		{"space in the string", langDuckDB, "SELECT 1 FROM t WHERE region IN (' ${X}')", refused},
+		{"two references in a string", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}${X}')", refused},
+		{"SELECT", langDuckDB, "SELECT '${X}'", refused},
+		{"SELECT with an alias", langDuckDB, "SELECT '${X}' AS r", refused},
+		{"concat", langDuckDB, "SELECT '${X}' || 'a'", refused},
+		{"concat in front", langDuckDB, "SELECT 1 FROM t WHERE region IN ('x' || '${X}')", refused},
+		{"concat in front, after an item", langDuckDB, "SELECT 1 FROM t WHERE region IN ('a', 'x' || '${X}', 'b')", refused},
+		{"concat behind", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}' || 'x')", refused},
+		{"cast behind", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}'::VARCHAR)", refused},
+		{"two strings", langDuckDB, "SELECT 1 FROM t WHERE region IN ('a'\n'${X}')", refused},
+		{"two strings, the other order", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}'\n'a')", refused},
+		{"coalesce", langDuckDB, "SELECT 1 FROM t WHERE region IN (coalesce('${X}','z'))", refused},
+		{"lower", langDuckDB, "SELECT 1 FROM t WHERE region IN (lower('${X}'))", refused},
+		{"after a function", langDuckDB, "SELECT 1 FROM t WHERE region IN (lower('a'), '${X}')", refused},
+		{"after a column", langDuckDB, "SELECT 1 FROM t WHERE region IN (a, '${X}')", refused},
+		{"brackets in brackets", langDuckDB, "SELECT 1 FROM t WHERE region IN (('${X}'))", refused},
+		{"subquery", langDuckDB, "SELECT 1 FROM t WHERE region IN ((SELECT '${X}'))", refused},
+		{"SELECT in the brackets", langDuckDB, "SELECT 1 FROM t WHERE region IN (SELECT 'a', '${X}')", refused},
+		{"rows", langDuckDB, "SELECT 1 FROM t WHERE (a,b) IN (('${X}',1))", refused},
+		{"list in IN", langDuckDB, "SELECT 1 FROM t WHERE region IN (['${X}'])", refused},
+		{"list after IN", langDuckDB, "SELECT 1 FROM t WHERE region IN ['${X}']", refused},
+		{"name IN after a dot", langDuckDB, "SELECT t.in('${X}')", refused},
+		{"name IN in quotes", langDuckDB, `SELECT "in"('${X}')`, refused},
+		{"IN in a longer word", langDuckDB, "SELECT ${X:a}IN ('${X}')", refused},
+		{"IN after a digit", langDuckDB, "SELECT 1IN ('${X}')", refused},
+		{"function", langDuckDB, "SELECT list_value('${X}')", refused},
+		{"PIVOT", langDuckDB, "PIVOT t ON region IN ('${X}') USING sum(a)", refused},
+		{"PIVOT in FROM", langDuckDB, "SELECT * FROM t PIVOT (sum(a) FOR region IN ('${X}'))", refused},
+		{"PIVOT_WIDER", langDuckDB, "SELECT * FROM (PIVOT_WIDER t ON region IN ('${X}') USING sum(a))", refused},
+		{"UNPIVOT", langDuckDB, "SELECT * FROM t UNPIVOT (a FOR b IN ('${X}'))", refused},
+		{"PIVOT after a subquery with WHERE", langDuckDB, "PIVOT (SELECT * FROM t WHERE a = 1) ON region IN ('${X}')", refused},
+		{"list comprehension", langDuckDB, "SELECT [x FOR x IN ('${X}')]", refused},
+		{"COLUMNS", langDuckDB, "SELECT COLUMNS(c -> c IN ('${X}')) FROM t", refused},
+		{"position", langDuckDB, "SELECT position('a' IN ('${X}'))", refused},
+		{"table function", langDuckDB, "SELECT 1 FROM read_csv(['${X}'])", refused},
+		{"table", langDuckDB, "SELECT 1 FROM '${X}'", refused},
+		{"query()", langDuckDB, "SELECT 1 FROM query('SELECT 1 FROM t WHERE region IN (''${X}'')')", refused},
+		{"after query text", langDuckDB, "SELECT 1 FROM query('SELECT 1' || (SELECT 1 WHERE region IN ('${X}')))", refused},
+		{"after SET", langDuckDB, "SET a = (1 IN ('${X}'))", refused},
+		{"comment", langDuckDB, "SELECT 1 -- region IN ('${X}')", refused},
+		{"column that sets a filter", langDuckDB, "SELECT 'a' AS _spec_table_filter FROM t WHERE region IN ('${X}')", refused},
+		{"LIMIT", langDuckDB, "SELECT 1 LIMIT ${X}", refused},
+		{"PostgreSQL, equals", langPostgres, "SELECT 1 FROM t WHERE region = '${X}'", refused},
+		{"PostgreSQL, position", langPostgres, "SELECT position('a' IN ('${X}'))", refused},
+		{"MySQL, a comment that runs", langMySQL, "SELECT 1 FROM t WHERE region IN ('${X}' /*! || 'a' */)", refused},
+		{"MySQL, double quotes", langMySQL, `SELECT 1 FROM t WHERE region IN ("${X}")`, refused},
+		{"filter, equals", langAlaSQL, "region = '${X}'", refused},
+		{"PRQL", langPRQL, "from t | filter region == '${X}'", refused},
+		{"PRQL, in", langPRQL, "from t | filter (region | in ['${X}'])", refused},
+		{"PRQL, s-string", langPRQL, "from t | filter s\"region IN ('${X}')\"", refused},
+	}
+	lists := []struct {
+		values []string
+		sql    string
+	}{
+		{[]string{"Germany"}, "Germany"},
+		{[]string{"France", "Germany"}, "France','Germany"},
+		{[]string{"O'Brien", "a, b"}, "O''Brien','a, b"},
+		{[]string{""}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text := markReferences(tt.text, map[string]struct{}{"X": {}}, nil)
+			for _, list := range lists {
+				for _, limited := range []bool{false, true} {
+					value := QueryValue{Text: strings.Join(list.values, ", "), List: list.values, Limited: limited}
+					got, names := fillQuery(text, tt.lang, func(reference) resolvedValue {
+						return resolvedValue{QueryValue: value, sent: true, found: true}
+					})
+					if !tt.want {
+						if len(names) == 0 || names[0] != "X" {
+							t.Errorf("%q, limited %v: got %q, want it refused", list.values, limited, got)
+						}
+						continue
+					}
+					want := strings.NewReplacer("${X}", list.sql, "${X:Germany}", list.sql).Replace(tt.text)
+					if len(names) > 0 || got != want {
+						t.Errorf("%q, limited %v:\n got %q, refused %v\nwant %q", list.values, limited, got, names, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestFillQuery_ListWithOthers checks a list next to other values.
+func TestFillQuery_ListWithOthers(t *testing.T) {
+	values := map[string]resolvedValue{
+		"X":      {QueryValue: QueryValue{Text: "a, b", List: []string{"a", "b"}}, sent: true, found: true},
+		"FREE":   {QueryValue: QueryValue{Text: "it's"}, sent: true, found: true},
+		"YEAR":   {QueryValue: QueryValue{Text: "2024", Limited: true}, sent: true, found: true},
+		"AUTHOR": {QueryValue: QueryValue{Text: "'c', 'd'"}, found: true},
+	}
+	tests := []struct {
+		name, text, want string
+	}{
+		{"free value in the list", "SELECT 1 WHERE r IN ('${FREE}', '${X}')", "SELECT 1 WHERE r IN ('it''s', 'a','b')"},
+		{"number in the list", "SELECT 1 WHERE r IN (${YEAR}, '${X}')", "SELECT 1 WHERE r IN (2024, 'a','b')"},
+		{"text of the author in the list", "SELECT 1 WHERE r IN (${AUTHOR}, '${X}')", "SELECT 1 WHERE r IN ('c', 'd', 'a','b')"},
+		{"free value behind the list", "SELECT 1 WHERE r IN ('${X}') AND s = '${FREE}'", "SELECT 1 WHERE r IN ('a','b') AND s = 'it''s'"},
+		{"two references in a string", "SELECT 1 WHERE r IN ('${X}${YEAR}')", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text := markReferences(tt.text, map[string]struct{}{"X": {}, "FREE": {}, "YEAR": {}, "AUTHOR": {}}, nil)
+			got, refused := fillQuery(text, langDuckDB, func(ref reference) resolvedValue { return values[ref.name] })
+			if tt.want == "" {
+				if !slices.Equal(refused, []string{"X"}) {
+					t.Errorf("got %q, refused %v, want X refused", got, refused)
+				}
+				return
+			}
+			if got != tt.want || len(refused) > 0 {
+				t.Errorf("got %q, refused %v, want %q", got, refused, tt.want)
+			}
+		})
+	}
+}
+
+// Only DuckDB takes a list with a \ in one of its values.
+func TestFillQuery_ListWithBackslash(t *testing.T) {
+	value := QueryValue{Text: `a, b\`, List: []string{"a", `b\`}}
+	text := markReferences("SELECT 1 FROM t WHERE region IN ('${X}')", map[string]struct{}{"X": {}}, nil)
+	for lang, want := range map[queryLang]string{langDuckDB: `SELECT 1 FROM t WHERE region IN ('a','b\')`, langPostgres: "", langMySQL: "", langAlaSQL: ""} {
+		got, refused := fillQuery(text, lang, func(reference) resolvedValue {
+			return resolvedValue{QueryValue: value, sent: true, found: true}
+		})
+		if want == "" && len(refused) == 0 || want != "" && (got != want || len(refused) > 0) {
+			t.Errorf("language %d: got %q, refused %v, want %q", lang, got, refused, want)
+		}
+	}
+}
+
+// TestQueryValueText_List checks that a list has one spot only.
+func TestQueryValueText_List(t *testing.T) {
+	value := QueryValue{Text: "5, 6", List: []string{"5", "6"}, Limited: true}
+	for lang := range langPRQL { // PRQL has no such spot
+		for at := range spotListItem + 1 {
+			if got, ok := queryValueText(value, lang, at); ok != (at == spotListItem) {
+				t.Errorf("language %d, spot %d: %q, %v", lang, at, got, ok)
+			}
+		}
 	}
 }

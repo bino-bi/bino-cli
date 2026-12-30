@@ -30,6 +30,14 @@ type QueryValue struct {
 	// Limited is true when the type or the static options of the parameter
 	// limit the value.
 	Limited bool
+	// List has the values of a parameter that takes more than one, also when
+	// only one is chosen, and one empty value when none is. Text has them joined.
+	List []string
+}
+
+// ListValue is the value of a parameter that takes more than one.
+func ListValue(list []string, limited bool) QueryValue {
+	return QueryValue{Text: strings.Join(list, ", "), List: list, Limited: limited}
 }
 
 // QueryValues are the values of the query parameters in one request, by the
@@ -70,8 +78,9 @@ const (
 
 // markerPattern matches name, inline default in hex, and how the scalar was
 // written: in double or single quotes, or the plain reference alone. With ":l"
-// it stands for no value, it notes a request value in the label of a panel.
-var markerPattern = regexp.MustCompile(markerStart + `([A-Za-z_][A-Za-z0-9_]*)(\.[0-9a-f]*)?(:[dspl])?` + markerEnd)
+// it stands for no value, it notes a request value in the label of a panel. With
+// ":v" it stands for the labels in hex, one for each chosen value of name.
+var markerPattern = regexp.MustCompile(markerStart + `([A-Za-z_][A-Za-z0-9_]*)(\.[0-9a-f]*)?(:[dsplv])?` + markerEnd)
 
 // ValidRequestText reports whether s can be used as a request value.
 func ValidRequestText(s string) bool { return !strings.ContainsAny(s, "\x00"+markerRunes) }
@@ -88,6 +97,7 @@ type reference struct {
 	isYAML bool
 	quote  string
 	isNote bool // no value, see markerPattern
+	labels []string
 }
 
 // replaceReferences calls replace for each marker in s.
@@ -104,6 +114,9 @@ func replaceReferences(s string, replace func(ref reference, raw string) string)
 				ref.inline = &text
 			}
 		}
+		if m[3] == ":v" && ref.inline != nil {
+			ref.labels = strings.Split(*ref.inline, "\x00")
+		}
 		return replace(ref, raw)
 	})
 }
@@ -119,6 +132,9 @@ type resolvedValue struct {
 // parameter, the environment, the inline default, the end of the range, empty.
 func (v QueryValues) resolve(ref reference) resolvedValue {
 	if sent, ok := v.Sent[ref.name]; ok {
+		if ref.labels != nil {
+			sent = ListValue(ref.labels, sent.Limited)
+		}
 		return resolvedValue{QueryValue: sent, sent: true, found: true}
 	}
 	return v.resolveAuthor(ref)
@@ -646,7 +662,9 @@ const (
 	placeSmallMultiple       // the spec of a SmallMultiple
 	placePanels              // its panels
 	placePanelLabel          // the label of a panel: text that the renderer puts into other fields
-	placeText                // shown as text, or compared with the data
+	placeText                // only shown as text: more values at once are joined
+	placeData                // as placeText, but one value only: it is compared with the data or sets a format
+	placeTranslations        // the spec of an Internationalization
 	placeDataSet             // a dataset: a name or an inline definition
 	placeConstants           // constants of a DataSet: data
 	placeDataSource          // a DataSource: a name or an inline definition
@@ -664,14 +682,18 @@ var queryPlaces = map[place]queryLang{
 	placeQuery: langDuckDB, placePRQL: langPRQL, placePostgres: langPostgres, placeMySQL: langMySQL, placeFilter: langAlaSQL,
 }
 
-// textFields are the component fields that are shown as text, or that name
-// rows of the data. The engine never makes them a part of a query.
+// textFields are the component fields that are only shown as text.
 var textFields = map[string]bool{
 	"value": true, "text": true, "title": true, "chartTitle": true, "caption": true, "label": true, "description": true,
-	"footerText": true, "messageText": true, "markText": true, "sumTitle": true, "totalTitle": true, "valueSuffix": true,
-	"titleBusinessUnit": true, "titleMeasures": true, "titleDateStart": true, "titleDateEnd": true,
-	"columnHeaders": true, "rowHeaders": true, "unit": true, "measureUnit": true,
+	"footerText": true, "messageText": true, "markText": true, "sumTitle": true, "totalTitle": true, "titleBusinessUnit": true,
 	"author": true, "subject": true, "keywords": true,
+}
+
+// dataFields are the component fields that name rows of the data, or that set
+// units, dates and headers. The engine never makes them a part of a query.
+var dataFields = map[string]bool{
+	"valueSuffix": true, "titleMeasures": true, "titleDateStart": true, "titleDateEnd": true,
+	"columnHeaders": true, "rowHeaders": true, "unit": true, "measureUnit": true,
 	"thereof": true, "partof": true, "columnthereof": true, "ratios": true, "points": true, "point": true, "panel": true,
 	"italicCategories": true, "exclude": true,
 }
@@ -686,7 +708,7 @@ func documentPlace(kind string, provider KindProvider) specPlace {
 	case "ConnectionSecret", "Asset":
 		return specPlace{placeDocument, placeName}
 	case "Internationalization":
-		return specPlace{placeDocument, placeText}
+		return specPlace{placeDocument, placeTranslations}
 	case "SmallMultiple":
 		return specPlace{placeDocument, placeSmallMultiple}
 	case "LiveReportArtefact":
@@ -723,8 +745,10 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 		switch key {
 		case "params":
 			return in(placeParams)
-		case "description", "annotations":
+		case "description":
 			return in(placeText)
+		case "annotations":
+			return in(placeData)
 		default:
 			return in(placeName)
 		}
@@ -738,10 +762,19 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeAuthor)
 		}
 	case placeParams:
-		if key == "value" || key == "label" || key == "description" {
+		switch key {
+		case "description":
+			return in(placeText)
+		case "value", "label": // the document can use them in any place
+			return in(placeData)
+		default:
+			return p
+		}
+	case placeTranslations:
+		if key == "content" {
 			return in(placeText)
 		}
-		return p
+		return in(placeData)
 	case placeComponent:
 		switch {
 		case key == "filter":
@@ -752,8 +785,10 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeMetadata)
 		case key == "filename" || key == "signingProfile":
 			return in(placeAuthor) // only used by a build
-		case textFields[key], key == "labels" && parent["measure"] != nil: // share.labels names points
+		case textFields[key]:
 			return in(placeText)
+		case dataFields[key], key == "labels" && parent["measure"] != nil: // share.labels names points
+			return in(placeData)
 		case key == "spec" && parent["kind"] == "SmallMultiple":
 			return in(placeSmallMultiple)
 		default:
@@ -766,10 +801,12 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 		return in(placeComponent).field(key, parent)
 	case placePanels:
 		switch key {
-		case "items":
+		case "items", "overrides":
 			return p
 		case "label":
 			return in(placePanelLabel)
+		case "value": // of an override, it picks a panel
+			return in(placeData)
 		default:
 			return in(placeComponent).field(key, parent)
 		}
@@ -1003,7 +1040,7 @@ func (f *filler) scalar(s string, at place, path string) any {
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
-	if panel := "${panel."; (at == placeText || at == placePanelLabel || at == placeFilter) && strings.Count(text, panel) > strings.Count(template, panel) {
+	if panel := "${panel."; (at == placeText || at == placeData || at == placePanelLabel || at == placeFilter) && strings.Count(text, panel) > strings.Count(template, panel) {
 		f.refuse(sent...)
 	}
 	if at == placePanelLabel {
@@ -1018,11 +1055,14 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 	}
 
+	isList := slices.ContainsFunc(sent, func(u usedValue) bool { return f.values.Sent[u.name].List != nil })
 	switch {
 	case isString:
 		return text
 	case isFlow && text == "":
 		return flowEntries(nil)
+	case isList: // a text also when one number is chosen
+		return text
 	case len(sent) > 0:
 		// The value is one scalar, whatever YAML would read in it.
 		var value any
@@ -1083,13 +1123,14 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 	if lang, ok := queryPlaces[at]; ok {
 		return fillQuery(text, lang, resolve)
 	}
-	isJSON := at == placeText && isJSONText(text)
+	isText := at == placeText || at == placeData
+	isJSON := isText && isJSONText(text)
 	var free []string
 	filled = replaceReferences(text, func(ref reference, _ string) string {
 		v := resolve(ref)
 		switch {
 		case !v.sent:
-		case !v.Limited && !takesText(at, v.Text):
+		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text):
 			refused = append(refused, ref.name)
 			return ""
 		case isJSON:
@@ -1103,7 +1144,7 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 		}
 		return v.Text
 	})
-	if at == placeText && !isJSON && isJSONText(filled) { // the list must come from the author
+	if isText && !isJSON && isJSONText(filled) { // the list must come from the author
 		refused = append(refused, free...)
 	}
 	return filled, refused
@@ -1126,7 +1167,7 @@ func decodeJSON(raw json.RawMessage) (tree any, err error) {
 // takesText reports whether a place that is no query takes text as a free value.
 func takesText(at place, text string) bool {
 	switch at {
-	case placeText, placePanelLabel, placeConstants:
+	case placeText, placeData, placePanelLabel, placeConstants:
 		return true
 	case placeComponent, placeSmallMultiple, placePanels:
 		return settingPattern.MatchString(text)
@@ -1134,6 +1175,10 @@ func takesText(at place, text string) bool {
 		return namePattern.MatchString(text)
 	}
 }
+
+// takesList reports whether a place that is no query takes more values at once,
+// joined with ", ". It does not depend on how many there are.
+func takesList(at place) bool { return at == placeText || at == placeConstants }
 
 // ForRequest reports whether doc was filled for a request and still holds the
 // markers of its params.
@@ -1168,7 +1213,7 @@ func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMess
 		return doc.Raw, nil, nil
 	}
 	values := doc.request.values
-	params := effectiveParamValues(doc.Params, refParams, values.text)
+	params := effectiveParamValues(doc.Params, refParams, values.selectLabel)
 	lookup := ChainLookup(MapLookup(params), EnvLookup())
 	f := &filler{values: values, artefact: doc.request.artefact, params: func(name string) (string, bool) {
 		value, ok := lookup(name)
@@ -1186,6 +1231,25 @@ func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMess
 		effective[name] = values.text(value)
 	}
 	return raw, effective, nil
+}
+
+// selectLabel returns the label of a param value with markers. The value can
+// stand for more values, then the result stands for their labels.
+func (v QueryValues) selectLabel(items []LayoutPageParamOptionItem, value string) string {
+	if !isMarker(value) {
+		return lookupSelectLabel(items, value, v.text(value))
+	}
+	return replaceReferences(value, func(ref reference, raw string) string {
+		list := v.resolve(ref).List
+		if list == nil {
+			return lookupSelectLabel(items, raw, v.text(raw))
+		}
+		labels := make([]string, len(list))
+		for i, text := range list {
+			labels[i] = lookupSelectLabel(items, text, text)
+		}
+		return markerStart + ref.name + "." + hex.EncodeToString([]byte(strings.Join(labels, "\x00"))) + ":v" + markerEnd
+	})
 }
 
 // unescapeJSON reads text as the inside of a JSON string, as ExpandDocParams

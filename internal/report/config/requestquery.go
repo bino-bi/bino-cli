@@ -44,16 +44,18 @@ var (
 type spot int
 
 const (
-	spotOther   spot = iota // no string: only a number or a limited value
-	spotUnclear             // inside '...' that is query text itself or is not understood: the same, but no quote
-	spotLiteral             // inside '...'
-	spotName                // inside a string that is a path or a name
+	spotOther    spot = iota // no string: only a number or a limited value
+	spotUnclear              // inside '...' that is query text itself or is not understood: the same, but no quote
+	spotLiteral              // inside '...'
+	spotName                 // inside a string that is a path or a name
+	spotListItem             // the whole text of a '...' in the brackets of a plain IN: as spotLiteral, and the only one for a list
 )
 
 // fillQuery puts values into query text and returns the names of the request
 // values that their place does not take. The author's values are part of the
-// text, so they go in first. The values that their type limits come next and
-// the free ones last: each step reads the text with the values of the step before.
+// text, so they go in first. The values that their type limits come next, then
+// the free ones and last the lists: each step reads the text with the values of
+// the step before. A free value in it is a number or stays inside its string.
 func fillQuery(text string, lang queryLang, resolve func(reference) resolvedValue) (filled string, refused []string) {
 	var sent []string
 	text = replaceReferences(text, func(ref reference, raw string) string {
@@ -67,14 +69,14 @@ func fillQuery(text string, lang queryLang, resolve func(reference) resolvedValu
 		return v.Text
 	})
 	inlineRefs := InlineRefPattern.FindAllString(text, -1)
-	for _, limited := range []bool{true, false} {
+	for step := range 3 {
 		l := &queryLexer{text: text, lang: lang, setsFilter: specFilterPattern.MatchString(text)}
 		l.fill = func(ref reference, raw string, at spot) string {
 			v := resolve(ref)
-			if v.Limited != limited {
+			if v.queryStep() != step {
 				return raw
 			}
-			if l.setsFilter && !v.Limited {
+			if l.setsFilter && (!v.Limited || v.List != nil) {
 				at = spotOther
 			}
 			out, ok := queryValueText(v.QueryValue, lang, at)
@@ -93,10 +95,32 @@ func fillQuery(text string, lang queryLang, resolve func(reference) resolvedValu
 	return text, refused
 }
 
+// queryStep is the step of fillQuery that puts v in.
+func (v QueryValue) queryStep() int {
+	switch {
+	case v.List != nil:
+		return 2
+	case v.Limited:
+		return 0
+	default:
+		return 1
+	}
+}
+
 // queryValueText is the text of a request value at a spot, or false when the
 // spot does not take the value.
 func queryValueText(v QueryValue, lang queryLang, at spot) (string, bool) {
 	switch {
+	case v.List != nil:
+		items := make([]string, len(v.List))
+		for i, text := range v.List {
+			item, ok := queryValueText(QueryValue{Text: text, Limited: v.Limited}, lang, spotLiteral)
+			if at != spotListItem || !ok {
+				return "", false
+			}
+			items[i] = item
+		}
+		return strings.Join(items, "','"), true
 	case at == spotUnclear && strings.Contains(v.Text, "'"):
 		return "", false
 	case at <= spotUnclear:
@@ -132,16 +156,35 @@ var exprWords = map[string]bool{
 	"SELECT": true, "WHERE": true, "GROUP": true, "HAVING": true, "ORDER": true, "LIMIT": true, "OFFSET": true, "QUALIFY": true, "WINDOW": true,
 }
 
+// noTestWords come before an IN that is no test of a value, see queryFrame.
+// FOR names the columns of a PIVOT and runs over a list in [x FOR x IN ...].
+var noTestWords = map[string]bool{
+	"PIVOT": true, "UNPIVOT": true, "PIVOT_WIDER": true, "PIVOT_LONGER": true, "FOR": true,
+}
+
 // readWords start a statement that only reads.
 var readWords = map[string]bool{
 	"SELECT": true, "WITH": true, "FROM": true, "VALUES": true, "PIVOT": true, "UNPIVOT": true, "SUMMARIZE": true, "DESCRIBE": true, "SHOW": true, "TABLE": true,
 }
+
+// listState is where the lexer is in the brackets of an IN.
+type listState int
+
+const (
+	listNone listState = iota // no IN, or its brackets hold more than strings and numbers
+	listItem                  // an item can start
+	listNext                  // after an item
+)
 
 // queryFrame is the state inside one pair of brackets.
 type queryFrame struct {
 	clause clause
 	opaque bool // the strings are query text themselves
 	start  bool // nothing was read yet
+	list   listState
+	// noTest is set where an IN does not compare a value: the one of a PIVOT
+	// and of COLUMNS picks columns, the one of POSITION searches in a text.
+	noTest bool
 }
 
 type tokenKind int
@@ -170,6 +213,7 @@ type queryLexer struct {
 
 	prev  tokenKind // the last token, without spaces and comments
 	words [2]string // the last words in a row, the latest first
+	isIn  bool      // the last token is the keyword IN
 }
 
 func (l *queryLexer) run() string {
@@ -214,18 +258,30 @@ func (l *queryLexer) emit(end int, at spot) {
 	l.pos = end
 }
 
-func (l *queryLexer) next() {
+// skip reads a space or a comment and reports whether there was one.
+func (l *queryLexer) skip() bool {
 	rest := l.text[l.pos:]
-	switch c := rest[0]; {
+	switch {
 	case spaceLen(rest) > 0:
 		l.emit(l.pos+spaceLen(rest), spotOther)
-		return
-	case strings.HasPrefix(rest, "--"), c == '#' && l.lang == langMySQL:
+	case strings.HasPrefix(rest, "--"), strings.HasPrefix(rest, "#") && l.lang == langMySQL:
 		l.lineComment(rest)
-		return
 	case strings.HasPrefix(rest, "/*"):
 		l.blockComment(rest)
+	default:
+		return false
+	}
+	return true
+}
+
+func (l *queryLexer) next() {
+	if l.skip() {
 		return
+	}
+	rest := l.text[l.pos:]
+	isIn, list := l.isIn, l.frame().list
+	l.isIn, l.frame().list = false, listNone // the tokens of a list set it again
+	switch c := rest[0]; {
 	case c == '"':
 		l.quotedName(rest, `"`)
 		return
@@ -241,11 +297,11 @@ func (l *queryLexer) next() {
 	case strings.HasPrefix(rest, markerStart):
 		l.reference(rest)
 	case c == '\'':
-		l.literal(rest)
+		l.literal(rest, list)
 	case c == '$':
 		l.dollar(rest)
 	case strings.IndexByte("([{", c) >= 0:
-		l.open()
+		l.open(isIn && c == '(')
 		return
 	case strings.IndexByte(")]}", c) >= 0:
 		if len(l.frames) == 1 {
@@ -267,9 +323,15 @@ func (l *queryLexer) next() {
 		// Letters behind a number count as a word: some dialects read 1FROM as two tokens.
 		digits := strings.TrimLeft(rest, "0123456789_.")
 		l.emit(len(l.text)-len(digits), spotOther)
+		if list == listItem {
+			l.frame().list = listNext
+		}
 	default:
 		if f := l.frame(); c == ',' && f.clause == clauseOn {
 			f.clause = clauseTable
+		}
+		if c == ',' && list == listNext {
+			l.frame().list = listItem
 		}
 		l.opaque = l.opaque || c == '#' && l.lang == langAlaSQL
 		l.emit(l.pos+1, spotOther)
@@ -356,9 +418,11 @@ func (l *queryLexer) word(rest string) {
 	word := strings.ToUpper(rest[:end])
 	// Next to a reference the word is only a part of a longer one.
 	partial := strings.HasPrefix(rest[end:], markerStart) || strings.HasSuffix(l.text[:l.pos], markerEnd)
+	left, _ := utf8.DecodeLastRuneInString(l.text[:l.pos]) // a digit, as in 1IN
 	l.emit(l.pos+end, spotOther)
 
 	f := l.frame()
+	f.noTest = f.noTest || noTestWords[word] && l.prev != tokenDot
 	switch before := l.words; {
 	case strings.Contains(word, "$"):
 		l.opaque = true
@@ -382,22 +446,33 @@ func (l *queryLexer) word(rest string) {
 		// a longer word or an alias, not a keyword
 	case word == "ON" && f.clause == clauseTable:
 		f.clause = clauseOn
+	case word == "IN":
+		l.isIn = !f.noTest && !isWordRune(left)
 	case exprWords[word]:
 		f.clause = clauseExpr
+		if word == "SELECT" || word == "WHERE" || word == "HAVING" {
+			f.noTest = false
+		}
 	default:
 	}
 	l.pushWord(word)
 }
 
-func (l *queryLexer) open() {
+// open reads an opening bracket. isList is set for the one of a plain IN.
+func (l *queryLexer) open(isList bool) {
 	inner := *l.frame()
 	l.frame().start = false
 	inner.start = true
+	inner.list = listNone
+	if isList {
+		inner.list = listItem
+	}
 	if inner.clause == clauseOn {
 		inner.clause = clauseExpr
 	}
-	if l.prev == tokenWord && runsText(l.words[0]) {
-		inner.opaque = true
+	if l.prev == tokenWord {
+		inner.opaque = inner.opaque || runsText(l.words[0])
+		inner.noTest = inner.noTest || l.words[0] == "POSITION" || l.words[0] == "COLUMNS"
 	}
 	l.emit(l.pos+1, spotOther)
 	l.frames = append(l.frames, inner)
@@ -435,7 +510,8 @@ func (l *queryLexer) dollar(rest string) {
 	l.emit(l.pos+end, spotOther)
 }
 
-func (l *queryLexer) literal(rest string) {
+// literal reads a '...'. list is the state of the brackets in front of it.
+func (l *queryLexer) literal(rest string, list listState) {
 	before, _ := utf8.DecodeLastRuneInString(l.text[:l.pos])
 	prefixed := isWordRune(before) || before == '&' || strings.HasSuffix(l.text[:l.pos], markerEnd)
 	escapes := prefixed && l.prev == tokenWord && l.words[0] == "E" && !l.lang.mysqlLike()
@@ -456,13 +532,29 @@ func (l *queryLexer) literal(rest string) {
 		at = spotUnclear
 	case f.clause == clauseTable || f.clause == clauseUnknown:
 		at = spotName
+	case list == listItem && isMarker(rest[1:end-1]) && l.endsItem(l.pos+end):
+		at = spotListItem
 	default:
+	}
+	if list == listItem {
+		f.list = listNext
 	}
 	l.emit(l.pos+end, at)
 	// In PostgreSQL the next string continues this one, with its escapes.
 	if escapes && l.lang == langPostgres && strings.HasPrefix(strings.TrimLeftFunc(l.text[l.pos:], isSpace), "'") {
 		l.opaque = true
 	}
+}
+
+// isMarker reports whether text is one marker and nothing else.
+func isMarker(text string) bool { return text != "" && markerPattern.FindString(text) == text }
+
+// endsItem reports whether the next token from pos on is a "," or a ")".
+func (l *queryLexer) endsItem(pos int) bool {
+	ahead := &queryLexer{text: l.text, lang: l.lang, pos: pos, fill: func(_ reference, raw string, _ spot) string { return raw }}
+	for ahead.pos < len(ahead.text) && ahead.skip() {
+	}
+	return !ahead.opaque && (strings.HasPrefix(ahead.text[ahead.pos:], ",") || strings.HasPrefix(ahead.text[ahead.pos:], ")"))
 }
 
 // literalEnd returns the end of the '...' that s starts with, with or without
