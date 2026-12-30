@@ -38,6 +38,8 @@ func TestAddBasePathToHTML(t *testing.T) {
 	for _, tt := range []struct{ name, markup, want string }{
 		{"href", `<p>See <a href="/regions">x</a></p>`, `<p>See <a href="/dash/regions">x</a></p>`},
 		{"src in single quotes", `<img src='/assets/files/logo' alt='x' />`, `<img src='/dash/assets/files/logo' alt='x' />`},
+		{"srcset", `<img srcset="/a.png, /b.png 2x,/c.png 640w">`, `<img srcset="/dash/a.png, /dash/b.png 2x,/dash/c.png 640w">`},
+		{"srcset with other addresses", `<img srcset="data:image/png;base64,/AAA/ 1x, https://example.com/x,/y 2x, /dash 3x">`, `<img srcset="data:image/png;base64,/AAA/ 1x, https://example.com/x,/y 2x, /dash 3x">`},
 		{"no quotes", `<a href=/regions>x</a>`, `<a href=/dash/regions>x</a>`},
 		{"upper case and spaces", "<A class=x\n HREF = \"/regions\">x</A>", "<A class=x\n HREF = \"/dash/regions\">x</A>"},
 		{"has it already", `<a href="/dash">x</a><a href='/dash/regions'>x</a>`, `<a href="/dash">x</a><a href='/dash/regions'>x</a>`},
