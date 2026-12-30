@@ -496,7 +496,7 @@ class BinoControlPanel extends LitElement {
       .map(value => ({ value: value, label: value + (param.optionsFailed ? '' : ' (not in the list)') }));
     return html`
       <div class="param-checks" id=${id} role="group" aria-labelledby="${id}-label" aria-describedby=${describedBy || nothing}
-        data-required=${param.required} data-param=${param.name}>
+        data-required=${param.required} data-param=${param.name} data-sent=${sent.length > 0}>
         ${unlisted.concat(items).map(item => html`
           <label class="param-check">
             <input type="checkbox" name=${param.name} value=${item.value} .checked=${live(chosen.includes(item.value))}
@@ -690,7 +690,7 @@ class BinoControlPanel extends LitElement {
     var inputs = this.renderRoot.querySelectorAll('.param-input, .param-checks');
     var params = new URLSearchParams();
     var allowsEmpty = name => this.queryParams.some(p => p.name === name && p.allowEmpty);
-    var isChanged = name => this._edits.has(name) || new URLSearchParams(this._query).has(name);
+    var isEdited = name => this._edits.has(name);
     var valid = true;
     var errors = new Set();
 
@@ -702,7 +702,7 @@ class BinoControlPanel extends LitElement {
         if (!chosen.size && input.dataset.required === 'true') {
           errors.add(param);
           valid = false;
-        } else if (!chosen.size && allowsEmpty(param) && isChanged(param)) {
+        } else if (!chosen.size && allowsEmpty(param) && (isEdited(param) || input.dataset.sent === 'true')) {
           params.set(param, ''); // nothing chosen, without it a default counts
         }
         return;
