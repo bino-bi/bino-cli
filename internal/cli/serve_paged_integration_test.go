@@ -1,0 +1,407 @@
+//go:build integration
+
+package cli
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
+)
+
+// servePages serves a Live Artefact with a stand-in for the engine, and use
+// replaces it. /a has the number of pages in COUNT, /b has 3 in German, and /one
+// has 1. Page 3 has the element #place. /around has /a in a frame.
+func servePages(t *testing.T, shell config.ShellSpec) (address string, use func(name string, shell config.ShellSpec)) {
+	t.Helper()
+	sizes := []string{"1024px; height: 768px", "794px; height: 1123px", "1123px; height: 794px", "500px; height: 300px"}
+	four := "4"
+	params := []config.LiveQueryParamSpec{{Name: "COUNT", Default: &four}, {Name: "NOTE", Optional: true}}
+	routes := map[string]config.LiveRouteSpec{
+		"/a": {Title: "A", QueryParams: params}, "/b": {Title: "B", Language: "de", QueryParams: params[1:]}, "/one": {Title: "One"},
+	}
+	var inUse atomic.Pointer[config.LiveArtefact]
+	use = func(name string, shell config.ShellSpec) {
+		inUse.Store(&config.LiveArtefact{Document: config.Document{Name: name}, Spec: config.LiveReportArtefactSpec{Title: "App", Shell: shell, Routes: routes}})
+	}
+	use("dash", shell)
+	mux := http.NewServeMux()
+	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	mux.HandleFunc("/around", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><input id="field"><iframe src="/a#page=2" width="1200" height="700"></iframe>`)
+	})
+	for path, route := range routes {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			values := serve.ValidateAndMergeQueryParams(route, r.URL.Query()).Params
+			count, _ := strconv.Atoi(cmp.Or(values["COUNT"], map[string]string{"/b": "3", "/one": "1"}[path]))
+			var pages strings.Builder
+			for i := range count {
+				fmt.Fprintf(&pages, `<bn-layout-page style="display: block; background: white; width: %s"><h2>%s %d %s</h2>`, sizes[i], route.Title, i+1, values["NOTE"])
+				if i == 2 {
+					pages.WriteString(`<b id="place">place</b> <a href="#page=1">first</a> <a href="/b#page=2">other</a> <input value="text">`)
+				}
+				pages.WriteString(`</bn-layout-page>`)
+			}
+			frame := strings.Replace(string(shellFrame()), "<html>", `<html lang="`+cmp.Or(route.Language, "en")+`">`, 1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles([]byte(frame)), []byte(`<bn-context>`+pages.String()+`</bn-context>`),
+				*inUse.Load(), path, route, r.URL.RawQuery, nil, serve.DatasetOptions{}, time.Time{}, ""))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL, use
+}
+
+const (
+	pagerJS      = serveShellJS + `.querySelector('bino-pager').shadowRoot`
+	viewSwitchJS = serveShellJS + `.querySelector('bino-view-switch').shadowRoot`
+
+	// pagesJS is what the reader sees: the address, the pages, the text of the
+	// pager and the view in the switch.
+	pagesJS = `(() => {
+		const pages = [...document.querySelectorAll('bn-context:not(.bino-old) > bn-layout-page')].filter(page => getComputedStyle(page).visibility === 'visible');
+		const has = name => ` + serveShellJS + `.querySelector(name)?.shadowRoot;
+		return [decodeURIComponent(location.pathname + location.search + location.hash), pages.map(page => page.querySelector('h2').textContent.trim()).join(' + '),
+			has('bino-pager')?.querySelector('p').textContent || 'no pager', has('bino-view-switch')?.querySelector('[aria-pressed=true]').value || 'no switch'].join(', ')
+			+ (` + loadedJS + ` ? '' : ' (loading)');
+	})()`
+)
+
+func openPages(t *testing.T, address string, width int64) context.Context {
+	t.Helper()
+	ctx, _ := a11yBrowser(t, address, width)
+	waitTrue(ctx, t, `document.querySelectorAll('bn-layout-page').length > 0`)
+	return ctx
+}
+
+func reopen(ctx context.Context, t *testing.T, address string) {
+	t.Helper()
+	// With another #place only, the browser would not load the page.
+	if err := chromedp.Do(ctx, chromedp.Navigate("about:blank"), chromedp.Navigate(address)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitPages waits until the reader sees want, see pagesJS.
+func waitPages(ctx context.Context, t *testing.T, what, want string) {
+	t.Helper()
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		got, _ = chromedp.Run(ctx, chromedp.Evaluate[string](pagesJS)) // no answer while a page loads
+		if got == want {
+			return
+		}
+	}
+	t.Fatalf("%s: the reader sees\n%s\nwant\n%s", what, got, want)
+}
+
+// The page is in the address. A link opens it, and Back and Forward go through
+// the pages.
+func TestIntegration_ServePagedAddress(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a", 1300)
+	waitPages(ctx, t, "first load", "/a, A 1, Page 1 of 4, paged")
+	for _, tt := range []struct{ hash, want string }{
+		{"#page=2", "#page=2, A 2, Page 2 of 4, paged"},
+		{"#page=99", "#page=4, A 4, Page 4 of 4, paged"},
+		{"#page=0", ", A 1, Page 1 of 4, paged"},
+		{"#place", "#place, A 3, Page 3 of 4, paged"},
+		{"#unknown", "#unknown, A 1, Page 1 of 4, paged"},
+	} {
+		reopen(ctx, t, address+"/a"+tt.hash)
+		waitPages(ctx, t, "a link with "+tt.hash, "/a"+tt.want)
+	}
+
+	reopen(ctx, t, address+"/a#page=3")
+	waitPages(ctx, t, "a link with #page=3", "/a#page=3, A 3, Page 3 of 4, paged")
+	click := func(what, js, want string) {
+		t.Helper()
+		evalVoid(ctx, t, js+`.click()`)
+		waitPages(ctx, t, what, want)
+	}
+	link := func(i int) string { return `document.querySelectorAll('bn-layout-page a')[` + strconv.Itoa(i) + `]` }
+	click("a link to a page of the report", link(0), "/a, A 1, Page 1 of 4, paged")
+	click("next", pagerJS+`.querySelectorAll('button')[1]`, "/a#page=2, A 2, Page 2 of 4, paged")
+	evalVoid(ctx, t, typeJS("NOTE", "x")+sendJS("NOTE"))
+	waitPages(ctx, t, "a change of a filter", "/a?NOTE=x#page=2, A 2 x, Page 2 of 4, paged")
+	click("next", pagerJS+`.querySelectorAll('button')[1]`, "/a?NOTE=x#page=3, A 3 x, Page 3 of 4, paged")
+	evalVoid(ctx, t, typeJS("COUNT", "2")+sendJS("COUNT"))
+	waitPages(ctx, t, "a filter with fewer pages", "/a?COUNT=2&NOTE=x#page=2, A 2 x, Page 2 of 2, paged")
+	evalVoid(ctx, t, clickRouteJS("B"))
+	waitPages(ctx, t, "another route", "/b?NOTE=x, B 1 x, Seite 1 von 3, paged")
+	entries := []string{
+		"/a#page=3, A 3, Page 3 of 4, paged",
+		"/a, A 1, Page 1 of 4, paged",
+		"/a#page=2, A 2, Page 2 of 4, paged",
+		"/a?NOTE=x#page=2, A 2 x, Page 2 of 4, paged",
+		"/a?NOTE=x#page=3, A 3 x, Page 3 of 4, paged",
+		"/a?COUNT=2&NOTE=x#page=2, A 2 x, Page 2 of 2, paged",
+		"/b?NOTE=x, B 1 x, Seite 1 von 3, paged",
+	}
+	first := evalJS[int](ctx, t, `history.state`) - len(entries) + 1
+	move := func(way string, i int) {
+		t.Helper()
+		evalVoid(ctx, t, `history.`+way+`()`)
+		waitPages(ctx, t, way, entries[i])
+		checkText(ctx, t, "number of the entry", `JSON.stringify(history.state)`, strconv.Itoa(first+i))
+	}
+	for i := len(entries) - 2; i >= 0; i-- {
+		move("back", i)
+	}
+	click("a link to a page of another route", link(1), "/b#page=2, B 2, Seite 2 von 3, paged")
+	evalVoid(ctx, t, clickRouteJS("One"))
+	waitPages(ctx, t, "a route with one page", "/one, One 1, no pager, no switch")
+	entries = []string{entries[0], "/b#page=2, B 2, Seite 2 von 3, paged", "/one, One 1, no pager, no switch"}
+	move("back", 1)
+	move("back", 0)
+	move("forward", 1)
+	evalVoid(ctx, t, clickRouteJS("A"))
+	waitPages(ctx, t, "a route again", "/a, A 1, Page 1 of 4, paged")
+	pressKey(ctx, t, kb.End)
+	evalVoid(ctx, t, typeJS("COUNT", "1")+sendJS("COUNT"))
+	waitPages(ctx, t, "a filter with one page", "/a?COUNT=1, A 1, no pager, no switch")
+	evalVoid(ctx, t, `history.back()`)
+	waitPages(ctx, t, "back", "/a#page=4, A 4, Page 4 of 4, paged")
+
+	// A reload keeps the page too.
+	evalVoid(ctx, t, `window.beforeReload = true; location.reload()`)
+	waitTrue(ctx, t, `!window.beforeReload`)
+	waitPages(ctx, t, "a reload", "/a#page=4, A 4, Page 4 of 4, paged")
+}
+
+// In the fluent view #page=3 is a place to scroll to. The page in view stays when
+// the reader changes the view.
+func TestIntegration_ServePagedFluent(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{})
+	ctx := openPages(t, address+"/a#page=3", 1300)
+	const all = "A 1 + A 2 + A 3 + A 4, no pager, fluent"
+	waitPages(ctx, t, "a link", "/a#page=3, "+all)
+	const inView = `(gap => gap > 0 && gap < 40)(document.querySelectorAll('bn-layout-page')[2].getBoundingClientRect().top - ` + serveOutletJS + `.getBoundingClientRect().top)`
+	waitTrue(ctx, t, inView)
+	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
+	waitPages(ctx, t, "paged", "/a#page=3, A 3, Page 3 of 4, paged")
+	pressKey(ctx, t, kb.PageUp)
+	pressKey(ctx, t, kb.PageDown)
+	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
+	waitPages(ctx, t, "fluent", "/a#page=3, "+all)
+	if !evalJS[bool](ctx, t, inView) {
+		t.Error("the page is not in view after the change to fluent")
+	}
+}
+
+func TestIntegration_ServePagedKeys(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a", 1300)
+	at := func(what string, number int) {
+		t.Helper()
+		hash := ""
+		if number > 1 {
+			hash = fmt.Sprintf("#page=%d", number)
+		}
+		waitPages(ctx, t, what, fmt.Sprintf("/a%s, A %d, Page %[2]d of 4, paged", hash, number))
+	}
+	at("first load", 1)
+	for _, tt := range []struct {
+		name, key string
+		want      int
+	}{
+		{"Right", kb.ArrowRight, 2}, {"Down", kb.ArrowDown, 3}, {"Left", kb.ArrowLeft, 2}, {"Up", kb.ArrowUp, 1}, {"Up on the first page", kb.ArrowUp, 1},
+		{"Page Down", kb.PageDown, 2}, {"Page Up", kb.PageUp, 1}, {"End", kb.End, 4}, {"Right on the last page", kb.ArrowRight, 4}, {"Home", kb.Home, 1},
+		{"End", kb.End, 4}, {"Left", kb.ArrowLeft, 3},
+	} {
+		pressKey(ctx, t, tt.key)
+		at(tt.name, tt.want)
+	}
+
+	for _, tt := range []struct{ name, focus string }{
+		{"text field of the report", `document.querySelector('bn-layout-page input')`},
+		{"text field of a filter", controlJS("NOTE")},
+		{"menu", menuJS + `.querySelector('a')`},
+	} {
+		evalVoid(ctx, t, tt.focus+`.focus()`)
+		if !evalJS[bool](ctx, t, deepActive+` === `+tt.focus) {
+			t.Fatalf("the %s does not take the focus", tt.name)
+		}
+		for _, key := range []string{kb.ArrowLeft, kb.ArrowUp, kb.PageUp, kb.Home, kb.ArrowRight, kb.PageDown, kb.End} {
+			pressKey(ctx, t, key)
+		}
+		at("keys in a "+tt.name, 3)
+		evalVoid(ctx, t, deepActive+`.blur()`)
+	}
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.End, chromedp.KeyModifiers(chromedp.ModifierCtrl))); err != nil {
+		t.Fatal(err)
+	}
+	at("End with Ctrl", 3)
+
+	// The buttons of the pager keep the focus, also on the last page.
+	evalVoid(ctx, t, pagerJS+`.querySelectorAll('button')[1].focus()`)
+	pressKey(ctx, t, kb.Enter)
+	at("Enter on next", 4)
+	pressKey(ctx, t, kb.Enter)
+	at("Enter on next on the last page", 4)
+	pressKey(ctx, t, kb.ArrowLeft)
+	at("a key while a button has the focus", 3)
+
+	// A key that is held down makes one entry in the history.
+	before := evalJS[int](ctx, t, `history.length`)
+	for i, key := range []string{"ArrowLeft", "ArrowLeft"} {
+		evalVoid(ctx, t, fmt.Sprintf(`document.body.dispatchEvent(new KeyboardEvent('keydown', {key: '%s', bubbles: true, repeat: %t}))`, key, i > 0))
+	}
+	at("a key that is held down", 1)
+	if got := evalJS[int](ctx, t, `history.length`) - before; got != 1 {
+		t.Errorf("a key that is held down makes %d entries in the history, want 1", got)
+	}
+}
+
+// The choice of the reader is remembered per Live Artefact. Without a switch it
+// does not count.
+func TestIntegration_ServePagedSwitch(t *testing.T) {
+	yes, no := true, false
+	address, use := servePages(t, config.ShellSpec{})
+	ctx := openPages(t, address+"/a", 1300)
+	const fluent, paged = "/a, A 1 + A 2 + A 3 + A 4, no pager, ", "/a, A 1, Page 1 of 4, "
+	waitPages(ctx, t, "default", fluent+"fluent")
+	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
+	waitPages(ctx, t, "choice", paged+"paged")
+	for _, tt := range []struct {
+		what, name string
+		shell      config.ShellSpec
+		want       string
+	}{
+		{"the next visit", "dash", config.ShellSpec{}, paged + "paged"},
+		{"another view in the manifest", "dash", config.ShellSpec{View: "fluent", ViewSwitch: &yes}, paged + "paged"},
+		{"another Live Artefact", "other", config.ShellSpec{}, fluent + "fluent"},
+		{"no switch", "dash", config.ShellSpec{ViewSwitch: &no}, fluent + "no switch"},
+		{"no switch, paged", "other", config.ShellSpec{View: "paged", ViewSwitch: &no}, paged + "no switch"},
+	} {
+		use(tt.name, tt.shell)
+		reopen(ctx, t, address+"/a")
+		waitPages(ctx, t, tt.what, tt.want)
+	}
+
+	use("dash", config.ShellSpec{View: "paged"})
+	reopen(ctx, t, address+"/one")
+	waitPages(ctx, t, "one page", "/one, One 1, no pager, no switch")
+	evalVoid(ctx, t, clickRouteJS("A"))
+	waitPages(ctx, t, "from one page to four", paged+"paged")
+	evalVoid(ctx, t, typeJS("COUNT", "1")+sendJS("COUNT"))
+	waitPages(ctx, t, "a filter with one page", "/a?COUNT=1, A 1, no pager, no switch")
+}
+
+func TestIntegration_ServePagedSwipe(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a", 390)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 800, chromedp.EmulateTouch)); err != nil {
+		t.Fatal(err)
+	}
+	waitPages(ctx, t, "first load", "/a, A 1, Page 1 of 4, paged")
+	touch := func(kind input.DispatchTouchEventType, points ...*input.TouchPoint) {
+		t.Helper()
+		if _, err := chromedp.Call(ctx, input.DispatchTouchEvent, input.DispatchTouchEventParams{Type: kind, TouchPoints: points}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		x, y float64
+		want string
+	}{
+		{"left", -120, 20, "#page=2, A 2, Page 2"}, {"left", -120, 0, "#page=3, A 3, Page 3"}, {"right", 120, 0, "#page=2, A 2, Page 2"},
+		{"up", 10, -200, "#page=2, A 2, Page 2"}, {"a bit to the left", -30, 0, "#page=2, A 2, Page 2"}, {"down to the left", -120, 100, "#page=2, A 2, Page 2"},
+	} {
+		touch(input.DispatchTouchEventTypeTouchStart, &input.TouchPoint{X: 200, Y: 400})
+		touch(input.DispatchTouchEventTypeTouchMove, &input.TouchPoint{X: 200 + tt.x/2, Y: 400 + tt.y/2})
+		touch(input.DispatchTouchEventTypeTouchMove, &input.TouchPoint{X: 200 + tt.x, Y: 400 + tt.y})
+		touch(input.DispatchTouchEventTypeTouchEnd)
+		waitPages(ctx, t, "a swipe "+tt.name, "/a"+tt.want+" of 4, paged")
+	}
+}
+
+// A screen reader says the page after a turn, and does not read the hidden pages.
+func TestIntegration_ServePagedScreenReader(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a", 1300)
+	waitPages(ctx, t, "first load", "/a, A 1, Page 1 of 4, paged")
+	const textsJS = `[...` + pagerJS + `.querySelectorAll('p, button')].map(el => el.ariaLabel || [el.getAttribute('role'), el.getAttribute('aria-live'), el.textContent].join(' ')).join(', ')`
+	evalVoid(ctx, t, `window.said = []; new MutationObserver(() => said.push(`+pagerJS+`.querySelector('p').textContent)).observe(`+pagerJS+`.querySelector('p'), {characterData: true, subtree: true, childList: true})`)
+	pressKey(ctx, t, kb.ArrowRight)
+	pressKey(ctx, t, kb.End)
+	waitPages(ctx, t, "End", "/a#page=4, A 4, Page 4 of 4, paged")
+	checkText(ctx, t, "texts of the live region", `said.join(', ')`, "Page 2 of 4, Page 4 of 4")
+	checkText(ctx, t, "pager", textsJS, "Previous page, status polite Page 4 of 4, Next page")
+	checkText(ctx, t, "buttons", `[...`+pagerJS+`.querySelectorAll('button')].map(b => b.ariaDisabled).join()`, "false,true")
+	const switchTextsJS = `[` + viewSwitchJS + `.querySelector('[role=group]'), ...` + viewSwitchJS + `.querySelectorAll('button')].map(el => el.ariaLabel).join('. ')`
+	checkText(ctx, t, "switch", switchTextsJS, "View. Fluent, all pages below each other. Pages, one at a time")
+	evalVoid(ctx, t, clickRouteJS("B"))
+	waitPages(ctx, t, "a German page", "/b, B 1, Seite 1 von 3, paged")
+	checkText(ctx, t, "German pager", textsJS, "Vorige Seite, status polite Seite 1 von 3, Nächste Seite")
+	checkText(ctx, t, "German switch", switchTextsJS, "Ansicht. Fließend, alle Seiten untereinander. Seiten, eine nach der anderen")
+}
+
+// A page of any format is in view as a whole and does not stand below the pager.
+// It gets no larger than 1.2 times its size.
+func TestIntegration_ServePagedFormats(t *testing.T) {
+	const placeJS = `(() => {
+		const page = document.querySelector('.bino-current'), box = page.getBoundingClientRect(), outlet = ` + serveOutletJS + `, area = outlet.getBoundingClientRect();
+		const pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect(), scale = box.width / page.offsetWidth;
+		const free = {left: box.left - area.left, right: area.right - box.right, top: box.top - area.top, bottom: pager.top - box.bottom};
+		const isFull = Math.min(free.left, free.top) < 33 || scale > 1.19;
+		return [Object.values(free).every(n => n >= 8) ? '' : 'no space ' + JSON.stringify(free), Math.abs(free.left - free.right) < 1 ? '' : 'not in the middle',
+			isFull ? '' : 'too small', scale <= 1.201 ? '' : 'too large', outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
+	})()`
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	for _, size := range [][2]int64{{1440, 900}, {1100, 700}, {390, 844}} {
+		ctx := openPages(t, address+"/a", size[0])
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(size[0], size[1])); err != nil {
+			t.Fatal(err)
+		}
+		for number := 1; number <= 4; number++ {
+			waitTrue(ctx, t, fmt.Sprintf(`%s === 'Page %d of 4'`, pagerJS+`.querySelector('p').textContent`, number))
+			// The page moves in.
+			for deadline := time.Now().Add(5 * time.Second); evalJS[string](ctx, t, placeJS) != "" && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			checkText(ctx, t, fmt.Sprintf("%dx%d, page %d", size[0], size[1], number), placeJS, "")
+			pressKey(ctx, t, kb.ArrowRight)
+		}
+	}
+}
+
+// A report in a frame does not take the focus back from the page around it, also
+// not when the pager had it and goes away.
+func TestIntegration_ServePagedInFrame(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx, _ := a11yBrowser(t, address+"/around", 1300)
+	inFrame := func(js string) string {
+		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`
+	}
+	waitTrue(ctx, t, inFrame(pagesJS+` === '/a#page=2, A 2, Page 2 of 4, paged'`))
+	next := pagerJS + `.querySelectorAll('button')[1]`
+	for _, step := range []struct{ do, want string }{
+		{next + `.click()`, "/a#page=3, A 3, Page 3 of 4, paged"},
+		{typeJS("NOTE", "x") + sendJS("NOTE"), "/a?NOTE=x#page=3, A 3 x, Page 3 of 4, paged"},
+		{typeJS("COUNT", "1") + sendJS("COUNT"), "/a?COUNT=1&NOTE=x, A 1 x, no pager, no switch"},
+	} {
+		evalVoid(ctx, t, inFrame(next+`.focus(); `+step.do))
+		evalVoid(ctx, t, `document.querySelector('#field').focus()`)
+		waitTrue(ctx, t, inFrame(pagesJS+` === '`+step.want+`'`))
+		time.Sleep(100 * time.Millisecond)
+		checkText(ctx, t, "focus after "+step.want, `document.activeElement.id`, "field")
+	}
+}
