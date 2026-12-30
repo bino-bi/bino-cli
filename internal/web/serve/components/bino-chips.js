@@ -41,6 +41,11 @@ class BinoChips extends LitElement {
       font-size: 13px;
       white-space: nowrap;
     }
+    li span {
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     li:has(button) {
       padding-right: 3px;
     }
@@ -75,9 +80,9 @@ class BinoChips extends LitElement {
   render() {
     if (!this.chips.length) return '';
     return html`
-      <ul aria-label=${this.texts.activeFilters}>
+      <ul aria-label=${this.texts.activeFilters} @wheel=${this._onWheel}>
         ${this.chips.map(chip => html`
-          <li>${chip.text}${chip.changes ? html`
+          <li><span title=${chip.text}>${chip.text}</span>${chip.changes ? html`
             <button type="button" aria-label=${this.texts.remove(chip.name)} @click=${() => this._onRemove(chip)}>${icons.close}</button>` : ''}
           </li>`)}
       </ul>
@@ -87,10 +92,24 @@ class BinoChips extends LitElement {
   }
 
   // The focus stays in the row while there is a button in it.
-  async _onRemove(chip) {
+  willUpdate() {
+    this._hadFocus = !!this.renderRoot.activeElement;
+  }
+
+  updated() {
+    if (this._hadFocus && !this.renderRoot.activeElement) [...this.renderRoot.querySelectorAll('li button')].at(-1)?.focus();
+  }
+
+  // The wheel of a mouse turns only up and down.
+  _onWheel(e) {
+    var row = e.currentTarget;
+    var before = row.scrollLeft;
+    row.scrollLeft += e.deltaY;
+    if (row.scrollLeft !== before) e.preventDefault();
+  }
+
+  _onRemove(chip) {
     this.dispatchEvent(new CustomEvent('bino-change', { detail: { changes: chip.changes, wait: 0 }, bubbles: true, composed: true }));
-    await this.updateComplete;
-    if (!this.renderRoot.activeElement) [...this.renderRoot.querySelectorAll('li button')].at(-1)?.focus();
   }
 
   _onReset() {

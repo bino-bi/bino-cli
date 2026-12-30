@@ -215,14 +215,16 @@ func TestInvalidParams_German(t *testing.T) {
 		{Name: "C", Type: "date"},
 		{Name: "D", Type: "select", Options: &config.LiveQueryParamOptions{Items: items}},
 		{Name: "E", Type: "select", Multiple: true, Options: &config.LiveQueryParamOptions{Items: items}},
+		{Name: "F", Type: "string"},
 	}}
-	query := url.Values{"A": {"x"}, "B": {"5"}, "B_max": {"3"}, "C": {"x"}, "D": {"x"}, "E": {"x"}}
+	query := url.Values{"A": {"x"}, "B": {"5"}, "B_max": {"3"}, "C": {"x"}, "D": {"x"}, "E": {"x"}, "F": {"\x00"}}
 	want := []InvalidParam{
 		{"A", "x", "Bitte eine Zahl von 0,5 bis 5 eingeben."},
 		{"B", "5 bis 3", "Die erste Zahl darf nicht größer sein als die zweite."},
 		{"C", "x", "Bitte ein Datum eingeben, zum Beispiel 2026-12-31."},
 		{"D", "x", "Bitte einen Wert aus der Liste wählen."},
 		{"E", "x", "Bitte Werte aus der Liste wählen."},
+		{"F", "\x00", "Der Text enthält ein Zeichen, das nicht erlaubt ist."},
 	}
 	if got := ValidateAndMergeQueryParams(route, query).Invalid; !slices.Equal(got, want) {
 		t.Errorf("invalid = %+v, want %+v", got, want)

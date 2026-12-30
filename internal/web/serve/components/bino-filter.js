@@ -1,13 +1,14 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { icons } from '../icons.js';
-import { describe, hasSliders, itemsOf, labelOf, positions } from '../filter-state.js';
+import { describe, hasSliders, itemsOf, labelOf, maxOf, namesOf, positions, valuesOf, withChanges } from '../filter-state.js';
 import { base } from './base.js';
 import { pickerStyles } from './bino-picker.js';
 
 // More options, or longer ones, are a list with a search field.
 var maxButtons = 6;
 var maxButtonLength = 20;
+var ruler = document.createElement('canvas').getContext('2d');
 
 /**
  * bino-filter: the control for one parameter of the route. It sends bino-change
@@ -75,8 +76,10 @@ class BinoFilter extends LitElement {
       gap: 6px;
     }
     .pills button {
+      max-width: 100%;
       min-height: 34px;
       padding: 0 12px;
+      overflow-wrap: anywhere;
       border: 1px solid var(--bino-shell-line);
       border-radius: 99px;
       transition: background-color 0.12s, color 0.12s, transform 0.12s;
@@ -261,7 +264,8 @@ class BinoFilter extends LitElement {
     var error = this._halfTyped ? texts.badValue
       : isTyping ? ''
       : state.refused ? state.refused.reason
-      : state.missing ? texts.badValue : '';
+      : !state.missing ? ''
+      : param.type === 'select' ? texts.chooseValue : texts.badValue;
     var describedBy = [param.description ? id + '-desc' : '', param.optionsFailed ? id + '-options' : '', error ? id + '-error' : '']
       .filter(Boolean).join(' ') || nothing;
     var control = { id: id, label: labelOf(param), describedBy: describedBy, invalid: !!error };
@@ -274,7 +278,9 @@ class BinoFilter extends LitElement {
 
   // forId: the field of the label, else a group of buttons takes its name from it.
   _renderLabel({ id, label }, side, forId) {
-    var name = html`${label}${this.param.required && !this.state.fixed ? html`<span class="required" aria-hidden="true">*</span>` : ''}`;
+    var name = html`${label}${this.param.required && !this.state.fixed ? html`<span class="required" aria-hidden="true">*</span>` : ''}${
+      // Fields say it with aria-required, a group of buttons cannot.
+      this.param.required && !this.state.fixed && this.param.type === 'select' ? html`<span class="hidden-text"> (${this.texts.required})</span>` : ''}`;
     return html`
       <div class="label">
         ${forId ? html`<label for=${forId}>${name}</label>` : html`<span id="${id}-label">${name}</span>`}
@@ -334,7 +340,7 @@ class BinoFilter extends LitElement {
     var { param, state, texts } = this;
     var value = parseFloat(this._typed.get(param.name) ?? state.values[0]);
     return html`<button type="button" class="icon-button" tabindex="-1" aria-label="${label}: ${direction < 0 ? texts.less : texts.more}"
-      ?disabled=${end !== undefined && value * direction >= end * direction} @click=${() => this._onStep(direction)}>
+      aria-disabled=${end !== undefined && value * direction >= end * direction ? 'true' : 'false'} @click=${() => this._onStep(direction)}>
       ${direction < 0 ? icons.less : icons.more}</button>`;
   }
 
@@ -378,9 +384,8 @@ class BinoFilter extends LitElement {
     var none = param.required && !param.multiple ? texts.choose : describe(param, [], '', texts);
     var isChosen = item => (isNone ? item.value === '' : state.values.includes(item.value));
     if (items.length <= maxButtons && items.every(item => item.label.length <= maxButtonLength)) {
-      var length = Math.max(0, ...items.map(item => item.label.length));
-      // Equal parts of one row, when the longest text fits into its part.
-      var inRow = !param.multiple && items.length > 1 && items.length * (length * 8 + 20) <= 236;
+      // Equal parts of one row, when the widest text fits into its part.
+      var inRow = !param.multiple && items.length > 1 && items.length * (this._widthOf(items) + 16) <= 232;
       var at = items.findIndex(isChosen);
       return html`
         ${this._renderLabel(control, isNone && at < 0 ? none : param.multiple ? texts.chosen(state.values.length) : '')}
@@ -398,6 +403,13 @@ class BinoFilter extends LitElement {
         .text=${isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts)}
         .items=${items} .values=${isNone ? [''] : state.values} .multiple=${!!param.multiple} .describedBy=${control.describedBy === nothing ? '' : control.describedBy}
         .texts=${texts} @pick=${(e) => this._onPick(e.detail)}></bino-picker>`;
+  }
+
+  // The widest text of a chosen button, in px.
+  _widthOf(items) {
+    var { fontSize, fontFamily } = getComputedStyle(this);
+    ruler.font = '600 ' + fontSize + ' ' + fontFamily;
+    return Math.max(...items.map(item => ruler.measureText(item.label).width));
   }
 
   // Without a value the page has none, and not the default.
@@ -420,7 +432,6 @@ class BinoFilter extends LitElement {
     }
     // Nothing is chosen. Without an empty value in the address the default counts.
     if (!values.length && param.allowEmpty && (param.multiple || param.default)) values = [''];
-    this.state = { ...state, values: values.filter(Boolean), refused: null };
     this._change({ [param.name]: values }, param.multiple ? 400 : 0);
   }
 
@@ -478,6 +489,16 @@ class BinoFilter extends LitElement {
 
   // wait: the reader may go on, so the page loads after this time in ms.
   _change(changes, wait) {
+    // What the page has with this change. The shell gives it to the filter again,
+    // but later than the next key, and not at all when the address stays the same.
+    var { param, state } = this;
+    var query = withChanges(namesOf(param), '', changes);
+    this.state = {
+      ...state,
+      values: param.name in changes ? valuesOf(param, query) : state.values,
+      max: param.name + '_max' in changes ? maxOf(param, query) : state.max,
+      refused: null
+    };
     this.dispatchEvent(new CustomEvent('bino-change', { detail: { changes: changes, wait: wait }, bubbles: true, composed: true }));
   }
 }

@@ -195,7 +195,7 @@ There is no **Apply**. The report changes on its own:
 
 While a required filter has no value, the parameter form stays.
 
-A filter that differs from its default stands in the bar, with a button that takes it away. **Reset** sets all filters back to their defaults. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation). When the options of a filter could not be loaded, the filter says so and keeps its value.
+A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". **Reset** sets all filters back to their defaults. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
 
 The texts are in German when the shown route is in German, and in English for all others. At an unknown address the route `/` sets the language.
 
@@ -221,7 +221,7 @@ While the next page loads, the reader sees after the click:
 | After       | What the reader sees                                                                                                                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | at once     | The menu and the filters show the new choice.                                                                                                                           |
-| 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty grey page takes its place. |
+| 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty page takes its place.      |
 | 0.6 seconds | A line that says what loads.                                                                                                                                            |
 | 3 seconds   | The line says that it takes longer than usual, and has a **Cancel** button that leads back to the report from before.                                                   |
 

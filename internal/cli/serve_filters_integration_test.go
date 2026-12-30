@@ -58,7 +58,8 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 		"/years":  {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
 		"/list":   {Title: "List", QueryParams: []config.LiveQueryParamSpec{list("REGION", true, "a & b", "EU"), years}},
 		"/lists":  {Title: "Lists", QueryParams: []config.LiveQueryParamSpec{list("REGION", false), list("NOTE", true)}},
-		"/failed": {Title: "Failed", QueryParams: []config.LiveQueryParamSpec{failed}},
+		"/must":   {Title: "Must", QueryParams: []config.LiveQueryParamSpec{list("REGION", false, "EU")}},
+		"/failed": {Title: "Failed", Language: "de", QueryParams: []config.LiveQueryParamSpec{failed}},
 		"/need":   {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
@@ -145,6 +146,11 @@ func typeJS(name, value string) string {
 
 func sendJS(name string) string {
 	return controlJS(name) + `.dispatchEvent(new Event('change', {bubbles: true}));`
+}
+
+// removeJS takes a filter away in the bar.
+func removeJS(chip string) string {
+	return serveShellJS + `.querySelector('bino-chips').shadowRoot.querySelector('[aria-label="Remove ` + chip + `"]').click();`
 }
 
 func clickRouteJS(title string) string {
@@ -244,6 +250,16 @@ func TestIntegration_ServeFilters(t *testing.T) {
 			{resetJS, "/list", "EU+a & b", "[EU + a & b], No selection"},
 			{back, "/list?REGION=EU", "EU", "[EU], No selection"},
 		}},
+		{"list with a default that always counts", "/must", []step{
+			{pickJS("REGION", "EU"), "/must", "EU", "[EU]"},
+			{pickJS("REGION", "O'Brien"), "/must?REGION=EU&REGION=O%27Brien", "EU+O'Brien", "[EU + O'Brien]"},
+			{pickJS("REGION", "EU"), "/must?REGION=O%27Brien", "O'Brien", "[O'Brien]"},
+			{pickJS("REGION", "O'Brien"), "/must", "EU", "[EU]"},
+		}},
+		{"last value of a list, taken away in the bar", "/list?REGION=EU", []step{
+			{removeJS("REGION: EU"), "/list?REGION=", "", "[No selection], No selection"},
+			{removeJS("REGION: No selection"), "/list", "EU+a & b", "[EU + a & b], No selection"},
+		}},
 		{"required list and optional list", "/lists", []step{
 			{"", "/lists", "", "[No selection], [No selection]"},
 			{pickJS("NOTE", "EU"), "/lists", "", "[No selection], [EU]"},
@@ -276,6 +292,22 @@ func TestIntegration_ServeFilters(t *testing.T) {
 			{pickJS("REGION", "B"), "/other?REGION=B", "B", "B"},
 			{back, "/other", "A", "A"},
 			{back, "/a", "EU", "EU"},
+		}},
+		// The filters are still those of the old route, and the menu shows the new one.
+		{"filters while another route loads", "/range", []step{
+			{holdLoadJS + clickRouteJS("Steps"), "/range", "EU", "100 to 1000, 100, 1000, EU (loading)"},
+			{set("FROM", "400"), "/range", "EU", "400 to 1000, 400, 1000, EU (loading)"},
+			{pickJS("REGION", "US"), "/range", "EU", "400 to 1000, 400, 1000, US (loading)"},
+			{`endLoad();`, "/steps?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},
+			{holdLoadJS + clickRouteJS("A"), "/steps?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US (loading)"},
+			{resetJS, "/steps?FROM=400&FROM_max=1000&REGION=US", "US", "100 to 1000, 100, 1000, EU (loading)"},
+			{`endLoad();`, "/a", "EU", "EU"},
+			{holdLoadJS + clickRouteJS("Years"), "/a", "EU", "EU (loading)"},
+			{pickJS("REGION", "US"), "/a", "EU", "US (loading)"}, // the new route does not have it
+			{`endLoad();`, "/years", "", "No selection"},
+			{holdLoadJS + clickRouteJS("List"), "/years", "", "No selection (loading)"},
+			{pickJS("YEAR", "2024"), "/years", "", "2024 (loading)"},
+			{`failLoad();`, "/years", "", "No selection"},
 		}},
 		{"values that fail to load", "/range?FROM=300", []step{
 			{holdLoadJS + set("FROM", "500") + pickJS("REGION", "US"), "/range?FROM=300", "EU", "500 to 1000, 500, 1000, US (loading)"},
@@ -403,7 +435,8 @@ func TestIntegration_ServeFiltersHalfTypedValue(t *testing.T) {
 	ctx, done := a11yBrowser(t, srv.URL+"/fields", 1200)
 	defer done()
 	waitTrue(ctx, t, serveStartedJS)
-	for name, key := range map[string]string{"LIMIT": "-", "UNTIL": "1"} {
+	for _, tt := range [][3]string{{"LIMIT", "-", `document.querySelector('bino-serve-shell')._navigateTo('/fields')`}, {"UNTIL", "1", resetJS}} {
+		name, key, clearJS := tt[0], tt[1], tt[2]
 		field := controlJS(name)
 		errorText := filterJS(name) + `.querySelector('.error')?.textContent`
 		stays := func(when string) {
@@ -425,8 +458,50 @@ func TestIntegration_ServeFiltersHalfTypedValue(t *testing.T) {
 		stays("the change of another filter")
 		evalVoid(ctx, t, field+`.blur()`)
 		waitTrue(ctx, t, errorText+` === 'Enter a valid value.' && `+field+`.getAttribute('aria-invalid') === 'true'`)
-		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._navigateTo('/fields')`)
+		evalVoid(ctx, t, clearJS)
 		waitTrue(ctx, t, `!`+field+`.validity.badInput && !`+errorText)
+	}
+}
+
+// A date that has a value is one with each key. The field keeps the focus until
+// the whole date is typed.
+func TestIntegration_ServeFiltersTypedDate(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx, done := a11yBrowser(t, srv.URL+"/fields", 1200)
+	defer done()
+	waitTrue(ctx, t, serveStartedJS)
+	for _, tt := range [][3]string{{"DAY", "05172027", "2027-05-17"}, {"AT", "05172027", "2027-05-17T10:30"}} {
+		field := controlJS(tt[0])
+		evalVoid(ctx, t, field+`.focus()`)
+		for _, key := range tt[1] {
+			pressKey(ctx, t, string(key))
+			waitTrue(ctx, t, loadedJS)
+		}
+		if got := evalJS[string](ctx, t, field+`.value + ' ' + (`+deepActive+` === `+field+`)`); got != tt[2]+" true" {
+			t.Errorf("%s: value and focus after typing = %s, want %s true", tt[0], got, tt[2])
+		}
+		waitTrue(ctx, t, `new URLSearchParams(location.search).get('`+tt[0]+`') === '`+tt[2]+`'`)
+	}
+}
+
+// A chip says what the address says.
+func TestIntegration_ServeFiltersChipTexts(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx, done := a11yBrowser(t, srv.URL+"/open?FROM=1.5", 1200)
+	defer done()
+	waitTrue(ctx, t, serveStartedJS)
+	for _, tt := range [][2]string{
+		{"/open?FROM=1.5", "FROM: from 1.5"},
+		{"/open?FROM_max=5", "FROM: to 5"},
+		{"/open?FROM=1.5&FROM_max=5", "FROM: 1.5 to 5"},
+		{"/fields?DAY=2024-02-29&AT=2024-02-29T10:30", "DAY: 29 Feb 2024, AT: 29 Feb 2024, 10:30"},
+		{"/fields?DAY=2026-02-30&AT=2026-02-30T10:30", "DAY: 2026-02-30, AT: 2026-02-30T10:30"}, // the browser makes 2 March of it
+	} {
+		navigate(ctx, t, tt[0])
+		waitTrue(ctx, t, loadedJS)
+		checkText(ctx, t, tt[0], chipTextsJS, tt[1])
 	}
 }
 
@@ -445,6 +520,8 @@ func TestIntegration_ServeFiltersListLabels(t *testing.T) {
 			const root = `+filterJS("REGION")+`;
 			const texts = ids => (ids || '').split(' ').filter(Boolean).map(id => root.getElementById(id).textContent.trim()).join();
 			const group = root.getElementById('param-REGION');
+			// The star is hidden from a screen reader, so there is a word for it.
+			root.querySelectorAll('[aria-hidden]').forEach(el => el.replaceChildren());
 			return [group.getAttribute('role'), texts(group.getAttribute('aria-labelledby')), texts(group.getAttribute('aria-describedby')),
 				group.querySelectorAll('[aria-pressed=true]').length].join('|');
 		})()`)
@@ -452,12 +529,12 @@ func TestIntegration_ServeFiltersListLabels(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", step, got, want)
 		}
 	}
-	state("server missing", "group|REGION*|Enter a valid value.|0")
+	state("server missing", "group|REGION (required)|Choose a value.|0")
 	evalVoid(ctx, t, filterJS("REGION")+`.querySelector('button').focus()`)
 	pressKey(ctx, t, " ")
-	state("chosen", "group|REGION*||1")
+	state("chosen", "group|REGION (required)||1")
 	pressKey(ctx, t, " ")
-	state("taken back", "group|REGION*|Enter a valid value.|0")
+	state("taken back", "group|REGION (required)|Choose a value.|0")
 	pressKey(ctx, t, kb.Enter)
 	waitTrue(ctx, t, `location.search === '?REGION=EU'`)
 }

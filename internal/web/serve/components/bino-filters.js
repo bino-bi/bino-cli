@@ -1,5 +1,5 @@
 import { LitElement, html, css } from 'lit';
-import { isMissing, maxOf, pick, valuesOf } from '../filter-state.js';
+import { isMissing, maxOf, namesOf, pick, valuesOf } from '../filter-state.js';
 import { base } from './base.js';
 import './bino-filter.js';
 
@@ -43,8 +43,7 @@ class BinoFilters extends LitElement {
   _stateOf(param) {
     var fixed = this.fixed[param.name];
     if (fixed) return { fixed: true, values: fixed.filter(Boolean), max: this.fixed[param.name + '_max']?.[0] || '' };
-    var names = [param.name, param.name + '_max'];
-    var isUnchanged = pick(this.query, names) === pick(this.pageQuery, names);
+    var isUnchanged = pick(this.query, namesOf(param)) === pick(this.pageQuery, namesOf(param));
     return {
       values: valuesOf(param, this.query),
       max: maxOf(param, this.query),

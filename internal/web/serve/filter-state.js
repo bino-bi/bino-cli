@@ -4,7 +4,7 @@
  */
 
 // The names that a parameter has in the address.
-function namesOf(param) {
+export function namesOf(param) {
   return param.type === 'number_range' ? [param.name, param.name + '_max'] : [param.name];
 }
 
@@ -18,15 +18,15 @@ export function pick(query, names) {
   return part.toString();
 }
 
-// The query for these parameters after a change. changes has a list of values
+// The part of query with these names after a change. changes has a list of values
 // for a name, or null for a name that goes away.
-export function withChanges(params, query, changes) {
+export function withChanges(names, query, changes) {
   var next = new URLSearchParams(query);
   Object.entries(changes).forEach(function([name, values]) {
     next.delete(name);
     (values || []).forEach(function(value) { next.append(name, value); });
   });
-  return pick(next, params.flatMap(namesOf));
+  return pick(next, names);
 }
 
 function defaultsOf(param) {
@@ -84,8 +84,9 @@ export function describe(param, values, max, texts) {
   var ends = [values[0] || '', max];
   if (hasSliders(param)) ends = positions(param, ...ends).map(String);
   if (param.type === 'number_range') {
-    ends = ends.map(texts.number);
-    return !ends[1] ? ends[0] : ends[0] ? ends[0] + ' ' + texts.to + ' ' + ends[1] : texts.to + ' ' + ends[1];
+    var [from, to] = ends.map(texts.number);
+    if (!from && !to) return texts.empty;
+    return !to ? texts.from + ' ' + from : from ? from + ' ' + texts.to + ' ' + to : texts.to + ' ' + to;
   }
   if (param.type === 'select') {
     var items = itemsOf(param, values, texts);
@@ -95,7 +96,8 @@ export function describe(param, values, max, texts) {
   if (!values.length) return texts.empty;
   if (param.type === 'number') return texts.number(values[0]);
   var date = param.type === 'date' ? new Date(values[0] + 'T00:00') : param.type === 'date_time' ? new Date(values[0]) : NaN;
-  if (isNaN(date)) return values[0];
+  // For a 30 February the browser takes the 2 March.
+  if (isNaN(date) || new Date(values[0].slice(0, 10)).getUTCDate() !== Number(values[0].slice(8, 10))) return values[0];
   return date.toLocaleString(texts.locale, param.type === 'date' ? { dateStyle: 'medium' } : { dateStyle: 'medium', timeStyle: 'short' });
 }
 
@@ -109,7 +111,7 @@ function isDefault(param, query) {
   return shown.join('\n') === standard.join('\n');
 }
 
-var maxChips = 6; // of one filter
+var maxChips = 3; // of one filter
 
 // The filters that differ from their default, as short texts. param is the name
 // of the filter. changes is what takes the text away, a required filter without a
@@ -124,6 +126,8 @@ export function chipsOf(params, query, fixed, texts) {
       var text = label + (values.length > maxChips ? texts.chosen(values.length) : describe(param, values, maxOf(param, query), texts));
       return [{ param: param.name, text: text, name: text, changes: canGo ? gone : null }];
     }
+    // Without the last value of a list its default would come back. An empty value stops that.
+    if (param.multiple && param.allowEmpty && defaultsOf(param).length) gone = { [param.name]: [''] };
     return values.map(function(value) {
       var text = describe(param, [value], '', texts);
       var others = values.filter(function(other) { return other !== value; });
@@ -132,8 +136,9 @@ export function chipsOf(params, query, fixed, texts) {
   });
 }
 
-// The query with the defaults. A required filter without a default keeps its
-// value, and so does a fixed one.
-export function resetQuery(params, query, fixed) {
-  return pick(query, params.filter(function(param) { return param.required || fixed[param.name]; }).flatMap(namesOf));
+// The changes that bring the defaults back. A required filter without a default
+// keeps its value, and so does a fixed one.
+export function resetChanges(params, fixed) {
+  var names = params.filter(function(param) { return !param.required && !fixed[param.name]; }).flatMap(namesOf);
+  return Object.fromEntries(names.map(function(name) { return [name, null]; }));
 }

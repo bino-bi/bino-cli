@@ -136,6 +136,7 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 				if fmt.Sprint(frame) != fmt.Sprint(page) {
 					t.Errorf("the empty page is at %v, want %v like the first page", frame, page)
 				}
+				checkText(ctx, t, "color of the empty page", `getComputedStyle(`+serveShellJS+`.querySelector('#frame > div')).backgroundColor`, "rgb(255, 255, 255)")
 				if evalJS[string](ctx, t, serveShellJS+`.querySelector('#frame').textContent`) != "" || !evalJS[bool](ctx, t, serveOutletJS+`.inert`) {
 					t.Error("the empty page has a text or the report under it can be used")
 				}

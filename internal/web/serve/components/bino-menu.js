@@ -118,6 +118,7 @@ class BinoMenu extends LitElement {
       background: var(--bino-shell-text);
       color: var(--bino-shell-background);
       font-size: 13px;
+      overflow-wrap: anywhere;
       pointer-events: none;
     }
     @media (pointer: coarse) {

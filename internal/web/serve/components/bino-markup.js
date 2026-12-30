@@ -38,7 +38,7 @@ class BinoMarkup extends LitElement {
       line-height: 1.4;
       color: var(--bino-shell-muted);
     }
-    /* A name with a logo before it, and a small line below the name. */
+    /* A logo with the name next to it, and a small line below the name. */
     :host([place="header"]) {
       font-size: 17px;
       font-weight: 700;
@@ -47,12 +47,15 @@ class BinoMarkup extends LitElement {
     :host([place="header"]) img {
       height: 34px;
     }
-    :host([place="header"]) p > img:first-child {
-      float: left;
-      margin-right: 10px;
+    .logo {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      align-items: center;
     }
-    :host([place="header"]) p:has(> img:first-child):not(:has(small, br)) {
-      line-height: 34px;
+    .logo > span {
+      flex: 1 1 90px;
+      min-width: 0;
     }
   `];
 
@@ -61,10 +64,20 @@ class BinoMarkup extends LitElement {
   }
 
   updated() {
+    // A name of two lines stays next to the logo, so it needs a box of its own.
+    if (this.getAttribute('place') === 'header') this.renderRoot.querySelectorAll('p').forEach(function(line) {
+      if (line.childNodes.length < 2 || !line.firstChild.matches?.('img, a:has(> img)')) return;
+      var name = document.createElement('span');
+      name.append(...[...line.childNodes].slice(1));
+      line.append(name);
+      line.classList.add('logo');
+    });
     this.renderRoot.querySelectorAll('a[href]').forEach(function(link) {
-      if (!link.protocol.startsWith('http') || link.origin === window.location.origin) return;
-      link.target = '_blank';
-      link.relList.add('noopener');
+      var address = document.createElement('a'); // a link in an SVG does not have the parts of its address
+      address.href = link.getAttribute('href');
+      if (!address.protocol.startsWith('http') || address.origin === window.location.origin) return;
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', ((link.getAttribute('rel') || '') + ' noopener').trim());
     });
   }
 }

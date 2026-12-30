@@ -112,7 +112,7 @@ func TestIntegration_ServeBasePathBrowser(t *testing.T) {
 		// The header and the footer have an image that no report has.
 		"main.yaml": strings.Replace(serveLinksManifests, "  pwa:\n", `  shell:
     header: "![Mark](asset:mark) [All regions](/regions)"
-    footer: "[Help](https://example.com/help)"
+    footer: "<svg><a href='/regions'></a></svg> [Help](https://example.com/help)"
   pwa:
 `, 1) + `---
 apiVersion: bino.bi/v1alpha1
@@ -169,7 +169,7 @@ spec: {type: image, mediaType: image/svg+xml, source: {localPath: ./logo.svg}}
 			evalVoid(ctx, t, `window.sameTab = true; `+markup("#head bino-markup")+`.querySelector('a').click()`)
 			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
 			waitTrue(ctx, t, loadedJS)
-			if got := evalJS[string](ctx, t, `(a => [a.href, a.target, a.rel, window.sameTab].join(' '))(`+markup("#footer")+`.querySelector('a'))`); got != "https://example.com/help _blank noopener true" {
+			if got := evalJS[string](ctx, t, `(a => [a.href, a.target, a.rel, window.sameTab].join(' '))(`+markup("#footer")+`.querySelector('a[href*=help]'))`); got != "https://example.com/help _blank noopener true" {
 				t.Errorf("link in the footer = %q", got)
 			}
 

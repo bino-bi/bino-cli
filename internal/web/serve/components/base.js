@@ -20,7 +20,7 @@ export var base = css`
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  button:disabled {
+  button[aria-disabled="true"] {
     opacity: 0.4;
     cursor: default;
   }

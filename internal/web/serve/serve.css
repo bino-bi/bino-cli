@@ -127,6 +127,7 @@ bn-layout-page {
   html {
     height: auto;
     overflow: visible;
+    background: none !important; /* a smaller page would have the canvas around it */
 
     *, *::before, *::after {
       box-sizing: border-box;

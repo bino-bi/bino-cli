@@ -3,7 +3,7 @@ import { styleMap } from 'lit/directives/style-map.js';
 import { decodeBase64, swapContext, waitForEngine } from '../shared/dom-utils.js';
 import { createFitScaler } from './fit-scale.js';
 import { whenQuiet } from './quiet.js';
-import { chipsOf, isMissing, labelOf, pick, resetQuery, withChanges } from './filter-state.js';
+import { chipsOf, isMissing, labelOf, namesOf, pick, resetChanges, withChanges } from './filter-state.js';
 import { icons } from './icons.js';
 import { textsFor } from './texts.js';
 import { base } from './components/base.js';
@@ -271,8 +271,8 @@ class BinoServeShell extends LitElement {
     }
     #frame > div {
       position: absolute;
-      background: var(--bino-gray-100);
-      border: 1px solid var(--bino-border);
+      background: var(--bino-surface);
+      box-shadow: 0 10px 28px rgb(17 22 26 / 0.16);
     }
     #progress {
       position: absolute;
@@ -574,17 +574,27 @@ class BinoServeShell extends LitElement {
 
   // The reader changed a filter.
   _onChange(e) {
-    this._applyQuery(withChanges(queryParams, this._query, e.detail.changes), e.detail.wait);
+    this._apply(e.detail.changes, e.detail.wait);
   }
 
   _onReset() {
-    this._applyQuery(resetQuery(queryParams, this._query, fixedParams), 0);
+    this._epoch++;
+    this._apply(resetChanges(queryParams, fixedParams), 0);
   }
 
-  async _applyQuery(query, wait) {
+  async _apply(changes, wait) {
+    var query = withChanges(queryParams.flatMap(namesOf), this._query, changes);
     var url = withQuery(currentPath, query);
     var hadFocus = document.activeElement !== document.body;
-    if (queryParams.some(function(param) { return !fixedParams[param.name] && isMissing(param, query); })) {
+    if (this._path !== currentPath) {
+      // Another route loads, and the filters are still the ones of the old route.
+      // The reader stays on the way to the new one.
+      this._query = query;
+      var next = new URL(this._load.url, window.location.origin);
+      var names = entryAt(this._path)?.params || [];
+      query = withChanges(names, next.search, changes);
+      if (query !== pick(next.search, names)) this._loadContent(withQuery(next.pathname, query), true, wait);
+    } else if (queryParams.some(function(param) { return !fixedParams[param.name] && isMissing(param, query); })) {
       // The page needs one more value. It loads when the reader has set it.
       this._stopLoad();
       this._endFeedback();
@@ -599,6 +609,7 @@ class BinoServeShell extends LitElement {
     }
     // The button that had the focus can be gone.
     await this.updateComplete;
+    await this.renderRoot.querySelector('bino-chips').updateComplete;
     if (hadFocus && document.activeElement === document.body) this._focusStart();
   }
 
@@ -607,7 +618,9 @@ class BinoServeShell extends LitElement {
     this._closeSheet();
     if (entry !== entryAt(currentPath)) {
       var own = new URLSearchParams(search);
-      var names = (entry.params || []).filter(function(name) { return !own.has(name) && !own.has(name.replace(/_max$/, '')); });
+      // The two ends of a range belong together.
+      var ends = queryParams.map(namesOf).filter(function(names) { return own.has(names[0]) || own.has(names[1]); }).flat();
+      var names = (entry.params || []).filter(function(name) { return !own.has(name) && !ends.includes(name); });
       search = [pick(this._query, names), own.toString()].filter(Boolean).join('&');
     }
     this._navigateTo(withQuery(entry.path, search.replace(/^\?/, '')));
@@ -680,7 +693,7 @@ class BinoServeShell extends LitElement {
     this._load = null;
     this._endFeedback();
     this._pageIsShown();
-    if (wait === undefined) this._epoch++;
+    if (wait === undefined || !samePath) this._epoch++;
     this._restoreFocus();
   }
 

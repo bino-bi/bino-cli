@@ -149,7 +149,7 @@ class BinoPicker extends LitElement {
     return html`
       <button type="button" class="picker" id=${this.buttonId} aria-haspopup="dialog" aria-expanded=${this._open ? 'true' : 'false'}
         aria-describedby=${this.describedBy || nothing} @click=${this._onToggle} @keydown=${this._onKeydown}>
-        <span>${this.label}${this.required ? html`<i class="required" aria-hidden="true">*</i>` : ''}: <b>${this.text}</b></span>${icons.down}
+        <span>${this.label}${this.required ? html`<i class="required" aria-hidden="true">*</i><i class="hidden-text"> (${this.texts.required})</i>` : ''}: <b>${this.text}</b></span>${icons.down}
       </button>
       ${this._open ? this._renderPopup() : ''}
     `;

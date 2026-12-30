@@ -152,7 +152,7 @@ func TestIntegration_ServeShellForm(t *testing.T) {
 	waitPage(ctx, t, "/form?TOP=11", "Form | App",
 		`This value cannot be used / TOP: "11" is not allowed. Enter a number of at most 10. / Please fill in the required fields marked with * to view the report.`, "")
 	errorTexts := evalJS[string](ctx, t, allFiltersJS+`.map(f => f.shadowRoot.querySelector('.error')?.textContent || '-').join(' / ')`)
-	if want := "Enter a valid value. / Enter a number of at most 10. / - / -"; errorTexts != want {
+	if want := "Choose a value. / Enter a number of at most 10. / - / -"; errorTexts != want {
 		t.Errorf("texts at the fields = %q, want %q", errorTexts, want)
 	}
 	evalVoid(ctx, t, `history.back()`)
