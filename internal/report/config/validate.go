@@ -1,7 +1,9 @@
 package config
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -340,9 +342,19 @@ func validateLiveQueryParams(liveName, path string, params []LiveQueryParamSpec,
 		}
 		paramNames[p.Name] = struct{}{}
 
-		if p.Default != nil && *p.Default != "" {
+		if err := validateMultiple(p); err != nil {
+			return fmt.Errorf("LiveReportArtefact %q: route %q: query param %q %w", liveName, path, p.Name, err)
+		}
+		defaults := p.Defaults
+		if p.Default != nil {
+			defaults = []string{*p.Default}
+		}
+		for _, value := range defaults {
+			if value == "" {
+				continue
+			}
 			subject := fmt.Sprintf("LiveReportArtefact %q: wrong default on route %q", liveName, path)
-			if err := validateParamValue(subject, p.Name, *p.Default, ValueCheckSpec(p)); err != nil {
+			if err := validateParamValue(subject, p.Name, value, ValueCheckSpec(p)); err != nil {
 				return err
 			}
 		}
@@ -353,6 +365,26 @@ func validateLiveQueryParams(liveName, path string, params []LiveQueryParamSpec,
 		}
 	}
 	return nil
+}
+
+// validateMultiple checks what belongs to the field multiple of a query param.
+func validateMultiple(p LiveQueryParamSpec) error {
+	switch {
+	case !p.Multiple && p.Defaults != nil:
+		return errors.New("has a list as default, a list needs multiple: true")
+	case !p.Multiple:
+		return nil
+	case p.Type != "select":
+		return fmt.Errorf("has multiple: true, only the type select can have it (type: %s)", cmp.Or(p.Type, "string"))
+	case len(p.Defaults) > MaxQueryParamValues:
+		return fmt.Errorf("has a default with %d values, at most %d are allowed", len(p.Defaults), MaxQueryParamValues)
+	case slices.ContainsFunc(p.Defaults, func(text string) bool { return !ValidRequestText(text) }):
+		return errors.New("has a default with a character that is not allowed")
+	case p.Options != nil && slices.ContainsFunc(p.Options.Items, func(item LiveQueryParamOptionItem) bool { return item.Value == "" }):
+		return errors.New("has multiple: true and an option without a value. An empty value means that nothing is chosen, use optional: true for it")
+	default:
+		return nil
+	}
 }
 
 // ValidLayoutPageParamTypes lists valid types for LayoutPage params.

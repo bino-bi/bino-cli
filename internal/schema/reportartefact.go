@@ -133,9 +133,12 @@ type LiveQueryParamSpec struct {
 	// Defaults to "string" if not specified.
 	Type string `yaml:"type,omitempty" json:"type,omitempty"`
 
-	// Default is the default value if the parameter is not provided.
+	// Multiple lets a request choose more than one value of a select.
+	Multiple bool `yaml:"multiple,omitempty" json:"multiple,omitempty"`
+
+	// Default is the default value if the parameter is not provided: a text, or with Multiple also a list of texts.
 	// If nil and Optional is false, the parameter is required.
-	Default *string `yaml:"default,omitempty" json:"default,omitempty"`
+	Default any `yaml:"default,omitempty" json:"default,omitempty"`
 
 	// Optional indicates the parameter is optional even without a default.
 	Optional bool `yaml:"optional,omitempty" json:"optional,omitempty"`

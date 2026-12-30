@@ -156,10 +156,36 @@ type LiveQueryParamSpec struct {
 	Name        string                 `json:"name"`
 	Label       string                 `json:"label,omitempty"`    // shown instead of the name
 	Type        string                 `json:"type,omitempty"`     // string, number, number_range, select, date, date_time (default: string)
+	Multiple    bool                   `json:"multiple,omitempty"` // a request can choose more than one value of a select
 	Default     *string                `json:"default,omitempty"`  // nil means required (HTTP 400 if missing), unless optional is true
+	Defaults    []string               `json:"-"`                  // the default of a parameter with multiple, or written as a list. Default is nil then
 	Optional    bool                   `json:"optional,omitempty"` // if true, parameter is optional even without default
 	Description string                 `json:"description,omitempty"`
 	Options     *LiveQueryParamOptions `json:"options,omitempty"` // options for select, number, number_range types
+}
+
+// MaxQueryParamValues is how many values a request can choose for a parameter with multiple.
+const MaxQueryParamValues = 200
+
+// UnmarshalJSON reads default as one text or as a list.
+func (p *LiveQueryParamSpec) UnmarshalJSON(data []byte) error {
+	type fields LiveQueryParamSpec
+	payload := struct {
+		*fields
+		Default json.RawMessage `json:"default"`
+	}{fields: (*fields)(p)}
+	if err := json.Unmarshal(data, &payload); err != nil || len(payload.Default) == 0 {
+		return err
+	}
+	if !p.Multiple && payload.Default[0] != '[' {
+		return json.Unmarshal(payload.Default, &p.Default)
+	}
+	return json.Unmarshal(payload.Default, (*StringOrSlice)(&p.Defaults))
+}
+
+// Required reports whether each request has to send a value.
+func (p LiveQueryParamSpec) Required() bool {
+	return p.Default == nil && p.Defaults == nil && !p.Optional
 }
 
 // LayoutPageParamSpec defines a parameter for a LayoutPage.
@@ -372,22 +398,29 @@ func applyLiveArtefactDefaults(spec *LiveReportArtefactSpec) {
 func normalizeDefaults(routes map[string]LiveRouteSpec) {
 	for _, route := range routes {
 		for _, p := range route.QueryParams {
-			if p.Default == nil || p.Type == "" || p.Type == "string" {
-				continue
+			if p.Default != nil {
+				*p.Default = p.normalizeDefault(*p.Default)
 			}
-			isItem := func(item LiveQueryParamOptionItem) bool { return item.Value == *p.Default }
-			if p.Options != nil && slices.ContainsFunc(p.Options.Items, isItem) {
-				continue // the spaces are a part of the option
-			}
-			if p.Type == "select" && p.Options != nil && p.Options.Dataset != "" {
-				*p.Default = strings.Trim(*p.Default, "\r\n")
-				continue
-			}
-			*p.Default = strings.TrimSpace(*p.Default)
-			if p.Type == "date" {
-				*p.Default = reportspec.NormalizeDateString(*p.Default)
+			for i, text := range p.Defaults {
+				p.Defaults[i] = p.normalizeDefault(text)
 			}
 		}
+	}
+}
+
+func (p LiveQueryParamSpec) normalizeDefault(text string) string {
+	isItem := func(item LiveQueryParamOptionItem) bool { return item.Value == text }
+	switch {
+	case p.Type == "" || p.Type == "string":
+		return text
+	case p.Options != nil && slices.ContainsFunc(p.Options.Items, isItem):
+		return text // the spaces are a part of the option
+	case p.Type == "select" && p.Options != nil && p.Options.Dataset != "":
+		return strings.Trim(text, "\r\n")
+	case p.Type == "date":
+		return reportspec.NormalizeDateString(strings.TrimSpace(text))
+	default:
+		return strings.TrimSpace(text)
 	}
 }
 
@@ -403,7 +436,7 @@ func FindLiveArtefact(artifacts []LiveArtefact, name string) *LiveArtefact {
 }
 
 // GetQueryParamDefaults returns a map of query param names to their default values.
-// Parameters without defaults are not included in the map.
+// Parameters without defaults and those with a list are not included in the map.
 func (r *LiveRouteSpec) GetQueryParamDefaults() map[string]string {
 	defaults := make(map[string]string)
 	for _, p := range r.QueryParams {
@@ -418,7 +451,7 @@ func (r *LiveRouteSpec) GetQueryParamDefaults() map[string]string {
 func (r *LiveRouteSpec) GetRequiredQueryParams() []string {
 	var required []string
 	for _, p := range r.QueryParams {
-		if p.Default == nil && !p.Optional {
+		if p.Required() {
 			required = append(required, p.Name)
 		}
 	}

@@ -1691,9 +1691,16 @@
           "default": "string",
           "description": "Type of the parameter. Determines the input control in the serve UI. Default is 'string'."
         },
+        "multiple": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, the reader can choose more than one value. Only for type select. Queries and filters take the values in one form: column IN ('${name}')."
+        },
         "default": {
-          "type": "string",
-          "description": "Default value if the query parameter is not provided. If omitted and optional is false, the request returns HTTP 400."
+          "type": ["string", "array"],
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "Default value if the query parameter is not provided, with multiple also a list of values. If omitted and optional is false, the request returns HTTP 400."
         },
         "optional": {
           "type": "boolean",

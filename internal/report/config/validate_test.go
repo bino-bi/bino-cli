@@ -563,6 +563,16 @@ func TestValidateLiveArtefactQueryParams(t *testing.T) {
 		{"options from a DataSet of a package", LiveQueryParamSpec{Type: "select", Options: &LiveQueryParamOptions{Dataset: "@acme/kit/regions"}}, ""},
 		{"options from a DataSet take any default", LiveQueryParamSpec{Type: "select", Default: ptrString("APAC"), Options: &LiveQueryParamOptions{Dataset: "regions", Items: items.Items}}, ""},
 		{"options from an unknown DataSet", LiveQueryParamSpec{Type: "select", Options: &LiveQueryParamOptions{Dataset: "region"}}, `unknown DataSet "region"`},
+		{"multiple", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: []string{"EU", "US"}, Options: items}, ""},
+		{"multiple with an empty default", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: []string{""}, Options: items}, ""},
+		{"multiple with options from a DataSet", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: []string{"APAC"}, Options: &LiveQueryParamOptions{Dataset: "regions"}}, ""},
+		{"multiple with a wrong default", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: []string{"EU", "Europe"}, Options: items}, `value "Europe" is not a valid option`},
+		{"multiple with too many defaults", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: make([]string, 201)}, "201 values, at most 200"},
+		{"multiple with a character that no request can send", LiveQueryParamSpec{Type: "select", Multiple: true, Defaults: []string{"a\x00b"}}, "character that is not allowed"},
+		{"multiple with an empty option", LiveQueryParamSpec{Type: "select", Multiple: true, Options: &LiveQueryParamOptions{Items: []LiveQueryParamOptionItem{{Value: "", Label: "All"}}}}, "option without a value"},
+		{"multiple on a string", LiveQueryParamSpec{Multiple: true}, "only the type select can have it (type: string)"},
+		{"multiple on a number", LiveQueryParamSpec{Type: "number", Multiple: true}, "only the type select can have it (type: number)"},
+		{"list without multiple", LiveQueryParamSpec{Type: "select", Defaults: []string{"EU"}, Options: items}, "a list needs multiple: true"},
 	}
 
 	for _, tt := range tests {
