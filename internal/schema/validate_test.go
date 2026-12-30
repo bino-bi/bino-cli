@@ -1401,6 +1401,34 @@ spec:
 	}
 }
 
+func TestValidate_LiveReportArtefactShell(t *testing.T) {
+	for shell, valid := range map[string]bool{
+		"{}": true,
+		"{layout: sidebar, header: '**A**', footer: 'B'}":                                         true,
+		"{theme: {accent: '#0B727e', background: '#ffffff', text: '#11161a', canvas: '#eef2f3'}}": true,
+		"{layout: topbar}":           false,
+		"{theme: {accent: teal}}":    false,
+		"{theme: {accent: '#fff'}}":  false,
+		"{theme: {page: '#ffffff'}}": false,
+		"{stylesheet: 'a {}'}":       false,
+	} {
+		err := Validate([]byte(`
+apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: live_dashboard
+spec:
+  title: Dashboard
+  shell: ` + shell + `
+  routes:
+    "/": {layoutPages: home, group: Details}
+`))
+		if (err == nil) != valid {
+			t.Errorf("shell %s: got error %v, want valid = %v", shell, err, valid)
+		}
+	}
+}
+
 // TestValidate_LiveQueryParamMultiple allows multiple only on a select, and a
 // list as default only with multiple.
 func TestValidate_LiveQueryParamMultiple(t *testing.T) {

@@ -773,12 +773,33 @@ func validateLiveArtefact(live config.LiveArtefact, artifacts []config.Artifact,
 	if err != nil {
 		return err
 	}
-	return config.ValidateLiveArtefact(live, artifacts, layoutPageNames, dataSetNames, assetInfos)
+	if err := config.ValidateLiveArtefact(live, artifacts, layoutPageNames, dataSetNames, assetInfos); err != nil {
+		return err
+	}
+	return validateShellImages(live, assetInfos)
+}
+
+// validateShellImages checks that the images in the header and the footer of
+// the shell are Asset documents.
+func validateShellImages(live config.LiveArtefact, assets map[string]config.AssetInfo) error {
+	shell := live.Spec.Shell
+	for _, part := range []struct{ field, text string }{{"header", shell.Header}, {"footer", shell.Footer}} {
+		for _, name := range render.CollectAssetRefs(part.text) {
+			info, ok := assets[name]
+			if !ok {
+				return fmt.Errorf("LiveReportArtefact %q: shell.%s references unknown Asset %q", live.Document.Name, part.field, name)
+			}
+			if info.Type != "image" {
+				return fmt.Errorf("LiveReportArtefact %q: shell.%s Asset %q has spec.type %q; must be \"image\"", live.Document.Name, part.field, name, info.Type)
+			}
+		}
+	}
+	return nil
 }
 
 // collectAssetInfos summarizes the project's Asset documents for
-// ValidateLiveArtefact's PWA icon checks (spec.type and whether the source is
-// a local file).
+// the checks of the PWA icons and of the images in the shell (spec.type and
+// whether the source is a local file).
 func collectAssetInfos(docs []config.Document) (map[string]config.AssetInfo, error) {
 	assetInfos := make(map[string]config.AssetInfo)
 	for _, doc := range docs {

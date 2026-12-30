@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -110,6 +111,23 @@ type LiveArtefact struct {
 	// BasePath is the path that bino serve runs below, like /dash, see
 	// SetBasePath. The routes do not have it. Empty is the root of the host.
 	BasePath string
+	// HeaderHTML and FooterHTML are the header and the footer of spec.shell as
+	// HTML. bino serve sets them.
+	HeaderHTML, FooterHTML string
+}
+
+// RoutePaths returns the paths of the routes in the order of the manifest.
+func (l LiveArtefact) RoutePaths() []string {
+	known := slices.DeleteFunc(slices.Clone(l.Document.RouteOrder), func(path string) bool {
+		_, ok := l.Spec.Routes[path]
+		return !ok
+	})
+	for _, path := range slices.Sorted(maps.Keys(l.Spec.Routes)) {
+		if !slices.Contains(known, path) {
+			known = append(known, path)
+		}
+	}
+	return known
 }
 
 // LiveReportArtefactSpec mirrors the LiveReportArtefact manifest spec section.
@@ -119,6 +137,7 @@ type LiveReportArtefactSpec struct {
 	Language    string                   `json:"language,omitempty"` // of the layoutPages routes, empty is "de"
 	Routes      map[string]LiveRouteSpec `json:"routes"`
 	PWA         *PWASpec                 `json:"pwa,omitempty"`
+	Shell       ShellSpec                `json:"shell,omitzero"`
 }
 
 // PWASpec configures Progressive Web App serving for a LiveReportArtefact.
@@ -145,7 +164,9 @@ type LiveRouteSpec struct {
 	Artifact    string               `json:"artefact,omitempty"`
 	LayoutPages LayoutPagesOrRefs    `json:"layoutPages,omitempty"` // one or more LayoutPage names with optional params
 	Title       string               `json:"title,omitempty"`
+	Group       string               `json:"group,omitempty"` // heading in the menu
 	QueryParams []LiveQueryParamSpec `json:"queryParams,omitempty"`
+	Language    string               `json:"-"` // of the page. bino serve sets it, empty is "en"
 }
 
 // StringOrSlice is an alias for reportspec.StringOrSlice.

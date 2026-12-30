@@ -63,6 +63,39 @@ type LiveReportArtefactSpec struct {
 	// PWA enables Progressive Web App serving (manifest, icons, service worker)
 	// when set.
 	PWA *PWASpec `yaml:"pwa,omitempty" json:"pwa,omitempty"`
+
+	// Shell configures what is shown around the report.
+	Shell *ShellSpec `yaml:"shell,omitempty" json:"shell,omitempty"`
+}
+
+// ShellSpec configures the menu, the filters and the frame around a live report.
+type ShellSpec struct {
+	// Layout places the parts. "sidebar" is the default and the only value.
+	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
+
+	// Theme has the colors of the shell. A report page never changes with it.
+	Theme *ShellTheme `yaml:"theme,omitempty" json:"theme,omitempty"`
+
+	// Header is Markdown above the menu. Defaults to spec.title.
+	Header string `yaml:"header,omitempty" json:"header,omitempty"`
+
+	// Footer is Markdown below the filters.
+	Footer string `yaml:"footer,omitempty" json:"footer,omitempty"`
+}
+
+// ShellTheme holds the colors of the shell as hex values like "#0b727e".
+type ShellTheme struct {
+	// Accent is the color of chosen buttons and of the progress line.
+	Accent string `yaml:"accent,omitempty" json:"accent,omitempty"`
+
+	// Background is the color behind the menu and the filters.
+	Background string `yaml:"background,omitempty" json:"background,omitempty"`
+
+	// Text is the color of the text on Background.
+	Text string `yaml:"text,omitempty" json:"text,omitempty"`
+
+	// Canvas is the color behind the report pages.
+	Canvas string `yaml:"canvas,omitempty" json:"canvas,omitempty"`
 }
 
 // PWASpec configures Progressive Web App serving for a LiveReportArtefact.
@@ -116,6 +149,9 @@ type LiveRouteSpec struct {
 
 	// Title is an optional title override for this route.
 	Title string `yaml:"title,omitempty" json:"title,omitempty"`
+
+	// Group is the heading in the menu that the route stands below.
+	Group string `yaml:"group,omitempty" json:"group,omitempty"`
 
 	// QueryParams defines allowed query parameters for this route.
 	QueryParams []LiveQueryParamSpec `yaml:"queryParams,omitempty" json:"queryParams,omitempty"`

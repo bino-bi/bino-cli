@@ -1476,7 +1476,7 @@ func (t *RequestTemplates) eachReference(doc Document, artefact *spec.Constraint
 
 // uncheckedLiveFields are the fields of a LiveReportArtefact that
 // ValidateLiveArtefact does not read: its texts and the params of a page.
-var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "params": true}
+var uncheckedLiveFields = map[string]bool{"title": true, "description": true, "label": true, "group": true, "params": true}
 
 // LiveCheckNeedsServer reports whether ValidateLiveArtefact reads a field of the
 // LiveReportArtefact doc with a reference that has no value here. The server can

@@ -428,6 +428,31 @@ func TestDocumentRoundTrip(t *testing.T) {
 			},
 		},
 		{
+			name: "LiveReportArtefact with a shell",
+			doc: &Document{
+				APIVersion: APIVersion,
+				Kind:       KindLiveReportArtefact,
+				Metadata: Metadata{
+					Name: "company_dashboard",
+				},
+				Spec: &LiveReportArtefactSpec{
+					Title: "Dashboard",
+					Routes: map[string]LiveRouteSpec{
+						"/": {
+							LayoutPages: []string{"$dashboard_page"},
+							Group:       "Report",
+						},
+					},
+					Shell: &ShellSpec{
+						Layout: "sidebar",
+						Theme:  &ShellTheme{Accent: "#0b727e", Background: "#ffffff", Text: "#11161a", Canvas: "#eef2f3"},
+						Header: "![Logo](asset:logo) **Company**",
+						Footer: "Questions? [Controlling](https://example.com)",
+					},
+				},
+			},
+		},
+		{
 			name: "SigningProfile",
 			doc: &Document{
 				APIVersion: APIVersion,

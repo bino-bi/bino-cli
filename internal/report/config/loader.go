@@ -321,7 +321,11 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 		}
 
 		var manifest map[string]any
-		decodeErr := decoder.Decode(&manifest)
+		var node yaml.Node // it knows the order of the keys
+		decodeErr := decoder.Decode(&node)
+		if decodeErr == nil {
+			decodeErr = node.Decode(&manifest)
+		}
 		if len(paramNames) > 0 {
 			filled, err := decodeMarked(markedDecoder)
 			if decodeErr == nil {
@@ -506,6 +510,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 			Params:         header.Metadata.Params,
 			Raw:            rawJSON,
 			MissingEnvVars: filteredMissingVars,
+			RouteOrder:     routeOrder(&node),
 			source:         source,
 		})
 	}
