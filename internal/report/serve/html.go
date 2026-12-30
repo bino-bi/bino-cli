@@ -147,9 +147,14 @@ func buildQueryParamsJSON(routeSpec config.LiveRouteSpec, datasetOptions Dataset
 			Label:       p.Label,
 			Type:        paramType,
 			Default:     p.Default,
+			Multiple:    p.Multiple,
+			Defaults:    p.Defaults,
 			Description: p.Description,
-			Required:    p.Default == nil && !p.Optional,
+			Required:    p.Required(),
 			AllowEmpty:  config.CheckParamValue("query", p.Name, "", config.ValueCheckSpec(p)) == nil,
+		}
+		if p.Multiple {
+			info.AllowEmpty = p.Optional
 		}
 
 		// Add options if present

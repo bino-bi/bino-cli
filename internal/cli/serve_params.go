@@ -16,9 +16,17 @@ import (
 const undeclaredParamHint = "Add the name to the queryParams of the route (NAME_max needs a number_range with options.max, NAME_LABEL needs a select with static items) " +
 	"or to the metadata.params of the page or component that uses it, give the reference a default like ${NAME:x}, or set the environment variable"
 
-// checkServeParams reports the ${NAME} references that never get a value. What
-// a route uses is checked against the params of that route, any other document
-// against those of the whole app.
+// misplacedListHint says where the values of a parameter with multiple can go,
+// for serve and for lint.
+const misplacedListHint = "A query or a filter takes them in one form only, WHERE region IN ('${NAME}'): the string has only the reference in it and " +
+	"stands directly in the brackets of an IN that compares a column. PRQL and a query that sets a _spec_*_filter column do not take them. " +
+	"In the params of a page or a component write only the reference, NAME: \"${NAME}\". " +
+	"Fields that only show a text get the values with a comma between them, all other fields take one value"
+
+// checkServeParams reports the ${NAME} references that never get a value, and
+// those with a list of values in a place that takes one. What a route uses is
+// checked against the params of that route, any other document against those of
+// the whole app.
 func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) error {
 	undeclared, err := undeclaredParams(ctx, live, docs, provider)
 	if err != nil {
@@ -30,6 +38,18 @@ func checkServeParams(ctx context.Context, live config.LiveArtefact, docs []conf
 			lines[i] = fmt.Sprintf("route %q: %s %q (%s #%d) uses ${%s}", u.route, u.kind, u.doc, u.file, u.position, u.name)
 		}
 		return fmt.Errorf("undeclared parameters. %s:\n  %s", undeclaredParamHint, strings.Join(lines, "\n  "))
+	}
+
+	misplaced, err := misplacedLists(ctx, live, docs, provider)
+	if err != nil {
+		return err
+	}
+	if len(misplaced) > 0 {
+		lines := make([]string, len(misplaced))
+		for i, m := range misplaced {
+			lines[i] = fmt.Sprintf("route %q: %s %q (%s #%d) %s", m.route, m.Kind, m.Doc, m.File, m.Position, m.problem())
+		}
+		return fmt.Errorf("parameters with multiple in a place that does not take them. %s:\n  %s", misplacedListHint, strings.Join(lines, "\n  "))
 	}
 
 	return config.CheckMissingEnvVarsExcluding(docs, appParamNames(live, docs))
@@ -63,6 +83,102 @@ func undeclaredParams(ctx context.Context, live config.LiveArtefact, docs []conf
 		undeclared = append(undeclared, request.undeclared(ctx)...)
 	}
 	return undeclared, nil
+}
+
+// misplacedList is a field that does not take the values of a parameter with
+// multiple.
+type misplacedList struct {
+	route string
+	config.ListPlace
+	isDefault bool // it takes other values
+}
+
+func (m misplacedList) problem() string {
+	written := "${" + m.Name + "}"
+	uses := "uses " + written
+	if m.Param != "" && m.Param != m.Name {
+		written = "${" + m.Param + "}"
+		uses = fmt.Sprintf("uses %s, which has the values of ${%s},", written, m.Name)
+	}
+	switch {
+	case m.isDefault:
+		return fmt.Sprintf("%s in %s, which does not take a character in its default", uses, m.Path)
+	case m.IsSQL:
+		return fmt.Sprintf("%s in %s, write IN ('%s')", uses, m.Path, written)
+	default:
+		return fmt.Sprintf("%s in %s, which takes one value only", uses, m.Path)
+	}
+}
+
+// misplacedLists fills the documents of each route of live as a request does,
+// with two values for each parameter with multiple, and returns the fields that
+// do not take them.
+func misplacedLists(ctx context.Context, live config.LiveArtefact, docs []config.Document, provider config.KindProvider) ([]misplacedList, error) {
+	templates, err := config.NewRequestTemplates(docs, live.Spec.QueryParamNames(), nil, provider)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &serveRouteConfig{LiveArtefact: live, BaseDocs: docs}
+	var misplaced []misplacedList
+	for _, path := range slices.Sorted(maps.Keys(live.Spec.Routes)) {
+		request := &serveRequest{cfg: cfg, templates: templates, routePath: path, routeSpec: live.Spec.Routes[path]}
+		values := serve.ValidateAndMergeQueryParams(request.routeSpec, nil).Values
+		test := values
+		test.Sent = make(map[string]config.QueryValue)
+		for _, p := range request.routeSpec.QueryParams {
+			if p.Required() {
+				values.Defaults[p.Name] = exampleValue(p)
+			}
+			if !p.Multiple {
+				continue
+			}
+			test.Sent[p.Name] = config.ListValue([]string{"a", "b"}, false)
+			if p.Options != nil && len(p.Options.Items) > 0 {
+				test.Sent[p.Name+"_LABEL"] = test.Sent[p.Name]
+			}
+		}
+		places := request.listPlaces(ctx, test)
+		for _, place := range places {
+			misplaced = append(misplaced, misplacedList{route: path, ListPlace: place})
+		}
+		for _, place := range request.listPlaces(ctx, values) {
+			if !slices.Contains(places, place) {
+				misplaced = append(misplaced, misplacedList{route: path, ListPlace: place, isDefault: true})
+			}
+		}
+	}
+	return misplaced, nil
+}
+
+// exampleValue is a value that a request can send for p. It is empty for a free
+// text and for a date, which stand next to a list only in quotes. It goes into
+// a query as it is, so an option with a quote is no example.
+func exampleValue(p config.LiveQueryParamSpec) string {
+	if p.Options != nil {
+		for _, item := range p.Options.Items {
+			if !strings.ContainsAny(item.Value, `'\`) {
+				return item.Value
+			}
+		}
+	}
+	if p.Type == "number" || p.Type == "number_range" {
+		return "1"
+	}
+	return ""
+}
+
+// listPlaces returns the fields on the route that do not take the lists in values.
+func (r *serveRequest) listPlaces(ctx context.Context, values config.QueryValues) []config.ListPlace {
+	if len(values.Sent) == 0 {
+		return nil
+	}
+	values.Lists = &config.ListCheck{}
+	if docs, err := r.fill(ctx, values); err == nil {
+		// The params of a page or a component are filled when it is drawn. A
+		// request reports the error.
+		_, _ = r.draw(ctx, docs, values, pipeline.FrameRenderOptions{UsesOnly: true}) //nolint:errcheck // see above
+	}
+	return values.Lists.Places
 }
 
 // openFixedText returns the references without a value in the titles of the app

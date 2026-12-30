@@ -62,12 +62,12 @@ func TestInvalidParams_Reason(t *testing.T) {
 // it, with the value from the address.
 func TestRefusedParams(t *testing.T) {
 	route := config.LiveRouteSpec{QueryParams: []config.LiveQueryParamSpec{
-		{Name: "NOTE"}, {Name: "PRICE", Type: "number_range"}, {Name: "REGION", Type: "select"}, {Name: "OTHER"},
+		{Name: "NOTE"}, {Name: "PRICE", Type: "number_range"}, {Name: "REGION", Type: "select"}, {Name: "OTHER"}, {Name: "LAND", Type: "select", Multiple: true},
 	}}
-	query := url.Values{"NOTE": {"a"}, "PRICE": {"1"}, "PRICE_max": {"2.5"}, "REGION": {"EU"}, "OTHER": {"b"}}
+	query := url.Values{"NOTE": {"a"}, "PRICE": {"1"}, "PRICE_max": {"2.5"}, "REGION": {"EU"}, "OTHER": {"b"}, "LAND": {"DE", "FR"}}
 	const reason = "The report cannot use this value."
-	got := RefusedParams(route, query, []string{"NOTE", "PRICE_max", "REGION_LABEL"})
-	want := []InvalidParam{{"NOTE", "a", reason}, {"PRICE", "2.5", reason}, {"REGION", "EU", reason}}
+	got := RefusedParams(route, query, []string{"NOTE", "PRICE_max", "REGION_LABEL", "LAND"})
+	want := []InvalidParam{{"NOTE", "a", reason}, {"PRICE", "2.5", reason}, {"REGION", "EU", reason}, {"LAND", "DE, FR", reason}}
 	if !slices.Equal(got, want) {
 		t.Errorf("refused = %+v, want %+v", got, want)
 	}

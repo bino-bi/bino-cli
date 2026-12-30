@@ -168,6 +168,27 @@ class BinoControlPanel extends LitElement {
       padding-right: 2rem;
       cursor: pointer;
     }
+    .param-checks {
+      display: flex;
+      flex-direction: column;
+      gap: var(--bino-space-xs);
+    }
+    .param-check {
+      display: flex;
+      align-items: center;
+      gap: var(--bino-space-sm);
+      min-height: 24px;
+      font-size: var(--bino-font-size-md);
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    .param-check input {
+      flex: none;
+      margin: 0;
+      width: 1rem;
+      height: 1rem;
+      accent-color: var(--bino-primary);
+    }
     .range-slider-container {
       display: flex;
       flex-direction: column;
@@ -299,7 +320,8 @@ class BinoControlPanel extends LitElement {
         font-size: 16px;
         min-height: 44px;
       }
-      .apply-btn {
+      .apply-btn,
+      .param-check {
         min-height: 44px;
       }
       .range-slider::-webkit-slider-thumb {
@@ -342,7 +364,7 @@ class BinoControlPanel extends LitElement {
   focusFirst() {
     var self = this;
     this.updateComplete.then(function() {
-      var el = self.renderRoot.querySelector('.route-list a, .param-input, .apply-btn');
+      var el = self.renderRoot.querySelector('.route-list a, .param-input, .param-check input, .apply-btn');
       if (el) el.focus();
     });
   }
@@ -446,17 +468,44 @@ class BinoControlPanel extends LitElement {
       isMissing ? id + '-error' : '',
     ].filter(Boolean).join(' ');
 
+    var label = html`${param.label || param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}`;
+
     return html`
       <div class="param-group ${fromServer ? 'missing' : ''}">
-        <label class="param-label" for=${id}>
-          ${param.label || param.name}${param.required ? html`<span class="required" aria-hidden="true">*</span>` : ''}
-        </label>
+        ${param.multiple
+          ? html`<span class="param-label" id="${id}-label">${label}</span>`
+          : html`<label class="param-label" for=${id}>${label}</label>`}
         ${param.description ? html`<p class="param-desc" id="${id}-desc">${param.description}</p>` : ''}
         ${param.optionsFailed ? html`<p class="param-desc param-options-failed" id="${id}-options">Options could not be loaded.</p>` : ''}
-        ${this._buildInput(param, value, value2, isMissing, describedBy, refused)}
+        ${param.multiple
+          ? this._buildChecks(param, urlParams, describedBy)
+          : this._buildInput(param, value, value2, isMissing, describedBy, refused)}
         <p class="param-desc param-error" id="${id}-error" ?hidden=${!isMissing}>${refused ? refused.reason : errorText}</p>
       </div>
     `;
+  }
+
+  _buildChecks(param, urlParams, describedBy) {
+    var id = 'param-' + param.name;
+    var sent = urlParams.getAll(param.name);
+    var values = sent.filter(Boolean);
+    if (!values.length && !(sent.length && param.allowEmpty)) values = (param.defaults || []).filter(Boolean);
+    var chosen = this._edits.get(param.name) ?? values;
+    var items = (param.options?.items || []).filter(item => item.value);
+    var unlisted = [...new Set(values)].filter(value => !items.some(item => item.value === value))
+      .map(value => ({ value: value, label: value + (param.optionsFailed ? '' : ' (not in the list)') }));
+    return html`
+      <div class="param-checks" id=${id} role="group" aria-labelledby="${id}-label" aria-describedby=${describedBy || nothing}
+        data-required=${param.required} data-param=${param.name} data-sent=${sent.length > 0}>
+        ${unlisted.concat(items).map(item => html`
+          <label class="param-check">
+            <input type="checkbox" name=${param.name} value=${item.value} .checked=${live(chosen.includes(item.value))}
+              data-param=${param.name} @keypress=${this._onKeypress} @change=${(e) => this._onCheck(e, values)}>
+            ${item.label || item.value}
+          </label>
+        `)}
+        ${chosen.length ? '' : html`<p class="param-desc">No selection</p>`}
+      </div>`;
   }
 
   _buildInput(param, value, value2, isMissing, describedBy, refused) {
@@ -617,6 +666,15 @@ class BinoControlPanel extends LitElement {
     }
   }
 
+  // values are the ones of the page.
+  _onCheck(e, values) {
+    var { name, value, checked } = e.target;
+    var others = (this._edits.get(name) ?? values).filter(v => v !== value);
+    this._onInputChange(e);
+    this._edits.set(name, checked ? others.concat(value) : others);
+    this.requestUpdate();
+  }
+
   _onRangeInput(e) {
     var minSlider = e.target.parentElement.querySelector('.range-min');
     var maxSlider = e.target.parentElement.querySelector('.range-max');
@@ -629,12 +687,26 @@ class BinoControlPanel extends LitElement {
   }
 
   _onApply() {
-    var inputs = this.renderRoot.querySelectorAll('.param-input');
+    var inputs = this.renderRoot.querySelectorAll('.param-input, .param-checks');
     var params = new URLSearchParams();
+    var allowsEmpty = name => this.queryParams.some(p => p.name === name && p.allowEmpty);
+    var isEdited = name => this._edits.has(name);
     var valid = true;
     var errors = new Set();
 
     inputs.forEach(function(input) {
+      if (input.matches('.param-checks')) {
+        var param = input.dataset.param;
+        var chosen = new Set(Array.from(input.querySelectorAll(':checked'), check => check.value));
+        chosen.forEach(value => params.append(param, value));
+        if (!chosen.size && input.dataset.required === 'true') {
+          errors.add(param);
+          valid = false;
+        } else if (!chosen.size && allowsEmpty(param) && (isEdited(param) || input.dataset.sent === 'true')) {
+          params.set(param, ''); // nothing chosen, without it a default counts
+        }
+        return;
+      }
       var name = input.name;
       var value = input.value.trim();
       var required = input.dataset.required === 'true';

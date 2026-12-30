@@ -323,3 +323,168 @@ func TestQueryParamNames(t *testing.T) {
 		t.Errorf("QueryParamNames() = %v, want %v", got, want)
 	}
 }
+
+// TestFillText_ListPlaces checks that a list goes only into places that show it.
+func TestFillText_ListPlaces(t *testing.T) {
+	for at := range placeFilter + 1 {
+		for _, list := range [][]string{{"5"}, {"5", "6"}} {
+			filled, refused := fillText(QueryReference("X"), at, func(reference) resolvedValue {
+				return resolvedValue{QueryValue: ListValue(list, true), sent: true, found: true}
+			})
+			if want := at == placeText || at == placeConstants; want != (len(refused) == 0) || want && filled != strings.Join(list, ", ") {
+				t.Errorf("place %d, %q: got %q, refused %v", at, list, filled, refused)
+			}
+		}
+	}
+}
+
+// TestRequestTemplates_List checks the fields that take a list and those that do not.
+func TestRequestTemplates_List(t *testing.T) {
+	const component = "kind: %s\nmetadata: {name: a}\nspec:\n  "
+	table := strings.Replace(component, "%s", "Table", 1) + "dataset: d\n  "
+	page := strings.Replace(component, "%s", "LayoutPage", 1) + "pageFormat: a4\n  children: []\n  "
+	artefact := strings.Replace(component, "%s", "ReportArtefact", 1) + "filename: a.pdf\n  title: a\n  layoutPages: [a]\n  "
+	dataSet := strings.Replace(component, "%s", "DataSet", 1)
+	catalog := strings.Replace(component, "%s", "Internationalization", 1)
+	tests := []struct {
+		name, manifest string
+		want           map[string]any // of the spec, nil when the list is refused
+	}{
+		{"value of a Text", strings.Replace(component, "%s", "Text", 1) + "value: Regions ${X}", map[string]any{"value": "Regions a, 5"}},
+		{"value of a Text, a list in JSON", strings.Replace(component, "%s", "Text", 1) + `value: '["${X}"]'`, map[string]any{"value": `["a, 5"]`}},
+		{"title without quotes", artefact + "subject: ${X}", map[string]any{"subject": "a, 5"}},
+		{"author", artefact + `author: "${X}"`, map[string]any{"author": "a, 5"}},
+		{"keywords", artefact + `keywords: [report, "${X}"]`, map[string]any{"keywords": []any{"report", "a, 5"}}},
+		{"keywords, no quotes", artefact + `keywords: [report, ${X}]`, map[string]any{"keywords": []any{"report", "a, 5"}}},
+		{"titleBusinessUnit", page + "titleBusinessUnit: ${X}", map[string]any{"titleBusinessUnit": "a, 5"}},
+		{"footerText", page + "footerText: ${X}", map[string]any{"footerText": "a, 5"}},
+		{"messageText", page + "messageText: ${X}", map[string]any{"messageText": "a, 5"}},
+		{"sumTitle", table + "sumTitle: ${X}", map[string]any{"sumTitle": "a, 5"}},
+		{"filter", table + "filter: region IN ('${X}')", map[string]any{"filter": "region IN ('a','5')"}},
+		{"query", dataSet + "query: SELECT 1 WHERE region IN ('${X}')", map[string]any{"query": "SELECT 1 WHERE region IN ('a','5')"}},
+		{"constants", dataSet + "query: SELECT 1\n  constants: {note: ${X}}", map[string]any{"constants": map[string]any{"note": "a, 5"}}},
+		{"title in the constants", dataSet + "query: SELECT 1\n  constants: {spec: {table: {sumTitle: ${X}}}}",
+			map[string]any{"constants": map[string]any{"spec": map[string]any{"table": map[string]any{"sumTitle": "a, 5"}}}}},
+		{"translation", catalog + "code: en\n  content: {my.key: ${X}}", map[string]any{"content": map[string]any{"my.key": "a, 5"}}},
+
+		{"filter, equals", table + "filter: region = '${X}'", nil},
+		{"query, equals", dataSet + "query: SELECT 1 WHERE region = '${X}'", nil},
+		{"prql", dataSet + "prql: from t | filter region == '${X}'", nil},
+		{"setting in the constants", dataSet + "query: SELECT 1\n  constants: {spec: {table: {unit: ${X}}}}", nil},
+		{"thereof", table + `thereof: "${X}"`, nil},
+		{"partof", table + `partof: "${X}"`, nil},
+		{"ratios", table + `ratios: [{name: a, numerator: "${X}", denominator: b}]`, nil},
+		{"rowHeaders", strings.Replace(component, "%s", "Grid", 1) + `{rowHeaders: ["${X}"], columnHeaders: [a], children: [{row: "0", column: "0", kind: Text, spec: {value: a}}]}`, nil},
+		{"titleDateStart", page + `titleDateStart: "${X:2024-01-01}"`, nil},
+		{"titleMeasures", page + `titleMeasures: [{name: a, unit: "${X}"}]`, nil},
+		{"page format", page + `pageOrientation: "${X:landscape}"`, nil},
+		{"name of a dataset", strings.Replace(component, "%s", "Table", 1) + `dataset: "${X}"`, nil},
+		{"path of a DataSource", strings.Replace(component, "%s", "DataSource", 1) + `{type: csv, path: "${X}.csv"}`, nil},
+		{"key", dataSet + `query: SELECT 1` + "\n  constants: {\"${X}\": 1}", nil},
+		{"group separator", catalog + "code: en\n  groupSeparator: ${X}\n  content: {}", nil},
+		{"constraint", "kind: Text\nmetadata: {name: a, constraints: ['mode==${X:build}']}\nspec: {value: a}", nil},
+		{"label of a document", "kind: Text\nmetadata: {name: a, labels: {region: ${X}}}\nspec: {value: a}", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manifest := strings.ReplaceAll(tt.manifest, "${X}", "${X:start}") // the load needs a value
+			templates := newTestTemplates(t, "apiVersion: bino.bi/v1alpha1\n"+manifest+"\n", "X")
+			if tt.want == nil {
+				for _, list := range [][]string{{"a"}, {"a", "5"}, {""}} {
+					for _, limited := range []bool{false, true} {
+						docs, err := templates.Fill(t.Context(), QueryValues{Sent: map[string]QueryValue{"X": ListValue(list, limited)}}, "", "")
+						if err == nil {
+							err = docs[0].RefusedValues()
+						}
+						assertRefused(t, err, "X")
+					}
+				}
+				return
+			}
+			docs, err := templates.Fill(t.Context(), QueryValues{Sent: map[string]QueryValue{"X": ListValue([]string{"a", "5"}, false)}}, "", "")
+			if err == nil {
+				err = docs[0].RefusedValues()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := specOf(t, docs)
+			for key, want := range tt.want {
+				if !reflect.DeepEqual(spec[key], want) {
+					t.Errorf("%s = %#v, want %#v", key, spec[key], want)
+				}
+			}
+		})
+	}
+}
+
+// TestRequestTemplates_ListIsText checks that one number does not become a YAML number.
+func TestRequestTemplates_ListIsText(t *testing.T) {
+	templates := newTestTemplates(t, `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: a}
+spec:
+  query: SELECT 1
+  constants: {year: ${X}}
+`, "X")
+	for want, list := range map[string][]string{"2024": {"2024"}, "2024, 2025": {"2024", "2025"}, "": {""}} {
+		docs, err := templates.Fill(t.Context(), QueryValues{Sent: map[string]QueryValue{"X": ListValue(list, true)}}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := specOf(t, docs)["constants"]; !reflect.DeepEqual(got, map[string]any{"year": want}) {
+			t.Errorf("constants = %#v, want %q", got, want)
+		}
+	}
+}
+
+// TestExpandDocument_List passes a list on to the params of a document.
+func TestExpandDocument_List(t *testing.T) {
+	const manifest = `apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata:
+  name: a
+  params:
+    - {name: R, type: select, options: {items: [{value: DE, label: Germany}, {value: FR}, {value: IT, label: It's Italy}]}}
+    - {name: T, default: "x-${X}"}
+spec:
+  dataset: d
+  filter: region IN ('${R}') AND label IN ('${R_LABEL}')
+  sumTitle: ${R} is ${R_LABEL}, ${T}
+`
+	values := QueryValues{Sent: map[string]QueryValue{"X": ListValue([]string{"DE", "FR", "IT"}, false)}}
+	params := map[string]string{"R": QueryReference("X")}
+	docs, err := newTestTemplates(t, manifest, "X").Fill(t.Context(), values, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, effective, err := ExpandDocument(docs[0], params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs[0].Raw = raw
+	want := map[string]any{
+		"dataset":  "d",
+		"filter":   "region IN ('DE','FR','IT') AND label IN ('Germany','FR','It''s Italy')",
+		"sumTitle": "DE, FR, IT is Germany, FR, It's Italy, x-DE, FR, IT",
+	}
+	if got := specOf(t, docs); !reflect.DeepEqual(got, want) {
+		t.Errorf("spec = %v, want %v", got, want)
+	}
+	if got, want := effective["R"], "DE, FR, IT"; got != want {
+		t.Errorf("effective value = %q, want %q", got, want)
+	}
+
+	for name, filter := range map[string]string{
+		"equals":          "region = '${R}'",
+		"label, equals":   "region = '${R_LABEL}'",
+		"text in a param": "region IN ('${T}')",
+	} {
+		docs, err := newTestTemplates(t, strings.Replace(manifest, "region IN ('${R}') AND label IN ('${R_LABEL}')", filter, 1), "X").Fill(t.Context(), values, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = ExpandDocument(docs[0], params)
+		t.Run(name, func(t *testing.T) { assertRefused(t, err, "X") })
+	}
+}

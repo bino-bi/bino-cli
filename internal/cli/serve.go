@@ -491,8 +491,12 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			entry, err := r.load(ctx, buildCacheKey("form "+r.routePath, left.Params), left.Values, false)
 			var refused *config.RefusedValueError
 			if errors.As(err, &refused) {
-				invalid = append(invalid, serve.RefusedParams(r.routeSpec, query, refused.Names)...)
-				continue
+				more := serve.RefusedParams(r.routeSpec, query, refused.Names)
+				// A refused default is not in the query and stays refused.
+				if slices.ContainsFunc(more, func(p serve.InvalidParam) bool { return query[p.Name] != nil || query[p.Name+"_max"] != nil }) {
+					invalid = append(invalid, more...)
+					continue
+				}
 			}
 			if err != nil {
 				return nil, "", err

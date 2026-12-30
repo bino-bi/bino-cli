@@ -30,6 +30,14 @@ type QueryValue struct {
 	// Limited is true when the type or the static options of the parameter
 	// limit the value.
 	Limited bool
+	// List has the values of a parameter that takes more than one, also when
+	// only one is chosen, and one empty value when none is. Text has them joined.
+	List []string
+}
+
+// ListValue is the value of a parameter that takes more than one.
+func ListValue(list []string, limited bool) QueryValue {
+	return QueryValue{Text: strings.Join(list, ", "), List: list, Limited: limited}
 }
 
 // QueryValues are the values of the query parameters in one request, by the
@@ -40,6 +48,37 @@ type QueryValues struct {
 	// RangeEnds are the options.max of the number_range parameters, by NAME_max.
 	// They count when nothing else has a value.
 	RangeEnds map[string]string
+	// Lists is set to find the places that do not take a list, see ListCheck.
+	Lists *ListCheck
+}
+
+// ListCheck collects the places that do not take a list of values. With it in
+// QueryValues, Fill and ExpandDocument do not refuse a value: the place stays
+// empty, so the rest of the documents is read too.
+type ListCheck struct{ Places []ListPlace }
+
+// ListPlace is a field of a document that does not take a list of values.
+type ListPlace struct {
+	File, Kind, Doc string
+	Position        int
+	Path            string // of the field, like spec.query
+	Name            string // the reference, see QueryValues
+	Param           string // the param of the document that has the list, when the field has ${Param} and not ${Name}
+	IsSQL           bool   // a query or a filter, it takes a list in another form
+}
+
+func (c *ListCheck) add(doc Document, refused []usedValue) {
+	docName, _, _ := strings.Cut(doc.Name, "#") // the values of its params follow the name of a page
+	for _, r := range refused {
+		_, isQuery := queryPlaces[r.at]
+		place := ListPlace{
+			File: doc.File, Kind: doc.Kind, Doc: docName, Position: doc.Position,
+			Path: r.path, Name: r.name, Param: r.param, IsSQL: isQuery && r.at != placePRQL,
+		}
+		if !slices.Contains(c.Places, place) {
+			c.Places = append(c.Places, place)
+		}
+	}
 }
 
 // RefusedValueError reports request values that their place in a manifest
@@ -70,8 +109,9 @@ const (
 
 // markerPattern matches name, inline default in hex, and how the scalar was
 // written: in double or single quotes, or the plain reference alone. With ":l"
-// it stands for no value, it notes a request value in the label of a panel.
-var markerPattern = regexp.MustCompile(markerStart + `([A-Za-z_][A-Za-z0-9_]*)(\.[0-9a-f]*)?(:[dspl])?` + markerEnd)
+// it stands for no value, it notes a request value in the label of a panel. With
+// ":v" it stands for the labels in hex, one for each chosen value of name.
+var markerPattern = regexp.MustCompile(markerStart + `([A-Za-z_][A-Za-z0-9_]*)(\.[0-9a-f]*)?(:[dsplv])?` + markerEnd)
 
 // ValidRequestText reports whether s can be used as a request value.
 func ValidRequestText(s string) bool { return !strings.ContainsAny(s, "\x00"+markerRunes) }
@@ -88,6 +128,7 @@ type reference struct {
 	isYAML bool
 	quote  string
 	isNote bool // no value, see markerPattern
+	labels []string
 }
 
 // replaceReferences calls replace for each marker in s.
@@ -104,6 +145,9 @@ func replaceReferences(s string, replace func(ref reference, raw string) string)
 				ref.inline = &text
 			}
 		}
+		if m[3] == ":v" && ref.inline != nil {
+			ref.labels = strings.Split(*ref.inline, "\x00")
+		}
 		return replace(ref, raw)
 	})
 }
@@ -119,6 +163,9 @@ type resolvedValue struct {
 // parameter, the environment, the inline default, the end of the range, empty.
 func (v QueryValues) resolve(ref reference) resolvedValue {
 	if sent, ok := v.Sent[ref.name]; ok {
+		if ref.labels != nil {
+			sent = ListValue(ref.labels, sent.Limited)
+		}
 		return resolvedValue{QueryValue: sent, sent: true, found: true}
 	}
 	return v.resolveAuthor(ref)
@@ -177,7 +224,7 @@ type documentRequest struct {
 	tree     map[string]any
 	values   QueryValues
 	artefact *spec.ConstraintContext // see filler
-	refused  []string                // values that the document does not take, an error when it is drawn
+	refused  []usedValue             // values that the document does not take, an error when it is drawn
 }
 
 // NewRequestTemplates parses the manifests of docs, the startup load, again
@@ -441,24 +488,26 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 
 	docs := make([]Document, 0, len(t.docs))
 	constraintCtx := t.constraintContext(kind, name, values, validator)
-	var refused, used []string
+	var refused, used []usedValue
 	for i := range t.docs {
 		f := &filler{values: values, artefact: constraintCtx}
 		if doc := t.docs[i].doc; doc.Kind == "LiveReportArtefact" && (doc.Kind != kind || doc.Name != name) {
 			f.values.Sent = nil // the route does not read its labels
 		}
 		doc, err := t.fillDocument(&t.docs[i], f, validator)
+		docs = append(docs, doc)
+		if values.Lists != nil {
+			values.Lists.add(doc, f.refused)
+			continue
+		}
 		if err != nil && len(f.refused) == 0 {
 			return nil, err
 		}
 		refused = append(refused, f.refused...)
-		for _, u := range f.used {
-			used = append(used, u.name)
-		}
-		docs = append(docs, doc)
+		used = append(used, f.used...)
 	}
 	if len(refused) > 0 {
-		return nil, refusedValues(refused)
+		return nil, refusedValues(namesOf(refused))
 	}
 
 	docs, err := MaterializeInlineDefinitions(docs)
@@ -467,7 +516,7 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 	}
 	if err != nil {
 		if len(used) > 0 { // the author's values passed at startup
-			return nil, refusedValues(used)
+			return nil, refusedValues(namesOf(used))
 		}
 		return nil, err
 	}
@@ -646,7 +695,9 @@ const (
 	placeSmallMultiple       // the spec of a SmallMultiple
 	placePanels              // its panels
 	placePanelLabel          // the label of a panel: text that the renderer puts into other fields
-	placeText                // shown as text, or compared with the data
+	placeText                // only shown as text: more values at once are joined
+	placeData                // as placeText, but one value only: it is compared with the data or sets a format
+	placeTranslations        // the spec of an Internationalization
 	placeDataSet             // a dataset: a name or an inline definition
 	placeConstants           // constants of a DataSet: data
 	placeDataSource          // a DataSource: a name or an inline definition
@@ -664,14 +715,18 @@ var queryPlaces = map[place]queryLang{
 	placeQuery: langDuckDB, placePRQL: langPRQL, placePostgres: langPostgres, placeMySQL: langMySQL, placeFilter: langAlaSQL,
 }
 
-// textFields are the component fields that are shown as text, or that name
-// rows of the data. The engine never makes them a part of a query.
+// textFields are the component fields that are only shown as text.
 var textFields = map[string]bool{
 	"value": true, "text": true, "title": true, "chartTitle": true, "caption": true, "label": true, "description": true,
-	"footerText": true, "messageText": true, "markText": true, "sumTitle": true, "totalTitle": true, "valueSuffix": true,
-	"titleBusinessUnit": true, "titleMeasures": true, "titleDateStart": true, "titleDateEnd": true,
-	"columnHeaders": true, "rowHeaders": true, "unit": true, "measureUnit": true,
+	"footerText": true, "messageText": true, "markText": true, "sumTitle": true, "totalTitle": true, "titleBusinessUnit": true,
 	"author": true, "subject": true, "keywords": true,
+}
+
+// dataFields are the component fields that name rows of the data, or that set
+// units, dates and headers. The engine never makes them a part of a query.
+var dataFields = map[string]bool{
+	"valueSuffix": true, "titleMeasures": true, "titleDateStart": true, "titleDateEnd": true,
+	"columnHeaders": true, "rowHeaders": true, "unit": true, "measureUnit": true,
 	"thereof": true, "partof": true, "columnthereof": true, "ratios": true, "points": true, "point": true, "panel": true,
 	"italicCategories": true, "exclude": true,
 }
@@ -686,7 +741,7 @@ func documentPlace(kind string, provider KindProvider) specPlace {
 	case "ConnectionSecret", "Asset":
 		return specPlace{placeDocument, placeName}
 	case "Internationalization":
-		return specPlace{placeDocument, placeText}
+		return specPlace{placeDocument, placeTranslations}
 	case "SmallMultiple":
 		return specPlace{placeDocument, placeSmallMultiple}
 	case "LiveReportArtefact":
@@ -723,8 +778,10 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 		switch key {
 		case "params":
 			return in(placeParams)
-		case "description", "annotations":
+		case "description":
 			return in(placeText)
+		case "annotations":
+			return in(placeData)
 		default:
 			return in(placeName)
 		}
@@ -738,10 +795,19 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeAuthor)
 		}
 	case placeParams:
-		if key == "value" || key == "label" || key == "description" {
+		switch key {
+		case "description":
+			return in(placeText)
+		case "value", "label": // the document can use them in any place
+			return in(placeData)
+		default:
+			return p
+		}
+	case placeTranslations:
+		if key == "content" {
 			return in(placeText)
 		}
-		return p
+		return in(placeData)
 	case placeComponent:
 		switch {
 		case key == "filter":
@@ -752,8 +818,10 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeMetadata)
 		case key == "filename" || key == "signingProfile":
 			return in(placeAuthor) // only used by a build
-		case textFields[key], key == "labels" && parent["measure"] != nil: // share.labels names points
+		case textFields[key]:
 			return in(placeText)
+		case dataFields[key], key == "labels" && parent["measure"] != nil: // share.labels names points
+			return in(placeData)
 		case key == "spec" && parent["kind"] == "SmallMultiple":
 			return in(placeSmallMultiple)
 		default:
@@ -766,10 +834,12 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 		return in(placeComponent).field(key, parent)
 	case placePanels:
 		switch key {
-		case "items":
+		case "items", "overrides":
 			return p
 		case "label":
 			return in(placePanelLabel)
+		case "value": // of an override, it picks a panel
+			return in(placeData)
 		default:
 			return in(placeComponent).field(key, parent)
 		}
@@ -823,20 +893,30 @@ type filler struct {
 	// also when the document is not drawn: its metadata and its inline datasets.
 	always bool
 
-	refused       []string
+	refused       []usedValue
 	refusedAlways bool // one of refused is in such a part
 	used          []usedValue
 }
 
-// usedValue notes where a request value went.
+// usedValue notes where a request value went, or where it was refused.
 type usedValue struct {
 	path, name string
+	param      string // see ListPlace
+	at         place
 	always     bool
+}
+
+func namesOf(values []usedValue) []string {
+	names := make([]string, len(values))
+	for i, v := range values {
+		names[i] = v.name
+	}
+	return names
 }
 
 func (f *filler) refuse(values ...usedValue) {
 	for _, v := range values {
-		f.refused = append(f.refused, v.name)
+		f.refused = append(f.refused, v)
 		f.refusedAlways = f.refusedAlways || f.always || v.always
 	}
 }
@@ -858,10 +938,14 @@ func (f *filler) refuseFor(err error) {
 	var used []usedValue
 	if errors.As(err, &schemaErr) {
 		for _, issue := range schemaErr.Errors {
-			used = append(used, f.usedAt(issue.Field)...)
+			for _, u := range f.usedAt(issue.Field) {
+				if f.values.Lists == nil || u.path == issue.Field { // the issue can be about the other values
+					used = append(used, u)
+				}
+			}
 		}
 	}
-	if len(used) == 0 {
+	if len(used) == 0 && f.values.Lists == nil {
 		used = f.usedAt("")
 	}
 	f.refuse(used...)
@@ -881,7 +965,7 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 		_, isPage := v["page"]
 		for key, child := range v {
 			below := strings.TrimPrefix(path+"."+key, ".")
-			filledKey := f.key(key, at)
+			filledKey := f.key(key, at, below)
 			switch {
 			case key == "params" && (isRef || isPage) && (at.at == placeComponent || at.at == placeAuthor),
 				key == "default" && at.at == placeParams:
@@ -952,6 +1036,27 @@ func (f *filler) keep(node any) any {
 	})
 }
 
+// paramWith returns the param in s, a text before expandParams, that has the
+// value of the query parameter name, or "" when s has its reference.
+func (f *filler) paramWith(s, name string) string {
+	has := func(s string) (found bool) {
+		replaceReferences(s, func(ref reference, raw string) string {
+			found = found || ref.name == name
+			return raw
+		})
+		return found
+	}
+	if f.params == nil || has(s) {
+		return ""
+	}
+	for _, m := range VarRefs(s) {
+		if value, _ := f.params(s[m[2]:m[3]]); has(value) {
+			return s[m[2]:m[3]]
+		}
+	}
+	return ""
+}
+
 func (f *filler) expandParams(s string) string {
 	if f.params == nil || !strings.Contains(s, "${") {
 		return s
@@ -961,11 +1066,11 @@ func (f *filler) expandParams(s string) string {
 }
 
 // key fills a mapping key. A request value cannot be one.
-func (f *filler) key(key string, at specPlace) string {
-	key = f.expandParams(strings.TrimLeft(key, plainScalar+flowScalar)) // an alias has the prefix of its anchor
-	return replaceReferences(key, func(ref reference, _ string) string {
+func (f *filler) key(key string, at specPlace, path string) string {
+	written := strings.TrimLeft(key, plainScalar+flowScalar) // an alias has the prefix of its anchor
+	return replaceReferences(f.expandParams(written), func(ref reference, _ string) string {
 		if v := f.values.resolve(ref); v.sent && at.at != placeAuthor {
-			f.refuse(usedValue{name: ref.name})
+			f.refuse(usedValue{path: path, name: ref.name, param: f.paramWith(written, ref.name), at: placeName})
 		}
 		return f.values.resolveAuthor(ref).Text
 	})
@@ -980,6 +1085,7 @@ func (f *filler) scalar(s string, at place, path string) any {
 	isFlow, isPlain := strings.HasPrefix(s, flowScalar), strings.HasPrefix(s, plainScalar)
 	// A scalar with a param of the document was a string before the param was in.
 	isString := !isFlow && !isPlain || strings.Contains(text, "${") && len(VarRefs(text)) > 0
+	written := text
 	text = f.expandParams(text)
 	if !strings.Contains(text, markerStart) {
 		return text
@@ -992,18 +1098,18 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 		v := f.values.resolve(ref)
 		if v.sent {
-			sent = append(sent, usedValue{path: path, name: ref.name, always: f.always})
+			sent = append(sent, usedValue{path: path, name: ref.name, at: at, always: f.always})
 		}
 		return v
 	}
 	template := text
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
-		f.refuse(usedValue{name: name})
+		f.refuse(usedValue{path: path, name: name, param: f.paramWith(written, name), at: at})
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
-	if panel := "${panel."; (at == placeText || at == placePanelLabel || at == placeFilter) && strings.Count(text, panel) > strings.Count(template, panel) {
+	if panel := "${panel."; (at == placeText || at == placeData || at == placePanelLabel || at == placeFilter) && strings.Count(text, panel) > strings.Count(template, panel) {
 		f.refuse(sent...)
 	}
 	if at == placePanelLabel {
@@ -1018,11 +1124,14 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 	}
 
+	isList := slices.ContainsFunc(sent, func(u usedValue) bool { return f.values.Sent[u.name].List != nil })
 	switch {
 	case isString:
 		return text
 	case isFlow && text == "":
 		return flowEntries(nil)
+	case isList: // a text also when one number is chosen
+		return text
 	case len(sent) > 0:
 		// The value is one scalar, whatever YAML would read in it.
 		var value any
@@ -1083,13 +1192,14 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 	if lang, ok := queryPlaces[at]; ok {
 		return fillQuery(text, lang, resolve)
 	}
-	isJSON := at == placeText && isJSONText(text)
+	isText := at == placeText || at == placeData
+	isJSON := isText && isJSONText(text)
 	var free []string
 	filled = replaceReferences(text, func(ref reference, _ string) string {
 		v := resolve(ref)
 		switch {
 		case !v.sent:
-		case !v.Limited && !takesText(at, v.Text):
+		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text):
 			refused = append(refused, ref.name)
 			return ""
 		case isJSON:
@@ -1103,7 +1213,7 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 		}
 		return v.Text
 	})
-	if at == placeText && !isJSON && isJSONText(filled) { // the list must come from the author
+	if isText && !isJSON && isJSONText(filled) { // the list must come from the author
 		refused = append(refused, free...)
 	}
 	return filled, refused
@@ -1126,7 +1236,7 @@ func decodeJSON(raw json.RawMessage) (tree any, err error) {
 // takesText reports whether a place that is no query takes text as a free value.
 func takesText(at place, text string) bool {
 	switch at {
-	case placeText, placePanelLabel, placeConstants:
+	case placeText, placeData, placePanelLabel, placeConstants:
 		return true
 	case placeComponent, placeSmallMultiple, placePanels:
 		return settingPattern.MatchString(text)
@@ -1134,6 +1244,10 @@ func takesText(at place, text string) bool {
 		return namePattern.MatchString(text)
 	}
 }
+
+// takesList reports whether a place that is no query takes more values at once,
+// joined with ", ". It does not depend on how many there are.
+func takesList(at place) bool { return at == placeText || at == placeConstants }
 
 // ForRequest reports whether doc was filled for a request and still holds the
 // markers of its params.
@@ -1150,7 +1264,11 @@ func (d Document) RefusedValues() error {
 	if d.request == nil || len(d.request.refused) == 0 {
 		return nil
 	}
-	return refusedValues(d.request.refused)
+	if lists := d.request.values.Lists; lists != nil {
+		lists.add(d, d.request.refused)
+		return nil
+	}
+	return refusedValues(namesOf(d.request.refused))
 }
 
 // ExpandDocument returns the raw content of doc with its params expanded, and
@@ -1168,15 +1286,17 @@ func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMess
 		return doc.Raw, nil, nil
 	}
 	values := doc.request.values
-	params := effectiveParamValues(doc.Params, refParams, values.text)
+	params := effectiveParamValues(doc.Params, refParams, values.selectLabel)
 	lookup := ChainLookup(MapLookup(params), EnvLookup())
 	f := &filler{values: values, artefact: doc.request.artefact, params: func(name string) (string, bool) {
 		value, ok := lookup(name)
 		return unescapeJSON(value), ok
 	}}
 	raw, err = json.Marshal(f.fill(doc.request.tree, documentPlace(doc.Kind, nil), ""))
-	if len(f.refused) > 0 {
-		return nil, nil, refusedValues(f.refused)
+	if values.Lists != nil {
+		values.Lists.add(doc, f.refused)
+	} else if len(f.refused) > 0 {
+		return nil, nil, refusedValues(namesOf(f.refused))
 	}
 	if err != nil {
 		return nil, nil, err
@@ -1186,6 +1306,25 @@ func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMess
 		effective[name] = values.text(value)
 	}
 	return raw, effective, nil
+}
+
+// selectLabel returns the label of a param value with markers. The value can
+// stand for more values, then the result stands for their labels.
+func (v QueryValues) selectLabel(items []LayoutPageParamOptionItem, value string) string {
+	if !isMarker(value) {
+		return lookupSelectLabel(items, value, v.text(value))
+	}
+	return replaceReferences(value, func(ref reference, raw string) string {
+		list := v.resolve(ref).List
+		if list == nil {
+			return lookupSelectLabel(items, raw, v.text(raw))
+		}
+		labels := make([]string, len(list))
+		for i, text := range list {
+			labels[i] = lookupSelectLabel(items, text, text)
+		}
+		return markerStart + ref.name + "." + hex.EncodeToString([]byte(strings.Join(labels, "\x00"))) + ":v" + markerEnd
+	})
 }
 
 // unescapeJSON reads text as the inside of a JSON string, as ExpandDocParams

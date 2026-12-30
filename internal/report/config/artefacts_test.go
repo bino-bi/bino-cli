@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -283,6 +285,63 @@ spec:
 			got := liveArtefacts[0].Spec.Routes["/"].QueryParams[0].Default
 			if got == nil || *got != tt.want {
 				t.Fatalf("default = %v, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCollectLiveArtefactsMultiple reads the default of a select with multiple,
+// one text or a list.
+func TestCollectLiveArtefactsMultiple(t *testing.T) {
+	tests := []struct {
+		name, yaml string
+		def        *string
+		defaults   []string
+		required   bool
+	}{
+		{"list", "multiple: true, default: [Germany, France]", nil, []string{"Germany", "France"}, false},
+		{"one text", "multiple: true, default: Germany", nil, []string{"Germany"}, false},
+		{"empty text", `multiple: true, default: ""`, nil, []string{""}, false},
+		{"line break and environment", `multiple: true, default: ["Germany\n", "${LIVE_LAND}"]`, nil, []string{"Germany", "Italy"}, false},
+		{"no default", "multiple: true", nil, nil, true},
+		{"optional", "multiple: true, optional: true", nil, nil, false},
+		{"without multiple", "default: Germany", ptrString("Germany"), nil, false},
+		{"multiple is off", "multiple: false, default: Germany", ptrString("Germany"), nil, false},
+	}
+	t.Setenv("LIVE_LAND", "Italy")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			manifest := `apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata: {name: dashboard}
+spec:
+  title: Dashboard
+  routes:
+    /:
+      artefact: main-report
+      queryParams:
+        - {name: REGION, type: select, options: {dataset: regions, valueColumn: region}, ` + tt.yaml + `}
+`
+			if err := os.WriteFile(filepath.Join(dir, "live.yaml"), []byte(manifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			docs, err := LoadDir(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("load docs: %v", err)
+			}
+			live, err := CollectLiveArtefacts(docs)
+			if err != nil {
+				t.Fatalf("CollectLiveArtefacts returned error: %v", err)
+			}
+			route := live[0].Spec.Routes["/"]
+			got := route.QueryParams[0]
+			if !reflect.DeepEqual(got.Default, tt.def) || !slices.Equal(got.Defaults, tt.defaults) {
+				t.Errorf("default = %v and %q, want %v and %q", got.Default, got.Defaults, tt.def, tt.defaults)
+			}
+			if required := len(route.GetRequiredQueryParams()) == 1; required != tt.required {
+				t.Errorf("required = %v, want %v", required, tt.required)
 			}
 		})
 	}
