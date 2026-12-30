@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"encoding/json"
@@ -193,7 +194,8 @@ Environment knobs:
 			// Generate PWA payloads (manifest, service worker, icon assets)
 			// when the artefact opts in via spec.pwa. Icon files are resolved
 			// here so a missing file fails at startup, not at request time.
-			pwaContent, err := serve.BuildPWAContent(*liveArtefact, docs, env.EngineVersion)
+			// The header and the footer of the shell are the same kind of case.
+			pwaContent, extraFiles, err := buildServeExtras(liveArtefact, docs, env.EngineVersion)
 			if err != nil {
 				return ConfigError(err)
 			}
@@ -282,13 +284,8 @@ Environment knobs:
 			if routeSetup.RootContent != nil {
 				server.SetContentFunc(routeSetup.RootContent)
 			}
-			serveAssets := routeSetup.collectAssets(ctx)
-			if pwaContent != nil {
-				// Icons referenced only by the pwa block are not harvested by
-				// the pre-render pass above, so register them explicitly.
-				serveAssets = append(serveAssets, pipeline.ConvertLocalAssets(pwaContent.LocalAssets)...)
-			}
-			server.SetLocalAssets(serveAssets)
+			// The pre-render pass finds only the files of the report pages.
+			server.SetLocalAssets(append(routeSetup.collectAssets(ctx), pipeline.ConvertLocalAssets(extraFiles)...))
 
 			url := server.URL() + liveArtefact.BasePath
 			logger.Successf("Serving at %s", url)
@@ -315,6 +312,21 @@ Environment knobs:
 	cmd.Flags().StringVar(&basePath, "base-path", "", "Path of the app on its host, e.g. /dash for https://example.com/dash/")
 
 	return cmd
+}
+
+// buildServeExtras builds what stands around the report pages: the content for
+// spec.pwa, and the header and the footer in live. files are the images of both.
+func buildServeExtras(live *config.LiveArtefact, docs []config.Document, engineVersion string) (pwa *serve.PWAContent, files []render.LocalAsset, err error) {
+	if files, err = serve.BuildShell(live, docs); err != nil {
+		return nil, nil, err
+	}
+	if pwa, err = serve.BuildPWAContent(*live, docs, engineVersion); err != nil {
+		return nil, nil, err
+	}
+	if pwa != nil {
+		files = append(files, pwa.LocalAssets...)
+	}
+	return pwa, files, nil
 }
 
 // serveShutdownTimeout leaves time to end before the 30 seconds that
@@ -366,18 +378,19 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	cfg := r.cfg
 	reqInfo := httpserver.GetRequestInfo(ctx)
 	validation := serve.ValidateAndMergeQueryParams(r.routeSpec, reqInfo.Query)
+	fixed := serve.FixedParams(r.routeSpec, reqInfo.Header.Values(serve.FixedParamsHeader), validation.Params)
 	if !validation.IsValid() {
-		return r.form(ctx, reqInfo, validation.MissingNames, validation.Invalid)
+		return r.form(ctx, reqInfo, fixed, validation.MissingNames, validation.Invalid)
 	}
 	entry, err := r.load(ctx, cacheKey(validation.Params), validation.Values, true)
 	var refused *config.RefusedValueError
 	if errors.As(err, &refused) {
-		return r.form(ctx, reqInfo, nil, serve.RefusedParams(r.routeSpec, reqInfo.Query, refused.Names))
+		return r.form(ctx, reqInfo, fixed, nil, serve.RefusedParams(r.routeSpec, reqInfo.Query, refused.Names))
 	}
 	if err != nil {
 		return nil, "", err
 	}
-	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options, entry.readAt, cfg.EngineVersion), serveContentType, nil
+	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, fixed, entry.options, entry.readAt, cfg.EngineVersion), serveContentType, nil
 }
 
 // load returns the select options for the values of a request, and the page
@@ -473,8 +486,9 @@ func (r *serveRequest) render(ctx context.Context, docs []config.Document, value
 }
 
 // form returns the parameter form. missing are the params without a usable
-// value, invalid those whose value was refused.
-func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, missing []string, invalid []serve.InvalidParam) (body []byte, contentType string, err error) {
+// value, invalid those whose value was refused. fixed is the result of
+// serve.FixedParams.
+func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo, fixed map[string][]string, missing []string, invalid []serve.InvalidParam) (body []byte, contentType string, err error) {
 	query := maps.Clone(reqInfo.Query)
 	for {
 		for _, p := range invalid {
@@ -504,7 +518,7 @@ func (r *serveRequest) form(ctx context.Context, reqInfo httpserver.RequestInfo,
 			options = entry.options
 		}
 		httpserver.SetStatus(ctx, http.StatusBadRequest)
-		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, missing, invalid, options, r.cfg.EngineVersion), serveContentType, nil
+		return serve.BuildMissingParamsHTML(r.cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, fixed, missing, invalid, options, r.cfg.EngineVersion), serveContentType, nil
 	}
 }
 
@@ -642,10 +656,12 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 
 	cfg.LiveArtefact.Spec.Routes = maps.Clone(cfg.LiveArtefact.Spec.Routes) // the caller keeps its titles
 	for path, route := range cfg.LiveArtefact.Spec.Routes {
-		if artefact, ok := cfg.ArtefactMap[route.Artifact]; ok && route.Title == "" {
-			route.Title = artefact.Spec.Title
-			cfg.LiveArtefact.Spec.Routes[path] = route
+		route.Language = cmp.Or(cfg.LiveArtefact.Spec.Language, config.DefaultArtefactLanguage)
+		if artefact, ok := cfg.ArtefactMap[route.Artifact]; ok {
+			route.Title = cmp.Or(route.Title, artefact.Spec.Title)
+			route.Language = artefact.Spec.Language
 		}
+		cfg.LiveArtefact.Spec.Routes[path] = route
 		request := &serveRequest{cfg: &cfg, templates: templates, cache: renderCache, turn: turn, routePath: path, routeSpec: route}
 		answer := request.layoutPages
 		if route.Artifact != "" {
@@ -673,7 +689,7 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 	}
 	if cfg.Server != nil {
 		cfg.Server.SetErrorPageFunc(func(info httpserver.RequestInfo, status int, id string) []byte {
-			path, route := info.Path, config.LiveRouteSpec{Title: "Page not found"}
+			path, route := info.Path, serve.NotFoundRoute(cfg.LiveArtefact.Spec.Routes["/"].Language)
 			if status != http.StatusNotFound {
 				request, ok := requests[path]
 				if !ok {
@@ -681,7 +697,9 @@ func setupServeRoutes(cfg serveRouteConfig) (*serveRouteSetup, error) {
 				}
 				path, route = request.routePath, request.routeSpec
 			}
-			return serve.BuildErrorHTML(cfg.LiveArtefact, path, route, info.RawQuery, serve.PageError{Status: status, ID: id}, cfg.EngineVersion)
+			params := serve.ValidateAndMergeQueryParams(route, info.Query).Params
+			fixed := serve.FixedParams(route, info.Header.Values(serve.FixedParamsHeader), params)
+			return serve.BuildErrorHTML(cfg.LiveArtefact, path, route, info.RawQuery, fixed, serve.PageError{Status: status, ID: id}, cfg.EngineVersion)
 		})
 	}
 

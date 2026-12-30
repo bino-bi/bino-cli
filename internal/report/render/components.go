@@ -1419,6 +1419,12 @@ func renderMarkdown(s string, assetURLs map[string]string) string {
 	return strings.TrimSpace(buf.String())
 }
 
+// Markdown converts a text that stands outside of a report page like the value
+// of a Text.
+func Markdown(s string, assetURLs map[string]string) string {
+	return renderMarkdown(s, assetURLs)
+}
+
 // renderInlineMarkdown converts a short Markdown string (the page message, the
 // title business unit) to HTML.
 //

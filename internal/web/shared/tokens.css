@@ -117,6 +117,21 @@
   --bino-border-hover: var(--bino-gray-400);
   --bino-error-border: #e9bab5;
   --bino-scrim: rgba(10, 13, 15, 0.45);
+
+  /* What bino serve shows around a report. spec.shell.theme sets the first
+     group, the second one comes from it. A report page uses none of them. */
+  --bino-shell-accent: #0b727e;
+  --bino-shell-background: #ffffff;
+  --bino-shell-text: #11161a;
+  --bino-shell-canvas: #eef2f3;
+  --bino-shell-on-accent: #ffffff;
+  --bino-shell-focus: var(--bino-shell-accent);
+  --bino-shell-scheme: light;
+
+  --bino-shell-muted: color-mix(in srgb, var(--bino-shell-text) 76%, var(--bino-shell-background));
+  --bino-shell-line: color-mix(in srgb, var(--bino-shell-text) 14%, var(--bino-shell-background));
+  --bino-shell-control: color-mix(in srgb, var(--bino-shell-text) 45%, var(--bino-shell-background));
+  --bino-shell-soft: color-mix(in srgb, var(--bino-shell-accent) 14%, var(--bino-shell-background));
 }
 
 ::selection {

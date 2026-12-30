@@ -30,12 +30,12 @@
 <meta name="theme-color" content="#0B5FFF">
 <link rel="apple-touch-icon" href="assets/files/logo">
 <script>if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); }</script>
-<script id="bino-serve-config">window.__binoServeConfig = {"routes":{"/":"Home","/broken":"Broken","/regions":"Regions","/reports/q1":"Quarter"},"queryParams":[{"name":"REGION","type":"string","default":"EU","required":false,"allowEmpty":true}],"missingParams":[],"currentPath":"/regions","currentURL":"/regions?REGION=US","readAt":"TIME","version":"v1.0.0+ASSETS","initialContextBase64":""};</script>
+<script id="bino-serve-config">window.__binoServeConfig = {"routes":{"/":"Home","/broken":"Broken","/regions":"Regions","/reports/q1":"Quarter"},"menu":[{"path":"/","title":"Home"},{"path":"/regions","title":"Regions","params":["REGION"]},{"path":"/reports/q1","title":"Quarter","params":["NEEDED"]},{"path":"/broken","title":"Broken"}],"shell":{"title":"Dash"},"queryParams":[{"name":"REGION","type":"string","default":"EU","required":false,"allowEmpty":true}],"missingParams":[],"currentPath":"/regions","currentURL":"/regions?REGION=US","readAt":"TIME","version":"v1.0.0+ASSETS","initialContextBase64":""};</script>
 <script type="module" src="/__bino/static/serve.js?v=ASSETS"></script></head>
 <body><bino-serve-shell>
   <bn-context locale='de'>
     <div class='bn-loading' style='display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#6b7280;'>
-      Loading report…
+      Bericht wird geladen…
     </div>
   </bn-context>
 </bino-serve-shell></body>

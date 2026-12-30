@@ -685,7 +685,7 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		},
 	}
 
-	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}}, nil, PageError{}, time.Time{}, "v1.2.3")
+	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", nil, DatasetOptions{}, map[string]struct{}{"region": {}}, nil, PageError{}, time.Time{}, "v1.2.3")
 
 	if !strings.Contains(script, `window.__binoServeConfig = `) {
 		t.Fatalf("script missing config assignment: %s", script)
@@ -783,7 +783,7 @@ func TestBuildMissingParamsHTML(t *testing.T) {
 		QueryParams: []config.LiveQueryParamSpec{{Name: "region"}},
 	}
 
-	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", []string{"region"}, nil, DatasetOptions{}, "v1.2.3"))
+	got := string(BuildMissingParamsHTML(liveArtefact, "/", routeSpec, "", nil, []string{"region"}, nil, DatasetOptions{}, "v1.2.3"))
 
 	if !strings.Contains(got, "window.__binoServeConfig") {
 		t.Errorf("missing serve config script: %s", got)

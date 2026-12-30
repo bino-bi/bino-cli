@@ -51,6 +51,9 @@ var baseTemplate = strings.TrimSpace(`<!DOCTYPE html>
 </html>
 `)
 
+// LoadingText is what the frame shows until the engine is ready.
+const LoadingText = "Loading report…"
+
 // frameTemplate is a lightweight HTML shell that loads the template engine
 // and contains an empty bn-context placeholder. Content is loaded asynchronously
 // via SSE to reduce initial page load time.
@@ -77,7 +80,7 @@ var frameTemplate = strings.TrimSpace(`<!DOCTYPE html>
 <body>
   <bn-context locale='%s'>
     <div class='bn-loading' style='display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#6b7280;'>
-      Loading report…
+      ` + LoadingText + `
     </div>
   </bn-context>
 </body>

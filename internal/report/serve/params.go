@@ -80,7 +80,7 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 	// Override with request values (only for declared params)
 	for _, p := range routeSpec.QueryParams {
 		if p.Multiple {
-			list, invalid := requestList(p, requestQuery[p.Name])
+			list, invalid := requestList(p, requestQuery[p.Name], routeSpec.Language)
 			if invalid != nil {
 				result.MissingNames = append(result.MissingNames, p.Name)
 				result.Invalid = append(result.Invalid, *invalid)
@@ -91,7 +91,7 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 		}
 		spec := config.ValueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
-		refused, reason := value, valueRule(p)
+		refused, reason := value, valueRule(p, routeSpec.Language)
 		var maxValue string
 		var maxSent bool
 		if valid && p.Type == "number_range" {
@@ -99,7 +99,9 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 			maxValue, maxSent, valid = requestValue(requestQuery, p.Name+"_max", spec)
 			refused = maxValue
 			if valid && sent && maxSent {
-				refused, reason = value+" to "+maxValue, "The first number must not be greater than the second one."
+				refused = value + inLanguage(routeSpec.Language, " to ", " bis ") + maxValue
+				reason = inLanguage(routeSpec.Language, "The first number must not be greater than the second one.",
+					"Die erste Zahl darf nicht größer sein als die zweite.")
 				lo, errLo := strconv.ParseFloat(value, 64)
 				hi, errHi := strconv.ParseFloat(maxValue, 64)
 				valid = errLo == nil && errHi == nil && lo <= hi
@@ -191,18 +193,20 @@ func (r *QueryParamValidationResult) setList(p config.LiveQueryParamSpec, list [
 
 // requestList returns the values that a request sent for p, a param with
 // multiple, or nil when the default applies. invalid is the first refused value.
-func requestList(p config.LiveQueryParamSpec, values []string) (list []string, invalid *InvalidParam) {
+// language is the one of the page.
+func requestList(p config.LiveQueryParamSpec, values []string, language string) (list []string, invalid *InvalidParam) {
 	if len(values) > config.MaxQueryParamValues {
 		return nil, &InvalidParam{
 			Name:   p.Name,
-			Value:  fmt.Sprintf("%d values", len(values)),
-			Reason: fmt.Sprintf("Choose at most %d values.", config.MaxQueryParamValues),
+			Value:  fmt.Sprintf(inLanguage(language, "%d values", "%d Werte"), len(values)),
+			Reason: fmt.Sprintf(inLanguage(language, "Choose at most %d values.", "Bitte höchstens %d Werte wählen."), config.MaxQueryParamValues),
 		}
 	}
 	spec := config.ValueCheckSpec(p)
 	for _, value := range values {
 		if value != "" && (!config.ValidRequestText(value) || config.CheckParamValue("query", p.Name, value, spec) != nil) {
-			return nil, &InvalidParam{Name: p.Name, Value: value, Reason: fmt.Sprintf("Choose values from the list. %q is not one of them.", value)}
+			reason := inLanguage(language, "Choose values from the list. %q is not one of them.", "Bitte Werte aus der Liste wählen. %q gehört nicht dazu.")
+			return nil, &InvalidParam{Name: p.Name, Value: value, Reason: fmt.Sprintf(reason, value)}
 		}
 	}
 	list = sortedValues(p, values)
@@ -232,40 +236,46 @@ func sortedValues(p config.LiveQueryParamSpec, values []string) []string {
 	return slices.Compact(list)
 }
 
-// valueRule says which values p takes.
-func valueRule(p config.LiveQueryParamSpec) string {
+// valueRule says in language which values p takes.
+func valueRule(p config.LiveQueryParamSpec, language string) string {
+	say := func(english, german string) string { return inLanguage(language, english, german) }
+	number := func(value float64) string {
+		text := strconv.FormatFloat(value, 'f', -1, 64)
+		return say(text, strings.Replace(text, ".", ",", 1))
+	}
 	switch p.Type {
 	case "number", "number_range":
 		var lo, hi string
 		if p.Options != nil && p.Options.Min != nil {
-			lo = strconv.FormatFloat(*p.Options.Min, 'f', -1, 64)
+			lo = number(*p.Options.Min)
 		}
 		if p.Options != nil && p.Options.Max != nil {
-			hi = strconv.FormatFloat(*p.Options.Max, 'f', -1, 64)
+			hi = number(*p.Options.Max)
 		}
 		switch {
 		case lo != "" && hi != "":
-			return "Enter a number from " + lo + " to " + hi + "."
+			return say("Enter a number from "+lo+" to "+hi+".", "Bitte eine Zahl von "+lo+" bis "+hi+" eingeben.")
 		case lo != "":
-			return "Enter a number of at least " + lo + "."
+			return say("Enter a number of at least "+lo+".", "Bitte eine Zahl ab "+lo+" eingeben.")
 		case hi != "":
-			return "Enter a number of at most " + hi + "."
+			return say("Enter a number of at most "+hi+".", "Bitte eine Zahl bis "+hi+" eingeben.")
 		}
-		return "Enter a number."
+		return say("Enter a number.", "Bitte eine Zahl eingeben.")
 	case "date":
-		return "Enter a date, for example 2026-12-31."
+		return say("Enter a date, for example 2026-12-31.", "Bitte ein Datum eingeben, zum Beispiel 2026-12-31.")
 	case "date_time":
-		return "Enter a date and a time, for example 2026-12-31T14:30."
+		return say("Enter a date and a time, for example 2026-12-31T14:30.", "Bitte ein Datum mit Uhrzeit eingeben, zum Beispiel 2026-12-31T14:30.")
 	case "select":
-		return "Choose a value from the list."
+		return say("Choose a value from the list.", "Bitte einen Wert aus der Liste wählen.")
 	default:
-		return "The text has a character that is not allowed."
+		return say("The text has a character that is not allowed.", "Der Text hat ein Zeichen, das nicht erlaubt ist.")
 	}
 }
 
 // RefusedParams returns the params of a route whose value from query a document
 // refuses. names are references that a param provides, like NAME_max.
 func RefusedParams(routeSpec config.LiveRouteSpec, query url.Values, names []string) []InvalidParam {
+	reason := inLanguage(routeSpec.Language, "The report cannot use this value.", "Der Bericht kann diesen Wert nicht verwenden.")
 	var refused []InvalidParam
 	for _, p := range routeSpec.QueryParams {
 		value := query.Get(p.Name)
@@ -278,7 +288,7 @@ func RefusedParams(routeSpec config.LiveRouteSpec, query url.Values, names []str
 			}
 			value = query.Get(p.Name + "_max")
 		}
-		refused = append(refused, InvalidParam{Name: p.Name, Value: value, Reason: "The report cannot use this value."})
+		refused = append(refused, InvalidParam{Name: p.Name, Value: value, Reason: reason})
 	}
 	return refused
 }
