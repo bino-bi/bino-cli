@@ -4,10 +4,14 @@ package cli
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/chromedp/chromedp/kb"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/serve"
@@ -35,6 +39,13 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 	years.Optional = true
 	static := region // without a DataSet only the items are allowed
 	static.Options = &config.LiveQueryParamOptions{Items: region.Options.Items}
+	list := func(name string, optional bool, defaults ...string) config.LiveQueryParamSpec {
+		p := selectParam(name, "", "EU", "O'Brien", "a & b")
+		p.Multiple, p.Optional, p.Defaults = true, optional, defaults
+		return p
+	}
+	failed := list("REGION", false)
+	failed.Options.Items = nil
 	from := "100"
 	field := func(name, paramType, def string) config.LiveQueryParamSpec {
 		return config.LiveQueryParamSpec{Name: name, Type: paramType, Default: &def}
@@ -45,6 +56,9 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 		"/other":  {Title: "Other", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "A", "A", "B")}},
 		"/static": {Title: "Static", QueryParams: []config.LiveQueryParamSpec{static}},
 		"/years":  {Title: "Years", QueryParams: []config.LiveQueryParamSpec{years}},
+		"/list":   {Title: "List", QueryParams: []config.LiveQueryParamSpec{list("REGION", true, "a & b", "EU"), years}},
+		"/lists":  {Title: "Lists", QueryParams: []config.LiveQueryParamSpec{list("REGION", false), list("NOTE", true)}},
+		"/failed": {Title: "Failed", QueryParams: []config.LiveQueryParamSpec{failed}},
 		"/need":   {Title: "Need", QueryParams: []config.LiveQueryParamSpec{selectParam("REGION", "", "EU", "US"), selectParam("YEAR", "", "2024", "2025")}},
 		"/range": {Title: "Range", QueryParams: []config.LiveQueryParamSpec{
 			{Name: "FROM", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(1000), Step: f64(10)}}, region,
@@ -69,12 +83,17 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
+			var options serve.DatasetOptions
+			if path == "/failed" {
+				options.Failed = map[string]bool{"REGION": true}
+			}
 			if !got.IsValid() {
-				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, ""))
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, options, ""))
 				return
 			}
-			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s%s%s</p></bn-context>`, got.Params["REGION"], got.Params["YEAR"], got.Params["NOTE"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}))
+			report := strings.ReplaceAll(got.Params["REGION"]+got.Params["YEAR"]+got.Params["NOTE"], "\x00", "+")
+			contextHTML := `<bn-context><p id="r">` + html.EscapeString(report) + `</p></bn-context>`
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, options, time.Time{}))
 		})
 	}
 	return httptest.NewServer(mux)
@@ -96,6 +115,9 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 		return `(() => { const el = ` + panelJS + `.shadowRoot.querySelector('[name=` + name + `]'); el.value = '` + value + `';
 			el.dispatchEvent(new Event('input', {bubbles: true, composed: true})); })();`
 	}
+	check := func(name, value string) string {
+		return `[...` + panelJS + `.shadowRoot.querySelectorAll('[name=` + name + `]')].find(c => c.value === "` + value + `").click();`
+	}
 	menu := func(title string) string {
 		return `[...` + panelJS + `.shadowRoot.querySelectorAll('.route-list a')].find(a => a.textContent === '` + title + `').click();`
 	}
@@ -103,6 +125,7 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 	editFields := set("NOTE", "zz") + set("COUNT", "7") + set("DAY", "2025-02-20") + set("AT", "2025-02-20T08:00") + set("LIMIT", "3") + set("UNTIL", "2025-12-31")
 
 	// fields is what each field shows: the text of the selected entry or the value. A range has its two labels first.
+	// A list has the text of the checked entries, or the text for nothing chosen.
 	type step struct{ do, url, report, fields string }
 	tests := []struct {
 		name  string
@@ -161,6 +184,35 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{redraw, "/need", "", "US, 2025"},
 			{apply, "/need?REGION=US&YEAR=2025", "US2025", "US, 2025"},
 			{back, "/need", "", "Please choose, Please choose"},
+		}},
+		{"list with a default", "/list", []step{
+			{"", "/list", "EU+a & b", "[EU + a & b], -- Select --"},
+			{check("REGION", "O'Brien"), "/list", "EU+a & b", "[EU + O'Brien + a & b], -- Select --"},
+			{check("REGION", "EU") + redraw, "/list", "EU+a & b", "[O'Brien + a & b], -- Select --"},
+			{apply, "/list?REGION=O%27Brien&REGION=a+%26+b", "O'Brien+a & b", "[O'Brien + a & b], -- Select --"},
+			{menu("List"), "/list", "EU+a & b", "[EU + a & b], -- Select --"},
+			{back, "/list?REGION=O%27Brien&REGION=a+%26+b", "O'Brien+a & b", "[O'Brien + a & b], -- Select --"},
+			{check("REGION", "O'Brien") + check("REGION", "a & b"), "/list?REGION=O%27Brien&REGION=a+%26+b", "O'Brien+a & b", "[No selection], -- Select --"},
+			{set("YEAR", "2025") + apply, "/list?REGION=&YEAR=2025", "2025", "[No selection], 2025"},
+			{set("YEAR", "2024") + apply, "/list?REGION=&YEAR=2024", "2024", "[No selection], 2024"},
+			{check("REGION", "EU") + apply, "/list?REGION=EU&YEAR=2024", "EU2024", "[EU], 2024"},
+		}},
+		{"required list and optional list", "/lists", []step{
+			{"", "/lists", "", "[No selection], [No selection]"},
+			{check("NOTE", "EU") + apply, "/lists", "", "[No selection], [EU]"},
+			{check("REGION", "EU") + check("NOTE", "EU") + apply, "/lists?REGION=EU&NOTE=", "EU", "[EU], [No selection]"},
+			{check("REGION", "EU") + apply, "/lists?REGION=EU&NOTE=", "EU", "[No selection], [No selection]"},
+		}},
+		{"optional list that nobody changed", "/lists?REGION=EU", []step{
+			{apply, "/lists?REGION=EU", "EU", "[EU], [No selection]"},
+		}},
+		{"list with values that are not in it", "/list?REGION=XX&REGION=EU&REGION=XX", []step{
+			{"", "/list?REGION=XX&REGION=EU&REGION=XX", "EU+XX", "[XX (not in the list) + EU], -- Select --"},
+			{check("REGION", "XX") + redraw, "/list?REGION=XX&REGION=EU&REGION=XX", "EU+XX", "[EU], -- Select --"},
+			{check("REGION", "XX") + check("REGION", "EU") + apply, "/list?REGION=XX", "XX", "[XX (not in the list)], -- Select --"},
+		}},
+		{"list without its options", "/failed?REGION=XX&REGION=EU", []step{
+			{"", "/failed?REGION=XX&REGION=EU", "EU+XX", "[XX + EU]"},
 		}},
 		{"select below a moved range", "/range", []step{
 			{set("FROM", "400") + set("REGION", "US") + apply, "/range?FROM=400&FROM_max=1000&REGION=US", "US", "400 to 1000, 400, 1000, US"},
@@ -259,7 +311,7 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, done := a11yBrowser(t, srv.URL+tt.start, 1200)
 			defer done()
-			waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input'))`)
+			waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-input, .param-check'))`)
 			for i, s := range tt.steps {
 				if s.do != "" {
 					evalVoid(ctx, t, s.do)
@@ -269,7 +321,8 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 				for deadline := time.Now().Add(5 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 					got = evalJS[string](ctx, t, `(() => {
 						const root = `+panelJS+`.shadowRoot;
-						const fields = [...root.querySelectorAll('.range-values, .param-input')].map(f =>
+						const fields = [...root.querySelectorAll('.range-values, .param-input, .param-checks')].map(f =>
+							f.matches('.param-checks') ? '[' + ([...f.querySelectorAll(':checked')].map(c => c.closest('label').textContent.trim()).join(' + ') || f.querySelector('p').textContent) + ']' :
 							f.selectedOptions ? f.selectedOptions[0]?.textContent.trim() : f.value ?? [...f.querySelectorAll('.range-value')].map(l => l.textContent).join(' to '));
 						return [location.pathname + location.search, document.querySelector('#r')?.textContent || '',
 							fields.join(', ') + (root.querySelector('.apply-btn').disabled ? ' (loading)' : '')].join(' | ');
@@ -302,4 +355,38 @@ func TestIntegration_ControlPanelHalfTypedValue(t *testing.T) {
 		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._navigateTo('/fields')`)
 		waitTrue(ctx, t, `!`+field+`.validity.badInput`)
 	}
+}
+
+// The boxes of a list are a group with the name of the parameter. The error of
+// a required list shows after Apply and goes with the first choice, by keyboard.
+func TestIntegration_ControlPanelListLabels(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx, done := a11yBrowser(t, srv.URL+"/lists", 1200)
+	defer done()
+	waitTrue(ctx, t, `!!(`+panelJS+`?.shadowRoot?.querySelector('.param-check'))`)
+	state := func(step, want string) {
+		t.Helper()
+		evalVoid(ctx, t, panelJS+`.updateComplete`)
+		got := evalJS[string](ctx, t, `(() => {
+			const root = `+panelJS+`.shadowRoot;
+			const texts = ids => (ids || '').split(' ').filter(Boolean).map(id => root.getElementById(id).textContent.trim()).join();
+			const group = root.getElementById('param-REGION');
+			return [group.getAttribute('role'), texts(group.getAttribute('aria-labelledby')), texts(group.getAttribute('aria-describedby')),
+				group.closest('.param-group').classList.contains('missing')].join('|');
+		})()`)
+		if got != want {
+			t.Errorf("%s: got %q, want %q", step, got, want)
+		}
+	}
+	state("server missing", "group|REGION*|Enter a valid value.|true")
+	evalVoid(ctx, t, panelJS+`.shadowRoot.querySelector('.param-check input').focus()`)
+	pressKey(ctx, t, " ")
+	state("chosen", "group|REGION*||false")
+	pressKey(ctx, t, " ")
+	pressKey(ctx, t, kb.Enter)
+	state("applied without a choice", "group|REGION*|Enter a valid value.|false")
+	pressKey(ctx, t, " ")
+	pressKey(ctx, t, kb.Enter)
+	waitTrue(ctx, t, `location.search === '?REGION=EU'`)
 }
