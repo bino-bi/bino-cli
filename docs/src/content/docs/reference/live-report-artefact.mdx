@@ -367,7 +367,7 @@ With the address above it becomes `region IN ('France','Germany')`. Bino puts ea
 - The `IN` compares a column or another value with the list. The `IN` of a `PIVOT` or `UNPIVOT`, of `COLUMNS(...)`, of `POSITION(...)` and of a loop like `[x FOR x IN ...]` does not count.
 - The query does not set a column like `_spec_table_filter`.
 
-This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. A `filter` also refuses a value with a `"`, a line break, a space at its start, or a comma without a space behind it, like `a,b`. When the options have such values, filter in the query of the DataSet. Each other place in a query is refused, also when only one value is chosen.
+This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gateway DataSource and in the `filter` of a component. The query must stand in the manifest, because the text of a `$file` gets no parameters. PRQL does not take such a parameter. In the query of a DataSource and in a `filter`, a value with a `\` is refused. A `filter` also refuses a value with a `"`, a line break, a space at its start, or a comma without a space behind it, like `a,b`. When the options have such values, filter in the query of the DataSet. Each other place in a query is refused, also when only one value is chosen.
 
 The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`. Give the parameter the same value as its `default`. Otherwise the panel says "No selection" while the page shows the rows of the inline default.
 
