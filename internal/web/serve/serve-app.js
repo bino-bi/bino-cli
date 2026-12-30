@@ -729,7 +729,9 @@ class BinoServeShell extends LitElement {
   // The covered report, Cancel and the disabled Apply lose the focus while a page loads.
   async _restoreFocus() {
     await Promise.all([this.updateComplete, this._controlPanel.updateComplete]);
-    if (document.activeElement === document.body) this._focused.focus({ preventScroll: true });
+    // In a frame, focus() would take the focus from the page around it.
+    var here = window.parent === window || document.hasFocus();
+    if (here && document.activeElement === document.body) this._focused.focus({ preventScroll: true });
   }
 
   // Like _giveUp, and the address goes back too: Back and Forward change it before the page loads.
