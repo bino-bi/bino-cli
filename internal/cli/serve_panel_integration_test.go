@@ -93,7 +93,7 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			}
 			report := strings.ReplaceAll(got.Params["REGION"]+got.Params["YEAR"]+got.Params["NOTE"], "\x00", "+")
 			contextHTML := `<bn-context><p id="r">` + html.EscapeString(report) + `</p></bn-context>`
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, options, time.Time{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, options, time.Time{}, ""))
 		})
 	}
 	return httptest.NewServer(mux)

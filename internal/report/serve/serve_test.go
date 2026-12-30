@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/web"
 )
 
 func ptr(s string) *string {
@@ -684,12 +685,12 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		},
 	}
 
-	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}}, nil, PageError{}, time.Time{})
+	script := buildScript(liveArtefact, "/dashboard", routeSpec, "region=EU", "Y29udGV4dA==", DatasetOptions{}, map[string]struct{}{"region": {}}, nil, PageError{}, time.Time{}, "v1.2.3")
 
 	if !strings.Contains(script, `window.__binoServeConfig = `) {
 		t.Fatalf("script missing config assignment: %s", script)
 	}
-	if !strings.Contains(script, `<script type="module" src="/__bino/static/serve.js"></script>`) {
+	if !strings.Contains(script, `<script type="module" src="/__bino/static/serve.js?v=`+web.AssetsVersion()+`"></script>`) {
 		t.Errorf("script missing serve.js reference")
 	}
 
@@ -706,6 +707,7 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 		CurrentURL           string            `json:"currentURL"`
 		MissingParams        []string          `json:"missingParams"`
 		InitialContextBase64 string            `json:"initialContextBase64"`
+		Version              string            `json:"version"`
 	}
 	if err := json.Unmarshal([]byte(script[start:end]), &cfg); err != nil {
 		t.Fatalf("config object is not valid JSON: %v\n%s", err, script[start:end])
@@ -718,6 +720,9 @@ func TestBuildScriptConfigIsValidJSON(t *testing.T) {
 	}
 	if cfg.InitialContextBase64 != "Y29udGV4dA==" {
 		t.Errorf("initialContextBase64 = %q, want %q", cfg.InitialContextBase64, "Y29udGV4dA==")
+	}
+	if want := "v1.2.3+" + web.AssetsVersion(); cfg.Version != want {
+		t.Errorf("version = %q, want %q", cfg.Version, want)
 	}
 	if len(cfg.MissingParams) != 1 || cfg.MissingParams[0] != "region" {
 		t.Errorf("missingParams = %v, want [region]", cfg.MissingParams)

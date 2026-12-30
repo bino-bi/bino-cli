@@ -54,7 +54,7 @@ func TestIntegration_ServeShellPrint(t *testing.T) {
 			mux.Handle("/__bino/", web.Handler("/__bino/"))
 			mux.HandleFunc("/a", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, "/a", artefact.Spec.Routes["/a"], "", serve.DatasetOptions{}, time.Time{}))
+				_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, "/a", artefact.Spec.Routes["/a"], "", serve.DatasetOptions{}, time.Time{}, ""))
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()

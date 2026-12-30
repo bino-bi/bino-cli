@@ -68,7 +68,7 @@ func TestIntegration_ServeBasePath(t *testing.T) {
 		t.Errorf("the log has the address %s, want one with /dash", address)
 	}
 	for path, want := range map[string]string{
-		"":                      `src="/dash/__bino/static/serve.js"`,
+		"":                      `src="/dash/__bino/static/serve.js?v=`,
 		"/manifest.webmanifest": `"id":"/dash/"`,
 		"/assets/files/logo":    "<svg/>",
 	} {

@@ -97,7 +97,7 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, route.Title, got.Params["REGION"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}, ""))
 		})
 	}
 	srv = httptest.NewServer(mux)

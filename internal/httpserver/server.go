@@ -294,7 +294,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /__bino/embedding/override", srv.handleEmbeddingOverride)
 	mux.HandleFunc("POST /__bino/layout-state", compressionHandlerFunc(cfg.Logger, srv.handleLayoutState))
 	mux.HandleFunc("GET /healthz", srv.handleHealthz)
-	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	mux.HandleFunc("/__bino/", compressionHandlerFunc(cfg.Logger, web.Handler("/__bino/").ServeHTTP))
 	if cfg.ExplorerHandler != nil {
 		mux.Handle("/__explorer/", cfg.ExplorerHandler)
 	}
