@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -25,7 +26,7 @@ import (
 
 // servePages serves a Live Artefact with a stand-in for the engine, and use
 // replaces it. /a has the number of pages in COUNT, /b has 3 in German, and /one
-// has 1. Page 3 has the element #place. /around has /a in a frame.
+// has 1. Page 3 has the element #place, and #deep in a text. /around has /a in a frame.
 func servePages(t *testing.T, shell config.ShellSpec) (address string, use func(name string, shell config.ShellSpec)) {
 	t.Helper()
 	sizes := []string{"1024px; height: 768px", "794px; height: 1123px", "1123px; height: 794px", "500px; height: 300px"}
@@ -53,7 +54,7 @@ func servePages(t *testing.T, shell config.ShellSpec) (address string, use func(
 			for i := range count {
 				fmt.Fprintf(&pages, `<bn-layout-page style="display: block; background: white; width: %s"><h2>%s %d %s</h2>`, sizes[i], route.Title, i+1, values["NOTE"])
 				if i == 2 {
-					pages.WriteString(`<b id="place">place</b> <a href="#page=1">first</a> <a href="/b#page=2">other</a> <input value="text">`)
+					pages.WriteString(`<b id="place">place</b> <a href="#page=1">first</a> <a href="/b#page=2">other</a> <input value="text"> <bn-text value="&lt;i id=&quot;deep&quot;&gt;deep&lt;/i&gt;"></bn-text>`)
 				}
 				pages.WriteString(`</bn-layout-page>`)
 			}
@@ -194,8 +195,11 @@ func TestIntegration_ServePagedFluent(t *testing.T) {
 	waitPages(ctx, t, "a link", "/a#page=3, "+all)
 	const inView = `(gap => gap > 0 && gap < 40)(document.querySelectorAll('bn-layout-page')[2].getBoundingClientRect().top - ` + serveOutletJS + `.getBoundingClientRect().top)`
 	waitTrue(ctx, t, inView)
+	reopen(ctx, t, address+"/a#deep")
+	waitPages(ctx, t, "a link to a place in a text", "/a#deep, "+all)
+	waitTrue(ctx, t, inView)
 	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
-	waitPages(ctx, t, "paged", "/a#page=3, A 3, Page 3 of 4, paged")
+	waitPages(ctx, t, "paged", "/a#deep, A 3, Page 3 of 4, paged")
 	pressKey(ctx, t, kb.PageUp)
 	pressKey(ctx, t, kb.PageDown)
 	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
@@ -381,6 +385,142 @@ func TestIntegration_ServePagedFormats(t *testing.T) {
 			pressKey(ctx, t, kb.ArrowRight)
 		}
 	}
+}
+
+// In a low window the whole page is there too, some of it after a scroll. It never
+// stays behind the pager, which moves up on a phone with a line at the bottom.
+func TestIntegration_ServePagedLowWindow(t *testing.T) {
+	const placeJS = `(() => {
+		const outlet = ` + serveOutletJS + `, pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect();
+		const box = () => document.querySelector('.bino-current').getBoundingClientRect();
+		outlet.scrollTop = 0;
+		const top = box().top - outlet.getBoundingClientRect().top, canScroll = outlet.scrollHeight > outlet.clientHeight;
+		outlet.scrollTop = 1e6;
+		const bottom = pager.top - box().bottom;
+		outlet.scrollTop = 0;
+		return [top < 0 ? 'top is cut: ' + top : '', bottom < 0 ? 'behind the pager: ' + bottom : '', canScroll ? 'scrolls' : ''].filter(Boolean).join(', ');
+	})()`
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a?NOTE=x", 844)
+	for _, tt := range []struct {
+		width, height, inset int64
+		do, want             string
+	}{
+		{390, 844, 34, "", ""},
+		{844, 390, 21, "", ""},
+		{844, 340, 0, "", "scrolls"},
+		{667, 320, 0, "", "scrolls"},
+		{844, 390, 0, `document.querySelector('bino-serve-shell')._showLoadError(new Error('x'))`, "scrolls"},
+	} {
+		insets := emulation.SetSafeAreaInsetsOverrideParams{Insets: &emulation.SafeAreaInsets{Bottom: new(tt.inset)}}
+		if _, err := chromedp.Call(ctx, emulation.SetSafeAreaInsetsOverride, insets); err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(tt.width, tt.height)); err != nil {
+			t.Fatal(err)
+		}
+		if tt.do != "" {
+			evalVoid(ctx, t, tt.do)
+		}
+		for number := 1; number <= 4; number++ {
+			waitTrue(ctx, t, fmt.Sprintf(`%s === 'Page %d of 4'`, pagerJS+`.querySelector('p').textContent`, number))
+			for deadline := time.Now().Add(2 * time.Second); evalJS[string](ctx, t, placeJS) != tt.want && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			checkText(ctx, t, fmt.Sprintf("%dx%d, page %d", tt.width, tt.height, number), placeJS, tt.want)
+			pressKey(ctx, t, kb.ArrowRight)
+		}
+		pressKey(ctx, t, kb.Home)
+	}
+}
+
+// After a change of the scale the texts of the charts are laid out again, else
+// Chrome paints some of them at a wrong place. The headless shell of the tests does
+// not make this error, so the test only looks at the way around it.
+func TestIntegration_ServePagedScaleLaysTextOut(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx := openPages(t, address+"/a", 1300)
+	waitPages(ctx, t, "first load", "/a, A 1, Page 1 of 4, paged")
+	evalVoid(ctx, t, `(report => {
+		window.styles = [];
+		new MutationObserver(records => records.forEach(record => styles.push(record.oldValue))).observe(report, {attributes: true, attributeFilter: ['style'], attributeOldValue: true});
+	})(document.querySelector('bn-context'))`)
+	const scaleJS = `document.querySelector('.bino-current').style.getPropertyValue('--bino-fit-scale')`
+	before := evalJS[string](ctx, t, scaleJS)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, 600)); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, scaleJS+` !== '`+before+`'`)
+	waitTrue(ctx, t, `styles.some(style => style?.includes('text-rendering: geometricprecision'))`)
+	checkText(ctx, t, "style after the change", `document.querySelector('bn-context').style.textRendering`, "")
+}
+
+// The names in the switch go before a filter in the bar does.
+func TestIntegration_ServePagedSwitchLeavesRoom(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{})
+	ctx := openPages(t, address+"/a?NOTE=Vorpommern", 1440)
+	const barJS = `(() => {
+		const row = ` + serveShellJS + `.querySelector('bino-chips').shadowRoot.querySelector('ul').getBoundingClientRect();
+		const chip = ` + serveShellJS + `.querySelector('bino-chips').shadowRoot.querySelector('li').getBoundingClientRect();
+		const buttons = [...` + viewSwitchJS + `.querySelectorAll('button')].map(button => {
+			const box = button.getBoundingClientRect(), isIn = el => el.getBoundingClientRect().top < box.bottom - 5;
+			return (isIn(button.querySelector('.icon')) ? 'icon' : '') + (isIn(button.querySelector('span')) ? ' name' : '');
+		});
+		return [chip.right <= row.right + 1 ? 'whole chip' : 'cut chip', ...buttons].join(', ');
+	})()`
+	evalVoid(ctx, t, serveShellJS+`.querySelector('h1').style = 'width: 360px; max-width: none'`)
+	checkText(ctx, t, "1440", barJS, "whole chip, icon name, icon name")
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1024, 700)); err != nil {
+		t.Fatal(err)
+	}
+	checkText(ctx, t, "1024", barJS, "whole chip, icon, icon")
+	// The two names go together, the shorter one would have room for longer.
+	seen := map[string]bool{}
+	for width := int64(1024); width <= 1160; width += 4 {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 700)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+		seen[strings.TrimPrefix(evalJS[string](ctx, t, barJS), "whole chip, ")] = true
+	}
+	if len(seen) != 2 || !seen["icon, icon"] || !seen["icon name, icon name"] {
+		t.Errorf("between 1024 and 1160 px the switch has %v, want both names or none", seen)
+	}
+}
+
+// A plugin can load its library before it draws. Its element is empty until then,
+// and the page counts as drawn after that.
+func TestIntegration_ServePagedPluginDrawsLate(t *testing.T) {
+	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	ctx, _ := a11yBrowser(t, address+"/one", 1300)
+	onNewPage(ctx, t, `
+		customElements.define('late-chart', class extends HTMLElement {
+			connectedCallback() {
+				this.attachShadow({mode: 'open'}).innerHTML = '<style>p { margin: 0 }</style>';
+				setTimeout(() => { this.shadowRoot.innerHTML += '<p>chart</p>'; }, 700);
+			}
+		});
+		customElements.define('empty-chart', class extends HTMLElement {});
+		window.early = 0;
+		new MutationObserver(() => {
+			early += [...document.querySelectorAll('bn-layout-page:not(.bino-waits) late-chart')].filter(chart => !chart.shadowRoot.querySelector('p')).length;
+		}).observe(document, {subtree: true, attributes: true, attributeFilter: ['class']});`)
+	reopen(ctx, t, address+"/a?NOTE=%3Clate-chart%3E%3C/late-chart%3E")
+	const readyJS = `!!document.querySelector('.bino-paged') && !document.querySelector('.bino-waits')`
+	waitTrue(ctx, t, readyJS)
+	if got := evalJS[int](ctx, t, `early`); got != 0 {
+		t.Errorf("%d charts are not there when their page counts as drawn", got)
+	}
+
+	// An element that stays empty does not hold its page back for ever.
+	reopen(ctx, t, address+"/a?NOTE=%3Cempty-chart%3E%3C/empty-chart%3E")
+	waitTrue(ctx, t, `!!document.querySelector('.bino-paged empty-chart')`)
+	time.Sleep(time.Second)
+	if evalJS[bool](ctx, t, `!document.querySelector('.bino-current.bino-waits')`) {
+		t.Error("a page with an empty chart counts as drawn at once")
+	}
+	evalVoid(ctx, t, `(now => { performance.now = () => now.call(performance) + 10000; })(performance.now)`)
+	waitTrue(ctx, t, readyJS)
 }
 
 // A report in a frame does not take the focus back from the page around it, also

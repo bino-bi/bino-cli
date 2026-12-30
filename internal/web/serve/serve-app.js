@@ -273,6 +273,9 @@ class BinoServeShell extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    :host(:not([narrow])) h1:has(~ #view) {
+      max-width: 40%;
+    }
     h1:focus-visible {
       outline-offset: -2px;
     }
@@ -350,7 +353,8 @@ class BinoServeShell extends LitElement {
       transform: translateX(-50%);
     }
     #view {
-      flex: none;
+      flex: 0 1000 auto; /* its texts go before a chip does */
+      min-width: 84px;
       margin-left: auto;
     }
     bino-status {
@@ -663,13 +667,9 @@ class BinoServeShell extends LitElement {
     this._started = this._started.then(this._injectInitialContent.bind(this));
   }
 
-  async _injectInitialContent() {
+  _injectInitialContent() {
     if (!initialContextBase64) return;
     var report = reportOf(initialContextBase64);
-    if (this._view === 'paged') {
-      await loadData(report).catch(function() {}); // the engine asks too and shows the error
-      if (!initialContextBase64) return; // another page was faster
-    }
     initialContextBase64 = null;
     var hash = window.location.hash;
     var pages = this._takePages(report);
@@ -680,7 +680,7 @@ class BinoServeShell extends LitElement {
     if (!this._load) this._syncAddress();
     if (pages.paged) {
       pages.drawRest();
-    } else if (/^#page=/.test(hash)) {
+    } else if (hash) {
       whenQuiet(report).then(() => {
         if (pages === this._pages && !pages.paged && !this._outlet.scrollTop) this._scrollToPage(pages.at);
       });

@@ -1,4 +1,4 @@
-import { whenDrawn, whenQuiet } from './quiet.js';
+import { forgetEngineState, whenDrawn, whenQuiet } from './quiet.js';
 
 /** The #place of a page in the address. The first page has none. */
 export function hashOf(at) {
@@ -27,6 +27,7 @@ export class ReportPages {
     this._contents = new Map(); // of the pages that are empty
     this._isMarked = false;
     this._onDrawn = onDrawn;
+    forgetEngineState();
   }
 
   get count() {

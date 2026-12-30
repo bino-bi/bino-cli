@@ -41,11 +41,13 @@ export function createFitScaler(outlet) {
     var isPaged = ctx.classList.contains('bino-paged');
     var availHeight = ctx.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     var pages = ctx.querySelectorAll(':scope > bn-layout-page');
+    var isNew = false;
     pages.forEach(function(page) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
-      var fit = isPaged ? Math.max(0.2, Math.min(1.2, avail / pw, availHeight / ph)) : Math.min(1, avail / pw);
+      var fit = isPaged ? Math.min(1.2, avail / pw, availHeight / ph) : Math.min(1, avail / pw);
+      isNew ||= page.style.getPropertyValue('--bino-fit-scale') !== String(fit);
       page.style.setProperty('--bino-fit-scale', String(fit));
       page.style.setProperty('--bino-fit-w', pw + 'px');
       page.style.setProperty('--bino-fit-h', ph + 'px');
@@ -53,6 +55,13 @@ export function createFitScaler(outlet) {
       var paper = Math.min(pages[0].offsetWidth / pw, pages[0].offsetHeight / ph);
       page.style.setProperty('--bino-print-zoom', String(paper < 1 ? paper * 0.99 : 1));
     });
+    if (isNew) {
+      // Chrome paints the texts of an SVG with the old scale at wrong places, until
+      // it lays them out again. A property that text inherits makes it do that.
+      ctx.style.textRendering = 'geometricPrecision';
+      ctx.offsetWidth;
+      ctx.style.textRendering = '';
+    }
   }
 
   // Outlet resize covers window resize, rotation, and sidebar pin/collapse.

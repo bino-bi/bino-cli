@@ -20,7 +20,7 @@ class BinoViewSwitch extends LitElement {
       position: relative;
       display: grid;
       grid-auto-flow: column;
-      grid-auto-columns: 1fr;
+      grid-auto-columns: minmax(0, 1fr);
       padding: 2px;
       border: 1px solid var(--bino-shell-line);
       border-radius: 9px;
@@ -29,14 +29,22 @@ class BinoViewSwitch extends LitElement {
     button {
       position: relative;
       display: flex;
-      gap: 6px;
-      align-items: center;
+      flex-wrap: wrap; /* without room the name goes below the icon, out of view */
+      gap: 0 6px;
       justify-content: center;
-      min-height: 32px;
+      height: 32px;
       padding: 0 10px;
+      overflow: hidden;
+      line-height: 32px;
       border-radius: 7px;
       white-space: nowrap;
       transition: color 0.18s;
+    }
+    button .icon {
+      height: inherit;
+    }
+    .tight span {
+      flex-basis: 100%;
     }
     button[aria-pressed="true"] {
       color: var(--bino-shell-on-accent);
@@ -58,7 +66,8 @@ class BinoViewSwitch extends LitElement {
     @media (pointer: coarse) {
       button {
         min-width: 44px;
-        min-height: 44px;
+        height: 44px;
+        line-height: 44px;
       }
     }
   `];
@@ -73,8 +82,21 @@ class BinoViewSwitch extends LitElement {
     `;
   }
 
+  firstUpdated() {
+    new ResizeObserver(() => this._hideNames()).observe(this);
+  }
+
+  // When one name has no room, the other one goes too.
+  _hideNames() {
+    var group = this.renderRoot.querySelector('div');
+    group.classList.remove('tight');
+    var names = Array.from(group.querySelectorAll('button span'));
+    group.classList.toggle('tight', names.some(name => name.offsetTop >= name.parentElement.clientHeight));
+  }
+
   // The marker gets flat on its way.
   updated(changed) {
+    this._hideNames();
     if (!changed.get('view') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     this.renderRoot.querySelector('.marker').animate([{ scale: '1 1' }, { scale: '1.14 0.78', offset: 0.4 }, { scale: '1 1' }], { duration: 280, easing: 'ease-out' });
   }

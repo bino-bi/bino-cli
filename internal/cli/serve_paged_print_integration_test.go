@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,7 +212,6 @@ func TestIntegration_ServePagedPrint(t *testing.T) {
 			wantUS := fluentSheets(fluent, t, address+path+"?REGION=US")
 
 			ctx, _ := a11yBrowser(t, address+"/", 1300)
-			onNewPage(ctx, t, holdPagesJS)
 			check := func(what, hash string, inView int, want []string) {
 				t.Helper()
 				waitTrue(ctx, t, `window.isHeld && location.hash === '`+hash+`'`)
@@ -222,8 +222,15 @@ func TestIntegration_ServePagedPrint(t *testing.T) {
 				checkText(ctx, t, what+", message on paper", notPrintedJS, "")
 				checkSheets(t, what, printedSheets(ctx, t), want, 1, 2, 3)
 			}
-			reopen(ctx, t, address+path+"#page=2")
-			check("first load", "#page=2", 2, want)
+			if tt.settings == "" { // else the pages get ready together, see TestIntegration_ServePagedPrintLateData
+				onNewPage(ctx, t, holdPagesJS)
+				reopen(ctx, t, address+path+"#page=2")
+				check("first load", "#page=2", 2, want)
+			} else {
+				reopen(ctx, t, address+path+"#page=2")
+				waitTrue(ctx, t, pagedReadyJS)
+				checkSheets(t, "first load", printedSheets(ctx, t), want, 1, 2, 3)
+			}
 			evalVoid(ctx, t, holdPagesJS+pickJS("REGION", "US"))
 			check("after a change of a filter", "#page=2", 2, wantUS)
 
@@ -236,6 +243,59 @@ func TestIntegration_ServePagedPrint(t *testing.T) {
 			checkSheets(t, "after a change of the view", printedSheets(ctx, t), wantUS, 1, 2, 3)
 		})
 	}
+}
+
+// Before the first page is ready the print is one sheet with the message.
+func TestIntegration_ServePagedPrintNothingReady(t *testing.T) {
+	address := startServePaged(t, "")
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	onNewPage(ctx, t, holdSwapJS)
+	reopen(ctx, t, address+"/")
+	waitTrue(ctx, t, `document.querySelectorAll('.bino-paged > .bino-waits').length === 3`)
+	time.Sleep(500 * time.Millisecond)
+	checkText(ctx, t, "message on paper", notPrintedJS, strings.Replace(missingPagesEN, "2", "3", 1))
+	if sheets := printedSheets(ctx, t); len(sheets) != 1 {
+		t.Errorf("the print has %d sheets, want 1", len(sheets))
+	}
+}
+
+// With the data by url a page is on paper when its data is there, also when the
+// first request fails and the engine asks again. The page in view does not wait for
+// the data of the others.
+func TestIntegration_ServePagedPrintLateData(t *testing.T) {
+	address := startServePaged(t, "[serve.args]\ndata-mode = \"url\"\n")
+	fluent, _ := a11yBrowser(t, address+"/", 1300)
+	onNewPage(fluent, t, viewJS("fluent"))
+	want, wantUS := fluentSheets(fluent, t, address+"/"), fluentSheets(fluent, t, address+"/?REGION=US")
+
+	// The data of the pages 2 and 3 comes when the test wants it.
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	onNewPage(ctx, t, `window.products = Promise.withResolvers();
+		window.fetch = (f => (url, ...rest) => (String(url).includes('products') ? products.promise : Promise.resolve()).then(() => f(url, ...rest)))(window.fetch);`)
+	reopen(ctx, t, address+"/")
+	waitTrue(ctx, t, serveReportJS+`(document.querySelector('.bino-current')).Texts.includes('Dec')`)
+	waitTrue(ctx, t, `!document.querySelector('.bino-paged > :not(.bino-current):empty')`)
+	time.Sleep(3 * time.Second) // more than the time in which a page gets quiet
+	checkText(ctx, t, "message while the data is on its way", notPrintedJS, strings.Replace(missingPagesEN, "2", "3", 1))
+	evalVoid(ctx, t, `products.resolve()`)
+	waitTrue(ctx, t, pagedReadyJS)
+	checkSheets(t, "data that comes late", printedSheets(ctx, t), want, 1, 2, 3)
+
+	// The first request for each dataset fails, and the second one takes a while.
+	evalVoid(ctx, t, `(f => {
+		const asked = new Set();
+		window.fetch = async (url, ...rest) => {
+			if (!String(url).includes('/data/')) return f(url, ...rest);
+			if (!asked.has(String(url))) {
+				asked.add(String(url));
+				return new Response('', {status: 503});
+			}
+			await new Promise(r => setTimeout(r, 1500));
+			return f(url, ...rest);
+		};
+	})(window.fetch);`+pickJS("REGION", "US"))
+	waitTrue(ctx, t, `location.search === '?REGION=US' && `+pagedReadyJS)
+	checkSheets(t, "data after an error", printedSheets(ctx, t), wantUS, 1, 2, 3)
 }
 
 // Why the paged view hides a page with visibility and its full size: with display
