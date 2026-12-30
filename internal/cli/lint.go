@@ -395,6 +395,15 @@ func liveArtefactFindings(ctx context.Context, docs []config.Document, provider 
 	var findings []lint.Finding
 	for _, live := range liveArtefacts {
 		findings = append(findings, undeclaredParamFindings(ctx, live, docs, provider)...)
+		// An error: the text of a missing environment variable can be a part of the YAML.
+		if misplaced, err := misplacedLists(ctx, live, docs, provider); err == nil {
+			for _, m := range misplaced {
+				f := finding(config.Document{File: m.File, Position: m.Position},
+					fmt.Errorf("%s %q %s. Route %q of LiveReportArtefact %q declares it with multiple. %s", m.Kind, m.Doc, m.problem(), m.route, live.Document.Name, misplacedListHint))
+				f.Path = m.Path
+				findings = append(findings, f)
+			}
+		}
 		if config.LiveCheckNeedsServer(live.Document) {
 			continue
 		}

@@ -48,6 +48,36 @@ type QueryValues struct {
 	// RangeEnds are the options.max of the number_range parameters, by NAME_max.
 	// They count when nothing else has a value.
 	RangeEnds map[string]string
+	// Lists is set to find the places that do not take a list, see ListCheck.
+	Lists *ListCheck
+}
+
+// ListCheck collects the places that do not take a list of values. With it in
+// QueryValues, Fill and ExpandDocument do not refuse a value: the place stays
+// empty, so the rest of the documents is read too.
+type ListCheck struct{ Places []ListPlace }
+
+// ListPlace is a field of a document that does not take a list of values.
+type ListPlace struct {
+	File, Kind, Doc string
+	Position        int
+	Path            string // of the field, like spec.query
+	Name            string // the reference, see QueryValues
+	IsSQL           bool   // a query or a filter, it takes a list in another form
+}
+
+func (c *ListCheck) add(doc Document, refused []usedValue) {
+	docName, _, _ := strings.Cut(doc.Name, "#") // the values of its params follow the name of a page
+	for _, r := range refused {
+		_, isQuery := queryPlaces[r.at]
+		place := ListPlace{
+			File: doc.File, Kind: doc.Kind, Doc: docName, Position: doc.Position,
+			Path: r.path, Name: r.name, IsSQL: isQuery && r.at != placePRQL,
+		}
+		if !slices.Contains(c.Places, place) {
+			c.Places = append(c.Places, place)
+		}
+	}
 }
 
 // RefusedValueError reports request values that their place in a manifest
@@ -193,7 +223,7 @@ type documentRequest struct {
 	tree     map[string]any
 	values   QueryValues
 	artefact *spec.ConstraintContext // see filler
-	refused  []string                // values that the document does not take, an error when it is drawn
+	refused  []usedValue             // values that the document does not take, an error when it is drawn
 }
 
 // NewRequestTemplates parses the manifests of docs, the startup load, again
@@ -457,24 +487,26 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 
 	docs := make([]Document, 0, len(t.docs))
 	constraintCtx := t.constraintContext(kind, name, values, validator)
-	var refused, used []string
+	var refused, used []usedValue
 	for i := range t.docs {
 		f := &filler{values: values, artefact: constraintCtx}
 		if doc := t.docs[i].doc; doc.Kind == "LiveReportArtefact" && (doc.Kind != kind || doc.Name != name) {
 			f.values.Sent = nil // the route does not read its labels
 		}
 		doc, err := t.fillDocument(&t.docs[i], f, validator)
+		docs = append(docs, doc)
+		if values.Lists != nil {
+			values.Lists.add(doc, f.refused)
+			continue
+		}
 		if err != nil && len(f.refused) == 0 {
 			return nil, err
 		}
 		refused = append(refused, f.refused...)
-		for _, u := range f.used {
-			used = append(used, u.name)
-		}
-		docs = append(docs, doc)
+		used = append(used, f.used...)
 	}
 	if len(refused) > 0 {
-		return nil, refusedValues(refused)
+		return nil, refusedValues(namesOf(refused))
 	}
 
 	docs, err := MaterializeInlineDefinitions(docs)
@@ -483,7 +515,7 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 	}
 	if err != nil {
 		if len(used) > 0 { // the author's values passed at startup
-			return nil, refusedValues(used)
+			return nil, refusedValues(namesOf(used))
 		}
 		return nil, err
 	}
@@ -860,20 +892,29 @@ type filler struct {
 	// also when the document is not drawn: its metadata and its inline datasets.
 	always bool
 
-	refused       []string
+	refused       []usedValue
 	refusedAlways bool // one of refused is in such a part
 	used          []usedValue
 }
 
-// usedValue notes where a request value went.
+// usedValue notes where a request value went, or where it was refused.
 type usedValue struct {
 	path, name string
+	at         place
 	always     bool
+}
+
+func namesOf(values []usedValue) []string {
+	names := make([]string, len(values))
+	for i, v := range values {
+		names[i] = v.name
+	}
+	return names
 }
 
 func (f *filler) refuse(values ...usedValue) {
 	for _, v := range values {
-		f.refused = append(f.refused, v.name)
+		f.refused = append(f.refused, v)
 		f.refusedAlways = f.refusedAlways || f.always || v.always
 	}
 }
@@ -895,10 +936,14 @@ func (f *filler) refuseFor(err error) {
 	var used []usedValue
 	if errors.As(err, &schemaErr) {
 		for _, issue := range schemaErr.Errors {
-			used = append(used, f.usedAt(issue.Field)...)
+			for _, u := range f.usedAt(issue.Field) {
+				if f.values.Lists == nil || u.path == issue.Field { // the issue can be about the other values
+					used = append(used, u)
+				}
+			}
 		}
 	}
-	if len(used) == 0 {
+	if len(used) == 0 && f.values.Lists == nil {
 		used = f.usedAt("")
 	}
 	f.refuse(used...)
@@ -918,7 +963,7 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 		_, isPage := v["page"]
 		for key, child := range v {
 			below := strings.TrimPrefix(path+"."+key, ".")
-			filledKey := f.key(key, at)
+			filledKey := f.key(key, at, below)
 			switch {
 			case key == "params" && (isRef || isPage) && (at.at == placeComponent || at.at == placeAuthor),
 				key == "default" && at.at == placeParams:
@@ -998,11 +1043,11 @@ func (f *filler) expandParams(s string) string {
 }
 
 // key fills a mapping key. A request value cannot be one.
-func (f *filler) key(key string, at specPlace) string {
+func (f *filler) key(key string, at specPlace, path string) string {
 	key = f.expandParams(strings.TrimLeft(key, plainScalar+flowScalar)) // an alias has the prefix of its anchor
 	return replaceReferences(key, func(ref reference, _ string) string {
 		if v := f.values.resolve(ref); v.sent && at.at != placeAuthor {
-			f.refuse(usedValue{name: ref.name})
+			f.refuse(usedValue{path: path, name: ref.name, at: placeName})
 		}
 		return f.values.resolveAuthor(ref).Text
 	})
@@ -1029,14 +1074,14 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 		v := f.values.resolve(ref)
 		if v.sent {
-			sent = append(sent, usedValue{path: path, name: ref.name, always: f.always})
+			sent = append(sent, usedValue{path: path, name: ref.name, at: at, always: f.always})
 		}
 		return v
 	}
 	template := text
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
-		f.refuse(usedValue{name: name})
+		f.refuse(usedValue{path: path, name: name, at: at})
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
@@ -1195,7 +1240,11 @@ func (d Document) RefusedValues() error {
 	if d.request == nil || len(d.request.refused) == 0 {
 		return nil
 	}
-	return refusedValues(d.request.refused)
+	if lists := d.request.values.Lists; lists != nil {
+		lists.add(d, d.request.refused)
+		return nil
+	}
+	return refusedValues(namesOf(d.request.refused))
 }
 
 // ExpandDocument returns the raw content of doc with its params expanded, and
@@ -1220,8 +1269,10 @@ func ExpandDocument(doc Document, refParams map[string]string) (raw json.RawMess
 		return unescapeJSON(value), ok
 	}}
 	raw, err = json.Marshal(f.fill(doc.request.tree, documentPlace(doc.Kind, nil), ""))
-	if len(f.refused) > 0 {
-		return nil, nil, refusedValues(f.refused)
+	if values.Lists != nil {
+		values.Lists.add(doc, f.refused)
+	} else if len(f.refused) > 0 {
+		return nil, nil, refusedValues(namesOf(f.refused))
 	}
 	if err != nil {
 		return nil, nil, err
