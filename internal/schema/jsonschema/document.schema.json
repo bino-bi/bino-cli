@@ -1805,6 +1805,17 @@
           "default": "sidebar",
           "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left."
         },
+        "view": {
+          "type": "string",
+          "enum": ["fluent", "paged"],
+          "default": "fluent",
+          "description": "How a report with more than one page starts. 'fluent' has all pages below each other, 'paged' has one page at a time and buttons to turn it."
+        },
+        "viewSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the reader can change the view. The browser remembers the choice."
+        },
         "theme": {
           "$ref": "#/$defs/shellTheme",
           "description": "Colors of the menu, the filters and the area behind the report pages. The report pages keep their own colors."

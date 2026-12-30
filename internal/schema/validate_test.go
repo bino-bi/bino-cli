@@ -1403,7 +1403,11 @@ spec:
 
 func TestValidate_LiveReportArtefactShell(t *testing.T) {
 	for shell, valid := range map[string]bool{
-		"{}": true,
+		"{view: fluent}":                   true,
+		"{view: paged, viewSwitch: false}": true,
+		"{view: pages}":                    false,
+		"{viewSwitch: 'no'}":               false,
+		"{}":                               true,
 		"{layout: sidebar, header: '**A**', footer: 'B'}":                                         true,
 		"{theme: {accent: '#0B727e', background: '#ffffff', text: '#11161a', canvas: '#eef2f3'}}": true,
 		"{layout: topbar}":           false,

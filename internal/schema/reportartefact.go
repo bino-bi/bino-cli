@@ -73,6 +73,13 @@ type ShellSpec struct {
 	// Layout places the parts. "sidebar" is the default and the only value.
 	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
 
+	// View is how a report with more than one page starts: "fluent" (default)
+	// has all pages below each other, "paged" has one page at a time.
+	View string `yaml:"view,omitempty" json:"view,omitempty"`
+
+	// ViewSwitch lets the reader change the view. Defaults to true.
+	ViewSwitch *bool `yaml:"viewSwitch,omitempty" json:"viewSwitch,omitempty"`
+
 	// Theme has the colors of the shell. A report page never changes with it.
 	Theme *ShellTheme `yaml:"theme,omitempty" json:"theme,omitempty"`
 

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/spec"
@@ -146,6 +147,25 @@ func TestThemeStyle_ErrorColor(t *testing.T) {
 		}
 		if contrast := config.ContrastRatio(m[1], tt.theme.WithDefaults().Background); contrast < 4.5 {
 			t.Errorf("%+v: error color %s has a contrast of %.2f", tt.theme, m[1], contrast)
+		}
+	}
+}
+
+// The page data has the view and the switch also when the manifest does not.
+func TestBuildHTML_View(t *testing.T) {
+	for want, shell := range map[string]config.ShellSpec{
+		`"view":"fluent","viewSwitch":true`:  {},
+		`"view":"paged","viewSwitch":true`:   {View: "paged"},
+		`"view":"fluent","viewSwitch":false`: {ViewSwitch: new(false)},
+	} {
+		live := config.LiveArtefact{
+			Document: config.Document{Name: "sales"},
+			BasePath: "/dash",
+			Spec:     config.LiveReportArtefactSpec{Title: "Sales", Shell: shell, Routes: map[string]config.LiveRouteSpec{"/": {}}},
+		}
+		got := string(BuildHTML([]byte("<head></head>"), nil, live, "/", config.LiveRouteSpec{}, "", nil, DatasetOptions{}, time.Now(), "v0.50.2"))
+		if !strings.Contains(got, want) || !strings.Contains(got, `{"id":"sales/dash",`) {
+			t.Errorf("no %s in the page:\n%s", want, got)
 		}
 	}
 }
