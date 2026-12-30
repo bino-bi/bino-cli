@@ -223,6 +223,7 @@ func TestFillQuery_List(t *testing.T) {
 		{"WHERE in a subquery of a PIVOT", langDuckDB, "PIVOT (SELECT * FROM t WHERE region IN ('${X}')) ON year USING sum(a)", accepted},
 		{"WHERE after a PIVOT", langDuckDB, "SELECT * FROM t PIVOT (sum(a) FOR year IN (2024, 2025)) WHERE region IN ('${X}')", accepted},
 		{"PostgreSQL", langPostgres, "SELECT 1 FROM t WHERE region IN ('${X}') AND a::text IN ('${X}')", accepted},
+		{"negative numbers", langDuckDB, "SELECT 1 FROM t WHERE a IN (-1, 5, -2.5, '${X}', -3)", accepted},
 		{"MySQL", langMySQL, "SELECT 1 FROM t WHERE region IN ('${X}') # it's", accepted},
 		{"MySQL, a comment in the brackets", langMySQL, "SELECT 1 FROM t WHERE region IN ('${X}' # )\n)", accepted},
 		{"filter", langAlaSQL, "region IN ('${X}') AND year = 2024", accepted},
@@ -245,6 +246,10 @@ func TestFillQuery_List(t *testing.T) {
 		{"concat", langDuckDB, "SELECT '${X}' || 'a'", refused},
 		{"concat in front", langDuckDB, "SELECT 1 FROM t WHERE region IN ('x' || '${X}')", refused},
 		{"concat in front, after an item", langDuckDB, "SELECT 1 FROM t WHERE region IN ('a', 'x' || '${X}', 'b')", refused},
+		{"number and operator in front", langDuckDB, "SELECT 1 FROM t WHERE region IN (1 - 2, '${X}')", refused},
+		{"minus in front", langDuckDB, "SELECT 1 FROM t WHERE region IN (-'${X}')", refused},
+		{"minus in front of another string", langDuckDB, "SELECT 1 FROM t WHERE region IN (-'a', '${X}')", refused},
+		{"negative number and no comma", langDuckDB, "SELECT 1 FROM t WHERE region IN (-1 '${X}')", refused},
 		{"concat behind", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}' || 'x')", refused},
 		{"cast behind", langDuckDB, "SELECT 1 FROM t WHERE region IN ('${X}'::VARCHAR)", refused},
 		{"two strings", langDuckDB, "SELECT 1 FROM t WHERE region IN ('a'\n'${X}')", refused},
@@ -329,7 +334,10 @@ func TestFillQuery_ListWithOthers(t *testing.T) {
 		"X":      {QueryValue: QueryValue{Text: "a, b", List: []string{"a", "b"}}, sent: true, found: true},
 		"FREE":   {QueryValue: QueryValue{Text: "it's"}, sent: true, found: true},
 		"YEAR":   {QueryValue: QueryValue{Text: "2024", Limited: true}, sent: true, found: true},
+		"MINUS":  {QueryValue: QueryValue{Text: "-2"}, sent: true, found: true},
+		"EMPTY":  {sent: true, found: true},
 		"AUTHOR": {QueryValue: QueryValue{Text: "'c', 'd'"}, found: true},
+		"NONE":   {},
 	}
 	tests := []struct {
 		name, text, want string
@@ -338,14 +346,23 @@ func TestFillQuery_ListWithOthers(t *testing.T) {
 		{"number in the list", "SELECT 1 WHERE r IN (${YEAR}, '${X}')", "SELECT 1 WHERE r IN (2024, 'a','b')"},
 		{"text of the author in the list", "SELECT 1 WHERE r IN (${AUTHOR}, '${X}')", "SELECT 1 WHERE r IN ('c', 'd', 'a','b')"},
 		{"free value behind the list", "SELECT 1 WHERE r IN ('${X}') AND s = '${FREE}'", "SELECT 1 WHERE r IN ('a','b') AND s = 'it''s'"},
+		{"negative number in the list", "SELECT 1 WHERE r IN (${MINUS}, '${X}')", "SELECT 1 WHERE r IN (-2, 'a','b')"},
 		{"two references in a string", "SELECT 1 WHERE r IN ('${X}${YEAR}')", ""},
+		{"empty reference in front", "SELECT 1 WHERE r IN ('${EMPTY}${X}')", ""},
+		{"empty reference behind", "SELECT 1 WHERE r IN ('${X}${EMPTY}')", ""},
+		{"empty reference of the author in front", "SELECT 1 WHERE r IN ('${NONE}${X}')", ""},
+		{"empty reference of the author behind", "SELECT 1 WHERE r IN ('${X}${NONE}')", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text := markReferences(tt.text, map[string]struct{}{"X": {}, "FREE": {}, "YEAR": {}, "AUTHOR": {}}, nil)
+			names := make(map[string]struct{})
+			for name := range values {
+				names[name] = struct{}{}
+			}
+			text := markReferences(tt.text, names, nil)
 			got, refused := fillQuery(text, langDuckDB, func(ref reference) resolvedValue { return values[ref.name] })
 			if tt.want == "" {
-				if !slices.Equal(refused, []string{"X"}) {
+				if !slices.Equal(slices.Compact(refused), []string{"X"}) {
 					t.Errorf("got %q, refused %v, want X refused", got, refused)
 				}
 				return

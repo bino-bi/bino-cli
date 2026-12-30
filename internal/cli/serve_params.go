@@ -20,6 +20,7 @@ const undeclaredParamHint = "Add the name to the queryParams of the route (NAME_
 // for serve and for lint.
 const misplacedListHint = "A query or a filter takes them in one form only, WHERE region IN ('${NAME}'): the string has only the reference in it and " +
 	"stands directly in the brackets of an IN that compares a column. PRQL and a query that sets a _spec_*_filter column do not take them. " +
+	"In the params of a page or a component write only the reference, NAME: \"${NAME}\". " +
 	"Fields that only show a text get the values with a comma between them, all other fields take one value"
 
 // checkServeParams reports the ${NAME} references that never get a value, and
@@ -93,13 +94,19 @@ type misplacedList struct {
 }
 
 func (m misplacedList) problem() string {
+	written := "${" + m.Name + "}"
+	uses := "uses " + written
+	if m.Param != "" && m.Param != m.Name {
+		written = "${" + m.Param + "}"
+		uses = fmt.Sprintf("uses %s, which has the values of ${%s},", written, m.Name)
+	}
 	switch {
 	case m.isDefault:
-		return fmt.Sprintf("uses ${%s} in %s, which does not take a character in its default", m.Name, m.Path)
+		return fmt.Sprintf("%s in %s, which does not take a character in its default", uses, m.Path)
 	case m.IsSQL:
-		return fmt.Sprintf("uses ${%s} in %s, write IN ('${%s}')", m.Name, m.Path, m.Name)
+		return fmt.Sprintf("%s in %s, write IN ('%s')", uses, m.Path, written)
 	default:
-		return fmt.Sprintf("uses ${%s} in %s, which takes one value only", m.Name, m.Path)
+		return fmt.Sprintf("%s in %s, which takes one value only", uses, m.Path)
 	}
 }
 
@@ -116,12 +123,12 @@ func misplacedLists(ctx context.Context, live config.LiveArtefact, docs []config
 	for _, path := range slices.Sorted(maps.Keys(live.Spec.Routes)) {
 		request := &serveRequest{cfg: cfg, templates: templates, routePath: path, routeSpec: live.Spec.Routes[path]}
 		values := serve.ValidateAndMergeQueryParams(request.routeSpec, nil).Values
-		for _, name := range request.routeSpec.GetRequiredQueryParams() {
-			values.Defaults[name] = ""
-		}
 		test := values
 		test.Sent = make(map[string]config.QueryValue)
 		for _, p := range request.routeSpec.QueryParams {
+			if p.Required() {
+				values.Defaults[p.Name] = exampleValue(p)
+			}
 			if !p.Multiple {
 				continue
 			}
@@ -141,6 +148,23 @@ func misplacedLists(ctx context.Context, live config.LiveArtefact, docs []config
 		}
 	}
 	return misplaced, nil
+}
+
+// exampleValue is a value that a request can send for p. It is empty for a free
+// text and for a date, which stand next to a list only in quotes. It goes into
+// a query as it is, so an option with a quote is no example.
+func exampleValue(p config.LiveQueryParamSpec) string {
+	if p.Options != nil {
+		for _, item := range p.Options.Items {
+			if !strings.ContainsAny(item.Value, `'\`) {
+				return item.Value
+			}
+		}
+	}
+	if p.Type == "number" || p.Type == "number_range" {
+		return "1"
+	}
+	return ""
 }
 
 // listPlaces returns the fields on the route that do not take the lists in values.

@@ -63,6 +63,7 @@ type ListPlace struct {
 	Position        int
 	Path            string // of the field, like spec.query
 	Name            string // the reference, see QueryValues
+	Param           string // the param of the document that has the list, when the field has ${Param} and not ${Name}
 	IsSQL           bool   // a query or a filter, it takes a list in another form
 }
 
@@ -72,7 +73,7 @@ func (c *ListCheck) add(doc Document, refused []usedValue) {
 		_, isQuery := queryPlaces[r.at]
 		place := ListPlace{
 			File: doc.File, Kind: doc.Kind, Doc: docName, Position: doc.Position,
-			Path: r.path, Name: r.name, IsSQL: isQuery && r.at != placePRQL,
+			Path: r.path, Name: r.name, Param: r.param, IsSQL: isQuery && r.at != placePRQL,
 		}
 		if !slices.Contains(c.Places, place) {
 			c.Places = append(c.Places, place)
@@ -900,6 +901,7 @@ type filler struct {
 // usedValue notes where a request value went, or where it was refused.
 type usedValue struct {
 	path, name string
+	param      string // see ListPlace
 	at         place
 	always     bool
 }
@@ -1034,6 +1036,27 @@ func (f *filler) keep(node any) any {
 	})
 }
 
+// paramWith returns the param in s, a text before expandParams, that has the
+// value of the query parameter name, or "" when s has its reference.
+func (f *filler) paramWith(s, name string) string {
+	has := func(s string) (found bool) {
+		replaceReferences(s, func(ref reference, raw string) string {
+			found = found || ref.name == name
+			return raw
+		})
+		return found
+	}
+	if f.params == nil || has(s) {
+		return ""
+	}
+	for _, m := range VarRefs(s) {
+		if value, _ := f.params(s[m[2]:m[3]]); has(value) {
+			return s[m[2]:m[3]]
+		}
+	}
+	return ""
+}
+
 func (f *filler) expandParams(s string) string {
 	if f.params == nil || !strings.Contains(s, "${") {
 		return s
@@ -1044,10 +1067,10 @@ func (f *filler) expandParams(s string) string {
 
 // key fills a mapping key. A request value cannot be one.
 func (f *filler) key(key string, at specPlace, path string) string {
-	key = f.expandParams(strings.TrimLeft(key, plainScalar+flowScalar)) // an alias has the prefix of its anchor
-	return replaceReferences(key, func(ref reference, _ string) string {
+	written := strings.TrimLeft(key, plainScalar+flowScalar) // an alias has the prefix of its anchor
+	return replaceReferences(f.expandParams(written), func(ref reference, _ string) string {
 		if v := f.values.resolve(ref); v.sent && at.at != placeAuthor {
-			f.refuse(usedValue{path: path, name: ref.name, at: placeName})
+			f.refuse(usedValue{path: path, name: ref.name, param: f.paramWith(written, ref.name), at: placeName})
 		}
 		return f.values.resolveAuthor(ref).Text
 	})
@@ -1062,6 +1085,7 @@ func (f *filler) scalar(s string, at place, path string) any {
 	isFlow, isPlain := strings.HasPrefix(s, flowScalar), strings.HasPrefix(s, plainScalar)
 	// A scalar with a param of the document was a string before the param was in.
 	isString := !isFlow && !isPlain || strings.Contains(text, "${") && len(VarRefs(text)) > 0
+	written := text
 	text = f.expandParams(text)
 	if !strings.Contains(text, markerStart) {
 		return text
@@ -1081,7 +1105,7 @@ func (f *filler) scalar(s string, at place, path string) any {
 	template := text
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
-		f.refuse(usedValue{path: path, name: name, at: at})
+		f.refuse(usedValue{path: path, name: name, param: f.paramWith(written, name), at: at})
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.

@@ -63,6 +63,16 @@ const (
 // the free ones and last the lists: each step reads the text with the values of
 // the step before. A free value in it is a number or stays inside its string.
 func fillQuery(text string, lang queryLang, resolve func(reference) resolvedValue) (filled string, refused []string) {
+	// Also a value that is empty now must not stand next to a list in its string.
+	for _, m := range markerPattern.FindAllStringIndex(text, -1) {
+		isWhole := strings.HasSuffix(text[:m[0]], "'") && strings.HasPrefix(text[m[1]:], "'")
+		replaceReferences(text[m[0]:m[1]], func(ref reference, raw string) string {
+			if !isWhole && resolve(ref).List != nil {
+				refused = append(refused, ref.name)
+			}
+			return raw
+		})
+	}
 	var sent []string
 	text = replaceReferences(text, func(ref reference, raw string) string {
 		v := resolve(ref)
@@ -340,7 +350,8 @@ func (l *queryLexer) next() {
 		if f := l.frame(); c == ',' && f.clause == clauseOn {
 			f.clause = clauseTable
 		}
-		if c == ',' && list == listNext {
+		isSign := c == '-' && len(rest) > 1 && rest[1] >= '0' && rest[1] <= '9'
+		if c == ',' && list == listNext || isSign && list == listItem {
 			l.frame().list = listItem
 		}
 		l.opaque = l.opaque || c == '#' && l.lang == langAlaSQL

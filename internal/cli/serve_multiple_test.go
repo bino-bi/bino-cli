@@ -37,6 +37,7 @@ func TestMultiple_Misplaced(t *testing.T) {
 	}
 	throughRef := rows + page(`    - {kind: Table, ref: filtered, params: {RULE: "${NOTE}"}}`)
 
+	const writeTitle, writeRule = "write IN ('${TITLE}')", "write IN ('${RULE}')"
 	type misplaced struct{ name, entry, manifests, doc, path, hint string }
 	sql := func(query string) misplaced {
 		return misplaced{query, "main", serveValueQuery(query), `DataSet "rows"`, "spec.query", write}
@@ -55,10 +56,10 @@ func TestMultiple_Misplaced(t *testing.T) {
 		{"name of a DataSet", "main", rows + page("    - {kind: Table, spec: {dataset: \"${NOTE:rows}\"}}"), `LayoutPage "main"`, "spec.children.0.spec.dataset", one},
 
 		{"page with a param of the name", "main", withParams(table(`filter: "region = '${NOTE}'"`), "[{name: NOTE}]"), `LayoutPage "main"`, "spec.children.0.spec.filter", write},
-		{"page with params", `{page: main, params: {TITLE: "${NOTE}"}}`, withParams(table(`filter: "region = '${TITLE}'"`), "[{name: TITLE}]"), `LayoutPage "main"`, "spec.children.0.spec.filter", write},
-		{"params with more text", `{page: main, params: {TITLE: "x-${NOTE}"}}`, withParams(table(`filter: "region IN ('${TITLE}')"`), "[{name: TITLE}]"), `LayoutPage "main"`, "spec.children.0.spec.filter", write},
-		{"ref with params", "main", throughRef + filtered("[{name: RULE}]", "region = '${RULE}'"), `Table "filtered"`, "spec.filter", write},
-		{"default of a param", "main", rows + page("    - {kind: Table, ref: filtered}") + filtered(`[{name: RULE, default: "${NOTE}"}]`, "region = '${RULE}'"), `Table "filtered"`, "spec.filter", write},
+		{"page with params", `{page: main, params: {TITLE: "${NOTE}"}}`, withParams(table(`filter: "region = '${TITLE}'"`), "[{name: TITLE}]"), `LayoutPage "main"`, "spec.children.0.spec.filter", writeTitle},
+		{"params with more text", `{page: main, params: {TITLE: "x-${NOTE}"}}`, withParams(table(`filter: "region IN ('${TITLE}')"`), "[{name: TITLE}]"), `LayoutPage "main"`, "spec.children.0.spec.filter", writeTitle},
+		{"ref with params", "main", throughRef + filtered("[{name: RULE}]", "region = '${RULE}'"), `Table "filtered"`, "spec.filter", writeRule},
+		{"default of a param", "main", rows + page("    - {kind: Table, ref: filtered}") + filtered(`[{name: RULE, default: "${NOTE}"}]`, "region = '${RULE}'"), `Table "filtered"`, "spec.filter", writeRule},
 		{"document with params of its own", "main", rows + page("    - {kind: Table, ref: filtered}") + filtered("[{name: RULE, default: x}]", "region = '${NOTE}' OR region = '${RULE}'"), `Table "filtered"`, "spec.filter", write},
 
 		where("region = '${NOTE}'"),
@@ -69,6 +70,8 @@ func TestMultiple_Misplaced(t *testing.T) {
 		where(`region IN ("${NOTE}")`),
 		where("region IN ('x${NOTE}')"),
 		where("region IN ('${NOTE}${NOTE}')"),
+		where("region IN ('${PRE}${NOTE}')"),
+		where("region IN ('${NOTE}${PRE}')"),
 		where("region IN ('x' || '${NOTE}')"),
 		where("region IN ('${NOTE}' || 'x')"),
 		where("region IN ('${NOTE}'::VARCHAR)"),
@@ -95,8 +98,11 @@ func TestMultiple_Misplaced(t *testing.T) {
 			if tt.name == "page with a param of the name" {
 				routes = []string{"/pages"} // a ReportArtefact does not give it the query parameter
 			}
-			workdir := writeServeValueProject(t, multipleParam("optional: true, "), tt.entry, tt.manifests+regionsDoc)
+			workdir := writeServeValueProject(t, "[{name: PRE, optional: true}, "+multipleParam("optional: true, ")[1:], tt.entry, tt.manifests+regionsDoc)
 			problem := "uses ${NOTE} in " + tt.path + ", "
+			if _, param, ok := strings.Cut(strings.TrimSuffix(tt.hint, "')"), "'"); ok && param != "${NOTE}" {
+				problem = "uses " + param + ", which has the values of ${NOTE}, in " + tt.path + ", "
+			}
 			err := startError(t, workdir)
 			if err == nil {
 				t.Fatal("the start has no error")
@@ -335,6 +341,41 @@ func TestServeStart_MultipleDefault(t *testing.T) {
 	err := startError(t, writeServeValueProject(t, param, "main", filter))
 	if err == nil || strings.Count(err.Error(), `LayoutPage "main" (`) != 2 || !strings.Contains(err.Error(), "uses ${NOTE} in spec.children.0.spec.filter, which does not take a character in its default") {
 		t.Errorf("filter: error = %v", err)
+	}
+}
+
+// TestServe_MultipleWithRequired has a required parameter next to a list. The
+// start takes what the requests take.
+func TestServe_MultipleWithRequired(t *testing.T) {
+	unsetServeValueEnv(t)
+	for _, tt := range []struct {
+		param, condition string
+		query            url.Values
+		want             []string // regions, nil when the list is refused
+	}{
+		{"{name: N, type: number}", "amount IN (${N}, '${NOTE}')", url.Values{"N": {"2"}, "NOTE": {"5"}}, []string{"Nord", "EU"}},
+		{"{name: N, type: number}", "amount IN (${N}, '${NOTE}')", url.Values{"N": {"-2"}, "NOTE": {"5"}}, []string{"EU"}},
+		{"{name: N, type: number_range}", "amount IN (${N}, '${NOTE}')", url.Values{"N": {"2"}, "NOTE": {"5"}}, []string{"Nord", "EU"}},
+		{"{name: N, type: select, options: {items: [{value: IN}, {value: NOT IN}]}}", "region ${N} ('${NOTE}')", url.Values{"N": {"NOT IN"}, "NOTE": {"EU"}}, []string{"O'Brien", "Nord"}},
+		{`{name: N, type: select, options: {items: [{value: "O'Brien"}, {value: Nord}]}}`, "region = '${N}' AND amount IN ('${NOTE}')", url.Values{"N": {"O'Brien"}, "NOTE": {"1", "2"}}, []string{"O'Brien"}},
+		{`{name: N, type: select, options: {items: [{value: "O'Brien"}]}}`, "region = '${N}' AND amount IN ('${NOTE}')", url.Values{"N": {"O'Brien"}, "NOTE": {"1", "2"}}, []string{"O'Brien"}},
+		{"{name: N}", "region IN ('${N}', '${NOTE}')", url.Values{"N": {"Nord"}, "NOTE": {"EU"}}, []string{"Nord", "EU"}},
+		{"{name: N}", "region IN ('${N}${NOTE}')", url.Values{"N": {"x"}, "NOTE": {"EU"}}, nil},
+		{"{name: N, type: number}", "region IN ('a'${N}, '${NOTE}')", url.Values{"N": {"2"}, "NOTE": {"EU"}}, nil},
+	} {
+		workdir := writeServeValueProject(t, "["+tt.param+", "+multipleParam("")[1:], "main",
+			serveValueQuery("SELECT * FROM sales WHERE "+tt.condition)+regionsDoc)
+		if err := startError(t, workdir); (err == nil) != (tt.want != nil) {
+			t.Errorf("%s: start error %v", tt.condition, err)
+		}
+		server := newServeTestServer(t, workdir)
+		for _, route := range serveValueRoutes {
+			if tt.want != nil {
+				wantRegions(t, server.page(t, route, tt.query), tt.want...)
+			} else if form, _ := server.get(t, route, tt.query); form != "NOTE" {
+				t.Errorf("%s: the form asks for %q, want NOTE", tt.condition, form)
+			}
+		}
 	}
 }
 
