@@ -303,7 +303,7 @@ class BinoServeShell extends LitElement {
   // load goes back to.
   _pageIsShown() {
     this._shownURL = addressURL();
-    this._shownKey = window.navigation?.currentEntry.key;
+    this._shownEntry = history.state;
     this._controlPanel.updateConfig({
       routes: routes,
       queryParams: queryParams,
@@ -506,7 +506,7 @@ class BinoServeShell extends LitElement {
       this._showMissingParamsMessage();
     }
     if (push) {
-      history.pushState(null, '', url);
+      history.pushState(history.state + 1, '', url);
     }
     // Not before pushState: the entry of the old page would get this title.
     document.title = page.title;
@@ -724,12 +724,11 @@ class BinoServeShell extends LitElement {
   _cancelLoad() {
     this._giveUp();
     if (this._shownURL === addressURL()) return;
-    var key = this._shownKey;
-    var entry = window.navigation?.entries().find(function(entry) { return entry.key === key; });
-    if (entry) {
-      history.go(entry.index - window.navigation.currentEntry.index);
-    } else {
-      history.replaceState(null, '', this._shownURL);
+    var steps = this._shownEntry - history.state;
+    if (steps) {
+      history.go(steps);
+    } else { // an entry without a number, that the script of an older version made
+      history.replaceState(history.state, '', this._shownURL);
     }
   }
 
@@ -739,7 +738,9 @@ class BinoServeShell extends LitElement {
       return;
     }
     // Another #place of this page, or the way back from a page that still loads.
-    this._shownKey = window.navigation?.currentEntry.key;
+    // The browser makes the entry of a #place, so it has no number yet.
+    if (history.state === null) history.replaceState(this._shownEntry + 1, '');
+    this._shownEntry = history.state;
     if (this._load?.isBack) this._giveUp();
   }
 
@@ -782,6 +783,7 @@ window.addEventListener('popstate', function() {
 });
 
 // Start with the address that the server knows. An error page keeps the address of the visitor.
+// The state of an entry is its number in the history, so that a failed Back finds the way back.
 if (!config.error) {
-  history.replaceState(null, '', currentURL + window.location.hash);
+  history.replaceState(history.state || 0, '', currentURL + window.location.hash);
 }

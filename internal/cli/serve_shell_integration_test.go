@@ -239,18 +239,29 @@ func TestIntegration_ServeShellFailedBackKeepsPage(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
 }
 
-// A browser without the Navigation API gets the address back, but not the place
-// in the history.
+// A failed Back also keeps the history in a browser without the Navigation API.
 func TestIntegration_ServeShellFailedBackOldBrowser(t *testing.T) {
 	ctx, _, fail, done := serveShell(t)
 	defer done()
-	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
+	shows := func(name string) {
+		t.Helper()
+		waitShell(ctx, t, func(s shellState) bool { return s.Path == "/"+name && s.Report == name+" "+shellText })
+	}
+	shows("a")
 	evalVoid(ctx, t, `void Object.defineProperty(window, 'navigation', {value: undefined})`)
 	navigate(ctx, t, "/b")
-	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
-	fail.Store("/a")
+	shows("b")
+	navigate(ctx, t, "/c")
+	shows("c")
+	fail.Store("/b")
 	evalVoid(ctx, t, `history.back()`)
-	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && s.Path == "/b" && s.Report == "b "+shellText })
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	shows("c")
+	fail.Store("")
+	for _, step := range []struct{ do, name string }{{"back", "b"}, {"back", "a"}, {"forward", "b"}, {"forward", "c"}} {
+		evalVoid(ctx, t, `history.`+step.do+`()`)
+		shows(step.name)
+	}
 }
 
 // A click that fails while Back loads leaves the page that is there too.

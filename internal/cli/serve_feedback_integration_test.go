@@ -194,6 +194,31 @@ func TestIntegration_ServeShellFocus(t *testing.T) {
 	focusIs("after a load that worked", apply)
 }
 
+// A proxy can show the pages in a sandbox. There they have no origin.
+func TestIntegration_ServeShellSandbox(t *testing.T) {
+	srv, _, _ := serveTallPages(t)
+	sandbox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "X-Requested-With")
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(sandbox.Close)
+	ctx, _ := a11yBrowser(t, sandbox.URL+"/a", 1300)
+	if got := evalJS[string](ctx, t, `window.origin`); got != "null" {
+		t.Fatalf("the page has the origin %q, want none", got)
+	}
+	shows := func(path, report string) {
+		t.Helper()
+		waitTrue(ctx, t, `location.pathname === '`+path+`' && document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r')?.textContent === '`+report+`'`)
+	}
+	shows("/a", "Page A EU")
+	navigate(ctx, t, "/b")
+	shows("/b", "Page B EU")
+	evalVoid(ctx, t, `history.back()`)
+	shows("/a", "Page A EU")
+}
+
 // Other values keep the place in the report. Another page starts at the top, and
 // so do Back and Forward.
 func TestIntegration_ServeShellScroll(t *testing.T) {
