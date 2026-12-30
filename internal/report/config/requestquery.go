@@ -34,6 +34,11 @@ var (
 	// specFilterPattern matches a column that sets the filter of a component.
 	specFilterPattern = regexp.MustCompile(`_spec_\w+_filter`)
 
+	// refusedInPattern matches values that the browser does not take as they are
+	// in the IN of a filter, refusedListPattern those of a list.
+	refusedInPattern   = regexp.MustCompile(`["\n\r\x{2028}\x{2029}]`)
+	refusedListPattern = regexp.MustCompile(`["\n\r\x{2028}\x{2029}]|^ |,([^ ]|$)`)
+
 	// dollarQuotePattern matches the start of a $tag$...$tag$ string,
 	// dollarReferencePattern a tag that a value would be part of.
 	dollarQuotePattern     = regexp.MustCompile(`^\$(?:[A-Za-z_\x{80}-\x{FDCF}\x{FDF0}-\x{10FFFF}][0-9A-Za-z_\x{80}-\x{FDCF}\x{FDF0}-\x{10FFFF}]*)?\$`)
@@ -44,11 +49,12 @@ var (
 type spot int
 
 const (
-	spotOther    spot = iota // no string: only a number or a limited value
-	spotUnclear              // inside '...' that is query text itself or is not understood: the same, but no quote
-	spotLiteral              // inside '...'
-	spotName                 // inside a string that is a path or a name
-	spotListItem             // the whole text of a '...' in the brackets of a plain IN: as spotLiteral, and the only one for a list
+	spotOther      spot = iota // no string: only a number or a limited value
+	spotUnclear                // inside '...' that is query text itself or is not understood: the same, but no quote
+	spotLiteral                // inside '...'
+	spotName                   // inside a string that is a path or a name
+	spotInFilterIn             // inside '...' in the IN of a filter: as spotLiteral, but see refusedInPattern
+	spotListItem               // the whole text of a '...' in the brackets of a plain IN: as spotLiteral, and the only one for a list
 )
 
 // fillQuery puts values into query text and returns the names of the request
@@ -115,7 +121,7 @@ func queryValueText(v QueryValue, lang queryLang, at spot) (string, bool) {
 		items := make([]string, len(v.List))
 		for i, text := range v.List {
 			item, ok := queryValueText(QueryValue{Text: text, Limited: v.Limited}, lang, spotLiteral)
-			if at != spotListItem || !ok {
+			if at != spotListItem || !ok || lang == langAlaSQL && refusedListPattern.MatchString(text) {
 				return "", false
 			}
 			items[i] = item
@@ -132,6 +138,8 @@ func queryValueText(v QueryValue, lang queryLang, at spot) (string, bool) {
 		return v.Text, !strings.ContainsAny(v.Text, `'"\|`)
 	case lang != langDuckDB && strings.Contains(v.Text, `\`):
 		// \' does not end a string in MySQL and in the browser.
+		return "", false
+	case lang == langAlaSQL && at >= spotInFilterIn && !v.Limited && refusedInPattern.MatchString(v.Text):
 		return "", false
 	default:
 		return strings.ReplaceAll(v.Text, "'", "''"), true
@@ -185,6 +193,7 @@ type queryFrame struct {
 	// noTest is set where an IN does not compare a value: the one of a PIVOT
 	// and of COLUMNS picks columns, the one of POSITION searches in a text.
 	noTest bool
+	strict bool // in an IN, in {...} or behind an @ of a filter, see spotInFilterIn
 }
 
 type tokenKind int
@@ -335,6 +344,7 @@ func (l *queryLexer) next() {
 			l.frame().list = listItem
 		}
 		l.opaque = l.opaque || c == '#' && l.lang == langAlaSQL
+		l.frame().strict = l.frame().strict || c == '@' && l.lang == langAlaSQL
 		l.emit(l.pos+1, spotOther)
 	}
 	l.prev = tokenOther
@@ -471,6 +481,7 @@ func (l *queryLexer) open(isList bool) {
 	if inner.clause == clauseOn {
 		inner.clause = clauseExpr
 	}
+	inner.strict = inner.strict || l.lang == langAlaSQL && (l.text[l.pos] == '{' || l.prev == tokenWord && l.words[0] == "IN")
 	if l.prev == tokenWord {
 		inner.opaque = inner.opaque || runsText(l.words[0])
 		inner.noTest = inner.noTest || l.words[0] == "POSITION" || l.words[0] == "COLUMNS"
@@ -535,6 +546,8 @@ func (l *queryLexer) literal(rest string, list listState) {
 		at = spotName
 	case list == listItem && isMarker(rest[1:end-1]) && l.endsItem(l.pos+end):
 		at = spotListItem
+	case f.strict:
+		at = spotInFilterIn
 	default:
 	}
 	if list == listItem {

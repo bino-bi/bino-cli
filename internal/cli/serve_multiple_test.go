@@ -303,6 +303,26 @@ func TestServeRoutes_MultipleRefused(t *testing.T) {
 	}
 }
 
+// TestServeRoutes_MultipleFilter has values that the filter of a component does
+// not take in an IN, from a parameter with multiple and from one without.
+func TestServeRoutes_MultipleFilter(t *testing.T) {
+	unsetServeValueEnv(t)
+	params := "[{name: PRE, optional: true}, " + multipleParam("optional: true, ")[1:]
+	server := newServeTestServer(t, writeServeValueProject(t, params, "main", regionsDoc+serveValueDoc("DataSet", "rows", "  source: sales")+
+		serveValueDoc("LayoutPage", "main", "  children: [{kind: Table, spec: {dataset: rows, filter: \"region IN ('${NOTE}') OR region IN ('${PRE}')\"}}]")))
+	for _, route := range serveValueRoutes {
+		want := "region IN ('O''Brien','Smith, John') OR region IN ('Bolts,Nuts')"
+		if got := server.page(t, route, url.Values{"NOTE": {"Smith, John", "O'Brien"}, "PRE": {"Bolts,Nuts"}}); !strings.Contains(got, want) {
+			t.Errorf("route %s: missing %s in:\n%s", route, want, got)
+		}
+		for _, tt := range []struct{ name, value string }{{"NOTE", `19" Monitor`}, {"NOTE", "a\nb"}, {"NOTE", "Bolts,Nuts"}, {"PRE", `19" Monitor`}} {
+			if form, _ := server.get(t, route, url.Values{tt.name: {tt.value}}); form != tt.name {
+				t.Errorf("route %s with %q: the form asks for %q, want %s", route, tt.value, form, tt.name)
+			}
+		}
+	}
+}
+
 // TestServeStart_MultipleDefault has a default with a backslash, which a query
 // of DuckDB takes and a filter does not.
 func TestServeStart_MultipleDefault(t *testing.T) {

@@ -371,6 +371,71 @@ func TestFillQuery_ListWithBackslash(t *testing.T) {
 	}
 }
 
+// The IN of a filter refuses values that the browser does not take as they are.
+// The query of a DataSet takes all of them.
+func TestFillQuery_FilterIn(t *testing.T) {
+	fill := func(text string, lang queryLang, value QueryValue) (string, bool) {
+		got, refused := fillQuery(markReferences(text, map[string]struct{}{"X": {}}, nil), lang, func(reference) resolvedValue {
+			return resolvedValue{QueryValue: value, sent: true, found: true}
+		})
+		return got, len(refused) == 0
+	}
+	for _, tt := range []struct {
+		value        string
+		list, single bool // a filter takes it
+	}{
+		{"O'Brien", true, true},
+		{"", true, true},
+		{"Smith, John", true, true},
+		{"a  b", true, true},
+		{"Bolts,Nuts", false, true},
+		{"Bolts, Nuts,", false, true},
+		{" Nuts", false, true},
+		{`19" Monitor`, false, false},
+		{"a\nb", false, false},
+		{"a\rb", false, false},
+		{"a\u2028b", false, false},
+		{`a\b`, false, false},
+	} {
+		for _, text := range []string{"region IN ('${X}')", "region NOT IN ('x', '${X}')", "('' IN ('${X}') OR region IN ('${X}'))"} {
+			for _, limited := range []bool{false, true} {
+				list := []string{"5", tt.value}
+				if got, ok := fill(text, langAlaSQL, ListValue(list, limited)); ok != tt.list {
+					t.Errorf("%s with the list %q, limited %v: got %q, want it accepted: %v", text, list, limited, got, tt.list)
+				}
+				if _, ok := fill("SELECT 1 WHERE "+text, langDuckDB, ListValue(list, limited)); !ok {
+					t.Errorf("%s with the list %q, limited %v: refused in DuckDB", text, list, limited)
+				}
+			}
+			if got, ok := fill(text, langAlaSQL, QueryValue{Text: tt.value}); ok != tt.single {
+				t.Errorf("%s with %q: got %q, want it accepted: %v", text, tt.value, got, tt.single)
+			}
+		}
+	}
+
+	// The other places take one value as before.
+	quote := QueryValue{Text: `19" Monitor`}
+	for text, want := range map[string]bool{
+		"region = '${X}'":                        true,
+		"region LIKE '%${X}%'":                   true,
+		"region IN ('a') AND region = '${X}'":    true,
+		"lower(region) = lower('${X}')":          true,
+		"region IN ('a', 'x${X}')":               false,
+		"region in/**/(lower('a'), '${X}')":      false,
+		"region IN (('${X}'))":                   false,
+		"region = {name: '${X}'}":                false,
+		"region = @'${X}'":                       false,
+		"region IN ('a') AND region <> ('${X}')": true,
+	} {
+		if got, ok := fill(text, langAlaSQL, quote); ok != want {
+			t.Errorf("%s: got %q, want it accepted: %v", text, got, want)
+		}
+	}
+	if got, ok := fill("region IN ('${X}')", langAlaSQL, QueryValue{Text: quote.Text, Limited: true}); !ok {
+		t.Errorf("a static option is refused: %q", got)
+	}
+}
+
 // TestQueryValueText_List checks that a list has one spot only.
 func TestQueryValueText_List(t *testing.T) {
 	value := QueryValue{Text: "5, 6", List: []string{"5", "6"}, Limited: true}
