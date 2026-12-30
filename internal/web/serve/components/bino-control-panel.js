@@ -10,6 +10,9 @@ class BinoControlPanel extends LitElement {
     missingParams: { type: Array },
     invalidParams: { type: Array },
     currentPath: { type: String, attribute: 'current-path' },
+    // The query with the values of the fields. While a page loads it is the query
+    // of that page.
+    query: { type: String },
     readAt: { type: String },
     mode: { type: String, reflect: true },
     open: { type: Boolean, reflect: true },
@@ -356,8 +359,7 @@ class BinoControlPanel extends LitElement {
     this._serverMissing = new Set();
     // Values by field name that are edited but not applied yet. The URL does not have them.
     this._edits = new Map();
-    // The query of the page that is shown. Back changes the address before its page is loaded.
-    this._query = '';
+    this.query = '';
   }
 
   // inert must be gone before focusFirst moves focus in.
@@ -387,7 +389,7 @@ class BinoControlPanel extends LitElement {
     if (config.currentPath !== undefined) this.currentPath = config.currentPath;
     this.readAt = config.readAt || '';
     this._edits = new Map();
-    this._query = window.location.search;
+    if (config.query !== undefined) this.query = config.query;
     // The value of a half typed number or date is '', so live() does not see it.
     this.renderRoot.querySelectorAll('.param-input').forEach(function(input) {
       if (input.validity.badInput) input.value = '';
@@ -406,7 +408,7 @@ class BinoControlPanel extends LitElement {
     // Hide the panel when there is nothing to show
     this.hidden = !hasRoutes && !hasParams;
 
-    var urlParams = new URLSearchParams(this._query);
+    var urlParams = new URLSearchParams(this.query);
 
     return html`
       ${this.readAt ? html`<p class="read-at">Data read on <time datetime=${this.readAt}>${new Date(this.readAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</time></p>` : ''}

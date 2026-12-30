@@ -37,7 +37,31 @@ bn-context {
   width: 100%;
   margin: 0 auto;
   padding: var(--bino-space-lg);
+}
+/* The old report while a page with other values loads. Its numbers stay readable. */
+bn-context.bino-pale {
+  opacity: 0.6;
   transition: opacity var(--bino-transition-fast);
+}
+/* The next report until its swap, and the old one while it fades out above the
+   new one. Without a height they do not make the page longer. serve-app.js gives
+   one to the old one. */
+bn-context.bino-next,
+bn-context.bino-old {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+bn-context.bino-old {
+  transition: opacity var(--bino-transition-fast);
+}
+bn-context.bino-next > *,
+bn-context.bino-old > * {
+  flex-shrink: 0;
 }
 /* Fit-to-width: serve-app.js sets --bino-fit-* inline per page. transform
    doesn't shrink the layout box, so negative margins reclaim the excess. */
@@ -141,6 +165,11 @@ bn-layout-page {
   bn-context {
     padding: 0 !important;
     gap: 0 !important;
+    opacity: 1 !important;
+  }
+  bn-context.bino-next,
+  bn-context.bino-old {
+    display: none;
   }
   bn-layout-page {
     zoom: var(--bino-print-zoom);

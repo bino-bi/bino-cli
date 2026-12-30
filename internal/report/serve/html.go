@@ -13,20 +13,22 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/render"
+	"bino.bi/bino/internal/web"
 )
 
 // BuildHTML combines frame and context HTML with seamless navigation support.
 // Instead of replacing the placeholder, it keeps the loading state and embeds context
 // as data to be injected after the template engine is ready.
-// readAt is when the data of the page was read.
-func BuildHTML(frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, datasetOptions DatasetOptions, readAt time.Time) []byte {
+// readAt is when the data of the page was read. engineVersion is the template
+// engine version of the project.
+func BuildHTML(frameHTML, contextHTML []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery string, datasetOptions DatasetOptions, readAt time.Time, engineVersion string) []byte {
 	frameStr := string(frameHTML)
 
 	// Encode context HTML as base64 for safe embedding
 	contextBase64 := base64.StdEncoding.EncodeToString(contextHTML)
 
 	// Inject the navigation script and embedded context before </head>
-	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil, nil, PageError{}, readAt)
+	return injectScript([]byte(frameStr), liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, nil, nil, PageError{}, readAt, engineVersion)
 }
 
 // BuildMissingParamsHTML generates a full HTML page with sidebar showing error indicators
@@ -46,7 +48,7 @@ func BuildMissingParamsHTML(liveArtefact config.LiveArtefact, currentPath string
 
 	// Apply serve styles to the frame HTML first, then inject script
 	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
-	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet, invalidParams, PageError{}, time.Time{})
+	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingSet, invalidParams, PageError{}, time.Time{}, engineVersion)
 }
 
 // PageError is what a page shows when it has no report.
@@ -64,7 +66,7 @@ func BuildErrorHTML(liveArtefact config.LiveArtefact, currentPath string, routeS
 	}
 	liveArtefact.Spec.PWA = nil // its tags have relative addresses, at an unknown path they lead to more unknown paths
 	frameHTML := WithStyles([]byte(buildMissingParamsFrameHTML(engineVersion)))
-	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, "", options, nil, nil, pageError, time.Time{})
+	return injectScript(frameHTML, liveArtefact, currentPath, routeSpec, rawQuery, "", options, nil, nil, pageError, time.Time{}, engineVersion)
 }
 
 // buildMissingParamsFrameHTML generates a minimal HTML frame for the missing params page and the error pages.
@@ -87,9 +89,9 @@ func buildMissingParamsFrameHTML(engineVersion string) string {
 
 // injectScript adds the navigation script and embedded context before </head>.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time) []byte {
+func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time, engineVersion string) []byte {
 	htmlStr := render.AddBasePathToHTML(liveArtefact.BasePath, string(htmlBytes))
-	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, invalidParams, pageError, readAt)
+	script := buildScript(liveArtefact, currentPath, routeSpec, rawQuery, contextBase64, datasetOptions, missingParams, invalidParams, pageError, readAt, engineVersion)
 
 	headClose := strings.Index(htmlStr, "</head>")
 	if headClose == -1 {
@@ -193,7 +195,7 @@ func buildQueryParamsJSON(routeSpec config.LiveRouteSpec, datasetOptions Dataset
 
 // buildScript generates an inline config script and a reference to the external serve runtime.
 // If missingParams is non-nil, it indicates which parameters are missing and should be highlighted with errors.
-func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time) string {
+func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec config.LiveRouteSpec, rawQuery, contextBase64 string, datasetOptions DatasetOptions, missingParams map[string]struct{}, invalidParams []InvalidParam, pageError PageError, readAt time.Time, engineVersion string) string {
 	routesJSON := buildRoutesJSON(liveArtefact)
 	missingParamsJSON := buildMissingParamsJSON(missingParams)
 	queryParamsJSON := buildQueryParamsJSON(routeSpec, datasetOptions)
@@ -208,6 +210,9 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	// Build the config object as JSON. The contextBase64 field is emitted
 	// separately (not via json.Marshal) because it can be very large and
 	// we want to avoid double-escaping.
+	// A tab that is open during an update reads these fields with the script of
+	// the older version. So a field keeps its name and type, and new data gets a
+	// new name.
 	type serveConfig struct {
 		Routes        json.RawMessage `json:"routes"`
 		QueryParams   json.RawMessage `json:"queryParams"`
@@ -217,6 +222,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		CurrentPath   string          `json:"currentPath"`
 		CurrentURL    string          `json:"currentURL"`
 		ReadAt        time.Time       `json:"readAt,omitzero"`
+		Version       string          `json:"version"`
 	}
 	cfg := serveConfig{
 		Routes:        routesJSON,
@@ -227,6 +233,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		CurrentPath:   currentPath,
 		CurrentURL:    currentURL,
 		ReadAt:        readAt.UTC().Truncate(time.Millisecond), // JavaScript knows no shorter time
+		Version:       serviceWorkerVersion(engineVersion),
 	}
 	cfgJSON, _ := json.Marshal(cfg) //nolint:errcheck // plain string struct cannot fail to marshal
 
@@ -241,7 +248,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	sb.WriteString(contextBase64)
 	sb.WriteString(`"};</script>`)
 	sb.WriteString("\n")
-	sb.WriteString(`<script type="module" src="` + liveArtefact.BasePath + `/__bino/static/serve.js"></script>`)
+	sb.WriteString(`<script type="module" src="` + liveArtefact.BasePath + `/__bino/static/serve.js` + web.VersionQuery() + `"></script>`)
 	return sb.String()
 }
 
@@ -256,11 +263,12 @@ func WithStyles(frameHTML []byte) []byte {
 		return frameHTML
 	}
 
+	version := web.VersionQuery()
 	styleBlock := []byte(`
-<link id="bn-serve-style" rel="stylesheet" href="/__bino/shared/tokens.css">
-<link rel="stylesheet" href="/__bino/shared/fonts.css">
-<link rel="stylesheet" href="/__bino/serve/serve.css">
-<link rel="icon" type="image/png" href="/__bino/assets/favicon.png">
+<link id="bn-serve-style" rel="stylesheet" href="/__bino/shared/tokens.css` + version + `">
+<link rel="stylesheet" href="/__bino/shared/fonts.css` + version + `">
+<link rel="stylesheet" href="/__bino/serve/serve.css` + version + `">
+<link rel="icon" type="image/png" href="/__bino/assets/favicon.png` + version + `">
 `)
 
 	// Find </head> and inject styles before it

@@ -595,9 +595,9 @@ LiveReportArtefact applications include built-in navigation. When navigating bet
 
 1. The browser URL updates via History API.
 2. Only the report content is fetched and swapped.
-3. Assets (CSS, fonts, scripts) are not reloaded.
+3. Assets (CSS, fonts, scripts) are not reloaded, except after an update of `bino serve`.
 
-This provides a smooth single-page application experience while maintaining proper URL routing.
+The old report stays until the new one is complete. See [From one page to the next](/cli/serve/#from-one-page-to-the-next) for what the reader sees while a page loads, and when it cannot be loaded.
 
 ## Parameterized LayoutPages in routes
 

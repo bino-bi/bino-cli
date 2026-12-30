@@ -377,7 +377,7 @@ func (r *serveRequest) handle(ctx context.Context, cacheKey func(params map[stri
 	if err != nil {
 		return nil, "", err
 	}
-	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options, entry.readAt), serveContentType, nil
+	return serve.BuildHTML(entry.frameHTML, entry.contextHTML, cfg.LiveArtefact, r.routePath, r.routeSpec, reqInfo.RawQuery, entry.options, entry.readAt, cfg.EngineVersion), serveContentType, nil
 }
 
 // load returns the select options for the values of a request, and the page

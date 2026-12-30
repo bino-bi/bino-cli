@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/web"
 )
 
 // With a base path the web app has absolute addresses. They are the same on
@@ -44,13 +45,14 @@ func TestPagesWithBasePath(t *testing.T) {
 		`<link rel="apple-touch-icon" href="/dash/assets/files/app-icon">`,
 		`navigator.serviceWorker.register('/dash/sw.js')`,
 	}
+	version := web.AssetsVersion()
 	for _, tt := range []struct {
 		name, page string
 		want       []string
 	}{
-		{"report", string(BuildHTML(frame, nil, live, "/sales", route, "REGION=US", DatasetOptions{}, time.Time{})),
+		{"report", string(BuildHTML(frame, nil, live, "/sales", route, "REGION=US", DatasetOptions{}, time.Time{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/sales","currentURL":"/dash/sales?REGION=US"`)},
-		{"root", string(BuildHTML(frame, nil, live, "/", route, "", DatasetOptions{}, time.Time{})),
+		{"root", string(BuildHTML(frame, nil, live, "/", route, "", DatasetOptions{}, time.Time{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/","currentURL":"/dash/"`)},
 		{"form", string(BuildMissingParamsHTML(live, "/sales", route, "x=1", []string{"REGION"}, nil, DatasetOptions{}, "v1.2.3")),
 			append(pwa, `"currentPath":"/dash/sales","currentURL":"/dash/sales?x=1"`)},
@@ -60,11 +62,12 @@ func TestPagesWithBasePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, want := range append(tt.want,
 				`/dash/cdn/bn-template-engine/v1.2.3/bn-template-engine.esm.js`,
-				`<link id="bn-serve-style" rel="stylesheet" href="/dash/__bino/shared/tokens.css">`,
-				`<link rel="stylesheet" href="/dash/__bino/shared/fonts.css">`,
-				`<link rel="stylesheet" href="/dash/__bino/serve/serve.css">`,
-				`<link rel="icon" type="image/png" href="/dash/__bino/assets/favicon.png">`,
-				`<script type="module" src="/dash/__bino/static/serve.js">`,
+				`<link id="bn-serve-style" rel="stylesheet" href="/dash/__bino/shared/tokens.css?v=`+version+`">`,
+				`<link rel="stylesheet" href="/dash/__bino/shared/fonts.css?v=`+version+`">`,
+				`<link rel="stylesheet" href="/dash/__bino/serve/serve.css?v=`+version+`">`,
+				`<link rel="icon" type="image/png" href="/dash/__bino/assets/favicon.png?v=`+version+`">`,
+				`<script type="module" src="/dash/__bino/static/serve.js?v=`+version+`">`,
+				`"version":"v1.2.3+`+version+`"`,
 				`"routes":{"/dash/":"Home","/dash/sales":"Sales"}`,
 			) {
 				if !strings.Contains(tt.page, want) {

@@ -31,7 +31,7 @@ var serveProxyAnswers = map[string]struct {
 	"/soon":   {http.StatusServiceUnavailable, "1", 1},
 	"/closed": {http.StatusServiceUnavailable, "1", 0},
 	"/later":  {http.StatusServiceUnavailable, "120", 1},
-	"/limit":  {http.StatusTooManyRequests, "1", 1},
+	"/limit":  {http.StatusTooManyRequests, "20", 1},
 }
 
 // serveFailingPages serves /home, /form and /broken as bino serve does, and the
@@ -97,7 +97,7 @@ func serveFailingPages(t *testing.T) (srv *httptest.Server, asked func(path stri
 				return
 			}
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, route.Title, got.Params["REGION"])
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, cats, time.Time{}, ""))
 		})
 	}
 	srv = httptest.NewServer(mux)
@@ -185,23 +185,38 @@ const (
 	serveUnknownText = "Page not found / There is no page at this address. Choose a page in the menu. / Error ID: 1a2b3c4d. Please add it when you report this problem."
 )
 
-// A failed page and an unknown one are pages with an address, a title and the
-// menu.
+// serveLoadErrorText is the message above a page that stays because the next one
+// could not be loaded.
+func serveLoadErrorText(reason string) string {
+	return "The page could not be loaded / " + reason + " / The page below has not changed."
+}
+
+// A click on a page that fails, or on an unknown one, leaves the page that is
+// there, with its address, title and entry in the menu.
 func TestIntegration_ServeShellErrorPage(t *testing.T) {
 	srv, _ := serveFailingPages(t)
+	const id = " / Error ID: 1a2b3c4d. Please add it when you report this problem."
+	broken := serveLoadErrorText("Something went wrong on the server. Try again later." + id)
+	unknown := serveLoadErrorText("There is no page at this address. Choose a page in the menu." + id)
 	ctx := openServePage(t, srv.URL+"/home")
+	active := func(title string) {
+		t.Helper()
+		waitTrue(ctx, t, panelJS+`.shadowRoot.querySelector('.active a').textContent === '`+title+`'`)
+	}
 	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
 	clickRoute(ctx, t, "Broken")
-	waitPage(ctx, t, "/broken", "Broken | App", serveBrokenText, "")
-	waitTrue(ctx, t, panelJS+`.shadowRoot.querySelector('.active a').textContent === 'Broken' && !!`+panelJS+`.shadowRoot.querySelector('#param-FILE')`)
-	clickRoute(ctx, t, "Home")
-	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
+	waitPage(ctx, t, "/home", "Home | App", broken, "Home ")
+	active("Home")
 	navigate(ctx, t, "/unknown")
-	waitPage(ctx, t, "/unknown", "Page not found | App", serveUnknownText, "")
+	waitPage(ctx, t, "/home", "Home | App", unknown, "Home ")
+	active("Home")
 	clickRoute(ctx, t, "Form")
 	waitPage(ctx, t, "/form", "Form | App", serveMissingText, "")
+	clickRoute(ctx, t, "Broken")
+	waitPage(ctx, t, "/form", "Form | App", broken+" / "+serveMissingText, "")
+	active("Form")
 	evalVoid(ctx, t, `history.back()`)
-	waitPage(ctx, t, "/unknown", "Page not found | App", serveUnknownText, "")
+	waitPage(ctx, t, "/home", "Home | App", "", "Home ")
 	if n := evalJS[int](ctx, t, `window.dialogs`); n != 0 {
 		t.Errorf("%d dialogs, want none", n)
 	}
@@ -224,16 +239,18 @@ func TestIntegration_ServeShellStartsWithErrorPage(t *testing.T) {
 	}
 }
 
-// The error page has no options of a DataSet. The panel keeps the ones it has,
-// so the reader can pick another value.
+// After a value that fails the panel shows the value of the report again. A first
+// page that fails has no options of a DataSet.
 func TestIntegration_ServeShellErrorPageOptions(t *testing.T) {
 	srv, _ := serveFailingPages(t)
 	const options = `[...` + panelJS + `.shadowRoot.querySelector('#param-CAT').options].map(o => (o.selected ? '*' : '') + o.textContent.trim()).join(', ')`
 	ctx := openServePage(t, srv.URL+"/broken?CAT=A")
 	waitTrue(ctx, t, options+` === '-- Select --, *Cat A, Cat B'`)
 	navigate(ctx, t, "/broken?CAT=B")
-	waitPage(ctx, t, "/broken?CAT=B", "Broken | App", serveBrokenText, "")
-	waitTrue(ctx, t, options+` === '-- Select --, Cat A, *Cat B'`)
+	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
+	waitPage(ctx, t, "/broken?CAT=A", "Broken | App",
+		serveLoadErrorText("Something went wrong on the server. Try again later. / Error ID: 1a2b3c4d. Please add it when you report this problem."), "Broken ")
+	waitTrue(ctx, t, options+` === '-- Select --, *Cat A, Cat B'`)
 
 	ctx = openServePage(t, srv.URL+"/broken?CAT=B")
 	waitPage(ctx, t, "/broken?CAT=B", "Broken | App", serveBrokenText, "")
@@ -262,7 +279,8 @@ func TestIntegration_ServeShellRangeFields(t *testing.T) {
 	}
 }
 
-// Back changes the address before the page loads.
+// Back changes the address before the page loads. When that fails the address
+// goes back to the page that is there.
 func TestIntegration_ServeShellFailedBack(t *testing.T) {
 	srv, _ := serveFailingPages(t)
 	ctx := openServePage(t, srv.URL+"/home")
@@ -272,8 +290,10 @@ func TestIntegration_ServeShellFailedBack(t *testing.T) {
 	srv.CloseClientConnections()
 	srv.Close()
 	evalVoid(ctx, t, `history.back()`)
-	waitPage(ctx, t, "/home", "The page could not be loaded",
-		"The page could not be loaded / The server did not answer. Try again, or reload this page.", "")
+	waitPage(ctx, t, "/form?REGION=EU", "Form | App", serveLoadErrorText("The server did not answer. Try again, or reload this page."), "Form EU")
+	if back, forward := evalJS[bool](ctx, t, `navigation.canGoBack`), evalJS[bool](ctx, t, `navigation.canGoForward`); !back || forward {
+		t.Errorf("can go back: %t, forward: %t, want the place in the history as before", back, forward)
+	}
 }
 
 // An answer that is no page of this report does not replace the page that is
@@ -282,24 +302,22 @@ func TestIntegration_ServeShellForeignAnswer(t *testing.T) {
 	srv, asked := serveFailingPages(t)
 	ctx := openServePage(t, srv.URL+"/form?REGION=EU")
 	waitPage(ctx, t, "/form?REGION=EU", "Form | App", "", "Form EU")
-	message := func(reason string) string {
-		return "The page could not be loaded / " + reason + " Try again, or reload this page. / The page below has not changed."
-	}
-	const http503 = "The server answered with HTTP 503."
+	const again = " Try again, or reload this page."
+	const http503 = "The server answered with HTTP 503." + again
 	for _, tt := range []struct { // each reason differs from the one before it
 		route, reason string
 		asked         int32
 	}{
-		{"/login", "The server answered with HTTP 401.", 1},
+		{"/login", "The server answered with HTTP 401." + again, 1},
 		{"/down", http503, 1},
-		{"/portal", "The answer is no page of this report.", 1},
+		{"/portal", "The answer is no page of this report." + again, 1},
 		{"/closed", http503, 2}, // Retry-After: one more request, not more
-		{"/cut", "The server did not answer.", 0},
+		{"/cut", "The server did not answer." + again, 0},
 		{"/later", http503, 1}, // two minutes are too long to wait
-		{"/limit", "The server answered with HTTP 429.", 1},
+		{"/limit", "Too many requests. Try again in 20 seconds.", 1},
 	} {
 		clickRoute(ctx, t, tt.route)
-		waitPage(ctx, t, "/form?REGION=EU", "Form | App", message(tt.reason), "Form EU")
+		waitPage(ctx, t, "/form?REGION=EU", "Form | App", serveLoadErrorText(tt.reason), "Form EU")
 		if n := asked(tt.route); tt.asked != 0 && n != tt.asked {
 			t.Errorf("%s: %d requests, want %d", tt.route, n, tt.asked)
 		}

@@ -9,8 +9,9 @@
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
  *
- * Invariant: content swaps replace the bn-context without firing the
- * ResizeObservers - every swap site in serve-app.js must call rebind().
+ * Invariant: a change of the report adds and removes a bn-context without
+ * firing the ResizeObservers - every such place in serve-app.js must call
+ * rebind(). Both reports are scaled while they are in the page together.
  */
 export function createFitScaler(outlet) {
   var pending = false;
@@ -29,8 +30,10 @@ export function createFitScaler(outlet) {
   }
 
   function apply() {
-    var ctx = document.querySelector('bn-context');
-    if (!ctx) return;
+    document.querySelectorAll('bn-context').forEach(scale);
+  }
+
+  function scale(ctx) {
     var cs = getComputedStyle(ctx);
     var avail = ctx.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     if (avail <= 0) return;
@@ -39,8 +42,7 @@ export function createFitScaler(outlet) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
-      var scale = Math.min(1, avail / pw);
-      page.style.setProperty('--bino-fit-scale', String(scale));
+      page.style.setProperty('--bino-fit-scale', String(Math.min(1, avail / pw)));
       page.style.setProperty('--bino-fit-w', pw + 'px');
       page.style.setProperty('--bino-fit-h', ph + 'px');
       // The paper has the size of the first page. A little less, so that rounding does not add a sheet.
@@ -61,7 +63,7 @@ export function createFitScaler(outlet) {
     document.querySelectorAll('bn-context > bn-layout-page').forEach(function(page) {
       pageObserver.observe(page);
     });
-    schedule();
+    apply(); // now, so that no frame shows the report in another size
   }
 
   return { rebind: rebind, schedule: schedule };

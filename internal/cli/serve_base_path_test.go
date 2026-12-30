@@ -23,6 +23,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/render"
 	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
 )
 
 // serveLinksManifests is an app that has every kind of address on its pages.
@@ -149,8 +150,8 @@ var (
 )
 
 // The pages of a server without a base path do not change. The golden files
-// have the report and its rows decoded, and fixed texts for the time, the ID
-// and the path of the project.
+// have the report and its rows decoded, and fixed texts for the time, the ID,
+// the path of the project and the version of the web files.
 func TestServeServer_GoldenPages(t *testing.T) {
 	workdir := writeServeLinksProject(t)
 	for _, tt := range []struct {
@@ -184,6 +185,7 @@ func TestServeServer_GoldenPages(t *testing.T) {
 			got = serveReadAtRe.ReplaceAllString(got, `"readAt":"TIME"`)
 			got = serveErrorIDRe.ReplaceAllString(got, `"id":"ID"`)
 			got = strings.ReplaceAll(got, workdir, "WORKDIR")
+			got = strings.ReplaceAll(got, web.AssetsVersion(), "ASSETS")
 			file := filepath.Join("testdata", "serve_pages", tt.name+".html")
 			if os.Getenv("BINO_UPDATE_GOLDEN") != "" {
 				if err := os.WriteFile(file, []byte(got), 0o644); err != nil {

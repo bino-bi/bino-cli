@@ -75,9 +75,15 @@ var mimeTypes = map[string]string{
 	".woff2": "font/woff2",
 }
 
+// VersionQuery is what an address of Handler needs so that browsers keep the
+// file. It is a query and not a folder, because a proxy can let only known
+// folders through.
+func VersionQuery() string { return "?v=" + AssetsVersion() }
+
 // Handler returns an http.Handler that serves embedded web assets under the
-// given prefix (e.g. "/__bino/"). All responses include Cache-Control: no-cache
-// since this is a development tool where caching is counterproductive.
+// given prefix (e.g. "/__bino/"). An address with the version of the assets can
+// be kept forever. Any other one is asked for again each time: preview has no
+// version in its addresses, so a new build is picked up at once.
 func Handler(prefix string) http.Handler {
 	if !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
@@ -102,9 +108,11 @@ func Handler(prefix string) http.Handler {
 			w.Header().Set("Content-Type", ct)
 		}
 
-		// Development tool: disable caching so edits during goreleaser --snapshot
-		// iterations are picked up immediately after rebuild.
-		w.Header().Set("Cache-Control", "no-cache")
+		cacheControl := "no-cache"
+		if r.URL.Query().Get("v") == AssetsVersion() {
+			cacheControl = "public, max-age=31536000, immutable"
+		}
+		w.Header().Set("Cache-Control", cacheControl)
 
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(data) //nolint:gosec // G705: serving embedded static assets, not user content

@@ -93,7 +93,7 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			}
 			report := strings.ReplaceAll(got.Params["REGION"]+got.Params["YEAR"]+got.Params["NOTE"], "\x00", "+")
 			contextHTML := `<bn-context><p id="r">` + html.EscapeString(report) + `</p></bn-context>`
-			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, options, time.Time{}))
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, options, time.Time{}, ""))
 		})
 	}
 	return httptest.NewServer(mux)
@@ -223,15 +223,31 @@ func TestIntegration_ControlPanelSelect(t *testing.T) {
 			{menu("Other"), "/other", "A", "A"},
 			{holdLoad + back, "/a?REGION=US", "A", "A (loading)"},
 			{set("REGION", "B"), "/a?REGION=US", "A", "B (loading)"},
-			{`failLoad();`, "/a?REGION=US", "", "B"},
-			{redraw, "/a?REGION=US", "", "B"},
+			{`failLoad();`, "/other", "A", "B"},
+			{redraw, "/other", "A", "B"},
 			{apply, "/other?REGION=B", "B", "B"},
+			{back, "/other", "A", "A"},
+			{back, "/a?REGION=US", "US", "US"},
 		}},
 		{"apply after a failed back", "/a?REGION=US", []step{
 			{menu("Other"), "/other", "A", "A"},
 			{holdLoad + back, "/a?REGION=US", "A", "A (loading)"},
-			{`failLoad();`, "/a?REGION=US", "", "A"},
+			{`failLoad();`, "/other", "A", "A"},
 			{apply, "/other?REGION=A", "A", "A"},
+		}},
+		{"values that fail to load", "/range?FROM=300", []step{
+			{holdLoad + set("FROM", "500") + set("REGION", "US") + apply, "/range?FROM=300", "EU", "500 to 1000, 500, 1000, US (loading)"},
+			{`failLoad();`, "/range?FROM=300", "EU", "300 to 1000, 300, 1000, EU"},
+			{menu("A"), "/a", "EU", "EU"},
+			{holdLoad + back, "/range?FROM=300", "EU", "EU (loading)"},
+			{`failLoad();`, "/a", "EU", "EU"},
+		}},
+		{"back to other values", "/a?REGION=US", []step{
+			{set("REGION", "EU") + apply, "/a?REGION=EU", "EU", "EU"},
+			{holdLoad + back, "/a?REGION=US", "EU", "US (loading)"},
+			{`failLoad();`, "/a?REGION=EU", "EU", "EU"},
+			{holdLoad + back, "/a?REGION=US", "EU", "US (loading)"},
+			{forward, "/a?REGION=EU", "EU", "EU"},
 		}},
 		{"edited but not applied in every type of field", "/fields", []step{
 			{"", "/fields", "n0", "n0, 5, 2024-01-15, 2024-01-15T10:30, , "},

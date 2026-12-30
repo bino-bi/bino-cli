@@ -72,7 +72,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 			}
 			name := p[1:]
 			contextHTML := fmt.Sprintf(`<bn-context><p id="r">%s %s</p></bn-context>`, name, shellText)
-			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{}, shellReadAt[p])
+			page := serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, p, artefact.Spec.Routes[p], "", serve.DatasetOptions{}, shellReadAt[p], "")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(page)
 		})
@@ -178,8 +178,6 @@ func TestIntegration_ServeShellReadAt(t *testing.T) {
 	fail.Store("/c")
 	navigate(ctx, t, "/c")
 	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && readAt("4 Mar 2026")(s) })
-	evalVoid(ctx, t, `history.back()`)
-	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" && s.ReadAt == "" })
 }
 
 func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
@@ -212,7 +210,9 @@ func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
 	}
 }
 
-func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
+// A failed Back leaves the page that is there. The address and the place in the
+// history go back to it.
+func TestIntegration_ServeShellFailedBackKeepsPage(t *testing.T) {
 	ctx, _, fail, done := serveShell(t)
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
@@ -220,25 +220,51 @@ func TestIntegration_ServeShellFailedBackShowsError(t *testing.T) {
 	navigate(ctx, t, "/b")
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
 	fail.Store("/a")
-	if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](`history.back()`)); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		evalVoid(ctx, t, `document.querySelector('.bino-missing-params-banner')?.remove(); history.back()`)
+		waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+		s := waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" })
+		if s.Title != "B | App" || s.Report != "b "+shellText || !strings.HasPrefix(s.ReadAt, "Data read on 4 Mar 2026") {
+			t.Errorf("after a failed back: %+v, want the page /b", s)
+		}
 	}
-	s := waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
-	if s.Path != "/a" || s.Report != "" {
-		t.Errorf("after a failed back: %+v, want /a with an error and no report", s)
+	if n := evalJS[int](ctx, t, `document.querySelectorAll('.bino-missing-params-banner').length`); n != 1 {
+		t.Errorf("%d messages, want 1", n)
 	}
 
-	// There is no page that a second failure could leave as it was.
-	evalVoid(ctx, t, `document.querySelector('.bino-missing-params-banner').id = 'first'`)
-	navigate(ctx, t, "/a")
-	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner:not(#first)')`)
-	if s := readShell(ctx, t); strings.Contains(s.Error, "below") || evalJS[int](ctx, t, `document.querySelectorAll('.bino-missing-params-banner').length`) != 1 {
-		t.Errorf("after a second failure: %+v, want one message about no page below", s)
+	fail.Store("")
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Report == "a "+shellText && s.Error == "" })
+	evalVoid(ctx, t, `history.forward()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/b" && s.Report == "b "+shellText })
+}
+
+// A failed Back also keeps the history in a browser without the Navigation API.
+func TestIntegration_ServeShellFailedBackOldBrowser(t *testing.T) {
+	ctx, _, fail, done := serveShell(t)
+	defer done()
+	shows := func(name string) {
+		t.Helper()
+		waitShell(ctx, t, func(s shellState) bool { return s.Path == "/"+name && s.Report == name+" "+shellText })
+	}
+	shows("a")
+	evalVoid(ctx, t, `void Object.defineProperty(window, 'navigation', {value: undefined})`)
+	navigate(ctx, t, "/b")
+	shows("b")
+	navigate(ctx, t, "/c")
+	shows("c")
+	fail.Store("/b")
+	evalVoid(ctx, t, `history.back()`)
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	shows("c")
+	fail.Store("")
+	for _, step := range []struct{ do, name string }{{"back", "b"}, {"back", "a"}, {"forward", "b"}, {"forward", "c"}} {
+		evalVoid(ctx, t, `history.`+step.do+`()`)
+		shows(step.name)
 	}
 }
 
-// A failed click that replaced a pending back/forward load must not leave
-// the old report under the URL the browser already moved to.
+// A click that fails while Back loads leaves the page that is there too.
 func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
 	ctx, slow, fail, done := serveShell(t)
 	defer done()
@@ -255,8 +281,8 @@ func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
 	navigate(ctx, t, "/c")
 	time.Sleep(1500 * time.Millisecond)
 	s := readShell(ctx, t)
-	if s.Path != "/a" || s.Report != "" || s.Error == "" {
-		t.Errorf("after a failed click during back: %+v, want /a with an error and no report", s)
+	if s.Path != "/b" || s.Report != "b "+shellText || s.Error == "" {
+		t.Errorf("after a failed click during back: %+v, want the page /b with an error", s)
 	}
 }
 
@@ -303,12 +329,12 @@ func TestIntegration_ServeShellBackToHash(t *testing.T) {
 	reload()
 	shows("a", "#place")
 
-	// The page that a failed Back removed is loaded again.
+	// A failed load goes back to the entry that was shown, with its #place.
+	fail.Store("/b")
 	evalVoid(ctx, t, `history.forward()`)
-	shows("b", "")
-	fail.Store("/a")
-	evalVoid(ctx, t, `history.back()`)
-	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Error != "" })
+	waitShell(ctx, t, func(s shellState) bool { return s.Error != "" })
+	shows("a", "#place")
+	fail.Store("")
 	evalVoid(ctx, t, `history.forward()`)
 	shows("b", "")
 
