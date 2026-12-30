@@ -146,10 +146,14 @@ func TestIntegration_ServeBasePathBrowser(t *testing.T) {
 				root.querySelector('.apply-btn').click();
 			})()`)
 			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
+			// The address changes before the page is loaded.
+			const loadedJS = `!` + panelJS + `.shadowRoot.querySelector('.apply-btn').disabled`
 			evalVoid(ctx, t, `history.back()`)
 			waitPage(ctx, t, "/dash/regions", "Regions | Dash", "", "")
+			waitTrue(ctx, t, loadedJS)
 			evalVoid(ctx, t, `history.forward()`)
 			waitPage(ctx, t, "/dash/regions?REGION=US", "Regions | Dash", "", "")
+			waitTrue(ctx, t, loadedJS)
 
 			waitTrue(ctx, t, drawnJS)
 			evalVoid(ctx, t, `[...`+textJS+`.querySelectorAll('a')].find(a => a.textContent === 'Quarter').click()`)

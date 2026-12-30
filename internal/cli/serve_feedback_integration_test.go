@@ -1,0 +1,237 @@
+//go:build integration
+
+package cli
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/chromedp"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/internal/web"
+)
+
+// serveTallPages serves /a, /b and /form with two pages each. A request with
+// WAIT waits until the client stops it and is counted then. version is the
+// version of the engine.
+func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, stopped *atomic.Int32) {
+	t.Helper()
+	version, stopped = &atomic.Value{}, &atomic.Int32{}
+	version.Store("v1")
+	eu := "EU"
+	params := []config.LiveQueryParamSpec{
+		{Name: "REGION", Type: "select", Default: &eu, Options: &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "EU"}, {Value: "US"}}}},
+		{Name: "WAIT", Optional: true},
+	}
+	routes := map[string]config.LiveRouteSpec{
+		"/a": {Title: "Page A", QueryParams: params}, "/b": {Title: "Page B", QueryParams: params},
+		"/form": {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "NEEDED"}}},
+	}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: routes}}
+	mux := http.NewServeMux()
+	mux.Handle("/__bino/", web.Handler("/__bino/"))
+	for path, route := range routes {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			engine := version.Load().(string)
+			if r.URL.Query().Get("WAIT") != "" {
+				<-r.Context().Done()
+				stopped.Add(1)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			got := serve.ValidateAndMergeQueryParams(route, r.URL.Query())
+			if !got.IsValid() {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, got.MissingNames, got.Invalid, serve.DatasetOptions{}, engine))
+				return
+			}
+			contextHTML := fmt.Sprintf(`<bn-context><bn-layout-page style="display: block; width: 600px; height: 800px"><p id="r">%s %s</p></bn-layout-page>`+
+				`<bn-layout-page style="display: block; width: 500px; height: 700px">2</bn-layout-page></bn-context>`, route.Title, got.Params["REGION"])
+			_, _ = w.Write(serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(contextHTML), artefact, path, route, r.URL.RawQuery, serve.DatasetOptions{}, time.Time{}, engine))
+		})
+	}
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, version, stopped
+}
+
+const (
+	serveShellJS  = `document.querySelector('bino-serve-shell').shadowRoot`
+	serveOutletJS = serveShellJS + `.querySelector('#outlet')`
+)
+
+// openTallPage opens a page of serveTallPages and scrolls the report by 300 px.
+func openTallPage(ctx context.Context, t *testing.T, address string) {
+	t.Helper()
+	if err := chromedp.Do(ctx, chromedp.Navigate(address)); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(ctx, t, `!!document.querySelector('#r') && `+serveOutletJS+`.scrollHeight > 1500`)
+	evalVoid(ctx, t, serveOutletJS+`.scrollTop = 300`)
+}
+
+// What the reader sees while a page loads, with the time after the click.
+func TestIntegration_ServeShellFeedback(t *testing.T) {
+	srv, _, stopped := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	// Each fact is noted when it is true for the first time.
+	const watch = `(facts => {
+		const start = performance.now(), root = ` + serveShellJS + `, panel = ` + panelJS + `.shadowRoot;
+		const report = document.querySelector('bn-context'), loading = root.querySelector('#loading');
+		window.times = {};
+		window.watch = setInterval(() => {
+			const now = {
+				control: panel.querySelector('.active a').textContent + ' ' + panel.querySelector('#param-REGION').value,
+				line: root.querySelector('#progress')?.offsetHeight === 3,
+				pale: Number(getComputedStyle(report).opacity) < 0.9 && Number(getComputedStyle(report).opacity) > 0.5,
+				frame: root.querySelector('#frame').matches('.shown') && getComputedStyle(root.querySelector('#frame')).opacity === '1',
+				text: loading.querySelector('[role=status][aria-live=polite]').textContent.trim(),
+				cancel: !!loading.querySelector('button'),
+			};
+			for (const [fact, value] of Object.entries(facts)) if (now[fact] === value && !(fact in times)) times[fact] = performance.now() - start;
+		}, 5);
+	})`
+	type times struct{ Control, Line, Pale, Frame, Text, Cancel float64 }
+	for _, tt := range []struct {
+		name, to, facts string
+		pale, frame     bool
+	}{
+		{"filter", "/a?REGION=US&WAIT=1", `{control: 'Page A US', line: true, pale: true, frame: true, text: 'Loading Page A.', cancel: true}`, true, false},
+		{"route", "/b?WAIT=1", `{control: 'Page B EU', line: true, pale: true, frame: true, text: 'Loading Page B.', cancel: true}`, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			openTallPage(ctx, t, srv.URL+"/a")
+			page := evalJS[[]float64](ctx, t, `(b => [b.left, b.top + 300, b.width, b.height].map(Math.round))(document.querySelector('bn-layout-page').getBoundingClientRect())`)
+			evalVoid(ctx, t, watch+`(`+tt.facts+`); document.querySelector('bino-serve-shell')._navigateTo('`+tt.to+`')`)
+			waitTrue(ctx, t, `'cancel' in window.times`)
+			evalVoid(ctx, t, `clearInterval(window.watch)`)
+			got := evalJS[times](ctx, t, `({Control: times.control, Line: times.line, Pale: times.pale || 0, Frame: times.frame || 0, Text: times.text, Cancel: times.cancel})`)
+			inTime := func(what string, at, from, to float64) {
+				t.Helper()
+				if at < from || at > to {
+					t.Errorf("%s after %.0f ms, want %.0f to %.0f", what, at, from, to)
+				}
+			}
+			inTime("the control", got.Control, 0, got.Line)
+			inTime("the line", got.Line, 95, 1100)
+			inTime("the text", got.Text, 595, 1600)
+			inTime("Cancel", got.Cancel, 2995, 4000)
+			if (got.Pale > 0) != tt.pale || (got.Frame > 0) != tt.frame {
+				t.Errorf("pale after %.0f ms, empty page after %.0f ms, want pale %t, empty page %t", got.Pale, got.Frame, tt.pale, tt.frame)
+			}
+			if text := evalJS[string](ctx, t, serveShellJS+`.querySelector('#loading p').textContent`); text != "Loading "+map[bool]string{true: "Page A", false: "Page B"}[tt.pale]+". This takes longer than usual." {
+				t.Errorf("text after 3 s = %q", text)
+			}
+			if tt.frame {
+				frame := evalJS[[]float64](ctx, t, `(b => [b.left, b.top, b.width, b.height].map(Math.round))(`+serveShellJS+`.querySelector('#frame > div').getBoundingClientRect())`)
+				if fmt.Sprint(frame) != fmt.Sprint(page) {
+					t.Errorf("the empty page is at %v, want %v like the first page", frame, page)
+				}
+				if evalJS[string](ctx, t, serveShellJS+`.querySelector('#frame').textContent`) != "" || !evalJS[bool](ctx, t, serveOutletJS+`.inert`) {
+					t.Error("the empty page has a text or the report under it can be used")
+				}
+			}
+
+			before := stopped.Load()
+			evalVoid(ctx, t, serveShellJS+`.querySelector('#loading button').click()`)
+			waitTrue(ctx, t, `!`+panelJS+`.shadowRoot.querySelector('.apply-btn').disabled`)
+			state := evalJS[string](ctx, t, `[location.pathname + location.search, document.querySelector('#r').textContent, `+panelJS+`.shadowRoot.querySelector('.active a').textContent,
+				`+panelJS+`.shadowRoot.querySelector('#param-REGION').value, getComputedStyle(document.querySelector('bn-context')).opacity, `+serveOutletJS+`.scrollTop, `+serveOutletJS+`.inert,
+				!!`+serveShellJS+`.querySelector('#progress'), `+serveShellJS+`.querySelector('#loading').textContent.trim(), document.querySelectorAll('.bino-missing-params-banner').length].join(' | ')`)
+			if want := "/a | Page A EU | Page A | EU | 1 | 300 | false | false |  | 0"; state != want {
+				t.Errorf("after Cancel:\n%s\nwant\n%s", state, want)
+			}
+			for deadline := time.Now().Add(5 * time.Second); stopped.Load() == before; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the request to the server did not stop")
+				}
+			}
+		})
+	}
+}
+
+// Other values keep the place in the report. Another page starts at the top, and
+// so do Back and Forward.
+func TestIntegration_ServeShellScroll(t *testing.T) {
+	srv, _, _ := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	openTallPage(ctx, t, srv.URL+"/a")
+	for _, step := range []struct {
+		do, report string
+		scrollTop  int
+	}{
+		{`document.querySelector('bino-serve-shell')._navigateTo('/a?REGION=US')`, "Page A US", 300},
+		{`history.back()`, "Page A EU", 0},
+		{`history.forward()`, "Page A US", 0},
+		{`document.querySelector('bino-serve-shell')._navigateTo('/b')`, "Page B EU", 0},
+	} {
+		evalVoid(ctx, t, step.do)
+		waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === '`+step.report+`'`)
+		if got := evalJS[int](ctx, t, serveOutletJS+`.scrollTop`); got != step.scrollTop {
+			t.Errorf("%s: scrolled by %d px, want %d", step.do, got, step.scrollTop)
+		}
+		evalVoid(ctx, t, serveOutletJS+`.scrollTop = 300`)
+	}
+}
+
+// Nothing fades and nothing moves for a reader who does not want it.
+func TestIntegration_ServeShellReducedMotion(t *testing.T) {
+	srv, _, _ := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	openTallPage(ctx, t, srv.URL+"/a")
+	evalVoid(ctx, t, `window.values = new Set(); (function look() {
+		document.querySelectorAll('bn-context').forEach(report => values.add(getComputedStyle(report).opacity));
+		values.add(getComputedStyle(`+serveShellJS+`.querySelector('#frame')).opacity);
+		requestAnimationFrame(look);
+	})()`)
+	navigate(ctx, t, "/a?WAIT=1")
+	waitTrue(ctx, t, `document.querySelector('bn-context').matches('.bino-pale') && getComputedStyle(`+serveShellJS+`.querySelector('#progress'), '::before').animationName === 'none'`)
+	navigate(ctx, t, "/b?WAIT=1")
+	waitTrue(ctx, t, serveShellJS+`.querySelector('#frame').matches('.shown')`)
+	navigate(ctx, t, "/a?REGION=US")
+	waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US'`)
+	if got := evalJS[string](ctx, t, `[...values].sort().join(' ')`); got != "0 0.6 1" {
+		t.Errorf("opacity %s, want no value between", got)
+	}
+}
+
+// After an update of the server the next page is loaded as a whole: the script
+// and the engine in the tab are the old ones.
+func TestIntegration_ServeShellNewVersion(t *testing.T) {
+	srv, version, _ := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	loaded := func(address, report string, whole bool) {
+		t.Helper()
+		waitTrue(ctx, t, `location.pathname + location.search === '`+address+`' && document.querySelectorAll('bn-context').length === 1 &&
+			document.querySelector('#r').textContent === '`+report+`' && (window.sameTab === undefined) === `+fmt.Sprint(whole))
+		evalVoid(ctx, t, `window.sameTab = true`)
+	}
+	openTallPage(ctx, t, srv.URL+"/a")
+	evalVoid(ctx, t, `window.sameTab = true`)
+	navigate(ctx, t, "/b?REGION=US")
+	loaded("/b?REGION=US", "Page B US", false)
+	version.Store("v2")
+	navigate(ctx, t, "/a?REGION=US")
+	loaded("/a?REGION=US", "Page A US", true)
+	navigate(ctx, t, "/b")
+	loaded("/b", "Page B EU", false)
+	version.Store("v3")
+	evalVoid(ctx, t, `history.back()`)
+	loaded("/a?REGION=US", "Page A US", true)
+	version.Store("v4")
+	navigate(ctx, t, "/form")
+	waitTrue(ctx, t, `location.pathname === '/form' && !!document.querySelector('.bino-missing-params-banner') && window.sameTab === undefined`)
+}
