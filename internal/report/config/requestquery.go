@@ -258,20 +258,21 @@ func (l *queryLexer) emit(end int, at spot) {
 	l.pos = end
 }
 
-// skip reads a space or a comment and reports whether there was one.
+// skip reads the spaces and comments at pos and reports whether there were any.
 func (l *queryLexer) skip() bool {
-	rest := l.text[l.pos:]
-	switch {
-	case spaceLen(rest) > 0:
-		l.emit(l.pos+spaceLen(rest), spotOther)
-	case strings.HasPrefix(rest, "--"), strings.HasPrefix(rest, "#") && l.lang == langMySQL:
-		l.lineComment(rest)
-	case strings.HasPrefix(rest, "/*"):
-		l.blockComment(rest)
-	default:
-		return false
+	for start := l.pos; ; {
+		rest := l.text[l.pos:]
+		switch {
+		case spaceLen(rest) > 0:
+			l.emit(l.pos+spaceLen(rest), spotOther)
+		case strings.HasPrefix(rest, "--"), strings.HasPrefix(rest, "#") && l.lang == langMySQL:
+			l.lineComment(rest)
+		case strings.HasPrefix(rest, "/*"):
+			l.blockComment(rest)
+		default:
+			return l.pos > start
+		}
 	}
-	return true
 }
 
 func (l *queryLexer) next() {
@@ -552,8 +553,7 @@ func isMarker(text string) bool { return text != "" && markerPattern.FindString(
 // endsItem reports whether the next token from pos on is a "," or a ")".
 func (l *queryLexer) endsItem(pos int) bool {
 	ahead := &queryLexer{text: l.text, lang: l.lang, pos: pos, fill: func(_ reference, raw string, _ spot) string { return raw }}
-	for ahead.pos < len(ahead.text) && ahead.skip() {
-	}
+	ahead.skip()
 	return !ahead.opaque && (strings.HasPrefix(ahead.text[ahead.pos:], ",") || strings.HasPrefix(ahead.text[ahead.pos:], ")"))
 }
 

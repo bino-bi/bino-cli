@@ -6,6 +6,7 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,7 +25,7 @@ import (
 
 // QueryParamValidationResult holds the result of query parameter validation.
 type QueryParamValidationResult struct {
-	Params       map[string]string  // Merged parameters (request values + defaults)
+	Params       map[string]string  // Merged parameters (request values + defaults) for the cache key, more values of one with "\x00" between them
 	Values       config.QueryValues // The same parameters, with request values and defaults apart
 	MissingNames []string           // Names of missing required parameters and of parameters with a rejected value
 	Invalid      []InvalidParam     // The rejected values
@@ -48,6 +49,7 @@ func (r QueryParamValidationResult) IsValid() bool {
 // A request value that breaks the declared type or options is not merged; its param is listed as missing too.
 // Defaults are not checked here, config.ValidateLiveArtefact does it at startup. A request value that equals the default counts as the default.
 // For select type params with static items, also adds {name}_LABEL with the label from the option item.
+// The values of a param with multiple are data also when they are the default: Values.Sent has them as a list.
 func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery map[string][]string) QueryParamValidationResult {
 	result := QueryParamValidationResult{
 		Params:       make(map[string]string),
@@ -77,6 +79,16 @@ func ValidateAndMergeQueryParams(routeSpec config.LiveRouteSpec, requestQuery ma
 
 	// Override with request values (only for declared params)
 	for _, p := range routeSpec.QueryParams {
+		if p.Multiple {
+			list, invalid := requestList(p, requestQuery[p.Name])
+			if invalid != nil {
+				result.MissingNames = append(result.MissingNames, p.Name)
+				result.Invalid = append(result.Invalid, *invalid)
+				continue
+			}
+			result.setList(p, list)
+			continue
+		}
 		spec := config.ValueCheckSpec(p)
 		value, sent, valid := requestValue(requestQuery, p.Name, spec)
 		refused, reason := value, valueRule(p)
@@ -146,6 +158,80 @@ func requestValue(requestQuery map[string][]string, name string, spec config.Lay
 	}
 }
 
+// setList adds the values that a request sent for p, a param with multiple, or
+// the default when list is nil.
+func (r *QueryParamValidationResult) setList(p config.LiveQueryParamSpec, list []string) {
+	labelsOf := func(list []string) []string {
+		labels := make([]string, len(list))
+		for i, value := range list {
+			labels[i] = lookupLiveSelectLabel(p.Options.Items, value)
+		}
+		return labels
+	}
+	hasLabels := p.Options != nil && len(p.Options.Items) > 0
+	if p.Defaults != nil {
+		defaults := sortedValues(p, p.Defaults)
+		r.Values.Defaults[p.Name] = strings.Join(defaults, ", ")
+		if hasLabels {
+			r.Values.Defaults[p.Name+"_LABEL"] = strings.Join(labelsOf(defaults), ", ")
+		}
+		if list == nil {
+			list = defaults
+		}
+	}
+	if list == nil {
+		return
+	}
+	r.Params[p.Name] = strings.Join(list, "\x00")
+	r.Values.Sent[p.Name] = config.ListValue(list, !isFreeText(p))
+	if hasLabels {
+		r.Values.Sent[p.Name+"_LABEL"] = config.ListValue(labelsOf(list), !isFreeText(p))
+	}
+}
+
+// requestList returns the values that a request sent for p, a param with
+// multiple, or nil when the default applies. invalid is the first refused value.
+func requestList(p config.LiveQueryParamSpec, values []string) (list []string, invalid *InvalidParam) {
+	if len(values) > config.MaxQueryParamValues {
+		return nil, &InvalidParam{
+			Name:   p.Name,
+			Value:  fmt.Sprintf("%d values", len(values)),
+			Reason: fmt.Sprintf("Choose at most %d values.", config.MaxQueryParamValues),
+		}
+	}
+	spec := config.ValueCheckSpec(p)
+	for _, value := range values {
+		if value != "" && (!config.ValidRequestText(value) || config.CheckParamValue("query", p.Name, value, spec) != nil) {
+			return nil, &InvalidParam{Name: p.Name, Value: value, Reason: fmt.Sprintf("Choose values from the list. %q is not one of them.", value)}
+		}
+	}
+	list = sortedValues(p, values)
+	if len(values) == 0 || list[0] == "" && !p.Optional {
+		return nil, nil
+	}
+	return list, nil
+}
+
+// sortedValues returns each of values once, in the order of the static items or
+// by text. So the same choice is always the same query. Empty values do not
+// count next to others, alone they are one: nothing is chosen.
+func sortedValues(p config.LiveQueryParamSpec, values []string) []string {
+	list := slices.DeleteFunc(slices.Clone(values), func(value string) bool { return value == "" })
+	if len(list) == 0 {
+		return []string{""}
+	}
+	position := func(value string) int {
+		if p.Options == nil || p.Options.Dataset != "" {
+			return 0
+		}
+		return slices.IndexFunc(p.Options.Items, func(item config.LiveQueryParamOptionItem) bool { return item.Value == value })
+	}
+	slices.SortFunc(list, func(a, b string) int {
+		return cmp.Or(cmp.Compare(position(a), position(b)), cmp.Compare(a, b))
+	})
+	return slices.Compact(list)
+}
+
 // valueRule says which values p takes.
 func valueRule(p config.LiveQueryParamSpec) string {
 	switch p.Type {
@@ -183,6 +269,9 @@ func RefusedParams(routeSpec config.LiveRouteSpec, query url.Values, names []str
 	var refused []InvalidParam
 	for _, p := range routeSpec.QueryParams {
 		value := query.Get(p.Name)
+		if p.Multiple {
+			value = strings.Join(query[p.Name], ", ")
+		}
 		if !slices.Contains(names, p.Name) && !slices.Contains(names, p.Name+"_LABEL") {
 			if !slices.Contains(names, p.Name+"_max") {
 				continue
@@ -226,12 +315,15 @@ type queryParamInfo struct {
 	Label       string             `json:"label,omitempty"`
 	Type        string             `json:"type"` // string, number, number_range, select, date, date_time
 	Default     *string            `json:"default,omitempty"`
+	Multiple    bool               `json:"multiple,omitempty"`
+	Defaults    []string           `json:"defaults,omitempty"` // the default of a parameter with multiple
 	Description string             `json:"description,omitempty"`
 	Required    bool               `json:"required"`
 	Options     *queryParamOptions `json:"options,omitempty"`
 	// OptionsFailed is set when the options of a dataset-backed select could not be loaded.
 	OptionsFailed bool `json:"optionsFailed,omitempty"`
-	// AllowEmpty is set when an empty request value is a value. Else the page uses the default.
+	// AllowEmpty is set when an empty request value is a value, with multiple it
+	// means that nothing is chosen. Else the page uses the default.
 	AllowEmpty bool `json:"allowEmpty,omitempty"`
 }
 
