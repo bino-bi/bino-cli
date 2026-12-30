@@ -393,6 +393,26 @@ On a single host, Caddy, nginx, or Traefik in front of the Compose service does 
   presence as a secret.
 </Aside>
 
+### Parameters that the proxy sets
+
+A proxy that knows the viewer can set a query parameter for them, so that each viewer gets only their own
+rows. For this:
+
+1. Filter in the SQL of the DataSet, not in a component. See [Data sent to the browser](/cli/serve/#data-sent-to-the-browser).
+2. In every request to `bino serve`, remove the parameter that the viewer sent, and add the one of the login. When
+   you only add it, the request has both values. A parameter with `multiple: true` then takes both, and any
+   other one takes the first.
+3. Add the request header `X-Bino-Fixed-Params` with the name of the parameter, for example
+   `X-Bino-Fixed-Params: REGION`, or `REGION, YEAR` for two. From Bino v0.139.0 the filter then has a lock and
+   shows the value of the proxy.
+
+<Aside type="caution">
+  The header protects nothing. It only locks the control on the page. Without
+  step 2 a viewer can write another value into the address and gets its rows.
+</Aside>
+
+Keep the `data-mode` at `inline`, the default. With `url` whoever knows the address of a body gets its rows.
+
 ### Below a path of a host
 
 The Ingress above gives the dashboard a host name of its own. To run it at `https://example.com/dashboard/`
