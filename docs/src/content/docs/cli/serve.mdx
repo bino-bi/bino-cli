@@ -34,7 +34,7 @@ With `url`, the browser loads each DataSet and DataSource with its own request t
 1. **Loads configuration** - reads all manifests from the work directory, once at startup. A changed manifest needs a restart.
 2. **Validates routes** - checks that the selected `LiveReportArtefact` has a root route and all referenced `ReportArtefact`s exist. serve does not start with a wrong `default`, an `options.dataset` that names no `DataSet`, or a route on a path that the server uses itself. See [Validation](/reference/live-report-artefact/#validation).
 3. **Serves on-demand** - renders reports when requested, using caches for efficiency.
-4. **Navigation** - enables smooth client-side navigation without full page reloads.
+4. **Navigation** - changes from one report to the next without a full page reload. See [From one page to the next](#from-one-page-to-the-next).
 
 ## How old a page can be
 
@@ -180,13 +180,32 @@ Access with: `http://localhost:8080/region?REGION=EU&YEAR=2024`
 
 See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-types) for full documentation of parameter types and options.
 
+## From one page to the next
+
+A click in the menu or on a link to another route, and **Apply** in the panel, change the report without a reload. The next report is drawn where the reader does not see it, and takes the place of the old one when it is complete, or after 2 seconds of drawing. Only the latest click counts. The server stops the render for an older click.
+
+While the next page loads, the reader sees after the click:
+
+| After       | What the reader sees                                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| at once     | The menu and the panel show the new choice.                                                                                                                             |
+| 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty grey page takes its place. |
+| 0.6 seconds | A line that says what loads.                                                                                                                                            |
+| 3 seconds   | The line says that it takes longer than usual, and has a **Cancel** button that leads back to the report from before.                                                   |
+
+Other values on the same route keep the place in the report. Another route starts at the top.
+
+When the next page cannot be loaded, the old report stays, and a message above it says why. The menu, the panel and the address go back to the old report, also after a click on Back or Forward.
+
+After an update of `bino serve` or of the template engine, a page that is still open loads the next page as a whole.
+
 ## Error pages
 
-An unknown address answers with HTTP 404, and a page that fails to render with HTTP 500. Both are HTML pages with the menu of the report. They do not say the reason, but show an error ID, for example `1a2b3c4d`. The log of `bino serve` has a line with the same ID. For a failed page it is an error with the reason, for an unknown address an info with the path.
+An unknown address answers with HTTP 404, and a page that fails to render with HTTP 500. Both are HTML pages with the menu of the report. They do not say the reason, but show an error ID, for example `1a2b3c4d`. The log of `bino serve` has a line with the same ID. For a failed page it is an error with the reason, for an unknown address an info with the path. After a click in the menu there is no error page: the old report stays, and the message above it has the error ID.
 
 A route also answers with a slash at the end: `/region/` shows the page of `/region`.
 
-A click in the menu can also get an answer that does not come from `bino serve`, for example an HTTP 401 from a proxy in front of it. Then the report stays, and a message above it says what happened. After an HTTP 503 with a `Retry-After` of up to 30 seconds, the page waits for this time and tries once more.
+A click in the menu can also get an answer that does not come from `bino serve`, for example an HTTP 401 from a proxy in front of it. Then the report stays too, and the message says what happened. After an HTTP 429 it says to try again after the seconds of `Retry-After`. After an HTTP 503 with a `Retry-After` of up to 30 seconds, the page waits for this time and tries once more.
 
 ## Printing
 
@@ -266,6 +285,10 @@ The service worker caches the scripts, styles and fonts of Bino and of the templ
 ### Service worker updates
 
 The browser re-fetches `sw.js` in the background when the app is opened. A changed worker installs, activates immediately, and takes control of the running app - no relaunch needed - dropping caches from older engine versions, so updated engine assets roll out without user action.
+
+## Files of Bino
+
+The scripts, styles and fonts of Bino are below `/__bino/`. A page asks for the scripts and styles with their version, like `/__bino/static/serve.js?v=0123456789ab`, and they are sent compressed. A browser may keep such a file for a year and does not ask again. An update of Bino changes the version, so the browser gets the new file at once, also in an installed app. A cache in front of `bino serve` must not leave out the query.
 
 ## Headers and framing
 
