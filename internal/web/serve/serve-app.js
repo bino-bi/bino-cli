@@ -175,6 +175,7 @@ class BinoServeShell extends LitElement {
       min-width: 0;
     }
     #middle {
+      position: relative; /* a hidden text in a filter scrolls with it */
       flex: 1;
       min-height: 160px;
       overflow: hidden auto;
@@ -906,7 +907,9 @@ class BinoServeShell extends LitElement {
   // The covered report and Cancel lose the focus while a page loads.
   async _restoreFocus() {
     await this.updateComplete;
-    if (document.activeElement !== document.body) return;
+    // In a frame, focus() would take the focus from the page around it.
+    var isHere = window.parent === window || document.hasFocus();
+    if (!isHere || document.activeElement !== document.body) return;
     this._focused.focus({ preventScroll: true });
     if (this._focused !== document.body && document.activeElement === document.body) this._focusStart();
   }

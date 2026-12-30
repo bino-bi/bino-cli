@@ -251,7 +251,7 @@ Each parameter has:
 | -------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `string`       | Text input        | Default type. Free-text input.                                                  |
 | `number`       | Number input with buttons for less and more | Numeric input with optional min/max/step.                                       |
-| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. Without `options.min` or `options.max` there are two number fields, and an empty one is not sent. |
+| `number_range` | Dual range slider | For min/max range filtering. Creates two parameters: `{name}` and `{name}_max`. When the parameter is required, a button below the slider takes the full range. Without `options.min` or `options.max` there are two number fields, and an empty one is not sent. |
 | `select`       | Buttons or a list | Selection from predefined options (static or from a DataSet). Up to six short options are buttons. More or longer ones are a list with a search field. With `multiple: true` several can be on together. |
 | `date`         | Date picker       | Date selection (YYYY-MM-DD format).                                             |
 | `date_time`    | DateTime picker   | Date and time selection (`YYYY-MM-DDTHH:MM`, seconds optional, or RFC 3339).    |

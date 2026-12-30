@@ -218,26 +218,25 @@ func TestIntegration_ServeShellFocusInFrame(t *testing.T) {
 	inFrame := func(js string) string {
 		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`
 	}
-	const apply = panelJS + `.shadowRoot.querySelector('.apply-btn')`
+	filter := filterJS("REGION") + `.querySelector('[value=US]')`
 	for _, tt := range []struct{ name, during, focus string }{
-		{"reader stays in the frame", `void 0`, `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+apply)},
+		{"reader stays in the frame", inFrame(filter + `.blur()`), `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+filter)},
 		{"reader goes to the page around it", `document.querySelector('#field').focus()`, `document.activeElement.id === 'field'`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Navigate(around.URL+"/around")); err != nil {
 				t.Fatal(err)
 			}
-			waitTrue(ctx, t, inFrame(`document.querySelector('#r')?.textContent === 'Page A EU' && !!`+apply))
+			waitTrue(ctx, t, inFrame(`document.querySelector('#r')?.textContent === 'Page A EU' && !!`+filter))
 			evalVoid(ctx, t, inFrame(`{
 				const load = window.fetch, wait = new Promise((ok) => { window.answer = ok; });
 				window.fetch = (...args) => wait.then(() => load(...args));
-				`+apply+`.focus();
+				`+filter+`.focus();
 				document.querySelector('bino-serve-shell')._navigateTo('/a?REGION=US');
 			}`))
-			waitTrue(ctx, t, inFrame(deepActive+` === document.body`))
 			evalVoid(ctx, t, tt.during)
 			evalVoid(ctx, t, inFrame(`window.answer()`))
-			waitTrue(ctx, t, inFrame(`document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US' && !`+apply+`.disabled`))
+			waitTrue(ctx, t, inFrame(`document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US' && `+loadedJS))
 			time.Sleep(100 * time.Millisecond)
 			if !evalJS[bool](ctx, t, tt.focus) {
 				t.Errorf("the focus is on %s", evalJS[string](ctx, t, `document.activeElement.outerHTML.slice(0, 60)`))

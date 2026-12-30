@@ -265,7 +265,7 @@ class BinoFilter extends LitElement {
       : isTyping ? ''
       : state.refused ? state.refused.reason
       : !state.missing ? ''
-      : param.type === 'select' ? texts.chooseValue : texts.badValue;
+      : param.type === 'select' ? texts.chooseValue : hasSliders(param) ? texts.chooseRange : texts.badValue;
     var describedBy = [param.description ? id + '-desc' : '', param.optionsFailed ? id + '-options' : '', error ? id + '-error' : '']
       .filter(Boolean).join(' ') || nothing;
     var control = { id: id, label: labelOf(param), describedBy: describedBy, invalid: !!error };
@@ -374,7 +374,9 @@ class BinoFilter extends LitElement {
       <div class="sliders" style="--from: ${part(from)}%; --rest: ${100 - part(to)}%">
         ${slider(control.id, param.name, from, texts.minimum, part(from) > 50)}
         ${slider(control.id + '-max', param.name + '_max', to, texts.maximum, false)}
-      </div>`;
+      </div>
+      ${state.missing && !this._typed.size ? html`
+        <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}`;
   }
 
   _renderSelect(control) {
@@ -479,6 +481,13 @@ class BinoFilter extends LitElement {
     this._typed.set(min.name, min.value);
     this._typed.set(max.name, max.value);
     this.requestUpdate();
+  }
+
+  // The sliders stand at the ends, so no move of them can choose the full range.
+  _onFullRange() {
+    this._onSlide({});
+    this.renderRoot.querySelector('.sliders input').focus(); // the button goes away
+    this._onSlid();
   }
 
   _onSlid() {

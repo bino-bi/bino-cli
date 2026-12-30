@@ -72,6 +72,9 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			{Name: "SIZE", Type: "number_range", Default: &from, Options: &config.LiveQueryParamOptions{Max: f64(1000)}},
 		}},
 		"/bounds": {Title: "Bounds", QueryParams: []config.LiveQueryParamSpec{{Name: "FROM", Type: "number_range"}}},
+		"/whole": {Title: "Whole", QueryParams: []config.LiveQueryParamSpec{
+			{Name: "FROM", Type: "number_range", Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(500)}},
+		}},
 		"/fields": {Title: "Fields", QueryParams: []config.LiveQueryParamSpec{
 			field("NOTE", "string", "n0"), field("COUNT", "number", "5"), field("DAY", "date", "2024-01-15"), field("AT", "date_time", "2024-01-15T10:30"),
 			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
@@ -158,6 +161,9 @@ func clickRouteJS(title string) string {
 }
 
 const (
+	// fullRangeJS is the button below the sliders of FROM.
+	fullRangeJS = filtersJS + `.shadowRoot.querySelector('bino-filter').shadowRoot.querySelector('.sliders ~ .link')`
+
 	resetJS = serveShellJS + `.querySelector('bino-chips').shadowRoot.querySelector('.link').click();`
 	// redrawJS draws the filters again, as a change of another one does.
 	redrawJS = `(async () => { for (const f of [` + filtersJS + `, ...` + allFiltersJS + `]) { f.requestUpdate(); await f.updateComplete; } })();`
@@ -381,6 +387,14 @@ func TestIntegration_ServeFilters(t *testing.T) {
 			{set("FROM_max", "7"), "/bounds", "", ", 7"},
 			{set("FROM", "-5"), "/bounds?FROM=-5&FROM_max=7", "", "-5, 7"},
 		}},
+		{"required range with its full range", "/whole", []step{
+			{"", "/whole", "", "0 to 500, 0, 500"},
+			{fullRangeJS + `.click();`, "/whole?FROM=0&FROM_max=500", "", "0 to 500, 0, 500"},
+			{set("FROM", "20"), "/whole?FROM=20&FROM_max=500", "", "20 to 500, 20, 500"},
+		}},
+		{"required range with a part of it", "/whole", []step{
+			{set("FROM_max", "300"), "/whole?FROM=0&FROM_max=300", "", "0 to 300, 0, 300"},
+		}},
 		{"refused values of a range, no number and too high", "/range?FROM=abc&FROM_max=5000", []step{
 			{"", "/range?FROM=abc&FROM_max=5000", "", "0 to 1000, 0, 1000, EU"},
 			{set("FROM", "20"), "/range?FROM=20&FROM_max=1000", "EU", "20 to 1000, 20, 1000, EU"},
@@ -425,6 +439,22 @@ func TestIntegration_ServeFilters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The button for the full range is there only while the page needs a range.
+func TestIntegration_ServeFiltersFullRange(t *testing.T) {
+	srv := serveSelectPages(t)
+	defer srv.Close()
+	ctx, _ := a11yBrowser(t, srv.URL+"/whole", 1200)
+	waitTrue(ctx, t, serveStartedJS)
+	checkText(ctx, t, "text of the filter", filterJS("FROM")+`.querySelector('.error').textContent`, "Choose a range.")
+	evalVoid(ctx, t, fullRangeJS+`.focus()`)
+	pressKey(ctx, t, "\r")
+	waitTrue(ctx, t, `location.search === '?FROM=0&FROM_max=500' && !!document.querySelector('#r') && `+loadedJS)
+	time.Sleep(100 * time.Millisecond)
+	if !evalJS[bool](ctx, t, `!`+fullRangeJS+` && !`+filterJS("FROM")+`.querySelector('.error') && `+deepActive+` === `+controlJS("FROM")) {
+		t.Errorf("the button or the text is still there, or the focus is not on the slider but on %s", evalJS[string](ctx, t, deepActive+`.outerHTML.slice(0, 60)`))
 	}
 }
 

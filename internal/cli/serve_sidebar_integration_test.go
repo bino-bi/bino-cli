@@ -612,6 +612,29 @@ func TestIntegration_ServeSidebarPhone(t *testing.T) {
 	waitTrue(ctx, t, `(side => !side.inert && !side.hasAttribute('role') && side.getBoundingClientRect().left === 0)(`+serveShellJS+`.querySelector('#side'))`)
 }
 
+// The header and the footer stay in view, however many filters there are.
+func TestIntegration_ServeSidebarScrollsInTheMiddle(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
+	route := srv.artefact.Spec.Routes["/start"]
+	route.QueryParams = slices.Clone(route.QueryParams)
+	for i := range 12 {
+		route.QueryParams = append(route.QueryParams, config.LiveQueryParamSpec{Name: fmt.Sprintf("N%d", i), Type: "number", Optional: true})
+	}
+	for _, i := range []int{0, 1} { // required, as buttons and as a list
+		last := route.QueryParams[i]
+		last.Name, last.Optional = last.Name+"_LAST", false
+		route.QueryParams = append(route.QueryParams, last)
+	}
+	srv.artefact.Spec.Routes["/start"] = route
+	for _, width := range []int64{1300, 390} {
+		ctx := openSidebar(t, srv.URL+"/start", width)
+		waitTrue(ctx, t, `(m => m.scrollHeight > m.clientHeight + 300)(`+serveShellJS+`.querySelector('#middle'))`)
+		if over := evalJS[int](ctx, t, `(s => s.scrollHeight - s.clientHeight)(`+serveShellJS+`.querySelector('#side'))`); over != 0 {
+			t.Errorf("at %d px the sidebar itself scrolls by %d px", width, over)
+		}
+	}
+}
+
 // The texts have the language of the route.
 func TestIntegration_ServeSidebarLanguage(t *testing.T) {
 	srv := startSidebarServer(t, config.ShellSpec{})
