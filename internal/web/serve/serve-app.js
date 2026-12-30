@@ -478,12 +478,11 @@ class BinoServeShell extends LitElement {
       if (stop.signal.aborted) return;
       if (page.config.version !== config.version) {
         // The server has a new version, and this script and the engine are the old one.
-        this._giveUp();
-        if (push) window.location.assign(url);
-        else window.location.reload();
+        this._loadWhole(url, push);
         return;
       }
       if (page.report) {
+        await loadData(page.report, stop.signal);
         await this._drawHidden(page.report, stop.signal);
         if (stop.signal.aborted) return;
       }
@@ -517,6 +516,20 @@ class BinoServeShell extends LitElement {
     this._restoreFocus();
   }
 
+  // The browser loads the page. The feedback stays until it is there, and Cancel
+  // or another click stops it.
+  _loadWhole(url, push) {
+    var self = this;
+    this._load.stop.signal.addEventListener('abort', function() { window.stop(); });
+    // Back can bring this page back as it was left.
+    window.addEventListener('pagehide', function() {
+      self._load = null;
+      self._giveUp();
+    }, { once: true });
+    if (push) window.location.assign(url);
+    else window.location.reload();
+  }
+
   // The page at url. Throws when the answer is no page or an error page.
   async _fetchPage(url, signal, retry) {
     var { response, text } = await request(url, signal);
@@ -547,7 +560,6 @@ class BinoServeShell extends LitElement {
         : loadError('Something went wrong on the server.', 'Try again later.', newConfig.error.id);
     }
     var report = parser.parseFromString(decodeBase64(newConfig.initialContextBase64), 'text/html').querySelector('bn-context');
-    if (report) await loadData(report, signal);
     return { config: newConfig, title: doc.title, report: report };
   }
 

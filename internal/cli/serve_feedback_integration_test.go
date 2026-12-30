@@ -20,8 +20,8 @@ import (
 )
 
 // serveTallPages serves /a, /b and /form with two pages each. A request with
-// WAIT waits until the client stops it and is counted then. version is the
-// version of the engine.
+// WAIT waits until the client stops it and is counted then, with WAIT=page only
+// one for a whole page. version is the version of the engine.
 func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, stopped *atomic.Int32) {
 	t.Helper()
 	version, stopped = &atomic.Value{}, &atomic.Int32{}
@@ -41,7 +41,7 @@ func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, 
 	for path, route := range routes {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			engine := version.Load().(string)
-			if r.URL.Query().Get("WAIT") != "" {
+			if wait := r.URL.Query().Get("WAIT"); wait != "" && (wait != "page" || r.Header.Get("X-Requested-With") == "") {
 				<-r.Context().Done()
 				stopped.Add(1)
 				return
@@ -149,12 +149,18 @@ func TestIntegration_ServeShellFeedback(t *testing.T) {
 			if want := "/a | Page A EU | Page A | EU | 1 | 300 | false | false |  | 0"; state != want {
 				t.Errorf("after Cancel:\n%s\nwant\n%s", state, want)
 			}
-			for deadline := time.Now().Add(5 * time.Second); stopped.Load() == before; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					t.Fatal("the request to the server did not stop")
-				}
-			}
+			waitStopped(t, stopped, before)
 		})
+	}
+}
+
+// waitStopped waits until the client has stopped one more request.
+func waitStopped(t *testing.T, stopped *atomic.Int32, before int32) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); stopped.Load() == before; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the request to the server did not stop")
+		}
 	}
 }
 
@@ -295,4 +301,52 @@ func TestIntegration_ServeShellNewVersion(t *testing.T) {
 	version.Store("v4")
 	navigate(ctx, t, "/form")
 	waitTrue(ctx, t, `location.pathname === '/form' && !!document.querySelector('.bino-missing-params-banner') && window.sameTab === undefined`)
+}
+
+// While the browser loads a whole page after an update, the reader still sees that
+// the click counts, and can cancel it.
+func TestIntegration_ServeShellNewVersionFeedback(t *testing.T) {
+	srv, version, stopped := serveTallPages(t)
+	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
+	const state = `[location.pathname, document.querySelector('#r').textContent, ` + panelJS + `.shadowRoot.querySelector('.active a').textContent,
+		!!` + serveShellJS + `.querySelector('#progress'), ` + serveShellJS + `.querySelector('#loading').textContent.trim()].join(' | ')`
+	const pageA, pageB = "/a | Page A EU | Page A | false | ", "/b | Page B EU | Page B | false | "
+	openTallPage(ctx, t, srv.URL+"/a")
+	navigate(ctx, t, "/b?WAIT=page")
+	waitTrue(ctx, t, state+` === '`+pageB+`'`)
+	navigate(ctx, t, "/a")
+	waitTrue(ctx, t, state+` === '`+pageA+`'`)
+	version.Store("v2")
+	for _, step := range []struct{ do, path string }{
+		{`document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=page')`, "/a"},
+		{`history.back()`, "/b"},
+	} {
+		before := stopped.Load()
+		// The test cannot ask the page while the browser loads another one.
+		evalVoid(ctx, t, step.do+`; setTimeout(() => { window.during = `+state+`; document.querySelector('bino-serve-shell')._cancelLoad(); }, 1500)`)
+		waitStopped(t, stopped, before)
+		if got, want := evalJS[string](ctx, t, `window.during`), step.path+" | Page A EU | Page B | true | Loading Page B."; got != want {
+			t.Errorf("%s: while the page loads\n%s\nwant\n%s", step.do, got, want)
+		}
+		waitTrue(ctx, t, state+` === '`+pageA+`'`)
+	}
+
+	// A browser can show the page again after Back, as it was when it was left.
+	evalVoid(ctx, t, `(async () => {
+		document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=page');
+		await new Promise(r => setTimeout(r, 300));
+		window.dispatchEvent(new Event('pagehide'));
+		await new Promise(r => setTimeout(r, 100));
+		window.during = `+state+`;
+		window.stop();
+	})()`)
+	if got := evalJS[string](ctx, t, `window.during`); got != pageA {
+		t.Errorf("after the page is left\n%s\nwant\n%s", got, pageA)
+	}
+
+	// The latest click wins here too.
+	before := stopped.Load()
+	evalVoid(ctx, t, `(shell => { shell._navigateTo('/b?WAIT=page'); setTimeout(() => shell._navigateTo('/a?REGION=US'), 500); })(document.querySelector('bino-serve-shell'))`)
+	waitStopped(t, stopped, before)
+	waitTrue(ctx, t, `location.search === '?REGION=US' && window.during === undefined && `+state+` === '/a | Page A US | Page A | false | '`)
 }
