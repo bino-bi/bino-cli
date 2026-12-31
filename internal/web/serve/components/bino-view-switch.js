@@ -60,8 +60,10 @@ class BinoViewSwitch extends LitElement {
       background: var(--bino-shell-accent);
       transition: left var(--bino-shell-glide), scale var(--bino-shell-glide);
     }
-    div:active .marker {
-      scale: 0.94 0.84;
+    @media (prefers-reduced-motion: no-preference) {
+      div:active .marker {
+        scale: 0.94 0.84;
+      }
     }
     @media (pointer: coarse) {
       button {

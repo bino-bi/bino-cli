@@ -10,6 +10,7 @@ export var icons = {
   close: icon(svg`<path d="M6 6l12 12M18 6L6 18"/>`),
   filter: icon(svg`<path d="M4 5h16l-6.2 7.4V19l-3.6-2v-4.6z"/>`),
   lock: icon(svg`<rect x="5.5" y="10.5" width="13" height="9" rx="1.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>`),
+  search: icon(svg`<circle cx="10.5" cy="10.5" r="5.5"/><path d="M14.7 14.7L20 20"/>`),
   down: icon(svg`<path d="M6 9.5l6 6 6-6"/>`),
   check: icon(svg`<path d="M5 12.5l4.5 4.5L19 7.5"/>`),
   less: icon(svg`<path d="M5.5 12h13"/>`),

@@ -440,7 +440,8 @@ class BinoServeShell extends LitElement {
     #frame:not(.shown) {
       opacity: 0;
       pointer-events: none;
-      transition: opacity var(--bino-transition-fast);
+      transition: opacity var(--bino-transition-normal);
+      transition-timing-function: ease-out;
     }
     #frame > div {
       position: absolute;
@@ -1104,6 +1105,7 @@ class BinoServeShell extends LitElement {
       hash = push ? place() : window.location.hash;
       this._swap(samePath && push);
       if (!this._pages.paged && hash) this._scrollToPage(this._pages.at);
+      if (this._covered) this._measurePage(); // the empty page fades out in the place of the new one
     } else {
       hash = '';
       this._showMissingParamsMessage();

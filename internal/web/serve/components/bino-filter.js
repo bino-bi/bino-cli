@@ -113,11 +113,17 @@ class BinoFilter extends LitElement {
       flex-direction: column;
       contain: inline-size; /* as wide as the button, however long an option is */
       min-width: 240px;
-      padding: 10px;
+      --popup-padding: 10px;
+      padding: var(--popup-padding);
     }
     :host([in-row]) .popup {
       min-width: 270px;
-      padding: 14px;
+      --popup-padding: 14px;
+    }
+    @media not all and (pointer: coarse) {
+      .label.touch {
+        display: none;
+      }
     }
     :host([in-row]) .popup > .link {
       align-self: start;
@@ -209,7 +215,12 @@ class BinoFilter extends LitElement {
       width: calc((100% - 4px) / var(--count));
       border-radius: 7px;
       background: var(--bino-shell-accent);
-      transition: left var(--bino-shell-glide);
+      transition: left var(--bino-shell-glide), scale var(--bino-shell-glide);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .segments:not(:has(button ~ button ~ button)):active .marker { /* a switch with two states */
+        scale: 0.94 0.84;
+      }
     }
     .field {
       width: 100%;
@@ -320,6 +331,12 @@ class BinoFilter extends LitElement {
       .fields .icon-button {
         width: 44px;
         height: 44px;
+      }
+      .label:has(~ bino-picker) { /* the search is an icon at its end */
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding-right: 52px;
       }
     }
   `];
@@ -523,7 +540,9 @@ class BinoFilter extends LitElement {
     if (this.inRow) return html`${this._renderLabel(control, param.multiple ? isNone ? none : texts.chosen(state.values.length) : '')}${list}`;
     return html`
       ${this._renderDescription(control.id)}
-      ${this._renderPopup(control, isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts), list)}`;
+      ${this._renderPopup(control, isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts), html`
+        <div class="label touch" aria-hidden="true"><span>${control.label}</span></div>
+        ${list}`)}`;
   }
 
   // The widest text of a chosen button, in px.
