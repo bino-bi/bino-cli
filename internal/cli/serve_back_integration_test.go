@@ -82,8 +82,23 @@ func TestIntegration_ServeBackDuringLoad(t *testing.T) {
 			{`history.replaceState(null, ''); history.forward();`, shown},
 			{holdLoadJS + clickRouteJS("Years"), "/b?REGION=US | US | Years | B | US | 2 (loading)"},
 			{back, "/b | US | B | B | EU | null (loading)"},
-			{`endLoad();`, "/b | EU | B | B | EU | null"},
+			{placeJS, "/b#r | US | B | B | EU | null (loading)"},
+			{`endLoad();`, "/b#r | EU | B | B | EU | null"},
 		}},
+		{"the route in view", []step{
+			{holdLoadJS + clickRouteJS("B"), shown + " (loading)"},
+			{back, shown},
+			{`endLoad();` + back, "/b | EU | B | B | EU | 1"},
+		}},
+		{"a place in the report while Back loads", []step{
+			{holdLoadJS + back, "/b | US | B | B | EU | 1 (loading)"},
+			{placeJS, "/b#r | US | B | B | EU | 2 (loading)"},
+			{`endLoad();`, "/b#r | EU | B | B | EU | 2"},
+			{holdLoadJS + clickRouteJS("Years"), "/b#r | EU | Years | B | EU | 2 (loading)"},
+			{back, "/b#r | EU | B | B | EU | 2"},
+			{`endLoad();` + back, "/b | EU | B | B | EU | 1"},
+		}},
+		// The shell starts this load itself, so there is no click to take back.
 		{"the same report again", []step{
 			{holdLoadJS + serveShellJS + `.host._loadContent('/b?REGION=US', true, 0); void 0;`, shown + " (loading)"},
 			{back, "/b | US | B | B | EU | 1 (loading)"},

@@ -595,7 +595,7 @@ class BinoServeShell extends LitElement {
     this._loadingText = '';
     this._late = false;
     this._timers = [];
-    this._load = null; // the load that runs: its AbortController, its address, and if it is a Back or Forward
+    this._load = null; // the load that runs: its AbortController, its address, if it is a Back or Forward, the number of the entry at its start, and if Back takes it back
     this._next = null; // the report that waits hidden for its swap
     this._view = canSwitchView && /^(fluent|paged)$/.exec(stored(viewKey))?.[0] || config.shell?.view;
     this._pages = null; // the ReportPages of the report in view
@@ -1063,7 +1063,9 @@ class BinoServeShell extends LitElement {
     // The latest click wins. The server stops the older request too.
     this._stopLoad();
     var stop = new AbortController();
-    this._load = { stop: stop, url: url, isBack: !push };
+    // With the address in view and a wait the shell draws the report again on its own.
+    var isClick = push && (url !== this._shownURL || wait === undefined);
+    this._load = { stop: stop, url: url, isBack: !push, entry: history.state, isClick: isClick };
     var samePath = pathOf(url) === pathOf(currentPath);
     this._showTarget(url, samePath);
     this._startFeedback(url, samePath);
@@ -1405,14 +1407,16 @@ class BinoServeShell extends LitElement {
 
   _onPopState() {
     // Back while a click still loads takes the click back. An entry of an older
-    // script has no number, and with the address in view the report only comes again.
+    // script has no number.
     var load = this._load;
-    if (load && !load.isBack && load.url !== this._shownURL && history.state !== null && history.state < this._shownEntry) {
+    if (load?.isClick && history.state !== null && history.state < this._shownEntry) {
       this._giveUp();
       history.go(this._shownEntry - history.state);
       return;
     }
     if (this._shownURL !== addressURL()) {
+      // A #place while Back loads. The browser makes the entry, so it has no number yet.
+      if (history.state === null && load?.isBack && load.url === addressURL() && load.entry !== null) history.replaceState(load.entry + 1, '');
       this._loadContent(addressURL(), false);
       return;
     }
