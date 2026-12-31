@@ -29,7 +29,7 @@ import (
 // eachLayout runs the test once for each layout of the shell.
 func eachLayout(t *testing.T, test func(t *testing.T, layout string)) {
 	t.Helper()
-	for _, layout := range []string{"sidebar", "topbar"} {
+	for _, layout := range []string{"sidebar", "topbar", "stage"} {
 		t.Run(layout, func(t *testing.T) { test(t, layout) })
 	}
 }
@@ -205,7 +205,13 @@ func testServeSidebarMenu(t *testing.T, layout string) {
 	// The marker glides to the new entry.
 	const marker = menuJS + `.querySelector('#marker')`
 	const atActive = `((a, b) => ['left', 'top', 'width', 'height'].every(side => Math.abs(a[side] - b[side]) < 1) && a.width > 50)(` + marker + `.getBoundingClientRect(), ` + menuJS + `.querySelector('[aria-current]').getBoundingClientRect())`
+	if layout == "stage" {
+		openDock(ctx, t, dockMenuJS)
+	}
 	waitTrue(ctx, t, atActive)
+	if layout == "stage" { // the menu closes with the click
+		return
+	}
 	checkText(ctx, t, "time of the marker", `getComputedStyle(`+marker+`).transitionDuration`, "0.26s, 0.26s, 0.26s, 0.26s")
 	evalVoid(ctx, t, `(async () => {
 		const marker = `+marker+`, place = () => marker.offsetLeft + marker.offsetTop, from = place();
@@ -249,6 +255,8 @@ func testServeSidebarKeepsFilters(t *testing.T, layout string) {
 	waitSidebar(ctx, t, "/detail?NOTE=n&REGION=West")
 	if layout == "topbar" {
 		checkText(ctx, t, "row", rowTextsJS, "Region: West, NOTE: n, REGION_max: empty")
+	} else if layout == "stage" {
+		checkText(ctx, t, "number of filters", dockCountJS, "2")
 	} else {
 		checkText(ctx, t, "chips", chipTextsJS, "West, NOTE: n")
 	}
@@ -258,7 +266,7 @@ func testServeSidebarKeepsFilters(t *testing.T, layout string) {
 	waitSidebar(ctx, t, "/detail?REGION_max=5&REGION=West")
 	evalVoid(ctx, t, clickRouteJS("Plain"))
 	waitSidebar(ctx, t, "/plain")
-	if evalJS[bool](ctx, t, filtersJS+`.offsetHeight > 0 || `+serveShellJS+`.querySelector('bino-chips')?.offsetHeight > 0`) {
+	if evalJS[bool](ctx, t, filtersJS+`?.offsetHeight > 0 || `+serveShellJS+`.querySelector('bino-chips')?.offsetHeight > 0`) {
 		t.Error("a route without parameters shows filters")
 	}
 }
@@ -269,12 +277,13 @@ func TestIntegration_ServeSidebarTheme(t *testing.T) { eachLayout(t, testServeSi
 func testServeSidebarTheme(t *testing.T, layout string) {
 	const look = `(el => (style => ['color', 'backgroundColor', 'fontFamily', 'fontSize', 'lineHeight', 'colorScheme', 'letterSpacing'].map(name => style[name]).join(' | '))(getComputedStyle(el)))`
 	report := make([]string, 0, 2)
-	parts := map[string][]string{"sidebar": {"#side", "#bar"}, "topbar": {"#top", "#foot"}}[layout]
+	parts := map[string][]string{"sidebar": {"#side", "#bar"}, "topbar": {"#top", "#foot"}, "stage": {"#dock", "#dock"}}[layout]
+	canvas := map[string]string{"sidebar": "rgb(238, 242, 243)", "topbar": "rgb(238, 242, 243)", "stage": "rgb(34, 41, 45)"}[layout]
 	for _, tt := range []struct {
 		theme                       config.ShellTheme
 		side, text, canvas, pressed string
 	}{
-		{config.ShellTheme{}, "rgb(255, 255, 255)", "rgb(17, 22, 26)", "rgb(238, 242, 243)", "rgb(11, 114, 126) rgb(255, 255, 255)"},
+		{config.ShellTheme{}, "rgb(255, 255, 255)", "rgb(17, 22, 26)", canvas, "rgb(11, 114, 126) rgb(255, 255, 255)"},
 		{config.ShellTheme{Accent: "#ffd400", Background: "#101418", Text: "#f4f6f7", Canvas: "#20262b"},
 			"rgb(16, 20, 24)", "rgb(244, 246, 247)", "rgb(32, 38, 43)", "rgb(255, 212, 0) rgb(17, 22, 26)"},
 	} {
@@ -304,7 +313,7 @@ func TestIntegration_ServeSidebarPicker(t *testing.T) { eachLayout(t, testServeS
 
 func testServeSidebarPicker(t *testing.T, layout string) {
 	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
-	two := map[string]string{"sidebar": "2", "topbar": "Berlin, Hamburg"}[layout] // the row has room for two names
+	two := map[string]string{"sidebar": "2", "topbar": "Berlin, Hamburg", "stage": "2"}[layout] // the row has room for two names
 	ctx := openSidebar(t, srv.URL+"/start", 1300)
 	button := func(name string) string { return filterJS(name) + `.querySelector('.picker')` }
 	popup := func(name string) string { return filterJS(name) + `.querySelector('bino-popup[open] .popup')` }
@@ -318,6 +327,9 @@ func testServeSidebarPicker(t *testing.T, layout string) {
 	checkText(ctx, t, "nothing chosen", texts("CITY"), "City: No selection | false | ")
 	checkText(ctx, t, "count as buttons", filterJS("REGION")+`.querySelector('.side').textContent`, "No selection")
 
+	if layout == "stage" {
+		openDock(ctx, t, dockFiltersJS)
+	}
 	evalVoid(ctx, t, button("CITY")+`.focus()`)
 	pressKey(ctx, t, kb.Enter)
 	waitTrue(ctx, t, focus("CITY")+` === 'search'`)
@@ -439,6 +451,8 @@ func testServeSidebarApplies(t *testing.T, layout string) {
 		if layout == "topbar" {
 			click(filterJS(name) + `.querySelector('.picker')`)
 			waitTrue(ctx, t, deepActive+` === `+controlJS(name))
+		} else {
+			openRowMenu(ctx, t, layout, name)
 		}
 	}
 	// The buttons of a number. At the end of its range one of them is off.
@@ -470,15 +484,22 @@ func testServeSidebarApplies(t *testing.T, layout string) {
 		evalVoid(ctx, t, controlJS("NOTE")+`.setSelectionRange(1, 1)`)
 	}
 	pressKey(ctx, t, "b")
+	note := "a"
+	if layout == "stage" { // the first click opens the menu
+		click(dockMenuJS + `.querySelector('button')`)
+		note = "ab"
+		waitSidebar(ctx, t, "/start?COUNT=2&NOTE=ab")
+		waitTrue(ctx, t, dockMenuJS+`.open`)
+	}
 	click(menuJS + `.querySelectorAll('a')[5]`)
 	waitSidebar(ctx, t, "/de?COUNT=2&NOTE=ab")
 	evalVoid(ctx, t, `history.back()`)
-	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a")
+	waitSidebar(ctx, t, "/start?COUNT=2&NOTE="+note)
 	// A slider moves with the arrow keys.
 	open("SPAN")
 	evalVoid(ctx, t, controlJS("SPAN_max")+`.focus()`)
 	pressKey(ctx, t, kb.ArrowLeft)
-	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a&SPAN=0&SPAN_max=8")
+	waitSidebar(ctx, t, "/start?COUNT=2&NOTE="+note+"&SPAN=0&SPAN_max=8")
 	checkText(ctx, t, "label of the sliders", filterJS("SPAN")+`.querySelector('.side').textContent`, "0 to 8")
 }
 
@@ -500,6 +521,8 @@ func testServeSidebarFixedFilter(t *testing.T, layout string) {
 	checkText(ctx, t, "NOTE", locked("NOTE"), "undefined 1 false")
 	if layout == "topbar" {
 		checkText(ctx, t, "row", rowTextsJS, "Region: North, South (cannot be changed here), City: No selection, Store: Store B, Count: 4 (cannot be changed here), Note: a, Span: 0 to 9")
+	} else if layout == "stage" {
+		checkText(ctx, t, "number of filters", dockCountJS, "1")
 	} else {
 		checkText(ctx, t, "chips", chipTextsJS, "Note: a")
 	}
@@ -689,6 +712,9 @@ func testServeSidebarPhone(t *testing.T, layout string) {
 	if layout == "topbar" {
 		waitTrue(ctx, t, `(shell => shell.querySelector('#top').offsetWidth === 1300 && !shell.querySelector('#side, #bar'))(`+serveShellJS+`)`)
 		return
+	} else if layout == "stage" {
+		waitTrue(ctx, t, `(shell => shell.querySelector('#dock').offsetWidth > 100 && !shell.querySelector('#side, #bar'))(`+serveShellJS+`)`)
+		return
 	}
 	waitTrue(ctx, t, `(side => !side.inert && !side.hasAttribute('role') && side.getBoundingClientRect().left === 0)(`+serveShellJS+`.querySelector('#side'))`)
 }
@@ -723,7 +749,14 @@ func testServeSidebarLanguage(t *testing.T, layout string) {
 	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	srv.fixed = "NOTE"
 	ctx := openSidebar(t, srv.URL+"/start?CITY=Kiel&COUNT=5&SPAN=1&SPAN_max=5", 1300)
-	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	openCity := func() {
+		t.Helper()
+		if layout == "stage" {
+			openDock(ctx, t, dockFiltersJS)
+		}
+		evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	}
+	openCity()
 	const allTexts = `(function texts(root) {
 		return [...root.querySelectorAll('*')].flatMap(el => el.matches('style, script, bn-context *, .title, .initials') ? [] : [
 			el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder'),
@@ -739,23 +772,26 @@ func testServeSidebarLanguage(t *testing.T, layout string) {
 		checkText(ctx, t, "texts in "+lang, allTexts, strings.Join(want, "\n"))
 	}
 	en := []string{"Pages", "Filters", "No selection", "Search", "Count: less", "Count: more", "1 to 5", "Span minimum", "Span maximum",
-		"Reset all filters", "Reset", "empty", "cannot be changed here", "Count: 5", "Span: 1 to 5", "Start"}
+		"Reset all filters", "Reset", "empty", "cannot be changed here", "Start"}
 	de := []string{"Seiten", "Filter", "Keine Auswahl", "Suchen", "Count: weniger", "Count: mehr", "1 bis 5", "Span Minimum", "Span Maximum",
-		"Alle Filter zurücksetzen", "Zurücksetzen", "leer", "hier nicht änderbar", "Count: 5", "Span: 1 bis 5", "Übersicht"}
+		"Alle Filter zurücksetzen", "Zurücksetzen", "leer", "hier nicht änderbar", "Übersicht"}
 	if layout == "topbar" {
 		names = append(names, "Plain", "Form") // the title of a tab, that can be cut
-		en = append(en, "Übersicht", "1 chosen", "More", "City: Kiel", "Region: No selection", "Store: Store B", "Note: empty")
-		de = append(de, "Start", "1 gewählt", "Mehr", "City: Kiel", "Region: Keine Auswahl", "Store: Store B", "Note: leer")
+		en = append(en, "Übersicht", "1 chosen", "More", "City: Kiel", "Region: No selection", "Store: Store B", "Note: empty", "Count: 5", "Span: 1 to 5")
+		de = append(de, "Start", "1 gewählt", "Mehr", "City: Kiel", "Region: Keine Auswahl", "Store: Store B", "Note: leer", "Count: 5", "Span: 1 bis 5")
+	} else if layout == "stage" {
+		en = append(en, "Menu and filters", "Pages: Start", "Open the filters, 3 active")
+		de = append(de, "Menü und Filter", "Seiten: Übersicht", "Filter öffnen, 3 aktiv")
 	} else {
 		en = append(en, "Menu and filters", "Fold the sidebar", "Close", "Open the filters", "Open the filters, 3 active", "Open menu and filters",
-			"Active filters", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5")
+			"Active filters", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5", "Count: 5", "Span: 1 to 5")
 		de = append(de, "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen",
-			"Aktive Filter", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen")
+			"Aktive Filter", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen", "Count: 5", "Span: 1 bis 5")
 	}
 	check("en", en...)
 	evalVoid(ctx, t, clickRouteJS("Übersicht"))
 	waitTrue(ctx, t, `location.pathname === '/de' && `+loadedJS)
-	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
+	openCity()
 	check("de", de...)
 
 	// The messages and the steps of a load.
@@ -804,6 +840,8 @@ func testServeSidebarKeyboard(t *testing.T, layout string) {
 		case layout == "topbar":
 			want = []string{"Start", "Details", "Plain", "Form", "Übersicht", "param-REGION-button", "param-CITY-button", "param-STORE-button",
 				"param-COUNT-button", "param-NOTE-button", "param-SPAN-button", "Reset all filters", "report", "report", "Help"}
+		case layout == "stage":
+			want = []string{"Pages: Start", "Open the filters, 1 active", "report", "report"}
 		default:
 			want = append(want, "Remove Region: North", "Reset")
 		}
@@ -849,6 +887,24 @@ func testServeSidebarLongTexts(t *testing.T, layout string) {
 		return
 	}
 
+	if layout == "stage" {
+		// The dock cuts the title and has all of it in its name. A menu does not cut, only a field scrolls.
+		checkText(ctx, t, "dock", `((dock, button) => [dock.left >= 0 && dock.right <= innerWidth, button.offsetWidth <= 340, button.ariaLabel, button.title].join(' '))(`+
+			serveShellJS+`.querySelector('#dock').getBoundingClientRect(), `+dockMenuJS+`.querySelector('button'))`, "true true Pages: "+long+" "+long)
+		const cutJS = `(menu => { const box = menu.renderRoot.querySelector('#box').getBoundingClientRect(), cut = [];
+			(function walk(root) { root.querySelectorAll('*').forEach(el => {
+				if (el.offsetWidth && !el.matches('.hidden-text, .picker *, input') && (el.scrollWidth > el.clientWidth && getComputedStyle(el).overflow !== 'visible' || el.getBoundingClientRect().right > box.right)) cut.push(el.localName + ' ' + el.textContent.trim());
+				if (el.shadowRoot && el.localName !== 'bino-popup') walk(el.shadowRoot);
+			}); })(menu.querySelector('.menu'));
+			return cut.join(', ');
+		})`
+		for _, menu := range []string{dockMenuJS, dockFiltersJS} {
+			openDock(ctx, t, menu)
+			checkText(ctx, t, "texts that are cut", cutJS+`(`+menu+`)`, "")
+		}
+		return
+	}
+
 	checkText(ctx, t, "texts that are cut", `[`+filterJS("AMOUNT")+`, `+filterJS("SHORT")+`, `+filterJS("WIDE")+`].flatMap(root => [...root.querySelectorAll('button')])
 		.filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > 256).map(b => b.textContent).join()`, "")
 	checkText(ctx, t, "one row", `[`+filterJS("AMOUNT")+`, `+filterJS("SHORT")+`].map(root => !!root.querySelector('.segments')).join()`, "false,true")
@@ -880,7 +936,7 @@ func TestIntegration_ServeSidebarReducedMotion(t *testing.T) {
 
 func testServeSidebarReducedMotion(t *testing.T, layout string) {
 	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
-	ctx := openSidebar(t, srv.URL+"/start", map[string]int64{"sidebar": 390, "topbar": 1300}[layout])
+	ctx := openSidebar(t, srv.URL+"/start", map[string]int64{"sidebar": 390, "topbar": 1300, "stage": 1300}[layout])
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
 	}); err != nil {
@@ -902,16 +958,20 @@ func testServeSidebarPrint(t *testing.T, layout string) {
 	width, onScreen := int64(390), "#side #bar #frame #progress #scrim bino-status #outlet"
 	if layout == "topbar" { // on a phone it has the same parts
 		width, onScreen = 1300, "#top #foot #frame #progress #scrim bino-status #outlet"
+	} else if layout == "stage" {
+		width, onScreen = 1300, "#dock #frame #progress #scrim bino-status #outlet"
 	}
 	ctx := openSidebar(t, srv.URL+"/start?REGION=North", width)
 	srv.set(func() { srv.hold = true })
 	if layout == "topbar" {
 		evalVoid(ctx, t, filterJS("REGION")+`.querySelector('.picker').click()`)
+	} else if layout == "stage" {
+		openDock(ctx, t, dockFiltersJS)
 	} else {
 		evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click()`)
 	}
 	evalVoid(ctx, t, pickJS("REGION", "South"))
-	const visible = `['#side', '#bar', '#top', '#foot', '#frame', '#progress', '#scrim', 'bino-status', '#outlet'].filter(s => ` + serveShellJS + `.querySelector(s)?.offsetHeight > 0).join(' ')`
+	const visible = `['#side', '#bar', '#top', '#foot', '#dock', '#frame', '#progress', '#scrim', 'bino-status', '#outlet'].filter(s => ` + serveShellJS + `.querySelector(s)?.offsetHeight > 0).join(' ')`
 	waitTrue(ctx, t, `!!`+statusJS+`.querySelector('p').textContent`)
 	checkText(ctx, t, "on the screen", visible, onScreen)
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Media: "print"}); err != nil {

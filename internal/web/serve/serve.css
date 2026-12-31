@@ -82,6 +82,22 @@ bn-context.bino-old > * {
     position: absolute;
     visibility: hidden;
   }
+  /* Out of view and not scaled while it is drawn, see fit-scale.js. After 2 s the reader sees his page anyway. */
+  bn-context.bino-paged > bn-layout-page.bino-draws:not(.bino-current) {
+    transform: none;
+  }
+  bn-context.bino-paged > bn-layout-page.bino-draws.bino-current {
+    animation: bino-draw 2s step-end;
+  }
+  bino-serve-shell[stage] bn-context.bino-paged > bn-layout-page:not([style*="--bino-fit-scale"]) {
+    opacity: 0; /* it is new, and empty */
+  }
+  bino-serve-shell[stage] bn-context.bino-paged {
+    padding: 24px 24px 16px; /* the pager stands below */
+  }
+  bino-serve-shell[stage] bn-context.bino-paged > bn-layout-page {
+    box-shadow: 0 4px 16px rgb(17 22 26 / 0.16); /* it ends above the dock */
+  }
   .bino-not-printed {
     display: none;
   }
@@ -93,6 +109,9 @@ bn-context.bino-old > * {
   bn-context[data-turned="back"] {
     --bino-turn: -28px;
   }
+}
+@keyframes bino-draw {
+  from { opacity: 0; transform: none; }
 }
 @keyframes bino-turn {
   from { opacity: 0; translate: var(--bino-turn, 28px); }

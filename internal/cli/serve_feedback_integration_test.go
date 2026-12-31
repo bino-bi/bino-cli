@@ -36,7 +36,7 @@ func serveTallPages(t *testing.T, layout string) (srv *httptest.Server, version 
 		"/a": {Title: "Page A", QueryParams: params}, "/b": {Title: "Page B", QueryParams: params},
 		"/form": {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "NEEDED"}}},
 	}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{Layout: layout}, Routes: routes}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{Layout: layout, View: "fluent"}, Routes: routes}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	for path, route := range routes {
@@ -188,6 +188,10 @@ func testServeShellFocus(t *testing.T, layout string) {
 	if layout == "topbar" { // the value is in a menu, that gives the focus to its button
 		filter = filterJS("REGION") + `.querySelector('.picker')`
 	}
+	last := filter
+	if layout == "stage" { // here the menu stays open
+		filter = dockFiltersJS + `.querySelector('button')`
+	}
 	const click = `document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=1')`
 	const lost = serveOutletJS + `.inert && ` + deepActive + ` === document.body`
 	for from, during := range map[string]string{inside: lost, filter: deepActive + ` === ` + filter} {
@@ -203,13 +207,13 @@ func testServeShellFocus(t *testing.T, layout string) {
 	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
 	focusIs("after a load that failed", inside)
 	openTallPage(ctx, t, srv.URL+"/a")
-	if layout == "topbar" {
+	if layout != "sidebar" {
 		evalVoid(ctx, t, filter+`.click()`)
 		waitTrue(ctx, t, deepActive+` !== `+filter+` && `+value+`.offsetHeight > 0`)
 	}
 	evalVoid(ctx, t, value+`.focus(); `+value+`.click()`)
 	waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US'`)
-	focusIs("after a load that worked", filter)
+	focusIs("after a load that worked", last)
 }
 
 // A report in a frame does not take the focus from the page around it when a load ends.
@@ -230,7 +234,11 @@ func testServeShellFocusInFrame(t *testing.T, layout string) {
 	inFrame := func(js string) string {
 		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`
 	}
-	filter := filterJS("REGION") + `.querySelector('` + map[string]string{"sidebar": "[value=US]", "topbar": ".picker"}[layout] + `')`
+	filter := map[string]string{
+		"sidebar": filterJS("REGION") + `.querySelector('[value=US]')`,
+		"topbar":  filterJS("REGION") + `.querySelector('.picker')`,
+		"stage":   dockFiltersJS + `.querySelector('button')`,
+	}[layout]
 	for _, tt := range []struct{ name, during, focus string }{
 		{"reader stays in the frame", inFrame(filter + `.blur()`), `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+filter)},
 		{"reader goes to the page around it", `document.querySelector('#field').focus()`, `document.activeElement.id === 'field'`},

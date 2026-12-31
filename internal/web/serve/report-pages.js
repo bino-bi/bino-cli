@@ -16,7 +16,7 @@ export function hashOf(at) {
  *
  * serve.css knows these classes: bino-paged on the report, bino-current on the
  * page in view, and bino-waits on a page that is not drawn yet. A page with
- * bino-waits is never printed.
+ * bino-waits is never printed. fit-scale.js looks for bino-drawn.
  */
 export class ReportPages {
   constructor(report, onDrawn) {
@@ -62,11 +62,11 @@ export class ReportPages {
   }
 
   setPaged(paged) {
-    this.paged = paged && this.count > 1;
+    this.paged = paged;
     if (this.paged && !this._isMarked) {
       this._isMarked = true;
+      this.drawAgain();
       this._pages.forEach((page) => {
-        page.classList.add('bino-waits');
         if (this.report.ownerDocument === document) return; // it is drawn already
         var content = document.createDocumentFragment();
         content.append(...page.childNodes);
@@ -84,6 +84,19 @@ export class ReportPages {
     this.at = at;
     this._pages.forEach(function(page, i) { page.classList.toggle('bino-current', i === at); });
     this._fill(this._pages[at]);
+  }
+
+  /** All pages wait like new ones until the next drawRest. */
+  drawAgain() {
+    this._pages.forEach(function(page) {
+      page.classList.add('bino-waits');
+      page.classList.remove('bino-drawn');
+    });
+  }
+
+  /** Waits for the page in view, until signal is aborted. */
+  drawCurrent(signal) {
+    return this._waitFor(this._pages[this.at], signal);
   }
 
   /** Draws what is not drawn yet: the page in view, then the ones next to it. */
@@ -106,9 +119,10 @@ export class ReportPages {
   }
 
   async _waitFor(page, signal) {
-    await whenDrawn(page, signal);
+    var isDrawn = await whenDrawn(page, signal);
     if (signal.aborted) return;
     page.classList.remove('bino-waits');
+    page.classList.toggle('bino-drawn', isDrawn);
     this._onDrawn();
   }
 

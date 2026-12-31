@@ -26,6 +26,8 @@ export function whenQuiet(report, signal) {
  * is no end after 2 s while something loads. After a change of its size the
  * engine waits 80 ms before it draws a chart again, so 60 ms are too short here.
  * An element of a plugin that is still empty gets 10 s, it can be empty on purpose.
+ *
+ * It resolves to true when nothing moves any more, and to false when it gave up.
  */
 export function whenDrawn(page, signal) {
   return new Promise(function(resolve) {
@@ -36,8 +38,9 @@ export function whenDrawn(page, signal) {
       var { quiet, time, loads, hasEmpty } = look();
       if (loads || (hasEmpty && time < 10000) || engineAsks(page.parentElement)) loadedAt = time;
       var calm = time - loadedAt;
-      if (signal.aborted || (page.offsetWidth > 0 && (Math.min(quiet, calm) >= 120 || calm >= 2000))) {
-        resolve();
+      var isDrawn = Math.min(quiet, calm) >= 120;
+      if (signal.aborted || (page.offsetWidth > 0 && (isDrawn || calm >= 2000))) {
+        resolve(isDrawn);
       } else {
         // The engine draws nothing in a background tab, and there are no frames in it.
         setTimeout(function() { requestAnimationFrame(next); }, time < 2000 ? 0 : 250);
@@ -103,7 +106,8 @@ function measure(root) {
   return { geometry: geometry, loads: loads, hasEmpty: hasEmpty };
 }
 
-function isPlugin(el) {
+/** If el is a component of a plugin. */
+export function isPlugin(el) {
   return el.localName.includes('-') && !/^(bn|bino)-/.test(el.localName);
 }
 

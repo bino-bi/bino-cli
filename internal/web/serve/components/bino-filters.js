@@ -14,6 +14,7 @@ class BinoFilters extends LitElement {
     invalid: { type: Array }, // the values that it refused
     fixed: { type: Object }, // the values that the host set, by name
     canReset: { type: Boolean },
+    hasChips: { type: Boolean }, // each value has a button elsewhere that removes it
     epoch: { type: Number },
     row: { type: Boolean, reflect: true },
     texts: { type: Object },
@@ -47,7 +48,7 @@ class BinoFilters extends LitElement {
     return html`
       <div role="group" aria-label=${this.texts.filters}>
         ${this.params.map(param => html`
-          <bino-filter .param=${param} .state=${this._stateOf(param)} .epoch=${this.epoch} .inRow=${this.row} .texts=${this.texts}></bino-filter>`)}
+          <bino-filter .param=${param} .state=${this._stateOf(param)} .epoch=${this.epoch} .inRow=${this.row} .hasChips=${this.hasChips} .texts=${this.texts}></bino-filter>`)}
       </div>
       ${this.canReset ? html`<button type="button" class="link" @click=${this._onReset}>${this.texts.resetAll}</button>` : ''}
     `;

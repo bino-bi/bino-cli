@@ -1,12 +1,21 @@
+import { isPlugin } from './quiet.js';
+
 /**
  * Fit-to-width page scaling for the serve viewer.
  *
  * Report pages (bn-layout-page) are fixed-size boxes (e.g. 1024px XGA). The
  * scaler measures each page and writes --bino-fit-scale/-w/-h as inline
  * custom properties; serve.css applies the transform + margin compensation.
- * Scale is capped at 1 (no upscaling - pinch-zoom covers that, and the engine
- * draws some charts smaller in a page that is scaled up). In the paged view a
- * page fits the height too.
+ * Scale is capped at 1 (no upscaling - pinch-zoom covers that). In the paged
+ * view a page fits the height too.
+ *
+ * With largest() above 1 a page of the paged view gets up to that size, but not
+ * before it is drawn: when the engine draws, it compares px of the screen with
+ * px of the page, and makes some charts and tables smaller in a page that is
+ * scaled up. So the page is drawn out of view and without a scale, see bino-draws
+ * in serve.css. A change of the scale draws nothing again. A page with a
+ * component of a plugin gets no larger than it is: nobody knows when it draws,
+ * and a picture of pixels gets blurred.
  *
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
@@ -15,7 +24,7 @@
  * firing the ResizeObservers - every such place in serve-app.js must call
  * rebind(). Both reports are scaled while they are in the page together.
  */
-export function createFitScaler(outlet) {
+export function createFitScaler(outlet, largest) {
   var pending = false;
   var textTimer = 0;
 
@@ -63,7 +72,12 @@ export function createFitScaler(outlet) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
-      var fit = Math.min(1, avail / pw, isPaged ? availHeight / ph : 1);
+      var isLarge = isPaged && largest() > 1;
+      var most = isLarge && !Array.from(page.querySelectorAll('*')).some(isPlugin) ? largest() : 1;
+      var fit = Math.min(most, avail / pw, isPaged ? availHeight / ph : 1);
+      var waits = isLarge && !page.classList.contains('bino-drawn');
+      page.classList.toggle('bino-draws', waits && fit !== 1);
+      if (waits) fit = Math.min(1, fit);
       var before = page.style.getPropertyValue('--bino-fit-scale');
       isNew ||= before !== String(fit);
       isFirst ||= !before;

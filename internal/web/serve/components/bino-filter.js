@@ -27,6 +27,7 @@ class BinoFilter extends LitElement {
     state: { type: Object },
     epoch: { type: Number }, // a new one is a new page: what is typed goes away
     inRow: { type: Boolean, reflect: true, attribute: 'in-row' },
+    hasChips: { type: Boolean },
     texts: { type: Object },
     _halfTyped: { state: true }, // the reader left a field that has no full value
     _isOpen: { state: true }, // the popup
@@ -485,7 +486,7 @@ class BinoFilter extends LitElement {
       </div>
       ${state.missing && !this._typed.size ? html`
         <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}
-      ${this.inRow && state.isSent && !param.required ? html`
+      ${!this.hasChips && state.isSent && !param.required ? html`
         <button type="button" class="link" @click=${this._onNoRange}>${texts.reset}</button>` : ''}`;
   }
 

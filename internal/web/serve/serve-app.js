@@ -32,6 +32,7 @@ var texts = textsFor(document.documentElement.lang);
 var foldedKey = 'bino-serve-folded';
 var viewKey = 'bino-serve-view:' + config.id;
 var canSwitchView = !!config.shell?.viewSwitch;
+var largestScale = 1.7; // of a page in stage
 
 // The steps of the keys in the paged view.
 var stepsOfKey = {
@@ -126,13 +127,15 @@ async function loadData(report, signal) {
  * The parts are components of their own. This one places them, from 1024px on as
  * the layout says: sidebar is a column with the menu and the filters, that folds
  * to a narrow bar. topbar is a row with the menu as tabs and a row with the
- * filters. Below that both are a sheet that opens over the report.
+ * filters. stage is a dock below one large page, with the menu and the filters
+ * behind buttons. Below that all are a sheet that opens over the report.
  * The document never scrolls - #outlet owns all report scrolling.
  */
 class BinoServeShell extends LitElement {
   static properties = {
     narrow: { type: Boolean, reflect: true },
     topbar: { type: Boolean, reflect: true }, // the layout, and there is room for it
+    stage: { type: Boolean, reflect: true }, // the same for this one
     folded: { type: Boolean, reflect: true },
     sheetOpen: { type: Boolean, reflect: true, attribute: 'sheet-open' },
     chromeless: { type: Boolean, reflect: true },
@@ -171,13 +174,16 @@ class BinoServeShell extends LitElement {
     :host([chromeless]) {
       grid: 'content' minmax(0, 1fr) / minmax(0, 1fr);
     }
+    :host([stage]) {
+      grid: 'content' minmax(0, 1fr) 'dock' auto / minmax(0, 1fr);
+    }
     :host([chromeless]) :is(#side, #bar, #top, #foot) {
       display: none;
     }
-    #side, #bar, #top, #foot, #pager, bino-status {
+    #side, #bar, #top, #foot, #dock, #pager, bino-status {
       font: 15px/1.45 var(--bino-font-sans);
     }
-    #side, #bar, #top, #foot, #pager {
+    #side, #bar, #top, #foot, #dock, #pager {
       color: var(--bino-shell-text);
       color-scheme: var(--bino-shell-scheme);
       background: var(--bino-shell-background);
@@ -211,7 +217,7 @@ class BinoServeShell extends LitElement {
       overscroll-behavior: contain;
       scrollbar-width: thin;
     }
-    #middle > * {
+    :is(#middle, .menu) > * {
       padding: 14px 16px;
       border-top: 1px solid var(--bino-shell-line);
     }
@@ -281,6 +287,73 @@ class BinoServeShell extends LitElement {
       flex: none;
       margin-left: auto;
     }
+    /* In a row of its own, so that it never covers the page or a message. */
+    #dock {
+      grid-area: dock;
+      justify-self: center;
+      z-index: 13; /* its menus open over the report and over a message */
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      max-width: calc(100% - 20px);
+      margin: 0 10px calc(18px + env(safe-area-inset-bottom, 0px));
+      padding: 6px;
+      border: 1px solid var(--bino-shell-line);
+      border-radius: 16px;
+      box-shadow: 0 14px 40px rgb(0 0 0 / 0.4);
+    }
+    #dock > * {
+      flex: none;
+    }
+    #dock > #open-menu {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    #dock .button {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      max-width: min(340px, 100%);
+      min-height: 44px;
+      padding: 0 13px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    #dock .button:is(:hover, [aria-expanded="true"]) {
+      background: var(--bino-shell-soft);
+    }
+    #dock .button.error {
+      border-color: var(--bino-shell-error);
+    }
+    #dock .button .title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #dock .button .spinner {
+      width: 18px;
+      height: 18px;
+    }
+    #dock .count {
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: var(--bino-shell-accent);
+      color: var(--bino-shell-on-accent);
+      font-size: 12px;
+    }
+    #dock .line {
+      width: 1px;
+      height: 26px;
+      margin: 0 4px;
+      background: var(--bino-shell-line);
+    }
+    :host([chromeless]) #dock .line {
+      display: none;
+    }
+    .menu > :first-child {
+      border-top: 0;
+    }
     #open-filters {
       position: relative;
     }
@@ -340,6 +413,13 @@ class BinoServeShell extends LitElement {
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
     }
+    :host([stage]) #outlet:not(.paged) {
+      height: calc(100% - 16px); /* serve.css has this distance to the dock for .paged, a page casts a shadow there */
+    }
+    #outlet:focus-visible {
+      outline-color: var(--bino-shell-on-canvas);
+      outline-offset: -2px;
+    }
     @media screen {
       #outlet.paged { /* a message and the report share the height */
         display: flex;
@@ -376,7 +456,7 @@ class BinoServeShell extends LitElement {
       width: 38%;
       height: 100%;
       border-radius: 3px;
-      background: var(--bino-shell-accent);
+      background: var(--bino-shell-on-canvas);
       animation: progress 1s ease-in-out infinite;
     }
     @keyframes progress {
@@ -389,7 +469,7 @@ class BinoServeShell extends LitElement {
         animation: none;
       }
     }
-    #pager {
+    #content > #pager {
       position: absolute;
       bottom: calc(14px + env(safe-area-inset-bottom, 0px));
       left: 50%;
@@ -408,12 +488,19 @@ class BinoServeShell extends LitElement {
       min-width: 84px;
       margin-left: auto;
     }
+    :host([stage]) #view {
+      flex: none;
+      margin-left: 0;
+    }
     bino-status {
       grid-area: content;
       place-self: start center;
       z-index: 12;
       margin-top: 16px;
       max-width: min(520px, 92%);
+    }
+    :host([stage]) bino-status[shown] {
+      outline: 1px solid rgb(255 255 255 / 0.24); /* on a canvas that is as dark */
     }
     #scrim {
       position: fixed;
@@ -465,6 +552,7 @@ class BinoServeShell extends LitElement {
       #bar,
       #top,
       #foot,
+      #dock,
       #frame,
       #progress,
       #pager,
@@ -506,17 +594,41 @@ class BinoServeShell extends LitElement {
     var isCovered = this.narrow && this.sheetOpen;
     var count = this._pages?.count || 0;
     var viewSwitch = canSwitchView && count > 1 ? html`
-      <bino-view-switch id="view" .view=${this._view} .small=${this.narrow} .texts=${texts}></bino-view-switch>` : '';
+      <bino-view-switch id="view" .view=${this._view} .small=${this.narrow || this.stage} .texts=${texts}></bino-view-switch>` : '';
+    var pager = this._pages?.paged && count > 1 ? html`
+      <bino-pager id="pager" .at=${this._pages.at} .count=${count} .locked=${this._covered} .texts=${texts}></bino-pager>` : '';
     var header = config.shell?.header || escapeHTML(config.shell?.title || '');
     var footer = config.shell?.footer;
     var loadsRoute = this._loading && entry !== entryAt(currentPath);
     var filters = html`
       <bino-filters ?hidden=${this.folded || !queryParams.length} .row=${this.topbar} .params=${queryParams} .query=${this._query}
         .pageQuery=${new URL(this._shownURL || currentURL, window.location.origin).search} .invalid=${invalidParams} .fixed=${fixedParams}
-        .canReset=${canReset} .epoch=${this._epoch} .texts=${texts}></bino-filters>`;
+        .canReset=${canReset} .hasChips=${!this.topbar && !this.stage} .epoch=${this._epoch} .texts=${texts}></bino-filters>`;
     var data = html`
       <p id="read-at" ?hidden=${this.folded || !readAt}>${readAt ? html`${texts.readAt} <time datetime=${readAt}>${new Date(readAt).toLocaleString(texts.locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>` : ''}</p>`;
-    var above = this.topbar ? html`
+    var hasProblem = invalidParams.length || queryParams.some((param) => param.optionsFailed || !fixedParams[param.name] && isMissing(param, this._query));
+    var around = this.stage ? html`
+      <h1 class="hidden-text" tabindex="-1">${title}</h1>
+      <aside id="dock" aria-label=${texts.sidebar} ?hidden=${this.chromeless && count < 2}>
+        <bino-popup id="open-menu" dock .label=${texts.menu} ?hidden=${this.chromeless}>
+          <button slot="button" type="button" class="button" title=${title} aria-label="${texts.menu}: ${title}" aria-busy=${loadsRoute ? 'true' : nothing}>
+            ${loadsRoute ? html`<span class="spinner"></span>` : icons.menu}<span class="title">${title}</span></button>
+          <div class="menu">
+            <bino-markup place="header" .markup=${header}></bino-markup>
+            <bino-menu .entries=${menu} .current=${entry} .loading=${loadsRoute} .query=${this._query} .texts=${texts}></bino-menu>
+            ${data}
+            <bino-markup id="footer" ?hidden=${!footer} .markup=${footer}></bino-markup>
+          </div>
+        </bino-popup>
+        ${queryParams.length ? html`
+          <bino-popup id="filter-menu" dock .label=${texts.filters}>
+            <button slot="button" type="button" class="button ${hasProblem ? 'error' : ''}" aria-label=${texts.openFilters(active)}>
+              ${icons.filter}<span>${texts.filters}</span>${active ? html`<span class="count">${active}</span>` : ''}</button>
+            <div class="menu">${filters}</div>
+          </bino-popup>` : ''}
+        ${pager ? html`<span class="line"></span>${pager}` : ''}
+        ${viewSwitch ? html`<span class="line"></span>${viewSwitch}` : ''}
+      </aside>` : this.topbar ? html`
       <header id="top">
         <h1 class="hidden-text" tabindex="-1">${title}</h1>
         <div id="routes">
@@ -556,13 +668,12 @@ class BinoServeShell extends LitElement {
         ${this.narrow ? '' : viewSwitch}
       </header>`;
     return html`
-      ${above}
+      ${around}
       <main id="content" ?inert=${isCovered}>
         <div id="outlet" aria-busy=${this._loading ? 'true' : 'false'} ?inert=${this._covered}><slot></slot></div>
         <div id="frame" class=${this._covered ? 'shown' : ''} aria-hidden="true"><div style=${styleMap(this._emptyPage)}></div></div>
         ${this._busy ? html`<div id="progress" aria-hidden="true"></div>` : ''}
-        ${this._pages?.paged ? html`
-          <bino-pager id="pager" .at=${this._pages.at} .count=${count} .locked=${this._covered} .texts=${texts}></bino-pager>` : ''}
+        ${this.stage ? '' : pager}
       </main>
       ${this.topbar && (footer || readAt) ? html`
         <footer id="foot">
@@ -576,7 +687,7 @@ class BinoServeShell extends LitElement {
 
   firstUpdated() {
     this._outlet = this.renderRoot.getElementById('outlet');
-    this._fit = createFitScaler(this._outlet);
+    this._fit = createFitScaler(this._outlet, () => this.stage ? largestScale : 1);
     this._notPrinted = document.createElement('div'); // how many pages a print would not have
     this._notPrinted.className = 'bino-not-printed';
     this.prepend(this._notPrinted);
@@ -612,7 +723,14 @@ class BinoServeShell extends LitElement {
     this.narrow = !this._mq.matches;
     this.sheetOpen = false;
     this.topbar = !this.narrow && config.shell?.layout === 'topbar';
-    this.folded = !this.narrow && !this.topbar && !!stored(foldedKey);
+    this.stage = !this.narrow && config.shell?.layout === 'stage';
+    this.folded = !this.narrow && !this.topbar && !this.stage && !!stored(foldedKey);
+    if (this._pages && this._pages.paged !== this._isPaged(this._pages)) this._layOut();
+  }
+
+  // One page alone fills the stage too.
+  _isPaged(pages) {
+    return this._view === 'paged' && pages.count > (this.stage ? 0 : 1);
   }
 
   _setFolded(folded) {
@@ -682,10 +800,15 @@ class BinoServeShell extends LitElement {
   _setView(view) {
     this._view = view;
     store(viewKey, view);
-    this._nextPages?.setPaged(view === 'paged');
+    this._layOut();
+  }
+
+  // Shows the reports in the view that counts now.
+  _layOut() {
+    this._nextPages?.setPaged(this._isPaged(this._nextPages));
     var pages = this._pages;
-    if (view === 'paged') pages.at = pages.mostIn(this._outlet.getBoundingClientRect());
-    pages.setPaged(view === 'paged');
+    if (this._isPaged(pages)) pages.at = pages.mostIn(this._outlet.getBoundingClientRect());
+    pages.setPaged(this._isPaged(pages));
     this._showPages(pages);
     if (!pages.paged) this._scrollToPage(pages.at);
     this._syncAddress();
@@ -752,7 +875,7 @@ class BinoServeShell extends LitElement {
     var hash = window.location.hash;
     var pages = this._takePages(report);
     pages.at = pages.pageOf(hash);
-    pages.setPaged(this._view === 'paged');
+    pages.setPaged(this._isPaged(pages));
     this._shownReport().replaceWith(report);
     this._showPages(pages);
     if (!this._load) this._syncAddress();
@@ -766,7 +889,10 @@ class BinoServeShell extends LitElement {
   }
 
   _takePages(report) {
-    return new ReportPages(report, this._updateNotPrinted.bind(this));
+    return new ReportPages(report, () => {
+      this._updateNotPrinted();
+      if (this.stage) this._fit.rebind(); // the page gets its size
+    });
   }
 
   // Shows a message in the content area, above the report when there is one.
@@ -861,6 +987,7 @@ class BinoServeShell extends LitElement {
   // A click on a link to a route. The filters come along when the route changes.
   _follow(entry, search, hash) {
     this._closeSheet();
+    this.renderRoot.getElementById('open-menu')?.close();
     if (entry !== entryAt(currentPath)) {
       var own = new URLSearchParams(search);
       // The two ends of a range belong together.
@@ -1021,12 +1148,16 @@ class BinoServeShell extends LitElement {
       // old report again with the new one. So the old report goes out of view
       // and gives its separator up.
       this._covered = this._measurePage();
+      if (this.stage) {
+        this._pages.drawAgain();
+        this._fit.rebind();
+      }
       old.removeAttribute('group-separator');
     }
     this._pages?.stop();
     var pages = this._nextPages = this._takePages(report);
     pages.at = pageIn(pages);
-    pages.setPaged(this._view === 'paged');
+    pages.setPaged(this._isPaged(pages));
     report.classList.add('bino-next');
     report.inert = true;
     this._next = report;
@@ -1038,11 +1169,14 @@ class BinoServeShell extends LitElement {
     // Before the old report: the engine takes the paper size from the first one in the document.
     this._notPrinted.after(report);
     this._fit.rebind();
-    await whenQuiet(report, signal);
+    // In stage the page has its size before the reader sees it.
+    var isReady = () => Promise.all([whenQuiet(report, signal),
+      this.stage && pages.paged && Promise.race([pages.drawCurrent(signal), sleep(2000)])]);
+    await isReady();
     // The reader can turn the page while the report loads.
     while (pages.paged && pages.at !== pageIn(pages) && !signal.aborted) {
       pages.show(pageIn(pages));
-      await whenQuiet(report, signal);
+      await isReady();
     }
   }
 
@@ -1188,6 +1322,11 @@ class BinoServeShell extends LitElement {
 
   _focusStart() {
     if (this.topbar && this.renderRoot.querySelector('bino-menu').focusCurrent()) return;
+    if (this.stage) {
+      // The button of an open menu, so that the menu stays open.
+      this.renderRoot.querySelector('#dock [open] > .button, #dock .button').focus({ preventScroll: true });
+      return;
+    }
     this.renderRoot.querySelector(this.sheetOpen ? '#close' : 'h1').focus({ preventScroll: true });
   }
 
