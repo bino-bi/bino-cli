@@ -240,9 +240,8 @@ func testServePagedKeys(t *testing.T, layout string) {
 		{"text field of a filter", controlJS("NOTE")},
 		{"menu", menuJS + `.querySelector('a')`},
 	} {
-		if layout == "topbar" && tt.name == "text field of a filter" {
-			evalVoid(ctx, t, filterJS("NOTE")+`.querySelector('.picker').click()`)
-			waitTrue(ctx, t, tt.focus+`.offsetHeight > 0`)
+		if tt.name == "text field of a filter" {
+			openRowMenu(ctx, t, layout, "NOTE")
 		}
 		evalVoid(ctx, t, tt.focus+`.focus()`)
 		if !evalJS[bool](ctx, t, deepActive+` === `+tt.focus) {
@@ -374,12 +373,14 @@ func testServePagedFormats(t *testing.T, layout string) {
 	const placeJS = `(() => {
 		const page = document.querySelector('.bino-current'), box = page.getBoundingClientRect(), outlet = ` + serveOutletJS + `, area = outlet.getBoundingClientRect();
 		const pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect(), scale = box.width / page.offsetWidth;
+		const foot = ` + serveShellJS + `.querySelector('#foot');
 		const free = {left: box.left - area.left, right: area.right - box.right, top: box.top - area.top, bottom: pager.top - box.bottom};
 		const isFull = Math.min(free.left, free.top) < 33 || scale > 0.99;
 		return [Object.values(free).every(n => n >= 8) ? '' : 'no space ' + JSON.stringify(free), Math.abs(free.left - free.right) < 1 ? '' : 'not in the middle',
-			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
+			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', foot?.offsetHeight && foot.getBoundingClientRect().top < pager.bottom ? 'pager on the footer' : '',
+			outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
-	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged"})
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged", Footer: "Questions?"})
 	for _, size := range [][2]int64{{1920, 1080}, {1440, 900}, {1100, 700}, {390, 844}} {
 		ctx := openPages(t, address+"/a", size[0])
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(size[0], size[1])); err != nil {
@@ -412,7 +413,7 @@ func testServePagedLowWindow(t *testing.T, layout string) {
 		outlet.scrollTop = 0;
 		return [top < 0 ? 'top is cut: ' + top : '', bottom < 0 ? 'behind the pager: ' + bottom : '', canScroll ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
-	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged"})
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged", Footer: "Questions?"})
 	ctx := openPages(t, address+"/a?NOTE=x", 844)
 	for _, tt := range []struct {
 		width, height, inset int64

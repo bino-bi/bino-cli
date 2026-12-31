@@ -86,10 +86,10 @@ spec:
     FROM range(1, 7) t(i) ORDER BY i
 `
 
-func startServePaged(t *testing.T, settings string) string {
+func startServePaged(t *testing.T, manifests, settings string) string {
 	t.Helper()
 	workdir := t.TempDir()
-	writeFiles(t, workdir, map[string]string{"main.yaml": servePagedManifests, "bino.toml": serveToml(t) + settings})
+	writeFiles(t, workdir, map[string]string{"main.yaml": manifests, "bino.toml": serveToml(t) + settings})
 	return startServeCommand(t, workdir)
 }
 
@@ -205,7 +205,7 @@ func TestIntegration_ServePagedPrint(t *testing.T) {
 		{"data by url", "/", "[serve.args]\ndata-mode = \"url\"\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			address, path := startServePaged(t, tt.settings), tt.path
+			address, path := startServePaged(t, servePagedManifests, tt.settings), tt.path
 			fluent, _ := a11yBrowser(t, address+"/", 1300)
 			onNewPage(fluent, t, viewJS("fluent"))
 			want := fluentSheets(fluent, t, address+path)
@@ -245,9 +245,25 @@ func TestIntegration_ServePagedPrint(t *testing.T) {
 	}
 }
 
+// The layout of the shell does not change what is on paper.
+func TestIntegration_ServePagedPrintTopbar(t *testing.T) {
+	sidebar, _ := a11yBrowser(t, startServePaged(t, servePagedManifests, "")+"/", 1300)
+	onNewPage(sidebar, t, viewJS("fluent"))
+	want := fluentSheets(sidebar, t, evalJS[string](sidebar, t, `location.href`))
+
+	address := startServePaged(t, strings.Replace(servePagedManifests, "{view: paged}", `{layout: topbar, view: paged, header: "**Company**", footer: "Questions?"}`, 1), "")
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	waitTrue(ctx, t, pagedReadyJS+` && `+serveShellJS+`.querySelector('#top').offsetHeight > 0`)
+	evalVoid(ctx, t, filterJS("REGION")+`.querySelector('.picker').click()`) // an open menu is not printed
+	checkSheets(t, "paged", printedSheets(ctx, t), want, 1, 2, 3)
+	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
+	waitTrue(ctx, t, `!document.querySelector('.bino-paged, .bino-waits')`)
+	checkSheets(t, "fluent", printedSheets(ctx, t), want, 1, 2, 3)
+}
+
 // Before the first page is ready the print is one sheet with the message.
 func TestIntegration_ServePagedPrintNothingReady(t *testing.T) {
-	address := startServePaged(t, "")
+	address := startServePaged(t, servePagedManifests, "")
 	ctx, _ := a11yBrowser(t, address+"/", 1300)
 	onNewPage(ctx, t, holdSwapJS)
 	reopen(ctx, t, address+"/")
@@ -263,7 +279,7 @@ func TestIntegration_ServePagedPrintNothingReady(t *testing.T) {
 // first request fails and the engine asks again. The page in view does not wait for
 // the data of the others.
 func TestIntegration_ServePagedPrintLateData(t *testing.T) {
-	address := startServePaged(t, "[serve.args]\ndata-mode = \"url\"\n")
+	address := startServePaged(t, servePagedManifests, "[serve.args]\ndata-mode = \"url\"\n")
 	fluent, _ := a11yBrowser(t, address+"/", 1300)
 	onNewPage(fluent, t, viewJS("fluent"))
 	want, wantUS := fluentSheets(fluent, t, address+"/"), fluentSheets(fluent, t, address+"/?REGION=US")
@@ -301,7 +317,7 @@ func TestIntegration_ServePagedPrintLateData(t *testing.T) {
 // Why the paged view hides a page with visibility and its full size: with display
 // none the engine draws bars of a wrong length, and they would be on paper.
 func TestIntegration_ServePagedEngineNeedsSize(t *testing.T) {
-	address := startServePaged(t, "")
+	address := startServePaged(t, servePagedManifests, "")
 	ctx, _ := a11yBrowser(t, address+"/", 1300)
 	onNewPage(ctx, t, viewJS("fluent"))
 	want := fluentSheets(ctx, t, address+"/")

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,8 +89,8 @@ func pressKey(ctx context.Context, t *testing.T, key string) {
 
 func f64(v float64) *float64 { return &v }
 
-// serveParamsPage serves one route with a param of every type and a nav link.
-func serveParamsPage(t *testing.T) *httptest.Server {
+// serveParamsPage serves one route with a param of every type and a group of the menu.
+func serveParamsPage(t *testing.T, layout string) *httptest.Server {
 	t.Helper()
 	def := "x"
 	route := config.LiveRouteSpec{Title: "P", QueryParams: []config.LiveQueryParamSpec{
@@ -102,8 +103,8 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 		{Name: "lr", Label: "Price in EUR", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(0), Max: f64(10)}},
 		{Name: "open", Label: "Open end", Type: "number_range", Optional: true, Options: &config.LiveQueryParamOptions{Min: f64(3)}},
 	}}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: map[string]config.LiveRouteSpec{
-		"/p": route, "/q": {Title: "Q"},
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Shell: config.ShellSpec{Layout: layout}, Routes: map[string]config.LiveRouteSpec{
+		"/p": route, "/q": {Title: "Q", Group: "More"},
 	}}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
@@ -120,8 +121,10 @@ func serveParamsPage(t *testing.T) *httptest.Server {
 	return httptest.NewServer(mux)
 }
 
-func TestIntegration_ServeFiltersLabels(t *testing.T) {
-	srv := serveParamsPage(t)
+func TestIntegration_ServeFiltersLabels(t *testing.T) { eachLayout(t, testServeFiltersLabels) }
+
+func testServeFiltersLabels(t *testing.T, layout string) {
+	srv := serveParamsPage(t, layout)
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/p?s=x", 1200)
 	defer done()
@@ -157,6 +160,7 @@ func TestIntegration_ServeFiltersLabels(t *testing.T) {
 	// Without a value the page has no report, so it waits: the input is marked
 	// invalid and points at a visible error text; typing clears it again. A
 	// re-render in between must keep border, ARIA and text in step.
+	openRowMenu(ctx, t, layout, "s")
 	evalVoid(ctx, t, typeJS("s", "")+sendJS("s"))
 	checkParamError(ctx, t, "after the required value is removed", true)
 	evalVoid(ctx, t, redrawJS)
@@ -170,12 +174,17 @@ func TestIntegration_ServeFiltersLabels(t *testing.T) {
 // A param the server reports as missing starts in the error state, and leaves it
 // once the user types.
 func TestIntegration_ServeFiltersServerMissing(t *testing.T) {
-	srv := serveParamsPage(t)
+	eachLayout(t, testServeFiltersServerMissing)
+}
+
+func testServeFiltersServerMissing(t *testing.T, layout string) {
+	srv := serveParamsPage(t, layout)
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/m", 1200)
 	defer done()
 	waitTrue(ctx, t, serveStartedJS)
 
+	openRowMenu(ctx, t, layout, "s")
 	checkParamError(ctx, t, "server missing", true)
 	evalVoid(ctx, t, redrawJS)
 	checkParamError(ctx, t, "server missing after a re-render", true)
@@ -183,6 +192,15 @@ func TestIntegration_ServeFiltersServerMissing(t *testing.T) {
 	checkParamError(ctx, t, "server missing after typing", false)
 	evalVoid(ctx, t, redrawJS)
 	checkParamError(ctx, t, "server missing after typing and a re-render", false)
+}
+
+// openRowMenu opens the filter, which is behind a button in topbar.
+func openRowMenu(ctx context.Context, t *testing.T, layout, name string) {
+	t.Helper()
+	if layout == "topbar" {
+		evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
+		waitTrue(ctx, t, deepActive+` === `+controlJS(name))
+	}
 }
 
 // checkParamError asserts the error state of the required param s in every
@@ -207,48 +225,52 @@ func checkParamError(ctx context.Context, t *testing.T, step string, invalid boo
 	}
 }
 
-// What is folded away or in the closed sheet cannot get the focus.
+// What is folded away, in the closed sheet or in a closed menu cannot get the focus.
 func TestIntegration_ServeClosedPartsNotFocusable(t *testing.T) {
-	srv := serveParamsPage(t)
-	defer srv.Close()
-
+	sheet, menu := serveShellJS+`.querySelector('#open-sheet')`, filterJS("s")+`.querySelector('.picker')`
 	for _, tt := range []struct {
+		layout               string
 		width                int64
 		part, button, closed string
 	}{
-		{700, "#side", "open-sheet", serveShellJS + `.querySelector('#side').inert`},
-		{1200, "bino-filters", "fold", filtersJS + `.offsetHeight === 0`},
+		{"sidebar", 700, "#side", sheet, serveShellJS + `.querySelector('#side').inert`},
+		{"topbar", 700, "#side", sheet, serveShellJS + `.querySelector('#side').inert`},
+		{"sidebar", 1200, "bino-filters", serveShellJS + `.querySelector('#fold')`, filtersJS + `.offsetHeight === 0`},
+		{"topbar", 1200, "bino-popup > .popup, bino-popup > .links", menu, menu + `.ariaExpanded === 'false'`},
 	} {
-		ctx, done := a11yBrowser(t, srv.URL+"/p?s=x", tt.width)
-		waitTrue(ctx, t, serveStartedJS)
-		click := serveShellJS + `.querySelector('#` + tt.button + `').click()`
-		if tt.width > 1024 {
-			evalVoid(ctx, t, click) // it starts open
-		}
-		waitTrue(ctx, t, tt.closed)
-
-		inPart := `(() => { for (let el = ` + deepActive + `; el; el = el.parentNode || el.host) if (el.matches?.('` + tt.part + `')) return true; return false; })()`
-		reachedButton := false
-		for i := 0; i < 15; i++ {
-			pressKey(ctx, t, kb.Tab)
-			if evalJS[bool](ctx, t, inPart) {
-				t.Fatalf("width %d: Tab %d focused an element in the closed %s", tt.width, i+1, tt.part)
+		t.Run(fmt.Sprintf("%s %d", tt.layout, tt.width), func(t *testing.T) {
+			srv := serveParamsPage(t, tt.layout)
+			defer srv.Close()
+			ctx, done := a11yBrowser(t, srv.URL+"/p?s=x", tt.width)
+			defer done()
+			waitTrue(ctx, t, serveStartedJS)
+			click := tt.button + `.click()`
+			isFold := tt.part == "bino-filters"
+			if isFold {
+				evalVoid(ctx, t, click) // it starts open
 			}
-			if evalJS[string](ctx, t, `(() => { const el = `+deepActive+`; return el ? el.id : ''; })()`) == tt.button {
-				reachedButton = true
-			}
-		}
-		if !reachedButton {
-			t.Fatalf("width %d: Tab never reached #%s, so focus did not move", tt.width, tt.button)
-		}
+			waitTrue(ctx, t, tt.closed)
 
-		// The button opens the part again. The sheet also takes the focus.
-		evalVoid(ctx, t, click)
-		waitTrue(ctx, t, `!(`+tt.closed+`)`)
-		if tt.width < 1024 {
-			waitTrue(ctx, t, inPart)
-		}
-		done()
+			inPart := `(() => { for (let el = ` + deepActive + `; el; el = el.parentNode || el.host) if (el.matches?.('` + tt.part + `')) return true; return false; })()`
+			reachedButton := false
+			for i := 0; i < 15; i++ {
+				pressKey(ctx, t, kb.Tab)
+				if evalJS[bool](ctx, t, inPart) {
+					t.Fatalf("Tab %d focused an element in the closed %s", i+1, tt.part)
+				}
+				reachedButton = reachedButton || evalJS[bool](ctx, t, deepActive+` === `+tt.button)
+			}
+			if !reachedButton {
+				t.Fatal("Tab never reached the button, so focus did not move")
+			}
+
+			// The button opens the part again. The sheet and the menu also take the focus.
+			evalVoid(ctx, t, click)
+			waitTrue(ctx, t, `!(`+tt.closed+`)`)
+			if !isFold {
+				waitTrue(ctx, t, inPart)
+			}
+		})
 	}
 }
 

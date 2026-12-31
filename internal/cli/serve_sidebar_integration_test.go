@@ -558,13 +558,21 @@ func TestIntegration_ServeSidebarChips(t *testing.T) {
 
 // The options of a DataSet that failed.
 func TestIntegration_ServeSidebarOptionsFailed(t *testing.T) {
-	srv := serveSelectPages(t)
+	eachLayout(t, testServeSidebarOptionsFailed)
+}
+
+func testServeSidebarOptionsFailed(t *testing.T, layout string) {
+	button, values := "#param-REGION", "[XX + EU]"
+	if layout == "topbar" {
+		button, values = "#param-REGION-button", "[XX, EU]"
+	}
+	srv := serveSelectPages(t, layout)
 	defer srv.Close()
 	ctx := openSidebar(t, srv.URL+"/failed?REGION=XX&REGION=EU", 1300)
 	text := filterJS("REGION") + `.querySelector('#param-REGION-options').textContent`
 	checkText(ctx, t, "text", text, "Options could not be loaded.")
-	checkText(ctx, t, "description", filterJS("REGION")+`.querySelector('#param-REGION').getAttribute('aria-describedby')`, "param-REGION-options")
-	checkText(ctx, t, "value", filterTextsJS, "[XX + EU]")
+	checkText(ctx, t, "description", filterJS("REGION")+`.querySelector('`+button+`').getAttribute('aria-describedby')`, "param-REGION-options")
+	checkText(ctx, t, "value", filterTextsJS, values)
 	// Only the page without a value has the language of its route in this server.
 	checkText(openSidebar(t, srv.URL+"/failed", 1300), t, "German text", text, "Die Optionen konnten nicht geladen werden.")
 }
@@ -798,8 +806,10 @@ func testServeSidebarKeyboard(t *testing.T, layout string) {
 }
 
 // Long names and values stay readable in their place.
-func TestIntegration_ServeSidebarLongTexts(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{Header: `<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34'/%3E" alt=""> **Musterfirma GmbH & Co. KG** <small>Sales</small>`})
+func TestIntegration_ServeSidebarLongTexts(t *testing.T) { eachLayout(t, testServeSidebarLongTexts) }
+
+func testServeSidebarLongTexts(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Header: `<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34'/%3E" alt=""> **Musterfirma GmbH & Co. KG** <small>Sales</small>`})
 	items := func(values ...string) *config.LiveQueryParamOptions {
 		options := &config.LiveQueryParamOptions{}
 		for _, value := range values {
@@ -816,6 +826,20 @@ func TestIntegration_ServeSidebarLongTexts(t *testing.T) {
 		{Name: "NOTE", Optional: true},
 	}}
 	ctx := openSidebar(t, srv.URL+"/plain?"+url.Values{"PLANT": {long + " 1", long + " 2", long + " 3"}, "NOTE": {strings.Repeat("n", 180)}}.Encode(), 1100)
+	if layout == "topbar" {
+		// A button cuts its text and has all of it in its title, a menu does not cut.
+		checkText(ctx, t, "buttons", allFiltersJS+`.map(f => f.shadowRoot.querySelector('.picker')).filter(b => b.getBoundingClientRect().right > innerWidth - 8 || b.scrollWidth > b.clientWidth).length + ' ' + `+
+			filterJS("NOTE")+`.querySelector('.picker').title.length`, "0 186")
+		for _, name := range []string{"AMOUNT", "SHORT", "WIDE", "PLANT"} {
+			evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
+			waitTrue(ctx, t, `(box => box.width > 0 && box.right <= innerWidth - 8)(`+boxJS+`)`)
+			checkText(ctx, t, "texts in the menu of "+name, `(box => [...`+filterJS(name)+`.querySelectorAll('[value]')].filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > box.right).map(b => b.textContent).join())(`+boxJS+`)`, "")
+			evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
+			waitTrue(ctx, t, openPopupJS+`.length === 0`)
+		}
+		checkText(ctx, t, "header and tabs", `[...`+serveShellJS+`.querySelectorAll('#routes, #routes bino-markup')].map(el => el.offsetHeight <= 54).join()`, "true,true")
+		return
+	}
 
 	checkText(ctx, t, "texts that are cut", `[`+filterJS("AMOUNT")+`, `+filterJS("SHORT")+`, `+filterJS("WIDE")+`].flatMap(root => [...root.querySelectorAll('button')])
 		.filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > 256).map(b => b.textContent).join()`, "")
