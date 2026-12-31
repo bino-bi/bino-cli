@@ -73,7 +73,7 @@ spec:
       artefact: overview-report
 ```
 
-- `layout` - where the menu and the filters are. The only value for now is `sidebar` (default), a column on the left of the report.
+- `layout` - where the menu and the filters are: `sidebar` (default) or `topbar`, see [Layouts](#layouts).
 - `view` - how a reader sees a report with more than one page. `fluent` (default) shows all pages below each other. `paged` shows [one page at a time](/cli/serve/#one-page-at-a-time), and it is there faster, because the browser draws the page in view first and the others after it.
 - `viewSwitch` - if the bar above the report has a switch between the two views. Default `true`. The browser remembers the choice of the reader for each Live Artefact. With `false` there is no switch, and an earlier choice does not count.
 - `theme` - up to four colors, each as `#rrggbb`. All other tones come from these four:
@@ -81,17 +81,40 @@ spec:
   - `background` - behind the menu, the filters, the header and the footer. Default `#ffffff`.
   - `text` - the text on `background`. Default `#11161a`. `bino lint` warns with [`live-shell-contrast`](/appendix/lint-rules/#live-shell-contrast) when the contrast of the two is below 4.5:1.
   - `canvas` - behind the report pages. Default `#eef2f3`.
-- `header` - Markdown above the menu. Without it the `spec.title` is there.
-- `footer` - Markdown below the menu and the filters.
+- `header` - Markdown above the menu, or left of it with `topbar`. Without it the `spec.title` is there.
+- `footer` - Markdown below the menu and the filters, or below the report with `topbar`.
 
 The theme does not change a report page. `spec.pwa.themeColor` and `spec.pwa.backgroundColor` are for the installed app and do not follow it.
 
 The header and the footer take the same Markdown as a [Text](/reference/text/), also with HTML in it:
 
-- An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line.
+- An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line. With `topbar` the header is one line, so the small text stands right of the other one, and a line break is a space. A header that is too long for its place is cut there. The footer is a thin line, and an image in it is at most 24 pixels high.
 - A link to another site opens in a new tab. A link that starts with `/` stays inside the app, also with [`--base-path`](/cli/serve/#run-below-a-path-of-a-host).
 - They are the same for every viewer and each route. A query parameter does not fill a `${NAME}` in them, only an environment variable or the inline default does.
 - They are not printed.
+
+#### Layouts
+
+Both layouts have the same functions. They differ in the place of the parts:
+
+- `sidebar` is a column on the left with the header, the menu, the filters and the footer. A bar above the report has the title of the route and the active filters. The reader can fold the column.
+- `topbar` has no column, so the report gets the full width. The first row has the header, the routes as tabs and the switch between the views. The second row has a button for each filter, with its value in it, like "Region: Germany". It opens a menu with the filter. The row is not there for a route without filters. The footer is a thin line below the report.
+
+Use `sidebar` for many routes or many filters, and when the reader changes the filters often: all of them are in view. Use `topbar` for wide reports, or for a few routes and filters that the reader changes now and then.
+
+With `topbar` a [group of routes](#specroutes-required) is one tab that opens a menu. The tabs that have no room are in a menu at the end, "More" or "Mehr". The tab of the shown route is always in view. For a route in a group it has the names of both, like "Details: Regions".
+
+On a screen below 1024 pixels both layouts are the same: a small bar, with a button that opens the menu and the filters over the report.
+
+```yaml
+spec:
+  title: "Sales Dashboard"
+  shell:
+    layout: topbar
+  routes:
+    "/":
+      artefact: overview-report
+```
 
 ### spec.pwa
 
@@ -181,7 +204,7 @@ Each route must specify **either** `artefact` **or** `layoutPages` (but not both
 - `artefact` - name of a `ReportArtefact` to render for this route.
 - `layoutPages` - a single `LayoutPage` name, or an array whose entries are either a name, a glob pattern matching `LayoutPage` names, or an object with `page` and `params`, rendered directly (without a ReportArtefact wrapper).
 - `title` - title of the route in the menu and in the browser. Without it, a route with an `artefact` has the `spec.title` of its `ReportArtefact`, and a route with `layoutPages` has its path. A title does not take query parameters.
-- `group` - heading in the menu that the route stands below, from Bino v0.139.0.
+- `group` - heading in the menu that the route stands below, from Bino v0.139.0. With `layout: topbar` it is a tab that opens the routes.
 - `queryParams` - array of query parameters allowed for this route.
 
 Routes are accessible at their defined paths, e.g., `/sales` renders `sales-report`.
@@ -942,15 +965,15 @@ Access patterns:
 | `spec.description`                                      | string            | no                                | -                  | Description of the application. Also the fallback for `spec.pwa.description`.                                                                                                                        | `description: "Interactive sales reporting application"`        |
 | `spec.language`                                         | string            | no                                | `de`               | Language of the routes with `layoutPages`. Values: `de`, `en`. A route with an `artefact` uses the language of its `ReportArtefact`. See [spec.language](#speclanguage).                             | `language: en`                                                  |
 | `spec.shell`                                            | object            | no                                | -                  | Layout, colors, header and footer around the report. From Bino v0.139.0. See [spec.shell](#specshell).                                                                                               | `shell: { theme: { accent: "#0B5FFF" } }`                       |
-| `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`.                                                                                                                                               | `layout: sidebar`                                               |
+| `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`, `topbar`. See [Layouts](#layouts).                                                                                                            | `layout: sidebar`                                               |
 | `spec.shell.view`                                       | string            | no                                | `fluent`           | Report with all pages below each other or one page at a time. Values: `fluent`, `paged`.                                                                                                             | `view: paged`                                                   |
 | `spec.shell.viewSwitch`                                 | boolean           | no                                | `true`             | If `false`, the reader cannot change the view.                                                                                                                                                       | `viewSwitch: false`                                             |
 | `spec.shell.theme.accent`                               | string            | no                                | `#0b727e`          | Color of chosen buttons, of the active menu entry and of the progress line, as `#rrggbb`.                                                                                                            | `accent: "#0B5FFF"`                                             |
 | `spec.shell.theme.background`                           | string            | no                                | `#ffffff`          | Color behind the menu, the filters, the header and the footer.                                                                                                                                       | `background: "#101418"`                                         |
 | `spec.shell.theme.text`                                 | string            | no                                | `#11161a`          | Color of the text on `background`. The contrast of the two should be at least 4.5:1.                                                                                                                 | `text: "#f4f6f7"`                                               |
 | `spec.shell.theme.canvas`                               | string            | no                                | `#eef2f3`          | Color behind the report pages.                                                                                                                                                                       | `canvas: "#20262b"`                                             |
-| `spec.shell.header`                                     | string            | no                                | `spec.title`       | Markdown above the menu.                                                                                                                                                                             | `header: "![Logo](asset:logo) **Example Company**"`             |
-| `spec.shell.footer`                                     | string            | no                                | -                  | Markdown below the menu and the filters.                                                                                                                                                             | `footer: "Questions? [Controlling](https://example.com)"`       |
+| `spec.shell.header`                                     | string            | no                                | `spec.title`       | Markdown above the menu, or left of it with `topbar`.                                                                                                                                                | `header: "![Logo](asset:logo) **Example Company**"`             |
+| `spec.shell.footer`                                     | string            | no                                | -                  | Markdown below the menu and the filters, or below the report with `topbar`.                                                                                                                          | `footer: "Questions? [Controlling](https://example.com)"`       |
 | `spec.pwa`                                              | object            | no                                | -                  | Progressive Web App configuration. When present, `bino serve` adds a web app manifest, a service worker, and the related tags; when absent, serving behavior is unchanged. See [spec.pwa](#specpwa). | `pwa: { shortName: Sales, icons: [...] }`                       |
 | `spec.pwa.name`                                         | string            | no                                | `spec.title`       | Full application name shown during installation and on splash screens.                                                                                                                               | `name: "Sales Dashboard"`                                       |
 | `spec.pwa.shortName`                                    | string            | no                                | `pwa.name`         | Short name shown under the home screen icon.                                                                                                                                                         | `shortName: Sales`                                              |

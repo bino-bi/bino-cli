@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing, render } from 'lit';
 import { styleMap } from 'lit/directives/style-map.js';
 import { decodeBase64, waitForEngine } from '../shared/dom-utils.js';
 import { createFitScaler } from './fit-scale.js';
+import { focusedElement, mayFocus } from './focus.js';
 import { whenQuiet } from './quiet.js';
 import { hashOf, ReportPages } from './report-pages.js';
 import { chipsOf, isMissing, labelOf, namesOf, pick, resetChanges, withChanges } from './filter-state.js';
@@ -38,7 +39,7 @@ var stepsOfKey = {
   ArrowRight: 1, ArrowDown: 1, PageDown: 1, End: Infinity
 };
 // Where these keys and a swipe have their own work.
-var fields = '#side, input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="slider"]';
+var fields = '#side, bino-popup[open], bino-filters, input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="slider"]';
 
 // The address without a #place in the page.
 function addressURL() {
@@ -57,13 +58,6 @@ function entryAt(path) {
 
 function withQuery(path, query) {
   return query ? path + '?' + query : path;
-}
-
-// The element with the focus, also in a shadow root.
-function focusedElement() {
-  var el = document.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-  return el;
 }
 
 function escapeHTML(text) {
@@ -129,14 +123,16 @@ async function loadData(report, signal) {
  * bino-serve-shell: what stands around a report, and the way from one report to
  * the next.
  *
- * The parts are components of their own. This one places them: from 1024px on a
- * column with the menu and the filters, that folds to a narrow bar. Below that
- * the column is a sheet that opens over the report.
+ * The parts are components of their own. This one places them, from 1024px on as
+ * the layout says: sidebar is a column with the menu and the filters, that folds
+ * to a narrow bar. topbar is a row with the menu as tabs and a row with the
+ * filters. Below that both are a sheet that opens over the report.
  * The document never scrolls - #outlet owns all report scrolling.
  */
 class BinoServeShell extends LitElement {
   static properties = {
     narrow: { type: Boolean, reflect: true },
+    topbar: { type: Boolean, reflect: true }, // the layout, and there is room for it
     folded: { type: Boolean, reflect: true },
     sheetOpen: { type: Boolean, reflect: true, attribute: 'sheet-open' },
     chromeless: { type: Boolean, reflect: true },
@@ -169,16 +165,19 @@ class BinoServeShell extends LitElement {
     :host([narrow]) {
       grid: 'bar' auto 'content' minmax(0, 1fr) / minmax(0, 1fr);
     }
+    :host([topbar]) {
+      grid: 'top' auto 'content' minmax(0, 1fr) 'foot' auto / minmax(0, 1fr);
+    }
     :host([chromeless]) {
       grid: 'content' minmax(0, 1fr) / minmax(0, 1fr);
     }
-    :host([chromeless]) :is(#side, #bar) {
+    :host([chromeless]) :is(#side, #bar, #top, #foot) {
       display: none;
     }
-    #side, #bar, #pager, bino-status {
+    #side, #bar, #top, #foot, #pager, bino-status {
       font: 15px/1.45 var(--bino-font-sans);
     }
-    #side, #bar, #pager {
+    #side, #bar, #top, #foot, #pager {
       color: var(--bino-shell-text);
       color-scheme: var(--bino-shell-scheme);
       background: var(--bino-shell-background);
@@ -221,7 +220,7 @@ class BinoServeShell extends LitElement {
       font-size: 13px;
       color: var(--bino-shell-muted);
     }
-    #footer {
+    #side #footer {
       flex: none;
       padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
       border-top: 1px solid var(--bino-shell-line);
@@ -232,6 +231,55 @@ class BinoServeShell extends LitElement {
     }
     :host([folded]) #fold {
       width: 40px;
+    }
+    #top {
+      grid-area: top;
+      z-index: 13; /* its menus open over the report and over a message */
+      min-width: 0;
+      border-bottom: 1px solid var(--bino-shell-line);
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+    }
+    #routes {
+      display: flex;
+      gap: 10px 16px;
+      align-items: center;
+      min-height: 52px;
+      padding: 8px 16px;
+    }
+    #routes bino-markup {
+      flex: none;
+      max-width: 35%;
+    }
+    #routes bino-menu {
+      flex: 1;
+      min-width: 0;
+    }
+    #routes #view {
+      flex: none;
+    }
+    #top bino-filters {
+      max-height: 40vh;
+      overflow: hidden auto;
+      padding: 8px 16px;
+      border-top: 1px solid var(--bino-shell-line);
+    }
+    #foot {
+      grid-area: foot;
+      display: flex;
+      gap: 4px 24px;
+      align-items: center;
+      padding: 9px 20px calc(9px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--bino-shell-line);
+      font-size: 13px;
+      color: var(--bino-shell-muted);
+    }
+    #foot bino-markup {
+      flex: 1;
+      min-width: 0;
+    }
+    #foot #read-at {
+      flex: none;
+      margin-left: auto;
     }
     #open-filters {
       position: relative;
@@ -352,6 +400,9 @@ class BinoServeShell extends LitElement {
       box-shadow: 0 8px 26px rgb(0 0 0 / 0.2);
       transform: translateX(-50%);
     }
+    #content:has(~ #foot) #pager {
+      bottom: 14px; /* the footer keeps the distance to the edge of the screen */
+    }
     #view {
       flex: 0 1000 auto; /* its texts go before a chip does */
       min-width: 84px;
@@ -412,6 +463,8 @@ class BinoServeShell extends LitElement {
     @media print {
       #side,
       #bar,
+      #top,
+      #foot,
       #frame,
       #progress,
       #pager,
@@ -449,42 +502,61 @@ class BinoServeShell extends LitElement {
     var chips = chipsOf(queryParams, this._query, fixedParams, texts);
     var canReset = chips.some(function(chip) { return chip.changes; });
     var active = new Set(chips.map(function(chip) { return chip.param; })).size;
+    var title = entry ? entry.title : texts.notFoundTitle;
     var isCovered = this.narrow && this.sheetOpen;
     var count = this._pages?.count || 0;
     var viewSwitch = canSwitchView && count > 1 ? html`
       <bino-view-switch id="view" .view=${this._view} .small=${this.narrow} .texts=${texts}></bino-view-switch>` : '';
-    return html`
+    var header = config.shell?.header || escapeHTML(config.shell?.title || '');
+    var footer = config.shell?.footer;
+    var loadsRoute = this._loading && entry !== entryAt(currentPath);
+    var filters = html`
+      <bino-filters ?hidden=${this.folded || !queryParams.length} .row=${this.topbar} .params=${queryParams} .query=${this._query}
+        .pageQuery=${new URL(this._shownURL || currentURL, window.location.origin).search} .invalid=${invalidParams} .fixed=${fixedParams}
+        .canReset=${canReset} .epoch=${this._epoch} .texts=${texts}></bino-filters>`;
+    var data = html`
+      <p id="read-at" ?hidden=${this.folded || !readAt}>${readAt ? html`${texts.readAt} <time datetime=${readAt}>${new Date(readAt).toLocaleString(texts.locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>` : ''}</p>`;
+    var above = this.topbar ? html`
+      <header id="top">
+        <h1 class="hidden-text" tabindex="-1">${title}</h1>
+        <div id="routes">
+          <bino-markup place="header" line .markup=${header}></bino-markup>
+          <bino-menu tabs .entries=${menu} .current=${entry} .loading=${loadsRoute} .query=${this._query} .texts=${texts}></bino-menu>
+          ${viewSwitch}
+        </div>
+        ${filters}
+      </header>` : html`
       <aside id="side" aria-label=${texts.sidebar} role=${this.narrow ? 'dialog' : nothing} aria-modal=${this.narrow ? 'true' : nothing}
         ?inert=${this.narrow && !this.sheetOpen}>
         <div id="head">
-          <bino-markup place="header" ?hidden=${this.folded} .markup=${config.shell?.header || escapeHTML(config.shell?.title || '')}></bino-markup>
+          <bino-markup place="header" ?hidden=${this.folded} .markup=${header}></bino-markup>
           <button id="fold" type="button" class="icon-button" ?hidden=${this.narrow}
             aria-controls="side" aria-expanded=${this.folded ? 'false' : 'true'} title=${this.folded ? texts.unfold : texts.fold}
             aria-label=${this.folded ? texts.unfold : texts.fold} @click=${() => this._setFolded(!this.folded)}>${icons.sidebar}</button>
           <button id="close" type="button" class="icon-button" ?hidden=${!this.narrow} aria-label=${texts.close} @click=${this._closeSheet}>${icons.close}</button>
         </div>
         <div id="middle">
-          <bino-menu .entries=${menu} .current=${entry} .loading=${this._loading && entry !== entryAt(currentPath)} .query=${this._query}
+          <bino-menu .entries=${menu} .current=${entry} .loading=${loadsRoute} .query=${this._query}
             .folded=${this.folded} .texts=${texts}></bino-menu>
-          <bino-filters ?hidden=${this.folded || !queryParams.length} .params=${queryParams} .query=${this._query}
-            .pageQuery=${new URL(this._shownURL || currentURL, window.location.origin).search} .invalid=${invalidParams} .fixed=${fixedParams}
-            .canReset=${canReset} .epoch=${this._epoch} .texts=${texts}></bino-filters>
+          ${filters}
           <div id="open-filters" ?hidden=${!this.folded || !queryParams.length}>
             <button type="button" class="icon-button" title=${texts.openFilters(0)} aria-label=${texts.openFilters(active)}
               @click=${this._openFilters}>${icons.filter}${active ? html`<span class="count">${active}</span>` : ''}</button>
           </div>
-          <p id="read-at" ?hidden=${this.folded || !readAt}>${readAt ? html`${texts.readAt} <time datetime=${readAt}>${new Date(readAt).toLocaleString(texts.locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>` : ''}</p>
+          ${data}
         </div>
-        <bino-markup id="footer" ?hidden=${this.folded || !config.shell?.footer} .markup=${config.shell?.footer}></bino-markup>
+        <bino-markup id="footer" ?hidden=${this.folded || !footer} .markup=${footer}></bino-markup>
       </aside>
       <header id="bar" ?inert=${isCovered}>
         <button id="open-sheet" type="button" class="icon-button" ?hidden=${!this.narrow} aria-haspopup="dialog" aria-controls="side"
           aria-expanded=${this.sheetOpen ? 'true' : 'false'} aria-label=${texts.openSheet} @click=${this._openSheet}>${icons.menu}</button>
-        <h1 tabindex="-1">${entry ? entry.title : texts.notFoundTitle}</h1>
+        <h1 tabindex="-1">${title}</h1>
         ${this.narrow ? viewSwitch : ''}
         <bino-chips ?hidden=${!chips.length} .chips=${chips} .texts=${texts}></bino-chips>
         ${this.narrow ? '' : viewSwitch}
-      </header>
+      </header>`;
+    return html`
+      ${above}
       <main id="content" ?inert=${isCovered}>
         <div id="outlet" aria-busy=${this._loading ? 'true' : 'false'} ?inert=${this._covered}><slot></slot></div>
         <div id="frame" class=${this._covered ? 'shown' : ''} aria-hidden="true"><div style=${styleMap(this._emptyPage)}></div></div>
@@ -492,6 +564,11 @@ class BinoServeShell extends LitElement {
         ${this._pages?.paged ? html`
           <bino-pager id="pager" .at=${this._pages.at} .count=${count} .locked=${this._covered} .texts=${texts}></bino-pager>` : ''}
       </main>
+      ${this.topbar && (footer || readAt) ? html`
+        <footer id="foot">
+          <bino-markup id="footer" line ?hidden=${!footer} .markup=${footer}></bino-markup>
+          ${data}
+        </footer>` : ''}
       <bino-status ?shown=${!!this._loadingText} .text=${this._loadingText} .late=${this._late} .texts=${texts}></bino-status>
       <div id="scrim" @click=${this._closeSheet}></div>
     `;
@@ -534,7 +611,8 @@ class BinoServeShell extends LitElement {
   _syncMode() {
     this.narrow = !this._mq.matches;
     this.sheetOpen = false;
-    this.folded = !this.narrow && !!stored(foldedKey);
+    this.topbar = !this.narrow && config.shell?.layout === 'topbar';
+    this.folded = !this.narrow && !this.topbar && !!stored(foldedKey);
   }
 
   _setFolded(folded) {
@@ -776,7 +854,7 @@ class BinoServeShell extends LitElement {
     }
     // The button that had the focus can be gone.
     await this.updateComplete;
-    await this.renderRoot.querySelector('bino-chips').updateComplete;
+    await Promise.all(Array.from(this.renderRoot.querySelectorAll('bino-chips, bino-filters'), function(part) { return part.updateComplete; }));
     if (hadFocus && document.activeElement === document.body) this._focusStart();
   }
 
@@ -1103,14 +1181,13 @@ class BinoServeShell extends LitElement {
   // The covered report and Cancel lose the focus while a page loads.
   async _restoreFocus() {
     await this.updateComplete;
-    // In a frame, focus() would take the focus from the page around it.
-    var isHere = window.parent === window || document.hasFocus();
-    if (!isHere || document.activeElement !== document.body) return;
+    if (!mayFocus() || document.activeElement !== document.body) return;
     this._focused.focus({ preventScroll: true });
     if (this._focused !== document.body && document.activeElement === document.body) this._focusStart();
   }
 
   _focusStart() {
+    if (this.topbar && this.renderRoot.querySelector('bino-menu').focusCurrent()) return;
     this.renderRoot.querySelector(this.sheetOpen ? '#close' : 'h1').focus({ preventScroll: true });
   }
 

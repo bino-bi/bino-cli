@@ -39,7 +39,7 @@ var shellReadAt = map[string]time.Time{
 
 // serveShell serves /a, /b, /c and /ü through the real serve shell. Delays and
 // failures per path are set through the returned controls.
-func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, done func()) {
+func serveShell(t *testing.T, layout string) (ctx context.Context, slow, fail *atomic.Value, done func()) {
 	t.Helper()
 	mgr, err := chrome.NewManager()
 	if err != nil {
@@ -53,7 +53,7 @@ func serveShell(t *testing.T) (ctx context.Context, slow, fail *atomic.Value, do
 	slow, fail = &atomic.Value{}, &atomic.Value{}
 	slow.Store("")
 	fail.Store("")
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: map[string]config.LiveRouteSpec{
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{Layout: layout}, Routes: map[string]config.LiveRouteSpec{
 		"/a": {Title: "A"}, "/b": {Title: "B"}, "/c": {Title: "C"}, "/ü": {Title: "Ü"},
 	}}}
 
@@ -131,7 +131,7 @@ func navigate(ctx context.Context, t *testing.T, path string) {
 }
 
 func TestIntegration_ServeShellNonASCII(t *testing.T) {
-	ctx, _, _, done := serveShell(t)
+	ctx, _, _, done := serveShell(t, "")
 	defer done()
 
 	waitShell(ctx, t, func(s shellState) bool { return s.Report == "a "+shellText })
@@ -141,7 +141,7 @@ func TestIntegration_ServeShellNonASCII(t *testing.T) {
 
 // The list of the Back button shows the title of each entry.
 func TestIntegration_ServeShellTitles(t *testing.T) {
-	ctx, _, _, done := serveShell(t)
+	ctx, _, _, done := serveShell(t, "")
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" && s.Title == "A | App" })
 	navigate(ctx, t, "/b")
@@ -161,10 +161,12 @@ func TestIntegration_ServeShellTitles(t *testing.T) {
 	waitShell(ctx, t, func(s shellState) bool { return s.Path == "/a" && s.Title == "A | App" })
 }
 
-// The sidebar shows when the data of the report was read, as long as the report
+// The shell shows when the data of the report was read, as long as the report
 // is there.
-func TestIntegration_ServeShellReadAt(t *testing.T) {
-	ctx, _, fail, done := serveShell(t)
+func TestIntegration_ServeShellReadAt(t *testing.T) { eachLayout(t, testServeShellReadAt) }
+
+func testServeShellReadAt(t *testing.T, layout string) {
+	ctx, _, fail, done := serveShell(t, layout)
 	defer done()
 	readAt := func(day string) func(shellState) bool {
 		return func(s shellState) bool { return strings.HasPrefix(s.ReadAt, "Data read on "+day+", ") }
@@ -181,7 +183,7 @@ func TestIntegration_ServeShellReadAt(t *testing.T) {
 }
 
 func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
-	ctx, slow, _, done := serveShell(t)
+	ctx, slow, _, done := serveShell(t, "")
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
 
@@ -198,7 +200,7 @@ func TestIntegration_ServeShellLatestNavigationWins(t *testing.T) {
 }
 
 func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
-	ctx, _, fail, done := serveShell(t)
+	ctx, _, fail, done := serveShell(t, "")
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
 
@@ -213,7 +215,7 @@ func TestIntegration_ServeShellFailedNavigationKeepsURL(t *testing.T) {
 // A failed Back leaves the page that is there. The address and the place in the
 // history go back to it.
 func TestIntegration_ServeShellFailedBackKeepsPage(t *testing.T) {
-	ctx, _, fail, done := serveShell(t)
+	ctx, _, fail, done := serveShell(t, "")
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
 
@@ -241,7 +243,7 @@ func TestIntegration_ServeShellFailedBackKeepsPage(t *testing.T) {
 
 // A failed Back also keeps the history in a browser without the Navigation API.
 func TestIntegration_ServeShellFailedBackOldBrowser(t *testing.T) {
-	ctx, _, fail, done := serveShell(t)
+	ctx, _, fail, done := serveShell(t, "")
 	defer done()
 	shows := func(name string) {
 		t.Helper()
@@ -266,7 +268,7 @@ func TestIntegration_ServeShellFailedBackOldBrowser(t *testing.T) {
 
 // A click that fails while Back loads leaves the page that is there too.
 func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
-	ctx, slow, fail, done := serveShell(t)
+	ctx, slow, fail, done := serveShell(t, "")
 	defer done()
 	waitShell(ctx, t, func(s shellState) bool { return s.Report != "" })
 
@@ -288,7 +290,7 @@ func TestIntegration_ServeShellFailedClickAfterBack(t *testing.T) {
 
 // A link to a #place adds an entry to the history that the shell did not make.
 func TestIntegration_ServeShellBackToHash(t *testing.T) {
-	ctx, _, fail, done := serveShell(t)
+	ctx, _, fail, done := serveShell(t, "")
 	defer done()
 	shows := func(name, hash string) {
 		t.Helper()

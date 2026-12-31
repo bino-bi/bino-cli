@@ -1,28 +1,35 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
+import { onceClicked } from '../click.js';
 import { icons } from '../icons.js';
 import { describe, hasSliders, itemsOf, labelOf, maxOf, namesOf, positions, valuesOf, withChanges } from '../filter-state.js';
 import { base } from './base.js';
 import { pickerStyles } from './bino-picker.js';
+import './bino-popup.js';
 
 // More options, or longer ones, are a list with a search field.
 var maxButtons = 6;
 var maxButtonLength = 20;
+var maxNames = 2; // of chosen values on a button, more are their number
 var ruler = document.createElement('canvas').getContext('2d');
 
 /**
  * bino-filter: the control for one parameter of the route. It sends bino-change
- * with the new values as soon as the reader has set them.
+ * with the new values as soon as the reader has set them. In a row it is a button
+ * that shows the value and opens the control.
  */
 class BinoFilter extends LitElement {
   static properties = {
     param: { type: Object },
     // values and max: what the page uses. refused: the answer of the server to
     // them. missing: the page needs a value. fixed: the reader cannot change it.
+    // isSent: the values are in the address.
     state: { type: Object },
     epoch: { type: Number }, // a new one is a new page: what is typed goes away
+    inRow: { type: Boolean, reflect: true, attribute: 'in-row' },
     texts: { type: Object },
     _halfTyped: { state: true }, // the reader left a field that has no full value
+    _isOpen: { state: true }, // the popup
   };
 
   static styles = [base, pickerStyles, css`
@@ -69,6 +76,80 @@ class BinoFilter extends LitElement {
     .locked span {
       min-width: 0;
       overflow-wrap: anywhere;
+    }
+    .picker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-height: 36px;
+      padding: 5px 10px 5px 12px;
+      border: 1px solid var(--bino-shell-line);
+      border-radius: 9px;
+      line-height: 1.3;
+      text-align: left;
+    }
+    .picker:hover, .picker[aria-expanded="true"] {
+      border-color: var(--bino-shell-accent);
+    }
+    .picker span {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      color: var(--bino-shell-muted);
+    }
+    .picker i {
+      font-style: normal;
+    }
+    .picker b {
+      font-weight: 600;
+      color: var(--bino-shell-text);
+    }
+    .popup {
+      display: flex;
+      flex-direction: column;
+      contain: inline-size; /* as wide as the button, however long an option is */
+      min-width: 240px;
+      padding: 10px;
+    }
+    :host([in-row]) .popup {
+      min-width: 270px;
+      padding: 14px;
+    }
+    :host([in-row]) .popup > .link {
+      align-self: start;
+    }
+    :host([in-row]) .picker {
+      width: auto;
+      white-space: nowrap;
+    }
+    /* The label is cut before the value is. */
+    :host([in-row]) .picker > span {
+      display: flex;
+      max-width: 270px;
+    }
+    :host([in-row]) .picker span span, :host([in-row]) .picker b {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :host([in-row]) .picker b {
+      flex: none;
+      max-width: 170px;
+      margin-left: 0.3em;
+    }
+    :host([in-row]) .picker.fixed {
+      padding: 5px 2px;
+      border-color: transparent;
+    }
+    :host([in-row]) .picker.fixed b {
+      font-weight: 400;
+      color: inherit;
+    }
+    :host([in-row]) .picker:hover, :host([in-row]) .picker[aria-expanded="true"] {
+      border-color: var(--bino-shell-focus);
+    }
+    :host([in-row]) .picker.error {
+      border-color: var(--bino-shell-error);
     }
     .pills {
       display: flex;
@@ -230,7 +311,7 @@ class BinoFilter extends LitElement {
         min-height: 44px;
         font-size: 16px; /* with a smaller one iOS zooms into the page */
       }
-      .pills button, .segments button {
+      .pills button, .segments button, .picker, :host([in-row]) .picker {
         min-height: 44px;
       }
       .fields .icon-button {
@@ -244,17 +325,26 @@ class BinoFilter extends LitElement {
     super();
     this._typed = new Map(); // by the name of the field: not sent yet
     this._halfTyped = false;
+    this._isOpen = false;
   }
 
   willUpdate(changed) {
     if (!changed.has('epoch')) return;
+    this._forgetTyped();
+    this._close();
+  }
+
+  _forgetTyped() {
     this._typed.clear();
     this._halfTyped = false;
     // The value of a half typed number or date is '', so live() does not see it.
     this.renderRoot.querySelectorAll('input').forEach(function(input) {
       if (input.validity.badInput) input.value = '';
     });
-    this.renderRoot.querySelector('bino-picker')?.close();
+  }
+
+  _close() {
+    this.renderRoot.querySelector('bino-popup')?.close();
   }
 
   render() {
@@ -269,11 +359,29 @@ class BinoFilter extends LitElement {
     var describedBy = [param.description ? id + '-desc' : '', param.optionsFailed ? id + '-options' : '', error ? id + '-error' : '']
       .filter(Boolean).join(' ') || nothing;
     var control = { id: id, label: labelOf(param), describedBy: describedBy, invalid: !!error };
-    return html`
+    var content = html`
       ${state.fixed ? this._renderLocked(control) : this._renderControl(control)}
       ${param.optionsFailed ? html`<p class="note error" id="${id}-options">${texts.optionsFailed}</p>` : ''}
       ${error ? html`<p class="note error" id="${id}-error">${error}</p>` : ''}
     `;
+    if (!this.inRow) return content;
+    return this._renderPopup({ ...control, id: id + '-button' }, state.missing ? texts.choose
+      : state.values.length > maxNames ? String(state.values.length) : describe(param, state.values, state.max, texts), content);
+  }
+
+  // A button with the label and text. It opens a box with content.
+  _renderPopup({ id, label, describedBy, invalid }, text, content) {
+    var { param, state, texts } = this;
+    var isRequired = param.required && !state.fixed;
+    return html`
+      <bino-popup .label=${label} @toggle=${(e) => { this._isOpen = e.target.open; }}>
+        <button slot="button" type="button" class="picker ${state.fixed ? 'fixed' : ''} ${invalid || param.optionsFailed ? 'error' : ''}" id=${id} aria-describedby=${describedBy}
+          title=${this.inRow ? label + ': ' + text : nothing}>
+          ${state.fixed ? icons.lock : ''}<span><span>${label}</span>${isRequired ? html`<i class="required" aria-hidden="true">*</i><i class="hidden-text"> (${texts.required})</i>` : ''}: <b>${text}</b>${
+            state.fixed ? html`<i class="hidden-text"> (${texts.locked})</i>` : ''}</span>${icons.down}
+        </button>
+        <div class="popup">${content}</div>
+      </bino-popup>`;
   }
 
   // forId: the field of the label, else a group of buttons takes its name from it.
@@ -332,7 +440,7 @@ class BinoFilter extends LitElement {
       placeholder=${this.param.default ?? ''} min=${options.min ?? nothing} max=${options.max ?? nothing} step=${options.step ?? nothing}
       aria-required=${this.param.required && name === this.param.name ? 'true' : nothing} aria-invalid=${control.invalid ? 'true' : 'false'}
       aria-describedby=${control.describedBy} autocomplete="off"
-      @input=${this._onType} @change=${(e) => this._send(e.target, false)} @blur=${(e) => this._send(e.target, true)} @keydown=${this._onKeydown}>`;
+      @input=${this._onType} @change=${({ target }) => onceClicked(() => this._send(target, false))} @blur=${({ target }) => onceClicked(() => this._send(target, true))} @keydown=${this._onKeydown}>`;
   }
 
   // The arrow keys in the field do the same.
@@ -376,7 +484,9 @@ class BinoFilter extends LitElement {
         ${slider(control.id + '-max', param.name + '_max', to, texts.maximum, false)}
       </div>
       ${state.missing && !this._typed.size ? html`
-        <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}`;
+        <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}
+      ${this.inRow && state.isSent && !param.required ? html`
+        <button type="button" class="link" @click=${this._onNoRange}>${texts.reset}</button>` : ''}`;
   }
 
   _renderSelect(control) {
@@ -399,12 +509,13 @@ class BinoFilter extends LitElement {
         </div>`;
     }
     if (this._canBeNone() && !param.multiple && !items.some(item => item.value === '')) items.unshift({ value: '', label: texts.none });
+    var list = this._isOpen ? html`
+      <bino-picker .items=${items} .values=${isNone ? [''] : state.values} .multiple=${!!param.multiple} .texts=${texts}
+        @pick=${(e) => this._onPick(e.detail)}></bino-picker>` : '';
+    if (this.inRow) return html`${this._renderLabel(control, param.multiple ? isNone ? none : texts.chosen(state.values.length) : '')}${list}`;
     return html`
       ${this._renderDescription(control.id)}
-      <bino-picker .buttonId=${control.id} .label=${control.label} .required=${!!param.required}
-        .text=${isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts)}
-        .items=${items} .values=${isNone ? [''] : state.values} .multiple=${!!param.multiple} .describedBy=${control.describedBy === nothing ? '' : control.describedBy}
-        .texts=${texts} @pick=${(e) => this._onPick(e.detail)}></bino-picker>`;
+      ${this._renderPopup(control, isNone ? none : param.multiple ? String(state.values.length) : describe(param, state.values, '', texts), list)}`;
   }
 
   // The widest text of a chosen button, in px.
@@ -429,6 +540,7 @@ class BinoFilter extends LitElement {
       values = itemsOf(param, isChosen ? others : others.concat(value), texts).map(item => item.value)
         .filter(item => (item === value ? !isChosen : others.includes(item)));
     } else {
+      this._close();
       if (isChosen && !(isButton && this._canBeNone())) return;
       values = isChosen || !value ? [] : [value];
     }
@@ -444,7 +556,15 @@ class BinoFilter extends LitElement {
   }
 
   _onKeydown(e) {
-    if (e.key === 'Enter' && !e.isComposing) this._send(e.target, true);
+    if (e.key === 'Enter' && !e.isComposing) {
+      this._send(e.target, true);
+      if (!this._isOpen || e.target.validity.badInput) return;
+      e.preventDefault(); // else it also presses the button that gets the focus
+      this._close();
+    } else if (e.key === 'Escape' && this._isOpen) {
+      this._forgetTyped(); // else the field sends it when it loses the focus
+      this.requestUpdate();
+    }
   }
 
   // isDone: the reader pressed Enter or left the field. Before that a date can
@@ -490,6 +610,12 @@ class BinoFilter extends LitElement {
     this._onSlid();
   }
 
+  // The full range is a value too. In a sidebar the chip takes the range away.
+  _onNoRange() {
+    this.renderRoot.querySelector('.sliders input').focus(); // the button goes away
+    this._change(Object.fromEntries(namesOf(this.param).map(name => [name, null])), 0);
+  }
+
   _onSlid() {
     var changes = Object.fromEntries(Array.from(this._typed, ([name, value]) => [name, [value]]));
     this._typed.clear();
@@ -506,6 +632,7 @@ class BinoFilter extends LitElement {
       ...state,
       values: param.name in changes ? valuesOf(param, query) : state.values,
       max: param.name + '_max' in changes ? maxOf(param, query) : state.max,
+      isSent: !!query,
       refused: null
     };
     this.dispatchEvent(new CustomEvent('bino-change', { detail: { changes: changes, wait: wait }, bubbles: true, composed: true }));

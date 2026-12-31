@@ -21,7 +21,7 @@ import (
 // serveSelectPages serves the routes of the filter tests. The report of a page is the
 // value of REGION, YEAR and NOTE that the server used, so a test can compare it
 // with the value that the filter shows.
-func serveSelectPages(t *testing.T) *httptest.Server {
+func serveSelectPages(t *testing.T, layout string) *httptest.Server {
 	t.Helper()
 	selectParam := func(name, def string, values ...string) config.LiveQueryParamSpec {
 		// The DataSet does not exist. So any value is allowed, and the filter shows the items.
@@ -80,7 +80,7 @@ func serveSelectPages(t *testing.T) *httptest.Server {
 			{Name: "LIMIT", Type: "number", Optional: true}, {Name: "UNTIL", Type: "date", Optional: true},
 		}},
 	}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Routes: routes}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Shell: config.ShellSpec{Layout: layout}, Routes: routes}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	for path, route := range routes {
@@ -417,7 +417,7 @@ func TestIntegration_ServeFilters(t *testing.T) {
 		}},
 	}
 
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -444,7 +444,7 @@ func TestIntegration_ServeFilters(t *testing.T) {
 
 // The button for the full range is there only while the page needs a range.
 func TestIntegration_ServeFiltersFullRange(t *testing.T) {
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	ctx, _ := a11yBrowser(t, srv.URL+"/whole", 1200)
 	waitTrue(ctx, t, serveStartedJS)
@@ -460,7 +460,7 @@ func TestIntegration_ServeFiltersFullRange(t *testing.T) {
 
 // A half typed number or date has no value, like a field that the page has no value for.
 func TestIntegration_ServeFiltersHalfTypedValue(t *testing.T) {
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/fields", 1200)
 	defer done()
@@ -496,7 +496,7 @@ func TestIntegration_ServeFiltersHalfTypedValue(t *testing.T) {
 // A date that has a value is one with each key. The field keeps the focus until
 // the whole date is typed.
 func TestIntegration_ServeFiltersTypedDate(t *testing.T) {
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/fields", 1200)
 	defer done()
@@ -517,7 +517,7 @@ func TestIntegration_ServeFiltersTypedDate(t *testing.T) {
 
 // A chip says what the address says.
 func TestIntegration_ServeFiltersChipTexts(t *testing.T) {
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/open?FROM=1.5", 1200)
 	defer done()
@@ -538,7 +538,7 @@ func TestIntegration_ServeFiltersChipTexts(t *testing.T) {
 // The buttons of a list are a group with the name of the parameter. The error of
 // a required list goes with the first choice, by keyboard.
 func TestIntegration_ServeFiltersListLabels(t *testing.T) {
-	srv := serveSelectPages(t)
+	srv := serveSelectPages(t, "sidebar")
 	defer srv.Close()
 	ctx, done := a11yBrowser(t, srv.URL+"/lists", 1200)
 	defer done()

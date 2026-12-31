@@ -9,6 +9,7 @@ import { base } from './base.js';
 class BinoMarkup extends LitElement {
   static properties = {
     markup: { type: String },
+    line: { type: Boolean, reflect: true }, // all of it in one line
   };
 
   static styles = [base, css`
@@ -57,6 +58,68 @@ class BinoMarkup extends LitElement {
       flex: 1 1 90px;
       min-width: 0;
     }
+    :host([line]) {
+      display: flex;
+      flex-wrap: wrap;
+      font-size: 13px;
+      gap: 4px 16px;
+      align-items: center;
+    }
+    :host([line]) > * {
+      flex: none;
+      max-width: 100%;
+    }
+    :host([line]) a {
+      padding: 5px 0;
+    }
+    :host([line]) small {
+      display: inline;
+      margin-left: 6px;
+    }
+    :host([line]) :is(ul, ol) {
+      display: flex;
+      flex-wrap: inherit;
+      gap: 4px 16px;
+      padding: 0;
+      list-style: none;
+    }
+    :host([line]) :is(ul, ol, blockquote) {
+      margin: 0;
+    }
+    :host([line]) img {
+      width: auto;
+      max-height: 24px;
+    }
+    :host([line][place="header"]) {
+      flex-wrap: nowrap;
+      max-height: 40px;
+      font-size: 17px;
+      white-space: nowrap;
+      /* room for the focus ring */
+      margin: -3px;
+      padding: 3px;
+      overflow: hidden;
+    }
+    :host([line][place="header"]) > * {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :host([line][place="header"]) img {
+      max-height: none;
+    }
+    :host([line]) .logo {
+      flex-wrap: nowrap;
+    }
+    :host([line]) .logo > span {
+      flex: 0 1 auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    :host([line]) .logo > :not(span) {
+      flex: none;
+    }
   `];
 
   render() {
@@ -64,6 +127,7 @@ class BinoMarkup extends LitElement {
   }
 
   updated() {
+    if (this.line) this.renderRoot.querySelectorAll('br').forEach(function(br) { br.replaceWith('\u2002'); /* a wide space */ });
     // A name of two lines stays next to the logo, so it needs a box of its own.
     if (this.getAttribute('place') === 'header') this.renderRoot.querySelectorAll('p').forEach(function(line) {
       if (line.childNodes.length < 2 || !line.firstChild.matches?.('img, a:has(> img)')) return;

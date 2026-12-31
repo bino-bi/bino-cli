@@ -33,11 +33,15 @@ func servePages(t *testing.T, shell config.ShellSpec) (address string, use func(
 	four := "4"
 	params := []config.LiveQueryParamSpec{{Name: "COUNT", Default: &four}, {Name: "NOTE", Optional: true}}
 	routes := map[string]config.LiveRouteSpec{
-		"/a": {Title: "A", QueryParams: params}, "/b": {Title: "B", Language: "de", QueryParams: params[1:]}, "/one": {Title: "One"},
+		"/a": {Title: "A", QueryParams: params}, "/b": {Title: "B", Language: "de", QueryParams: params[1:]}, "/one": {Title: "One", Group: "Others"},
 	}
 	var inUse atomic.Pointer[config.LiveArtefact]
 	use = func(name string, shell config.ShellSpec) {
-		inUse.Store(&config.LiveArtefact{Document: config.Document{Name: name}, Spec: config.LiveReportArtefactSpec{Title: "App", Shell: shell, Routes: routes}})
+		artefact := &config.LiveArtefact{Document: config.Document{Name: name}, Spec: config.LiveReportArtefactSpec{Title: "App", Shell: shell, Routes: routes}}
+		if _, err := serve.BuildShell(artefact, nil); err != nil {
+			t.Fatal(err)
+		}
+		inUse.Store(artefact)
 	}
 	use("dash", shell)
 	mux := http.NewServeMux()
@@ -209,8 +213,10 @@ func TestIntegration_ServePagedFluent(t *testing.T) {
 	}
 }
 
-func TestIntegration_ServePagedKeys(t *testing.T) {
-	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+func TestIntegration_ServePagedKeys(t *testing.T) { eachLayout(t, testServePagedKeys) }
+
+func testServePagedKeys(t *testing.T, layout string) {
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged"})
 	ctx := openPages(t, address+"/a", 1300)
 	at := func(what string, number int) {
 		t.Helper()
@@ -236,8 +242,14 @@ func TestIntegration_ServePagedKeys(t *testing.T) {
 	for _, tt := range []struct{ name, focus string }{
 		{"text field of the report", `document.querySelector('bn-layout-page input')`},
 		{"text field of a filter", controlJS("NOTE")},
-		{"menu", menuJS + `.querySelector('a')`},
+		{"menu", menuJS + map[string]string{"sidebar": `.querySelector('a')`, "topbar": `.querySelector('bino-popup a')`}[layout]},
 	} {
+		if tt.name == "text field of a filter" {
+			openRowMenu(ctx, t, layout, "NOTE")
+		} else if tt.name == "menu" && layout == "topbar" {
+			evalVoid(ctx, t, menuJS+`.querySelector('bino-popup button').click()`)
+			waitTrue(ctx, t, deepActive+` === `+tt.focus)
+		}
 		evalVoid(ctx, t, tt.focus+`.focus()`)
 		if !evalJS[bool](ctx, t, deepActive+` === `+tt.focus) {
 			t.Fatalf("the %s does not take the focus", tt.name)
@@ -262,6 +274,16 @@ func TestIntegration_ServePagedKeys(t *testing.T) {
 	pressKey(ctx, t, kb.ArrowLeft)
 	at("a key while a button has the focus", 3)
 
+	// A tab has no use for these keys. It gets the focus when what had it is gone.
+	if layout == "topbar" {
+		evalVoid(ctx, t, menuJS+`.querySelector('bino-popup').close()`)
+		for i, tab := range []string{`a.tab`, `bino-popup button`} {
+			evalVoid(ctx, t, menuJS+`.querySelector('`+tab+`').focus()`)
+			pressKey(ctx, t, []string{kb.ArrowLeft, kb.ArrowRight}[i])
+			at("a key on "+tab, 2+i)
+		}
+	}
+
 	// A key that is held down makes one entry in the history.
 	before := evalJS[int](ctx, t, `history.length`)
 	for i, key := range []string{"ArrowLeft", "ArrowLeft"} {
@@ -275,9 +297,11 @@ func TestIntegration_ServePagedKeys(t *testing.T) {
 
 // The choice of the reader is remembered per Live Artefact. Without a switch it
 // does not count.
-func TestIntegration_ServePagedSwitch(t *testing.T) {
+func TestIntegration_ServePagedSwitch(t *testing.T) { eachLayout(t, testServePagedSwitch) }
+
+func testServePagedSwitch(t *testing.T, layout string) {
 	yes, no := true, false
-	address, use := servePages(t, config.ShellSpec{})
+	address, use := servePages(t, config.ShellSpec{Layout: layout})
 	ctx := openPages(t, address+"/a", 1300)
 	const fluent, paged = "/a, A 1 + A 2 + A 3 + A 4, no pager, ", "/a, A 1, Page 1 of 4, "
 	waitPages(ctx, t, "default", fluent+"fluent")
@@ -288,18 +312,18 @@ func TestIntegration_ServePagedSwitch(t *testing.T) {
 		shell      config.ShellSpec
 		want       string
 	}{
-		{"the next visit", "dash", config.ShellSpec{}, paged + "paged"},
-		{"another view in the manifest", "dash", config.ShellSpec{View: "fluent", ViewSwitch: &yes}, paged + "paged"},
-		{"another Live Artefact", "other", config.ShellSpec{}, fluent + "fluent"},
-		{"no switch", "dash", config.ShellSpec{ViewSwitch: &no}, fluent + "no switch"},
-		{"no switch, paged", "other", config.ShellSpec{View: "paged", ViewSwitch: &no}, paged + "no switch"},
+		{"the next visit", "dash", config.ShellSpec{Layout: layout}, paged + "paged"},
+		{"another view in the manifest", "dash", config.ShellSpec{Layout: layout, View: "fluent", ViewSwitch: &yes}, paged + "paged"},
+		{"another Live Artefact", "other", config.ShellSpec{Layout: layout}, fluent + "fluent"},
+		{"no switch", "dash", config.ShellSpec{Layout: layout, ViewSwitch: &no}, fluent + "no switch"},
+		{"no switch, paged", "other", config.ShellSpec{Layout: layout, View: "paged", ViewSwitch: &no}, paged + "no switch"},
 	} {
 		use(tt.name, tt.shell)
 		reopen(ctx, t, address+"/a")
 		waitPages(ctx, t, tt.what, tt.want)
 	}
 
-	use("dash", config.ShellSpec{View: "paged"})
+	use("dash", config.ShellSpec{Layout: layout, View: "paged"})
 	reopen(ctx, t, address+"/one")
 	waitPages(ctx, t, "one page", "/one, One 1, no pager, no switch")
 	evalVoid(ctx, t, clickRouteJS("A"))
@@ -360,16 +384,20 @@ func TestIntegration_ServePagedScreenReader(t *testing.T) {
 
 // A page of any format is in view as a whole and does not stand below the pager.
 // It gets no larger than it is.
-func TestIntegration_ServePagedFormats(t *testing.T) {
+func TestIntegration_ServePagedFormats(t *testing.T) { eachLayout(t, testServePagedFormats) }
+
+func testServePagedFormats(t *testing.T, layout string) {
 	const placeJS = `(() => {
 		const page = document.querySelector('.bino-current'), box = page.getBoundingClientRect(), outlet = ` + serveOutletJS + `, area = outlet.getBoundingClientRect();
 		const pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect(), scale = box.width / page.offsetWidth;
+		const foot = ` + serveShellJS + `.querySelector('#foot');
 		const free = {left: box.left - area.left, right: area.right - box.right, top: box.top - area.top, bottom: pager.top - box.bottom};
 		const isFull = Math.min(free.left, free.top) < 33 || scale > 0.99;
 		return [Object.values(free).every(n => n >= 8) ? '' : 'no space ' + JSON.stringify(free), Math.abs(free.left - free.right) < 1 ? '' : 'not in the middle',
-			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
+			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', foot?.offsetHeight && foot.getBoundingClientRect().top < pager.bottom ? 'pager on the footer' : '',
+			outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
-	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged", Footer: "Questions?"})
 	for _, size := range [][2]int64{{1920, 1080}, {1440, 900}, {1100, 700}, {390, 844}} {
 		ctx := openPages(t, address+"/a", size[0])
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(size[0], size[1])); err != nil {
@@ -389,7 +417,9 @@ func TestIntegration_ServePagedFormats(t *testing.T) {
 
 // In a low window the whole page is there too, some of it after a scroll. It never
 // stays behind the pager, which moves up on a phone with a line at the bottom.
-func TestIntegration_ServePagedLowWindow(t *testing.T) {
+func TestIntegration_ServePagedLowWindow(t *testing.T) { eachLayout(t, testServePagedLowWindow) }
+
+func testServePagedLowWindow(t *testing.T, layout string) {
 	const placeJS = `(() => {
 		const outlet = ` + serveOutletJS + `, pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect();
 		const box = () => document.querySelector('.bino-current').getBoundingClientRect();
@@ -400,7 +430,7 @@ func TestIntegration_ServePagedLowWindow(t *testing.T) {
 		outlet.scrollTop = 0;
 		return [top < 0 ? 'top is cut: ' + top : '', bottom < 0 ? 'behind the pager: ' + bottom : '', canScroll ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
-	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged", Footer: "Questions?"})
 	ctx := openPages(t, address+"/a?NOTE=x", 844)
 	for _, tt := range []struct {
 		width, height, inset int64
@@ -410,6 +440,8 @@ func TestIntegration_ServePagedLowWindow(t *testing.T) {
 		{844, 390, 21, "", ""},
 		{844, 340, 0, "", "scrolls"},
 		{667, 320, 0, "", "scrolls"},
+		{1100, 480, 21, "", ""},
+		{1100, 240, 0, "", "scrolls"},
 		{844, 390, 0, `document.querySelector('bino-serve-shell')._showLoadError(new Error('x'))`, "scrolls"},
 	} {
 		insets := emulation.SetSafeAreaInsetsOverrideParams{Insets: &emulation.SafeAreaInsets{Bottom: new(tt.inset)}}
@@ -529,8 +561,10 @@ func TestIntegration_ServePagedPluginDrawsLate(t *testing.T) {
 
 // A report in a frame does not take the focus back from the page around it, also
 // not when the pager had it and goes away.
-func TestIntegration_ServePagedInFrame(t *testing.T) {
-	address, _ := servePages(t, config.ShellSpec{View: "paged"})
+func TestIntegration_ServePagedInFrame(t *testing.T) { eachLayout(t, testServePagedInFrame) }
+
+func testServePagedInFrame(t *testing.T, layout string) {
+	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged"})
 	ctx, _ := a11yBrowser(t, address+"/around", 1300)
 	inFrame := func(js string) string {
 		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`

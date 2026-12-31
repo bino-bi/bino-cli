@@ -26,7 +26,15 @@ import (
 	"bino.bi/bino/internal/web"
 )
 
-// sidebarServer serves the routes of the sidebar tests. The report is the value of
+// eachLayout runs the test once for each layout of the shell.
+func eachLayout(t *testing.T, test func(t *testing.T, layout string)) {
+	t.Helper()
+	for _, layout := range []string{"sidebar", "topbar"} {
+		t.Run(layout, func(t *testing.T) { test(t, layout) })
+	}
+}
+
+// sidebarServer serves the routes of the sidebar tests, with any layout. The report is the value of
 // REGION, CITY, STORE, COUNT and NOTE that the server used, and a link to /detail.
 type sidebarServer struct {
 	*httptest.Server
@@ -154,9 +162,23 @@ func waitSidebar(ctx context.Context, t *testing.T, address string) {
 }
 
 const (
-	chipsJS     = serveShellJS + `.querySelector('bino-chips').shadowRoot`
+	chipsJS = serveShellJS + `.querySelector('bino-chips').shadowRoot`
+	// rowTextsJS is the text of each filter in the row of topbar.
+	rowTextsJS  = `[...` + filtersJS + `.shadowRoot.querySelectorAll('bino-filter')].map(filter => filter.shadowRoot.querySelector('.picker, .locked').textContent.trim()).join(', ')`
 	chipTextsJS = `[...` + chipsJS + `.querySelectorAll('li')].map(li => li.textContent.trim() + (li.querySelector('button') ? '' : ' (stays)')).join(', ')`
 )
+
+// pressEnter is Enter as a real keyboard does it: a button that gets the focus
+// while the key is down must not take it as a click.
+func pressEnter(ctx context.Context, t *testing.T) {
+	t.Helper()
+	for _, event := range []input.DispatchKeyEventParams{{Type: input.DispatchKeyEventTypeRawKeyDown}, {Type: kb.KeyChar, Text: "\r"}, {Type: kb.KeyUp}} {
+		event.Key, event.Code, event.WindowsVirtualKeyCode = "Enter", "Enter", 13
+		if _, err := chromedp.Call(ctx, input.DispatchKeyEvent, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func checkText(ctx context.Context, t *testing.T, what, js, want string) {
 	t.Helper()
@@ -167,40 +189,46 @@ func checkText(ctx context.Context, t *testing.T, what, js, want string) {
 
 // The menu has the order of the manifest, and a group stands where its first
 // route stands. Without a header the title of the artefact is there.
-func TestIntegration_ServeSidebarMenu(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+func TestIntegration_ServeSidebarMenu(t *testing.T) { eachLayout(t, testServeSidebarMenu) }
+
+func testServeSidebarMenu(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	ctx := openSidebar(t, srv.URL+"/start?NOTE=n&CITY=Kiel", 1300)
-	const menuTextJS = `[...` + menuJS + `.querySelectorAll('h2, a')].map(el => el.matches('h2') ? '[' + el.textContent + ']' :
+	const menuTextJS = `[...` + menuJS + `.querySelectorAll('h2, button .title, a')].map(el => !el.matches('a') ? '[' + el.textContent + ']' :
 		(el.getAttribute('aria-current') === 'page' ? '*' : '') + el.querySelector('.title').textContent + ' ' + el.getAttribute('href')).join('\n')`
 	checkText(ctx, t, "menu", menuTextJS, "*Start /start?CITY=Kiel&NOTE=n\n[Details]\nDetail /detail?NOTE=n\nZoom /zoom\nPlain /plain\nForm /form\nÜbersicht /de?CITY=Kiel&NOTE=n")
-	checkText(ctx, t, "header", serveShellJS+`.querySelector('#head bino-markup').shadowRoot.textContent.trim()`, "Sales")
-	if evalJS[bool](ctx, t, serveShellJS+`.querySelector('#footer').offsetHeight > 0`) {
+	checkText(ctx, t, "header", serveShellJS+`.querySelector('bino-markup[place=header]').shadowRoot.textContent.trim()`, "Sales")
+	if evalJS[bool](ctx, t, serveShellJS+`.querySelector('#footer')?.offsetHeight > 0`) {
 		t.Error("there is a footer without a text")
 	}
 
 	// The marker glides to the new entry.
 	const marker = menuJS + `.querySelector('#marker')`
-	const atActive = `((a, b) => Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1 && a.width > 200)(` + marker + `.getBoundingClientRect(), ` + menuJS + `.querySelector('[aria-current]').getBoundingClientRect())`
+	const atActive = `((a, b) => ['left', 'top', 'width', 'height'].every(side => Math.abs(a[side] - b[side]) < 1) && a.width > 50)(` + marker + `.getBoundingClientRect(), ` + menuJS + `.querySelector('[aria-current]').getBoundingClientRect())`
 	waitTrue(ctx, t, atActive)
 	checkText(ctx, t, "time of the marker", `getComputedStyle(`+marker+`).transitionDuration`, "0.26s, 0.26s, 0.26s, 0.26s")
 	evalVoid(ctx, t, `(async () => {
-		const marker = `+marker+`, from = marker.getBoundingClientRect().top;
+		const marker = `+marker+`, place = () => marker.offsetLeft + marker.offsetTop, from = place();
 		`+clickRouteJS("Zoom")+`
 		await new Promise(r => setTimeout(r, 60));
-		window.between = marker.getBoundingClientRect().top - from;
+		window.between = place() - from;
 	})()`)
 	waitSidebar(ctx, t, "/zoom")
 	waitTrue(ctx, t, atActive)
-	whole := evalJS[float64](ctx, t, marker+`.getBoundingClientRect().top - `+menuJS+`.querySelector('a').getBoundingClientRect().top`)
+	whole := evalJS[float64](ctx, t, `((a, b) => a.offsetLeft + a.offsetTop - b.offsetLeft - b.offsetTop)(`+marker+`, `+menuJS+`.querySelector('a'))`)
 	if between := evalJS[float64](ctx, t, `window.between`); between <= 0 || between >= whole {
 		t.Errorf("60 ms after the click the marker has moved %.0f px, want a part of %.0f px", between, whole)
 	}
-	checkText(ctx, t, "title in the bar", serveShellJS+`.querySelector('h1').textContent`, "Zoom")
+	checkText(ctx, t, "title of the page", serveShellJS+`.querySelector('h1').textContent`, "Zoom")
 }
 
 // A link in the report takes the filters along too. Its own value counts more.
 func TestIntegration_ServeSidebarKeepsFilters(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+	eachLayout(t, testServeSidebarKeepsFilters)
+}
+
+func testServeSidebarKeepsFilters(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	for _, path := range []string{"/start", "/detail"} {
 		route := srv.artefact.Spec.Routes[path]
 		route.QueryParams = append(slices.Clone(route.QueryParams), config.LiveQueryParamSpec{Name: "REGION_max", Optional: true})
@@ -219,22 +247,29 @@ func TestIntegration_ServeSidebarKeepsFilters(t *testing.T) {
 	waitSidebar(ctx, t, "/start?REGION=North&REGION=South&NOTE=n&COUNT=4")
 	click("West")
 	waitSidebar(ctx, t, "/detail?NOTE=n&REGION=West")
-	checkText(ctx, t, "chips", chipTextsJS, "West, NOTE: n")
+	if layout == "topbar" {
+		checkText(ctx, t, "row", rowTextsJS, "Region: West, NOTE: n, REGION_max: empty")
+	} else {
+		checkText(ctx, t, "chips", chipTextsJS, "West, NOTE: n")
+	}
 	navigate(ctx, t, "/start?REGION=North&REGION_max=5") // this is not the end of a range
 	waitSidebar(ctx, t, "/start?REGION=North&REGION_max=5")
 	click("West")
 	waitSidebar(ctx, t, "/detail?REGION_max=5&REGION=West")
 	evalVoid(ctx, t, clickRouteJS("Plain"))
 	waitSidebar(ctx, t, "/plain")
-	if evalJS[bool](ctx, t, filtersJS+`.offsetHeight > 0 || `+serveShellJS+`.querySelector('bino-chips').offsetHeight > 0`) {
+	if evalJS[bool](ctx, t, filtersJS+`.offsetHeight > 0 || `+serveShellJS+`.querySelector('bino-chips')?.offsetHeight > 0`) {
 		t.Error("a route without parameters shows filters")
 	}
 }
 
 // The theme is for the shell. A report looks the same with each one.
-func TestIntegration_ServeSidebarTheme(t *testing.T) {
+func TestIntegration_ServeSidebarTheme(t *testing.T) { eachLayout(t, testServeSidebarTheme) }
+
+func testServeSidebarTheme(t *testing.T, layout string) {
 	const look = `(el => (style => ['color', 'backgroundColor', 'fontFamily', 'fontSize', 'lineHeight', 'colorScheme', 'letterSpacing'].map(name => style[name]).join(' | '))(getComputedStyle(el)))`
 	report := make([]string, 0, 2)
+	parts := map[string][]string{"sidebar": {"#side", "#bar"}, "topbar": {"#top", "#foot"}}[layout]
 	for _, tt := range []struct {
 		theme                       config.ShellTheme
 		side, text, canvas, pressed string
@@ -243,13 +278,13 @@ func TestIntegration_ServeSidebarTheme(t *testing.T) {
 		{config.ShellTheme{Accent: "#ffd400", Background: "#101418", Text: "#f4f6f7", Canvas: "#20262b"},
 			"rgb(16, 20, 24)", "rgb(244, 246, 247)", "rgb(32, 38, 43)", "rgb(255, 212, 0) rgb(17, 22, 26)"},
 	} {
-		srv := startSidebarServer(t, config.ShellSpec{Theme: tt.theme})
+		srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Theme: tt.theme, Footer: "Questions?"})
 		ctx := openSidebar(t, srv.URL+"/start?REGION=North", 1300)
 		waitTrue(ctx, t, `!!document.querySelector('#r')`)
 		report = append(report, evalJS[string](ctx, t, `['bn-context', '#r', 'bn-context a'].map(s => `+look+`(document.querySelector(s))).join('\n')`))
 		for _, check := range [][3]string{
-			{"sidebar", `getComputedStyle(` + serveShellJS + `.querySelector('#side')).backgroundColor`, tt.side},
-			{"bar", `getComputedStyle(` + serveShellJS + `.querySelector('#bar')).backgroundColor`, tt.side},
+			{parts[0], `getComputedStyle(` + serveShellJS + `.querySelector('` + parts[0] + `')).backgroundColor`, tt.side},
+			{parts[1], `getComputedStyle(` + serveShellJS + `.querySelector('` + parts[1] + `')).backgroundColor`, tt.side},
 			{"text", `getComputedStyle(` + menuJS + `.querySelector('a')).color`, tt.text},
 			{"canvas", `getComputedStyle(document.querySelector('bino-serve-shell')).backgroundColor`, tt.canvas},
 			{"pressed button", `(style => style.backgroundColor + ' ' + style.color)(getComputedStyle(` + filterJS("REGION") + `.querySelector('[aria-pressed=true]')))`, tt.pressed},
@@ -265,11 +300,14 @@ func TestIntegration_ServeSidebarTheme(t *testing.T) {
 
 // Few options are buttons. A longer list is a button that opens a menu with a
 // search field, here used by keyboard only.
-func TestIntegration_ServeSidebarPicker(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+func TestIntegration_ServeSidebarPicker(t *testing.T) { eachLayout(t, testServeSidebarPicker) }
+
+func testServeSidebarPicker(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
+	two := map[string]string{"sidebar": "2", "topbar": "Berlin, Hamburg"}[layout] // the row has room for two names
 	ctx := openSidebar(t, srv.URL+"/start", 1300)
 	button := func(name string) string { return filterJS(name) + `.querySelector('.picker')` }
-	popup := func(name string) string { return filterJS(name) + `.querySelector('.popup')` }
+	popup := func(name string) string { return filterJS(name) + `.querySelector('bino-popup[open] .popup')` }
 	texts := func(name string) string {
 		return `[` + button(name) + `.textContent.trim(), ` + button(name) + `.ariaExpanded, [...` + popup(name) + `?.querySelectorAll('li') || []].map(li =>
 			(li.querySelector(':checked, [aria-pressed=true]') ? '*' : '') + li.textContent.trim()).join(' ')].join(' | ')`
@@ -296,11 +334,11 @@ func TestIntegration_ServeSidebarPicker(t *testing.T) {
 	pressKey(ctx, t, " ")
 	// The list stays open while the page loads and after it.
 	waitSidebar(ctx, t, "/start?CITY=Berlin&CITY=Hamburg")
-	checkText(ctx, t, "two chosen", texts("CITY"), "City: 2 | true | *Berlin Bremen *Hamburg")
+	checkText(ctx, t, "two chosen", texts("CITY"), "City: "+two+" | true | *Berlin Bremen *Hamburg")
 	checkText(ctx, t, "focus", focus("CITY"), "Hamburg")
 	checkText(ctx, t, "report", `document.querySelector('#r').textContent`, "|Berlin+Hamburg|Store B|3|")
 	pressKey(ctx, t, kb.Escape)
-	checkText(ctx, t, "closed", texts("CITY"), "City: 2 | false | ")
+	checkText(ctx, t, "closed", texts("CITY"), "City: "+two+" | false | ")
 	checkText(ctx, t, "focus after Escape", focus("CITY"), "button")
 
 	// One value: a pick closes the list. Enter in the search picks the first one.
@@ -311,17 +349,20 @@ func TestIntegration_ServeSidebarPicker(t *testing.T) {
 	for _, key := range "e d" {
 		pressKey(ctx, t, string(key))
 	}
-	// As a real keyboard does it: the button gets the focus while the key is down,
-	// and must not take it as a click.
-	for _, event := range []input.DispatchKeyEventParams{{Type: input.DispatchKeyEventTypeRawKeyDown}, {Type: kb.KeyChar, Text: "\r"}, {Type: kb.KeyUp}} {
-		event.Key, event.Code, event.WindowsVirtualKeyCode = "Enter", "Enter", 13
-		if _, err := chromedp.Call(ctx, input.DispatchKeyEvent, event); err != nil {
-			t.Fatal(err)
-		}
-	}
+	pressEnter(ctx, t)
 	waitSidebar(ctx, t, "/start?CITY=Berlin&CITY=Hamburg&STORE=Store+D")
 	checkText(ctx, t, "one value picked", texts("STORE"), "Store: Store D | false | ")
 	checkText(ctx, t, "focus after the pick", focus("STORE"), "button")
+
+	// The value that is already chosen closes the list too.
+	evalVoid(ctx, t, button("STORE")+`.click()`)
+	waitTrue(ctx, t, focus("STORE")+` === 'search'`)
+	for _, key := range "e d" {
+		pressKey(ctx, t, string(key))
+	}
+	pressEnter(ctx, t)
+	waitTrue(ctx, t, `!`+popup("STORE"))
+	checkText(ctx, t, "same value picked", texts("STORE"), "Store: Store D | false | ")
 
 	// A click outside closes it, a search without a result says so.
 	evalVoid(ctx, t, button("STORE")+`.click()`)
@@ -380,8 +421,10 @@ func TestIntegration_ServeSidebarTicks(t *testing.T) {
 }
 
 // Each of the other filters applies by itself, without a button for it.
-func TestIntegration_ServeSidebarApplies(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+func TestIntegration_ServeSidebarApplies(t *testing.T) { eachLayout(t, testServeSidebarApplies) }
+
+func testServeSidebarApplies(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	ctx := openSidebar(t, srv.URL+"/start", 1300)
 	click := func(js string) {
 		t.Helper()
@@ -390,7 +433,16 @@ func TestIntegration_ServeSidebarApplies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// In a row the control of a filter is in a menu.
+	open := func(name string) {
+		t.Helper()
+		if layout == "topbar" {
+			click(filterJS(name) + `.querySelector('.picker')`)
+			waitTrue(ctx, t, deepActive+` === `+controlJS(name))
+		}
+	}
 	// The buttons of a number. At the end of its range one of them is off.
+	open("COUNT")
 	more := filterJS("COUNT") + `.querySelector('[aria-label="Count: more"]')`
 	click(more)
 	waitSidebar(ctx, t, "/start?COUNT=4")
@@ -403,21 +455,27 @@ func TestIntegration_ServeSidebarApplies(t *testing.T) {
 	// Enter in a number and in a text.
 	evalVoid(ctx, t, controlJS("COUNT")+`.select()`)
 	pressKey(ctx, t, "2")
-	pressKey(ctx, t, kb.Enter)
+	pressEnter(ctx, t)
 	waitSidebar(ctx, t, "/start?COUNT=2")
+	open("NOTE")
 	click(controlJS("NOTE"))
 	pressKey(ctx, t, "a")
 	time.Sleep(300 * time.Millisecond)
 	waitSidebar(ctx, t, "/start?COUNT=2") // still typing
-	pressKey(ctx, t, kb.Enter)
+	pressEnter(ctx, t)
 	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a")
 	// Leaving the field sends it too, also by a click in the menu.
+	if layout == "topbar" {
+		open("NOTE")
+		evalVoid(ctx, t, controlJS("NOTE")+`.setSelectionRange(1, 1)`)
+	}
 	pressKey(ctx, t, "b")
-	click(menuJS + `.querySelectorAll('a')[1]`)
-	waitSidebar(ctx, t, "/detail?NOTE=ab")
+	click(menuJS + `.querySelectorAll('a')[5]`)
+	waitSidebar(ctx, t, "/de?COUNT=2&NOTE=ab")
 	evalVoid(ctx, t, `history.back()`)
 	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a")
 	// A slider moves with the arrow keys.
+	open("SPAN")
 	evalVoid(ctx, t, controlJS("SPAN_max")+`.focus()`)
 	pressKey(ctx, t, kb.ArrowLeft)
 	waitSidebar(ctx, t, "/start?COUNT=2&NOTE=a&SPAN=0&SPAN_max=8")
@@ -427,16 +485,24 @@ func TestIntegration_ServeSidebarApplies(t *testing.T) {
 // A filter that the host fixed shows the value of the page, and not the one of
 // the address.
 func TestIntegration_ServeSidebarFixedFilter(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+	eachLayout(t, testServeSidebarFixedFilter)
+}
+
+func testServeSidebarFixedFilter(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	srv.fixed = " REGION ,COUNT,,UNKNOWN"
 	ctx := openSidebar(t, srv.URL+"/start?REGION=South&REGION=North&COUNT=4&NOTE=a", 1300)
 	locked := func(name string) string {
-		return `(root => root.querySelector('.locked')?.textContent.trim() + ' ' + root.querySelectorAll('button, input').length + ' ' + !!root.querySelector('.locked svg'))(` + filterJS(name) + `)`
+		return `(root => root.querySelector('.locked')?.textContent.trim() + ' ' + root.querySelectorAll('button:not(.picker), input').length + ' ' + !!root.querySelector('.locked svg'))(` + filterJS(name) + `)`
 	}
 	checkText(ctx, t, "REGION", locked("REGION"), "North, South (cannot be changed here) 0 true")
 	checkText(ctx, t, "COUNT", locked("COUNT"), "4 (cannot be changed here) 0 true")
 	checkText(ctx, t, "NOTE", locked("NOTE"), "undefined 1 false")
-	checkText(ctx, t, "chips", chipTextsJS, "Note: a")
+	if layout == "topbar" {
+		checkText(ctx, t, "row", rowTextsJS, "Region: North, South (cannot be changed here), City: No selection, Store: Store B, Count: 4 (cannot be changed here), Note: a, Span: 0 to 9")
+	} else {
+		checkText(ctx, t, "chips", chipTextsJS, "Note: a")
+	}
 
 	// The proxy sends other values than the address says.
 	evalVoid(ctx, t, `window.fetch = (fetch => (url, options) => fetch(url.replace('COUNT=4', 'COUNT=1').replace('REGION=South&', ''), options))(window.fetch)`)
@@ -446,9 +512,10 @@ func TestIntegration_ServeSidebarFixedFilter(t *testing.T) {
 	checkText(ctx, t, "COUNT of the server", locked("COUNT"), "1 (cannot be changed here) 0 true")
 
 	// Reset leaves them.
-	evalVoid(ctx, t, resetJS)
+	const reset = filtersJS + `.shadowRoot.querySelector('.link')`
+	evalVoid(ctx, t, reset+`.click()`)
 	waitSidebar(ctx, t, "/start?REGION=South&REGION=North&COUNT=4")
-	if evalJS[bool](ctx, t, `!!`+chipsJS+`.querySelector('button')`) {
+	if evalJS[bool](ctx, t, `!!`+reset+` || !!`+serveShellJS+`.querySelector('bino-chips')?.shadowRoot.querySelector('button')`) {
 		t.Error("Reset shows without a filter that can go back")
 	}
 	// Without the header the reader can change them.
@@ -500,13 +567,21 @@ func TestIntegration_ServeSidebarChips(t *testing.T) {
 
 // The options of a DataSet that failed.
 func TestIntegration_ServeSidebarOptionsFailed(t *testing.T) {
-	srv := serveSelectPages(t)
+	eachLayout(t, testServeSidebarOptionsFailed)
+}
+
+func testServeSidebarOptionsFailed(t *testing.T, layout string) {
+	button, values := "#param-REGION", "[XX + EU]"
+	if layout == "topbar" {
+		button, values = "#param-REGION-button", "[XX, EU]"
+	}
+	srv := serveSelectPages(t, layout)
 	defer srv.Close()
 	ctx := openSidebar(t, srv.URL+"/failed?REGION=XX&REGION=EU", 1300)
 	text := filterJS("REGION") + `.querySelector('#param-REGION-options').textContent`
 	checkText(ctx, t, "text", text, "Options could not be loaded.")
-	checkText(ctx, t, "description", filterJS("REGION")+`.querySelector('#param-REGION').getAttribute('aria-describedby')`, "param-REGION-options")
-	checkText(ctx, t, "value", filterTextsJS, "[XX + EU]")
+	checkText(ctx, t, "description", filterJS("REGION")+`.querySelector('`+button+`').getAttribute('aria-describedby')`, "param-REGION-options")
+	checkText(ctx, t, "value", filterTextsJS, values)
 	// Only the page without a value has the language of its route in this server.
 	checkText(openSidebar(t, srv.URL+"/failed", 1300), t, "German text", text, "Die Optionen konnten nicht geladen werden.")
 }
@@ -551,8 +626,10 @@ func TestIntegration_ServeSidebarFolded(t *testing.T) {
 }
 
 // On a phone the menu and the filters are in a sheet.
-func TestIntegration_ServeSidebarPhone(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
+func TestIntegration_ServeSidebarPhone(t *testing.T) { eachLayout(t, testServeSidebarPhone) }
+
+func testServeSidebarPhone(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Header: "**Company**", Footer: "Questions?"})
 	ctx := openSidebar(t, srv.URL+"/start?REGION=North", 390)
 	const isOpen = `(side => !side.inert && side.getAttribute('role') === 'dialog' && Math.round(side.getBoundingClientRect().left) === 0)(` + serveShellJS + `.querySelector('#side'))`
 	const isClosed = `(side => side.inert && side.getBoundingClientRect().right <= 0 && getComputedStyle(side).visibility === 'hidden')(` + serveShellJS + `.querySelector('#side'))`
@@ -579,9 +656,9 @@ func TestIntegration_ServeSidebarPhone(t *testing.T) {
 	waitSidebar(ctx, t, "/start?REGION=North&REGION=South")
 	waitTrue(ctx, t, isOpen)
 	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
-	waitTrue(ctx, t, `(b => !!b && b.left >= 0 && b.right <= 390 && b.bottom <= 800 && b.height > 200)(`+filterJS("CITY")+`.querySelector('.popup')?.getBoundingClientRect())`)
+	waitTrue(ctx, t, `(b => !!b && b.left >= 0 && b.right <= 390 && b.bottom <= 800 && b.height > 200)(`+filterJS("CITY")+`.querySelector('bino-popup[open] .popup')?.getBoundingClientRect())`)
 	pressKey(ctx, t, kb.Escape) // only the list
-	waitTrue(ctx, t, isOpen+` && !`+filterJS("CITY")+`.querySelector('.popup')`)
+	waitTrue(ctx, t, isOpen+` && !`+filterJS("CITY")+`.querySelector('bino-popup[open]')`)
 	evalVoid(ctx, t, clickRouteJS("Form"))
 	waitSidebar(ctx, t, "/form")
 	waitTrue(ctx, t, isClosed)
@@ -605,9 +682,13 @@ func TestIntegration_ServeSidebarPhone(t *testing.T) {
 	if evalJS[bool](ctx, t, `document.documentElement.scrollWidth > 390 || `+serveShellJS+`.querySelector('.link, bino-chips').getBoundingClientRect().right > 390`) {
 		t.Error("the page is wider than the screen")
 	}
-	// A wide window has the sidebar again, without a sheet.
+	// A wide window has its layout again, without a sheet.
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1300, 800)); err != nil {
 		t.Fatal(err)
+	}
+	if layout == "topbar" {
+		waitTrue(ctx, t, `(shell => shell.querySelector('#top').offsetWidth === 1300 && !shell.querySelector('#side, #bar'))(`+serveShellJS+`)`)
+		return
 	}
 	waitTrue(ctx, t, `(side => !side.inert && !side.hasAttribute('role') && side.getBoundingClientRect().left === 0)(`+serveShellJS+`.querySelector('#side'))`)
 }
@@ -636,8 +717,10 @@ func TestIntegration_ServeSidebarScrollsInTheMiddle(t *testing.T) {
 }
 
 // The texts have the language of the route.
-func TestIntegration_ServeSidebarLanguage(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
+func TestIntegration_ServeSidebarLanguage(t *testing.T) { eachLayout(t, testServeSidebarLanguage) }
+
+func testServeSidebarLanguage(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	srv.fixed = "NOTE"
 	ctx := openSidebar(t, srv.URL+"/start?CITY=Kiel&COUNT=5&SPAN=1&SPAN_max=5", 1300)
 	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
@@ -655,15 +738,25 @@ func TestIntegration_ServeSidebarLanguage(t *testing.T) {
 		checkText(ctx, t, "language", `document.documentElement.lang`, lang)
 		checkText(ctx, t, "texts in "+lang, allTexts, strings.Join(want, "\n"))
 	}
-	check("en", "Menu and filters", "Fold the sidebar", "Close", "Pages", "Filters", "Open the filters", "Open the filters, 3 active", "Open menu and filters",
-		"No selection", "Search", "Count: less", "Count: more", "1 to 5", "Span minimum", "Span maximum", "empty", "cannot be changed here",
-		"Reset all filters", "Active filters", "Count: 5", "Span: 1 to 5", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5", "Reset", "Start")
+	en := []string{"Pages", "Filters", "No selection", "Search", "Count: less", "Count: more", "1 to 5", "Span minimum", "Span maximum",
+		"Reset all filters", "Reset", "empty", "cannot be changed here", "Count: 5", "Span: 1 to 5", "Start"}
+	de := []string{"Seiten", "Filter", "Keine Auswahl", "Suchen", "Count: weniger", "Count: mehr", "1 bis 5", "Span Minimum", "Span Maximum",
+		"Alle Filter zurücksetzen", "Zurücksetzen", "leer", "hier nicht änderbar", "Count: 5", "Span: 1 bis 5", "Übersicht"}
+	if layout == "topbar" {
+		names = append(names, "Plain", "Form") // the title of a tab, that can be cut
+		en = append(en, "Übersicht", "1 chosen", "More", "City: Kiel", "Region: No selection", "Store: Store B", "Note: empty")
+		de = append(de, "Start", "1 gewählt", "Mehr", "City: Kiel", "Region: Keine Auswahl", "Store: Store B", "Note: leer")
+	} else {
+		en = append(en, "Menu and filters", "Fold the sidebar", "Close", "Open the filters", "Open the filters, 3 active", "Open menu and filters",
+			"Active filters", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5")
+		de = append(de, "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen",
+			"Aktive Filter", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen")
+	}
+	check("en", en...)
 	evalVoid(ctx, t, clickRouteJS("Übersicht"))
 	waitTrue(ctx, t, `location.pathname === '/de' && `+loadedJS)
 	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
-	check("de", "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Seiten", "Filter", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen",
-		"Keine Auswahl", "Suchen", "Count: weniger", "Count: mehr", "1 bis 5", "Span Minimum", "Span Maximum", "leer", "hier nicht änderbar",
-		"Alle Filter zurücksetzen", "Aktive Filter", "Count: 5", "Span: 1 bis 5", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen", "Zurücksetzen", "Übersicht")
+	check("de", de...)
 
 	// The messages and the steps of a load.
 	evalVoid(ctx, t, typeJS("COUNT", "9")+sendJS("COUNT"))
@@ -675,8 +768,10 @@ func TestIntegration_ServeSidebarLanguage(t *testing.T) {
 
 // Tab reaches every control, and the reader sees where the focus is. Each one is
 // large enough to hit.
-func TestIntegration_ServeSidebarKeyboard(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "[Help](https://example.com)"})
+func TestIntegration_ServeSidebarKeyboard(t *testing.T) { eachLayout(t, testServeSidebarKeyboard) }
+
+func testServeSidebarKeyboard(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Header: "**Company**", Footer: "[Help](https://example.com)"})
 	for _, width := range []int64{1300, 390} {
 		ctx := openSidebar(t, srv.URL+"/start?REGION=North", width)
 		if width < 1024 {
@@ -689,22 +784,27 @@ func TestIntegration_ServeSidebarKeyboard(t *testing.T) {
 				pressKey(ctx, t, kb.Tab)
 			}
 			stop := evalJS[string](ctx, t, `(el => {
-				if (el === document.body || el.closest('bn-context')) return '';
+				if (el === document.body) return '';
+				if (el.closest('bn-context')) return 'report';
 				const box = (el.type === 'checkbox' ? el.closest('label') : el).getBoundingClientRect(), ring = getComputedStyle(el, el.type === 'range' ? '::-webkit-slider-thumb' : null);
 				return [el.ariaLabel || el.id || el.querySelector('.title')?.textContent || el.textContent.trim(),
 					box.width < 24 || box.height < 24 ? 'only ' + box.width + ' x ' + box.height : '',
 					el.type !== 'range' && (ring.outlineStyle === 'none' || parseFloat(ring.outlineWidth) < 2) ? 'no focus ring' : ''].filter(Boolean).join(', ');
 			})(`+deepActive+`)`)
-			if stop == "" {
+			if stop == "" || stop == "report" && layout == "sidebar" { // the last part
 				break
 			}
 			got = append(got, stop)
 		}
 		want := []string{"Fold the sidebar", "Start", "Detail", "Zoom", "Plain", "Form", "Übersicht", "North", "South", "West", "Export",
 			"param-CITY", "param-STORE", "param-COUNT", "param-NOTE", "Span minimum", "Span maximum", "Reset all filters", "Help"}
-		if width < 1024 {
+		switch {
+		case width < 1024:
 			want[0] = "Close"
-		} else {
+		case layout == "topbar":
+			want = []string{"Start", "Details", "Plain", "Form", "Übersicht", "param-REGION-button", "param-CITY-button", "param-STORE-button",
+				"param-COUNT-button", "param-NOTE-button", "param-SPAN-button", "Reset all filters", "report", "report", "Help"}
+		default:
 			want = append(want, "Remove Region: North", "Reset")
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -714,8 +814,10 @@ func TestIntegration_ServeSidebarKeyboard(t *testing.T) {
 }
 
 // Long names and values stay readable in their place.
-func TestIntegration_ServeSidebarLongTexts(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{Header: `<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34'/%3E" alt=""> **Musterfirma GmbH & Co. KG** <small>Sales</small>`})
+func TestIntegration_ServeSidebarLongTexts(t *testing.T) { eachLayout(t, testServeSidebarLongTexts) }
+
+func testServeSidebarLongTexts(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Header: `<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='34' height='34'/%3E" alt=""> **Musterfirma GmbH & Co. KG** <small>Sales</small>`})
 	items := func(values ...string) *config.LiveQueryParamOptions {
 		options := &config.LiveQueryParamOptions{}
 		for _, value := range values {
@@ -732,6 +834,20 @@ func TestIntegration_ServeSidebarLongTexts(t *testing.T) {
 		{Name: "NOTE", Optional: true},
 	}}
 	ctx := openSidebar(t, srv.URL+"/plain?"+url.Values{"PLANT": {long + " 1", long + " 2", long + " 3"}, "NOTE": {strings.Repeat("n", 180)}}.Encode(), 1100)
+	if layout == "topbar" {
+		// A button cuts its text and has all of it in its title, a menu does not cut.
+		checkText(ctx, t, "buttons", allFiltersJS+`.map(f => f.shadowRoot.querySelector('.picker')).filter(b => b.getBoundingClientRect().right > innerWidth - 8 || b.scrollWidth > b.clientWidth).length + ' ' + `+
+			filterJS("NOTE")+`.querySelector('.picker').title.length`, "0 186")
+		for _, name := range []string{"AMOUNT", "SHORT", "WIDE", "PLANT"} {
+			evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
+			waitTrue(ctx, t, `(box => box.width > 0 && box.right <= innerWidth - 8)(`+boxJS+`)`)
+			checkText(ctx, t, "texts in the menu of "+name, `(box => [...`+filterJS(name)+`.querySelectorAll('[value]')].filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > box.right).map(b => b.textContent).join())(`+boxJS+`)`, "")
+			evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
+			waitTrue(ctx, t, openPopupJS+`.length === 0`)
+		}
+		checkText(ctx, t, "header and tabs", `[...`+serveShellJS+`.querySelectorAll('#routes, #routes bino-markup')].map(el => el.offsetHeight <= 54).join()`, "true,true")
+		return
+	}
 
 	checkText(ctx, t, "texts that are cut", `[`+filterJS("AMOUNT")+`, `+filterJS("SHORT")+`, `+filterJS("WIDE")+`].flatMap(root => [...root.querySelectorAll('button')])
 		.filter(b => b.scrollWidth > b.clientWidth || b.getBoundingClientRect().right > 256).map(b => b.textContent).join()`, "")
@@ -759,30 +875,45 @@ func TestIntegration_ServeSidebarLongTexts(t *testing.T) {
 
 // Nothing glides for a reader who does not want it.
 func TestIntegration_ServeSidebarReducedMotion(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{})
-	ctx := openSidebar(t, srv.URL+"/start", 390)
+	eachLayout(t, testServeSidebarReducedMotion)
+}
+
+func testServeSidebarReducedMotion(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
+	ctx := openSidebar(t, srv.URL+"/start", map[string]int64{"sidebar": 390, "topbar": 1300}[layout])
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	evalVoid(ctx, t, filterJS("CITY")+`.querySelector('.picker').click()`)
-	moving := evalJS[string](ctx, t, fmt.Sprintf(`[%s, %s, %s, %s].map(el => (s => [s.transitionDuration, s.animationName].join(' '))(getComputedStyle(el))).join(' | ')`,
-		menuJS+`.querySelector('#marker')`, serveShellJS+`.querySelector('#side')`, serveShellJS+`.querySelector('#scrim')`, filterJS("CITY")+`.querySelector('.popup')`))
+	moving := evalJS[string](ctx, t, fmt.Sprintf(`[%s, %s, %s, %s].filter(Boolean).map(el => (s => [s.transitionDuration, s.animationName].join(' '))(getComputedStyle(el))).join(' | ')`,
+		menuJS+`.querySelector('#marker')`, serveShellJS+`.querySelector('#side')`, serveShellJS+`.querySelector('#scrim')`, filterJS("CITY")+`.querySelector('bino-popup').shadowRoot.querySelector('#box')`))
 	if strings.Contains(moving, "0.") || strings.Contains(moving, "grow") {
 		t.Errorf("movements: %s, want none", moving)
 	}
 }
 
 // Only the report is printed, also while the next one loads.
-func TestIntegration_ServeSidebarPrint(t *testing.T) {
-	srv := startSidebarServer(t, config.ShellSpec{Header: "**Company**", Footer: "Questions?"})
-	ctx := openSidebar(t, srv.URL+"/start?REGION=North", 390)
+func TestIntegration_ServeSidebarPrint(t *testing.T) { eachLayout(t, testServeSidebarPrint) }
+
+func testServeSidebarPrint(t *testing.T, layout string) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: layout, Header: "**Company**", Footer: "Questions?"})
+	width, onScreen := int64(390), "#side #bar #frame #progress #scrim bino-status #outlet"
+	if layout == "topbar" { // on a phone it has the same parts
+		width, onScreen = 1300, "#top #foot #frame #progress #scrim bino-status #outlet"
+	}
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North", width)
 	srv.set(func() { srv.hold = true })
-	evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click(); `+pickJS("REGION", "South"))
-	const visible = `['#side', '#bar', '#frame', '#progress', '#scrim', 'bino-status', '#outlet'].filter(s => ` + serveShellJS + `.querySelector(s)?.offsetHeight > 0).join(' ')`
+	if layout == "topbar" {
+		evalVoid(ctx, t, filterJS("REGION")+`.querySelector('.picker').click()`)
+	} else {
+		evalVoid(ctx, t, serveShellJS+`.querySelector('#open-sheet').click()`)
+	}
+	evalVoid(ctx, t, pickJS("REGION", "South"))
+	const visible = `['#side', '#bar', '#top', '#foot', '#frame', '#progress', '#scrim', 'bino-status', '#outlet'].filter(s => ` + serveShellJS + `.querySelector(s)?.offsetHeight > 0).join(' ')`
 	waitTrue(ctx, t, `!!`+statusJS+`.querySelector('p').textContent`)
-	checkText(ctx, t, "on the screen", visible, "#side #bar #frame #progress #scrim bino-status #outlet")
+	checkText(ctx, t, "on the screen", visible, onScreen)
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Media: "print"}); err != nil {
 		t.Fatal(err)
 	}

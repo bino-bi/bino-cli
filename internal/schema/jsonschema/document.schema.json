@@ -1801,9 +1801,9 @@
       "properties": {
         "layout": {
           "type": "string",
-          "enum": ["sidebar"],
+          "enum": ["sidebar", "topbar"],
           "default": "sidebar",
-          "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left."
+          "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left. 'topbar' has the menu as tabs and the filters as buttons above the report, which gets the full width."
         },
         "view": {
           "type": "string",
@@ -1822,11 +1822,11 @@
         },
         "header": {
           "type": "string",
-          "description": "Markdown above the menu, for example a logo with ![Logo](asset:logo) and a company name. If omitted, spec.title is shown."
+          "description": "Markdown above the menu, or left of it in 'topbar', for example a logo with ![Logo](asset:logo) and a company name. If omitted, spec.title is shown."
         },
         "footer": {
           "type": "string",
-          "description": "Markdown below the filters, for example a contact link."
+          "description": "Markdown below the filters, or below the report in 'topbar', for example a contact link."
         }
       },
       "additionalProperties": false

@@ -182,7 +182,7 @@ See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-typ
 
 ## Menu and filters
 
-From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer.
+From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer, and with [`layout: topbar`](/reference/live-report-artefact/#layouts) the menu and the filters are above the report instead.
 
 A button folds the sidebar to a narrow bar with the first letters of each route. The browser remembers this. On a screen below 1024 pixels there is only the bar at the top. Its button opens the menu and the filters over the report.
 
@@ -195,7 +195,7 @@ There is no **Apply**. The report changes on its own:
 
 While a required filter has no value, the parameter form stays.
 
-A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". **Reset** sets all filters back to their defaults. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
+A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". With `layout: topbar` the value of each filter stands on its button, and more than two values are a number, like "Region: 3". **Reset** sets all filters back to their defaults. With `layout: topbar` the menu of a range with two sliders also has a **Reset** for this filter alone. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
 
 The texts are in German when the shown route is in German, and in English for all others. At an unknown address the route `/` sets the language.
 
@@ -220,7 +220,7 @@ GET /region?REGION=EU&YEAR=2026 HTTP/1.1
 X-Bino-Fixed-Params: REGION
 ```
 
-The filter then has a lock and shows the value that the page was made with, also when the address in the browser has another one. For a `number_range` the name without `_max` is enough. Names that the route does not have do not count. The header is there from Bino v0.139.0.
+The filter then has a lock and shows the value that the page was made with, also when the address in the browser has another one. With `layout: topbar` its button has the lock and opens a menu with all the values. For a `number_range` the name without `_max` is enough. Names that the route does not have do not count. The header is there from Bino v0.139.0.
 
 The header only locks the control. It protects nothing: the proxy itself must put its value into every request and remove the one of the viewer, see [the recipe](/recipes/live-dashboard-deployment/#parameters-that-the-proxy-sets).
 
@@ -253,7 +253,7 @@ A click in the menu can also get an answer that does not come from `bino serve`,
 
 ## Printing
 
-Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The sidebar, the bar with the title and a message above the report are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
+Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The menu, the filters, the header, the footer and a message above the report are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
 
 In [the view with one page at a time](#one-page-at-a-time) all pages are printed too. The browser draws the hidden ones after the page in view, which takes a moment in a long report. A print before that has only the pages that are ready, and a sheet in front of them says how many are missing.
 

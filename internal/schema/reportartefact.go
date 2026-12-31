@@ -70,7 +70,8 @@ type LiveReportArtefactSpec struct {
 
 // ShellSpec configures the menu, the filters and the frame around a live report.
 type ShellSpec struct {
-	// Layout places the parts. "sidebar" is the default and the only value.
+	// Layout places the parts: "sidebar" (default) has the menu and the filters
+	// in a column on the left, "topbar" has them above the report.
 	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
 
 	// View is how a report with more than one page starts: "fluent" (default)
@@ -83,10 +84,10 @@ type ShellSpec struct {
 	// Theme has the colors of the shell. A report page never changes with it.
 	Theme *ShellTheme `yaml:"theme,omitempty" json:"theme,omitempty"`
 
-	// Header is Markdown above the menu. Defaults to spec.title.
+	// Header is Markdown above or left of the menu. Defaults to spec.title.
 	Header string `yaml:"header,omitempty" json:"header,omitempty"`
 
-	// Footer is Markdown below the filters.
+	// Footer is Markdown below the filters or the report.
 	Footer string `yaml:"footer,omitempty" json:"footer,omitempty"`
 }
 

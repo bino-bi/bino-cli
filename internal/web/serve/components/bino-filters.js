@@ -4,7 +4,7 @@ import { base } from './base.js';
 import './bino-filter.js';
 
 /**
- * bino-filters: all filters of a route, one below the other.
+ * bino-filters: all filters of a route, one below the other or as a row of buttons.
  */
 class BinoFilters extends LitElement {
   static properties = {
@@ -15,6 +15,7 @@ class BinoFilters extends LitElement {
     fixed: { type: Object }, // the values that the host set, by name
     canReset: { type: Boolean },
     epoch: { type: Number },
+    row: { type: Boolean, reflect: true },
     texts: { type: Object },
   };
 
@@ -28,13 +29,25 @@ class BinoFilters extends LitElement {
     .link {
       margin-top: 10px;
     }
+    :host([row]) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+      align-items: center;
+    }
+    :host([row]) > div {
+      display: contents;
+    }
+    :host([row]) :is(bino-filter, .link) {
+      margin-top: 0;
+    }
   `];
 
   render() {
     return html`
       <div role="group" aria-label=${this.texts.filters}>
         ${this.params.map(param => html`
-          <bino-filter .param=${param} .state=${this._stateOf(param)} .epoch=${this.epoch} .texts=${this.texts}></bino-filter>`)}
+          <bino-filter .param=${param} .state=${this._stateOf(param)} .epoch=${this.epoch} .inRow=${this.row} .texts=${this.texts}></bino-filter>`)}
       </div>
       ${this.canReset ? html`<button type="button" class="link" @click=${this._onReset}>${this.texts.resetAll}</button>` : ''}
     `;
@@ -47,6 +60,7 @@ class BinoFilters extends LitElement {
     return {
       values: valuesOf(param, this.query),
       max: maxOf(param, this.query),
+      isSent: !!pick(this.query, namesOf(param)),
       missing: isMissing(param, this.query),
       refused: isUnchanged && this.invalid.find(invalid => invalid.name === param.name)
     };

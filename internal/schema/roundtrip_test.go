@@ -444,7 +444,7 @@ func TestDocumentRoundTrip(t *testing.T) {
 						},
 					},
 					Shell: &ShellSpec{
-						Layout:     "sidebar",
+						Layout:     "topbar",
 						View:       "paged",
 						ViewSwitch: new(false),
 						Theme:      &ShellTheme{Accent: "#0b727e", Background: "#ffffff", Text: "#11161a", Canvas: "#eef2f3"},
