@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/animation"
 	"github.com/chromedp/cdproto/cdp"
@@ -66,6 +67,7 @@ func TestIntegration_ServeEmptyPageFades(t *testing.T) {
 			const load = window.fetch;
 			window.fetch = async (url, ...rest) => {
 				if (rest[0]?.headers?.['X-Requested-With']) await new Promise(r => setTimeout(r, 700)); // long enough for the empty page
+				if (window.fails) throw new TypeError('offline');
 				return load(url, ...rest);
 			};
 			(function look() {
@@ -92,15 +94,20 @@ spec: {titleBusinessUnit: Plain page, children: [{kind: Text, spec: {value: "No 
 	for _, tt := range []struct {
 		name, layout, view, from, place string
 		width                           int64
+		fails                           bool
 	}{
-		{"sidebar fluent", "sidebar", "fluent", "/", "", 1440},
-		{"sidebar paged", "sidebar", "paged", "/", "", 1440},
-		{"stage paged", "stage", "paged", "/", "", 1440},
+		{"sidebar fluent", "sidebar", "fluent", "/", "", 1440, false},
+		{"sidebar paged", "sidebar", "paged", "/", "", 1440, false},
+		{"stage paged", "stage", "paged", "/", "", 1440, false},
 		// The row with the filters and the bar with the chips come with the new page.
-		{"topbar paged, new filters", "topbar", "paged", "/plain", "", 1440},
-		{"phone paged, new filters", "sidebar", "paged", "/plain", "?REGION=US", 390},
+		{"topbar paged, new filters", "topbar", "paged", "/plain", "", 1440, false},
+		{"phone paged, new filters", "sidebar", "paged", "/plain", "?REGION=US", 390, false},
 		// The report ends before the place is at the top.
-		{"phone fluent, last page", "sidebar", "fluent", "/", "#page=3", 390},
+		{"phone fluent, last page", "sidebar", "fluent", "/", "#page=3", 390, false},
+		// The message moves the report down.
+		{"sidebar fluent, no answer", "sidebar", "fluent", "/", "", 1440, true},
+		{"topbar paged, no answer", "topbar", "paged", "/", "", 1440, true},
+		{"stage paged, no answer", "stage", "paged", "/", "", 1440, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			manifests := strings.Replace(servePagedManifests, "{view: paged}", "{layout: "+tt.layout+", view: "+tt.view+"}", 1)
@@ -109,7 +116,7 @@ spec: {titleBusinessUnit: Plain page, children: [{kind: Text, spec: {value: "No 
 			ctx, _ := a11yBrowser(t, address+tt.from, tt.width)
 			waitTrue(ctx, t, loadedJS+` && document.querySelectorAll('bn-context').length === 1 && document.querySelector('bn-layout-page').offsetWidth > 0`)
 			checkText(ctx, t, "movement", `(style => [style.transitionProperty, style.transitionDuration, style.pointerEvents].join(' '))(getComputedStyle(`+frame+`))`, "opacity 0.2s none")
-			evalVoid(ctx, t, fadeJS)
+			evalVoid(ctx, t, fadeJS+fmt.Sprintf(` window.fails = %t`, tt.fails))
 			slowDown(ctx, t)
 			evalVoid(ctx, t, `document.body.insertAdjacentHTML('beforeend', '<a href="/formats`+tt.place+`">'); document.body.lastElementChild.click()`)
 			waitTrue(ctx, t, frame+`.matches('.shown')`)
@@ -124,6 +131,32 @@ spec: {titleBusinessUnit: Plain page, children: [{kind: Text, spec: {value: "No 
 			checkText(ctx, t, "movement for a reader who wants none", `getComputedStyle(`+frame+`).transitionDuration`, "0s")
 		})
 	}
+}
+
+// A text that is typed while another route loads is dropped with the page it was for.
+// Its field goes away here, because the other route starts with another kind of filter.
+func TestIntegration_ServeRouteDropsTypedText(t *testing.T) {
+	const note = "{name: NOTE, type: string, optional: true}"
+	manifests := strings.Replace(servePagedManifests, "queryParams: &params\n", "queryParams: &params\n        - "+note+"\n", 1)
+	manifests = strings.Replace(manifests, "queryParams: *params", "queryParams: [{name: MODE, type: select, default: a, options: {items: [{value: a}, {value: b}]}}, "+note+", {name: REGION, type: string, default: EU}]", 1)
+	ctx, _ := a11yBrowser(t, startServePaged(t, manifests, "")+"/", 1440)
+	waitTrue(ctx, t, loadedJS+` && document.querySelector('bn-layout-page').offsetWidth > 0`)
+	evalVoid(ctx, t, `window.asked = []; const load = window.fetch;
+		window.fetch = async (url, ...rest) => {
+			if (rest[0]?.headers?.['X-Requested-With']) {
+				asked.push(String(url).replace(location.origin, ''));
+				await new Promise(r => setTimeout(r, 700));
+			}
+			return load(url, ...rest);
+		};`)
+	evalVoid(ctx, t, `document.body.insertAdjacentHTML('beforeend', '<a href="/formats">'); document.body.lastElementChild.click()`)
+	waitTrue(ctx, t, serveShellJS+`.querySelector('#frame').matches('.shown')`)
+	evalVoid(ctx, t, filterJS("NOTE")+`.querySelector('input').focus()`)
+	pressKey(ctx, t, "a")
+	pressKey(ctx, t, "b")
+	waitTrue(ctx, t, `location.pathname === '/formats' && `+loadedJS)
+	time.Sleep(300 * time.Millisecond) // a second load would start now
+	checkText(ctx, t, "requests", `asked.join(' ') + ' ' + location.search + ' ' + `+filterJS("NOTE")+`.querySelector('input').value`, "/formats  ")
 }
 
 // A menu grows out of its button, and an entry works before it has its full size.

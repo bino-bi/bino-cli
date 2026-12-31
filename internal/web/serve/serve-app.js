@@ -1095,6 +1095,9 @@ class BinoServeShell extends LitElement {
       console.error('bino: navigation failed', err);
       this._cancelLoad();
       this._showLoadError(err);
+      // The message moves the report, and the empty page fades out in its place.
+      this._fit.rebind();
+      this._measurePage(true);
       return;
     }
 
@@ -1122,6 +1125,7 @@ class BinoServeShell extends LitElement {
     document.title = page.title;
     this._load = null;
     this._syncAddress();
+    if (wait === undefined || !samePath) this._epoch++; // the filters forget what was typed for the old page
     this._pageIsShown();
     if (this._covered) {
       // The filters of the new page can leave it another size. The empty page fades out in its place.
@@ -1130,7 +1134,6 @@ class BinoServeShell extends LitElement {
       this._measurePage(true);
     }
     this._endFeedback();
-    if (wait === undefined || !samePath) this._epoch++;
     this._restoreFocus();
     this._drawWell(); // the window can have another width now
   }
