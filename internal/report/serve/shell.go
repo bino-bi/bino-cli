@@ -9,8 +9,8 @@ import (
 	"bino.bi/bino/internal/report/render"
 )
 
-// BuildShell sets the header and the footer of live as HTML. It returns the
-// files of their images, which no report page may have.
+// BuildShell sets the header and the footer of live as clean HTML. It returns
+// the files of their images, which no report page may have.
 func BuildShell(live *config.LiveArtefact, docs []config.Document) ([]render.LocalAsset, error) {
 	var files []render.LocalAsset
 	markup := func(text string) (string, error) {
@@ -29,7 +29,11 @@ func BuildShell(live *config.LiveArtefact, docs []config.Document) ([]render.Loc
 				files = append(files, *file)
 			}
 		}
-		return render.AddBasePathToHTML(live.BasePath, render.Markdown(text, images)), nil
+		cleaned, err := cleanMarkup(render.AddBasePathToHTML(live.BasePath, render.Markdown(text, images)))
+		if err != nil {
+			return "", fmt.Errorf("LiveReportArtefact %q: header or footer of the shell: %w", live.Document.Name, err)
+		}
+		return cleaned, nil
 	}
 	var err error
 	if live.HeaderHTML, err = markup(live.Spec.Shell.Header); err != nil {

@@ -248,7 +248,7 @@ bn-layout-page {
     padding: 2cm;
     font-size: 14pt;
   }
-  .bino-not-printed:not(:empty):has(~ bn-context > bn-layout-page:not(.bino-waits)) {
+  .bino-not-printed:not(:empty):has(~ bn-context:not(.bino-next, .bino-old) > bn-layout-page:not(.bino-waits)) {
     break-after: page;
   }
   bn-layout-page {

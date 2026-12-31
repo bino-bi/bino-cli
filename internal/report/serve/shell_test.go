@@ -27,7 +27,7 @@ func TestBuildShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `<p><img src="/dash/assets/files/logo" alt="Logo"> <strong>Company</strong> <small>Sales</small></p>`; live.HeaderHTML != want {
+	if want := `<p><img src="/dash/assets/files/logo" alt="Logo"/> <strong>Company</strong> <small>Sales</small></p>`; live.HeaderHTML != want {
 		t.Errorf("header = %s, want %s", live.HeaderHTML, want)
 	}
 	if want := `<p><a href="https://example.com">Controlling</a> <a href="/dash/detail?A=1">Detail</a></p>`; live.FooterHTML != want {

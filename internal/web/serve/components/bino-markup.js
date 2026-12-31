@@ -3,8 +3,8 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { base } from './base.js';
 
 /**
- * bino-markup: the header or the footer of the manifest. The author of the
- * report writes it, HTML included, and no value of a request gets into it.
+ * bino-markup: the header or the footer of the manifest, as HTML that the server
+ * has cleaned. No value of a request gets into it.
  */
 class BinoMarkup extends LitElement {
   static properties = {
@@ -137,11 +137,9 @@ class BinoMarkup extends LitElement {
       line.classList.add('logo');
     });
     this.renderRoot.querySelectorAll('a[href]').forEach(function(link) {
-      var address = document.createElement('a'); // a link in an SVG does not have the parts of its address
-      address.href = link.getAttribute('href');
-      if (!address.protocol.startsWith('http') || address.origin === window.location.origin) return;
-      link.setAttribute('target', '_blank');
-      link.setAttribute('rel', ((link.getAttribute('rel') || '') + ' noopener').trim());
+      if (!link.protocol.startsWith('http') || link.origin === window.location.origin) return;
+      link.target = '_blank';
+      link.rel = 'noopener';
     });
   }
 }

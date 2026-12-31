@@ -425,10 +425,11 @@ they can belong to one viewer.
 
 ### Requests while a viewer filters
 
-There is no **Apply** button from Bino v0.139.0. Each change of a filter is a request at once, and with
-`multiple: true` one request 0.4 seconds after the last choice. The browser stops the older request when the viewer
-goes on. The proxy must close its connection to `bino serve` then, as nginx does by default. So `bino serve` can stop
-the render that nobody waits for. When the proxy limits the requests of a viewer, leave room for a few in a row.
+There is no **Apply** button from Bino v0.139.0. Each change of a filter is a request at once. Changes that come fast
+one after the other are one request, 0.4 seconds after the last one: choices with `multiple: true`, clicks on less or
+more, and a key that is held down. The browser stops the older request when the viewer goes on. The proxy must close
+its connection to `bino serve` then, as nginx does by default. So `bino serve` can stop the render that nobody waits
+for. When the proxy limits the requests of a viewer, leave room for a few in a row.
 
 ### Below a path of a host
 

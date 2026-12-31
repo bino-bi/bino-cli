@@ -188,10 +188,11 @@ A button folds the sidebar to a narrow bar with the first letters of each route.
 
 There is no **Apply**. The report changes on its own:
 
-- at once after a choice, a new date and a click on less or more,
+- at once after a choice, and after a date from the calendar,
 - when the reader lets a slider go,
 - after Enter in a text or a number, or when the reader leaves the field,
-- with `multiple: true`, 0.4 seconds after the last choice.
+- with `multiple: true`, 0.4 seconds after the last choice,
+- 0.4 seconds after the last click on less or more, and after the last key that changes a slider, a date, or a number with the arrow keys. So a key that is held down loads one page and not one for each step. The filter moves at once. When the last change came from a key, the wait ends with Enter, or when the reader leaves the field.
 
 While a required filter has no value, the parameter form stays.
 
@@ -238,6 +239,8 @@ While the next page loads, the reader sees after the click:
 | 0.1 seconds | A thin line at the top. With other values on the same route the old report gets paler, its numbers stay readable. For another route an empty page takes its place.      |
 | 0.6 seconds | A line that says what loads.                                                                                                                                            |
 | 3 seconds   | The line says that it takes longer than usual, and has a **Cancel** button that leads back to the report from before.                                                   |
+
+Back in the browser does the same as **Cancel** while the page of a click or of a filter loads: the reader stays on the report in view, and the next Back goes to the page before it. Only on the first page of a tab there is nothing to go back to, and the browser leaves the app.
 
 Other values on the same route keep the place in the report. Another route starts at the top. In [the view with one page at a time](#one-page-at-a-time) the next report is complete when the page in view is drawn. The browser draws its other pages after that.
 
