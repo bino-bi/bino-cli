@@ -93,6 +93,7 @@ The theme does not change a report page. `spec.pwa.themeColor` and `spec.pwa.bac
 The header and the footer take the same Markdown as a [Text](/reference/text/), also with HTML in it:
 
 - An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line. With `topbar` the header is one line, so the small text stands right of the other one, and a line break is a space. A header that is too long for its place is cut there. The footer of `topbar` is a thin line, and an image in it is at most 24 pixels high.
+- HTML is cleaned with [the rules of a Text](/reference/text/#security), also when it comes from an environment variable. The elements of Markdown stay, and `small`, `br`, `span`, `div`, `sub`, `sup` and `img`. The attribute `class` stays, and `style` only when it is `text-align: left`, `center` or `right`. An address can be relative or start with `http:`, `https:`, `mailto:` or `tel:`, the one of an image also with `data:`. No script runs. An `<svg>` in the text goes away, so use an Asset for it.
 - A link to another site opens in a new tab. A link that starts with `/` stays inside the app, also with [`--base-path`](/cli/serve/#run-below-a-path-of-a-host).
 - They are the same for every viewer and each route. A query parameter does not fill a `${NAME}` in them, only an environment variable or the inline default does.
 - They are not printed.
