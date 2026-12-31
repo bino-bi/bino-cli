@@ -192,7 +192,7 @@ There is no **Apply**. The report changes on its own:
 - when the reader lets a slider go,
 - after Enter in a text or a number, or when the reader leaves the field,
 - with `multiple: true`, 0.4 seconds after the last choice,
-- 0.4 seconds after the last click on less or more, and after the last key that changes a slider, a date, or a number with the arrow keys. So a key that is held down loads one page and not one for each step. The filter moves at once. Enter or leaving the filter ends the wait.
+- 0.4 seconds after the last click on less or more, and after the last key that changes a slider, a date, or a number with the arrow keys. So a key that is held down loads one page and not one for each step. The filter moves at once. When the last change came from a key, the wait ends with Enter, or when the reader leaves the field.
 
 While a required filter has no value, the parameter form stays.
 
