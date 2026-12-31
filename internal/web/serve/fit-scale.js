@@ -1,5 +1,3 @@
-import { hasPlugin } from './quiet.js';
-
 /**
  * Fit-to-width page scaling for the serve viewer.
  *
@@ -14,9 +12,10 @@ import { hasPlugin } from './quiet.js';
  * px of the page, and makes some charts and tables smaller in a page that is
  * scaled up. So the page is drawn out of view and without a scale, see bino-draws
  * in serve.css, and the reader sees an empty page of the later size. A change of
- * the scale draws nothing again. A page with a component of a plugin gets no larger
- * than it is: nobody knows when it draws, and a picture of pixels gets blurred. The
- * same is true for a page with bino-scaled, that the engine has drawn with a scale.
+ * the scale draws nothing again. A page with bino-scaled gets no larger than it is,
+ * the engine has drawn it with a scale. Neither does a page with a Tree or with a
+ * component of a plugin: it has no bino-grows, see report-pages.js, and is drawn and
+ * scaled as if largest() was 1.
  *
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
@@ -73,18 +72,19 @@ export function createFitScaler(outlet, largest) {
       var pw = page.offsetWidth;
       var ph = page.offsetHeight;
       if (pw <= 0) return;
-      var isLarge = isPaged && largest() > 1;
-      var most = isLarge && !hasPlugin(page) && !page.classList.contains('bino-scaled') ? largest() : 1;
+      var grows = page.classList.contains('bino-grows');
+      var isLarge = grows && isPaged && largest() > 1;
+      var most = isLarge && !page.classList.contains('bino-scaled') ? largest() : 1;
       var fit = Math.min(most, avail / pw, isPaged ? availHeight / ph : 1);
-      var waits = isLarge && !page.classList.contains('bino-drawn');
-      var draws = waits && fit !== 1;
+      var isDrawn = page.classList.contains('bino-drawn');
+      var draws = isLarge && !isDrawn && fit !== 1;
       if (!draws && page.classList.contains('bino-draws')) {
         isNew = true;
         if (page.classList.contains('bino-current')) delete ctx.dataset.turned; // it moved in as an empty page
       }
       page.classList.toggle('bino-draws', draws);
       // The engine can draw it wrong, see _drawWell in serve-app.js.
-      if (!isLarge && fit !== 1 && !page.classList.contains('bino-drawn')) page.classList.add('bino-scaled');
+      if (grows && !isLarge && fit !== 1 && !isDrawn) page.classList.add('bino-scaled');
       var before = page.style.getPropertyValue('--bino-fit-scale');
       isNew ||= before !== String(fit);
       isFirst ||= !before;

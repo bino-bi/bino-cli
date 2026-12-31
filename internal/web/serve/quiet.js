@@ -23,18 +23,16 @@ export function whenQuiet(report, signal) {
 
 /**
  * Like whenQuiet for one page, a bn-layout-page, but only when it is sure: there
- * is no end after 2 s while something loads. The engine waits before it looks at
- * its own work again, so 60 ms are too short here: 80 ms for a chart after a change
- * of its size, and at most 150 ms, for the height of a time chart and for a tree
- * that makes itself smaller. Nobody waits for the last looks at a time chart, up to
- * 4 s later. The time in which the browser is busy, with another page for example,
- * does not count: the engine cannot draw in it. An element of a plugin that is
- * still empty gets 10 s, it can be empty on purpose.
+ * is no end after 2 s while something loads. After a change of its size the
+ * engine waits 80 ms before it draws a chart again, so 60 ms are too short here.
+ * An element of a plugin that is still empty gets 10 s, it can be empty on purpose.
  *
  * It resolves to true when nothing moves any more, and to false when it gave up.
+ * isStrict: the time in which the browser is busy, with another page for example, does
+ * not count, because the engine cannot draw in it.
  * isLater: there is no hurry, so look less often.
  */
-export function whenDrawn(page, signal, isLater) {
+export function whenDrawn(page, signal, isStrict, isLater) {
   return new Promise(function(resolve) {
     var look = observe(page);
     var loadedAt = 0;
@@ -42,13 +40,12 @@ export function whenDrawn(page, signal, isLater) {
     var rest = 0;
 
     function next() {
-      var { quiet, time, loads, isNew, hasEmpty } = look();
-      if (isNew) forgetEngineState(); // it can be of the page before
-      if (loads || (hasEmpty && time < 10000) || engineWorks(page, quiet)) loadedAt = time;
+      var { quiet, time, loads, hasEmpty } = look();
+      if (loads || (hasEmpty && time < 10000) || engineAsks(page.parentElement)) loadedAt = time;
       var calm = time - loadedAt;
-      rest = quiet && calm ? rest + Math.min(time - lookedAt, 40) : 0;
+      rest = quiet && calm ? rest + Math.min(time - lookedAt, isStrict ? 40 : Infinity) : 0;
       lookedAt = time;
-      var isDrawn = rest >= 300;
+      var isDrawn = rest >= 120;
       if (signal.aborted || (page.offsetWidth > 0 && (isDrawn || calm >= 2000))) {
         resolve(isDrawn);
       } else {
@@ -60,38 +57,35 @@ export function whenDrawn(page, signal, isLater) {
   });
 }
 
-/** To call before a report comes into the page, so that engineWorks does not see the state of the one before. */
+/** To call before a report comes into the page, so that engineAsks does not see the state of the one before. */
 export function forgetEngineState() {
   window.componentRegisterIsRenderedResult = false;
   window.componentRegisterFailures = [];
 }
 
 // If the engine still asks the server for data of the report, see loadData in
-// serve-app.js, or still changes a tree. A chart without its data looks ready, and
-// so does a tree between two steps, for a long time when the browser is busy. The
-// engine only says when all its components are done, so such pages wait for that.
-// After a load that stopped, an old engine never says it. A tree that did not move
-// for 5 s is done.
-function engineWorks(page, quiet) {
-  return !!(page.parentElement?.querySelector('bn-dataset[src], bn-datasource[src]') || (quiet < 5000 && page.querySelector('bn-tree')))
+// serve-app.js. A chart without its data looks ready. The engine only says when
+// all its components are done, so all pages wait for that.
+function engineAsks(report) {
+  return !!report?.querySelector('bn-dataset[src], bn-datasource[src]')
     && !window.componentRegisterIsRenderedResult && !window.componentRegisterFailures?.length;
 }
 
 // Returns a function that looks at root again: since when nothing changed in it,
-// the time since the first look, both in ms, if something still loads, if a component
-// of the engine is not there yet, and if an element of a plugin is empty.
+// the time since the first look, both in ms, if something still loads, and if an
+// element of a plugin is empty.
 function observe(root) {
   var start = performance.now();
   var quietSince = start;
   var before = [];
   return function() {
     var now = performance.now();
-    var { geometry, loads, isNew, hasEmpty } = measure(root);
+    var { geometry, loads, hasEmpty } = measure(root);
     if (loads || geometry.length !== before.length || geometry.some(function(value, i) { return value !== before[i]; })) {
       before = geometry;
       quietSince = now;
     }
-    return { quiet: now - quietSince, time: now - start, loads: loads, isNew: isNew, hasEmpty: hasEmpty };
+    return { quiet: now - quietSince, time: now - start, loads: loads, hasEmpty: hasEmpty };
   };
 }
 
@@ -103,22 +97,20 @@ function measure(root) {
   var origin = root.getBoundingClientRect();
   var geometry = [];
   var loads = document.fonts.status === 'loading';
-  var isNew = false;
   var hasEmpty = false;
   function walk(parent) {
     parent.querySelectorAll('*').forEach(function(el) {
       var box = el.getBoundingClientRect();
       geometry.push(Math.round((box.x - origin.x) * 100), Math.round((box.y - origin.y) * 100),
         Math.round(box.width * 100), Math.round(box.height * 100));
-      if (el.componentOnReady && !el.classList.contains('hydrated')) isNew = true;
-      if (el.complete === false) loads = true;
+      if (el.complete === false || (el.componentOnReady && !el.classList.contains('hydrated'))) loads = true;
       if (isPlugin(el) && !hasContent(el) && !hasContent(el.shadowRoot)) hasEmpty = true;
       if (el.shadowRoot) walk(el.shadowRoot);
     });
   }
   walk(root);
   if (root.shadowRoot) walk(root.shadowRoot);
-  return { geometry: geometry, loads: loads || isNew, isNew: isNew, hasEmpty: hasEmpty };
+  return { geometry: geometry, loads: loads, hasEmpty: hasEmpty };
 }
 
 /** If a page has a component of a plugin. */

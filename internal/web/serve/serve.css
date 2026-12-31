@@ -82,15 +82,6 @@ bn-context.bino-old > * {
     position: absolute;
     visibility: hidden;
   }
-  /* A page that is drawn in its own size can be larger than the window. A tree with
-     scale: auto gets smaller for what clip cuts off, but not for what scrolls. */
-  bn-context.bino-paged:has(> .bino-draws) {
-    overflow: hidden auto;
-    scrollbar-width: none;
-  }
-  bn-context.bino-paged::-webkit-scrollbar {
-    display: none;
-  }
   /* Out of view and not scaled while it is drawn, see fit-scale.js. The reader sees
      an empty page. After 6 s he sees what is there, in its own size, also when the
      window has no room for all of it. */

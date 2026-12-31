@@ -922,7 +922,7 @@ class BinoServeShell extends LitElement {
     return new ReportPages(report, () => {
       this._updateNotPrinted();
       if (this.stage) this._fit.rebind(); // the page gets its size
-    });
+    }, config.shell?.layout === 'stage');
   }
 
   // Shows a message in the content area, above the report when there is one.
