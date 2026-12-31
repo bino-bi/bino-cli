@@ -359,18 +359,18 @@ func TestIntegration_ServePagedScreenReader(t *testing.T) {
 }
 
 // A page of any format is in view as a whole and does not stand below the pager.
-// It gets no larger than 1.2 times its size.
+// It gets no larger than it is.
 func TestIntegration_ServePagedFormats(t *testing.T) {
 	const placeJS = `(() => {
 		const page = document.querySelector('.bino-current'), box = page.getBoundingClientRect(), outlet = ` + serveOutletJS + `, area = outlet.getBoundingClientRect();
 		const pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect(), scale = box.width / page.offsetWidth;
 		const free = {left: box.left - area.left, right: area.right - box.right, top: box.top - area.top, bottom: pager.top - box.bottom};
-		const isFull = Math.min(free.left, free.top) < 33 || scale > 1.19;
+		const isFull = Math.min(free.left, free.top) < 33 || scale > 0.99;
 		return [Object.values(free).every(n => n >= 8) ? '' : 'no space ' + JSON.stringify(free), Math.abs(free.left - free.right) < 1 ? '' : 'not in the middle',
-			isFull ? '' : 'too small', scale <= 1.201 ? '' : 'too large', outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
+			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
 	address, _ := servePages(t, config.ShellSpec{View: "paged"})
-	for _, size := range [][2]int64{{1440, 900}, {1100, 700}, {390, 844}} {
+	for _, size := range [][2]int64{{1920, 1080}, {1440, 900}, {1100, 700}, {390, 844}} {
 		ctx := openPages(t, address+"/a", size[0])
 		if err := chromedp.Do(ctx, chromedp.EmulateViewport(size[0], size[1])); err != nil {
 			t.Fatal(err)
@@ -447,11 +447,15 @@ func TestIntegration_ServePagedScaleLaysTextOut(t *testing.T) {
 	})(document.querySelector('bn-context'))`)
 	const scaleJS = `document.querySelector('.bino-current').style.getPropertyValue('--bino-fit-scale')`
 	before := evalJS[string](ctx, t, scaleJS)
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, 600)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, 900)); err != nil {
 		t.Fatal(err)
 	}
 	waitTrue(ctx, t, scaleJS+` !== '`+before+`'`)
 	waitTrue(ctx, t, `styles.some(style => style?.includes('text-rendering: geometricprecision'))`)
+	// Once at the end, and not in each frame while the sidebar folds.
+	evalVoid(ctx, t, `styles.length = 0; `+serveShellJS+`.querySelector('#fold').click()`)
+	time.Sleep(time.Second)
+	checkText(ctx, t, "new layouts of a fold", `String(styles.filter(style => style?.includes('text-rendering: geometricprecision')).length)`, "1")
 	checkText(ctx, t, "style after the change", `document.querySelector('bn-context').style.textRendering`, "")
 }
 
