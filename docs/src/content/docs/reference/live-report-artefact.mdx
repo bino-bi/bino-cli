@@ -689,7 +689,15 @@ Access patterns:
 
 ## Full example
 
-A project in one file, with made-up data. It has all fields of [`spec.shell`](#specshell), a [group of routes](#specroutes-required) and filters that take [more than one value](#more-than-one-value):
+A project in two files, with made-up data. It has all fields of [`spec.shell`](#specshell), a [group of routes](#specroutes-required) and filters that take [more than one value](#more-than-one-value).
+
+`bino.toml` makes the folder a project:
+
+```toml
+report-id = "sales-app"
+```
+
+Next to it is `live.yaml`:
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -953,6 +961,9 @@ From Bino v0.139.0, a Live Artefact looks new without a change in its manifest:
 - There is no **Apply** button. The report changes [as soon as the reader changes a filter](/cli/serve/#menu-and-filters). So a slow query runs more often. The server stops a render that nobody waits for any more.
 - The menu has the routes in the order of the manifest. Before, they were sorted by their paths. To get the old order back, sort the routes in the manifest.
 - A click on another route takes the filters along that this route has too, see [Navigation](#navigation).
+- The menu, the filters and the messages were always in English. Now they have the language of the shown route, see [spec.language](#speclanguage). So a route with `layoutPages` has them in German when the manifest does not set `language: en`, because `de` is the default.
+- The scripts and styles of Bino have their version in the address, and a browser or a proxy may keep them for a year. A cache in a proxy must have the query in its key, else readers get old files after the next update. See [A cache in the proxy](/recipes/live-dashboard-deployment/#a-cache-in-the-proxy).
+- There are more requests than before, because each change of a filter is one. When a proxy limits the requests of a viewer, see [Requests while a viewer filters](/recipes/live-dashboard-deployment/#requests-while-a-viewer-filters).
 
 The addresses are the same, so old links work.
 

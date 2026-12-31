@@ -12,7 +12,8 @@ import (
 func TestIntegration_LiveDocsExample(t *testing.T) { eachLayout(t, testLiveDocsExample) }
 
 func testLiveDocsExample(t *testing.T, layout string) {
-	address := startServePaged(t, strings.Replace(liveDocsExample(t), "layout: sidebar #", "layout: "+layout+" #", 1), "")
+	_, manifests := liveDocsExample(t)
+	address := startServePaged(t, strings.Replace(manifests, "layout: sidebar #", "layout: "+layout+" #", 1), "")
 	ctx, _ := a11yBrowser(t, address+"/", 1440)
 	const messageJS = `document.querySelector('.bino-current').getAttribute('message-text')`
 	waitTrue(ctx, t, pagedReadyJS)

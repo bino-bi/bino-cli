@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// liveDocsExample is the full example in the reference of the LiveReportArtefact.
-// Its Live Artefact has the name dash here.
-func liveDocsExample(t *testing.T) string {
+// liveDocsExample is the full example in the reference of the LiveReportArtefact,
+// its bino.toml and its manifests. The Live Artefact has the name dash here.
+func liveDocsExample(t *testing.T) (toml, manifests string) {
 	t.Helper()
 	const doc = "../../docs/src/content/docs/reference/live-report-artefact.mdx"
 	raw, err := os.ReadFile(doc)
@@ -17,18 +17,23 @@ func liveDocsExample(t *testing.T) string {
 		t.Fatal(err)
 	}
 	_, section, _ := strings.Cut(string(raw), "\n## Full example\n")
-	_, example, _ := strings.Cut(section, "```yaml\n")
-	example, _, _ = strings.Cut(example, "```")
-	dash := strings.Replace(example, "name: sales-app\n", "name: dash\n", 1)
-	if dash == example {
-		t.Fatalf("no full example with the name sales-app in %s", doc)
+	block := func(language string) string {
+		_, code, _ := strings.Cut(section, "```"+language+"\n")
+		code, _, _ = strings.Cut(code, "```")
+		return code
 	}
-	return dash
+	toml, example := block("toml"), block("yaml")
+	manifests = strings.Replace(example, "name: sales-app\n", "name: dash\n", 1)
+	if toml == "" || manifests == example {
+		t.Fatalf("no full example with a bino.toml and the name sales-app in %s", doc)
+	}
+	return toml, manifests
 }
 
 func TestLiveDocsExample(t *testing.T) {
 	workdir := t.TempDir()
-	writeFiles(t, workdir, map[string]string{"bino.toml": "report-id = \"docs\"\n", "live.yaml": liveDocsExample(t)})
+	toml, manifests := liveDocsExample(t)
+	writeFiles(t, workdir, map[string]string{"bino.toml": toml, "live.yaml": manifests})
 	if out, err := runLintCommand(t, workdir, "--execute-queries"); err != nil || !strings.Contains(out, "No lint warnings found") {
 		t.Errorf("bino lint: %v\n%s", err, out)
 	}
