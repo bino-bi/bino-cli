@@ -82,12 +82,28 @@ bn-context.bino-old > * {
     position: absolute;
     visibility: hidden;
   }
-  /* Out of view and not scaled while it is drawn, see fit-scale.js. After 2 s the reader sees his page anyway. */
-  bn-context.bino-paged > bn-layout-page.bino-draws:not(.bino-current) {
+  /* Out of view and not scaled while it is drawn, see fit-scale.js. The reader sees
+     an empty page. After 6 s he sees what is there, in its own size, also when the
+     window has no room for all of it. */
+  bn-context.bino-paged > bn-layout-page.bino-draws {
     transform: none;
   }
   bn-context.bino-paged > bn-layout-page.bino-draws.bino-current {
-    animation: bino-draw 2s step-end;
+    position: relative;
+    isolation: isolate;
+    overflow: visible; /* for the empty page */
+    animation: bino-draw 6s step-end;
+  }
+  bn-context.bino-paged > bn-layout-page.bino-draws.bino-current::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    visibility: visible;
+    transform: scale(var(--bino-fit-scale));
+    transform-origin: top center;
+    background: inherit;
+    box-shadow: inherit;
   }
   bino-serve-shell[stage] bn-context.bino-paged > bn-layout-page:not([style*="--bino-fit-scale"]) {
     opacity: 0; /* it is new, and empty */
@@ -111,7 +127,7 @@ bn-context.bino-old > * {
   }
 }
 @keyframes bino-draw {
-  from { opacity: 0; transform: none; }
+  from { visibility: hidden; }
 }
 @keyframes bino-turn {
   from { opacity: 0; translate: var(--bino-turn, 28px); }

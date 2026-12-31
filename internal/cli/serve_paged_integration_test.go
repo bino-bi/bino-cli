@@ -471,6 +471,8 @@ func testServePagedLowWindow(t *testing.T, layout string) {
 		}
 		for number := 1; number <= 4; number++ {
 			waitTrue(ctx, t, fmt.Sprintf(`%s === 'Page %d of 4'`, pagerJS+`.querySelector('p').textContent`, number))
+			// In stage the report loads again when the window gets wide, and a page has its place when it is drawn.
+			waitTrue(ctx, t, `(shell => shell.narrow === innerWidth < 1024 && !shell._load && !document.querySelector('.bino-current.bino-draws'))(document.querySelector('bino-serve-shell'))`)
 			for deadline := time.Now().Add(2 * time.Second); evalJS[string](ctx, t, placeJS) != tt.want && time.Now().Before(deadline); {
 				time.Sleep(20 * time.Millisecond)
 			}

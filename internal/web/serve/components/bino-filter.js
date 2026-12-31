@@ -16,7 +16,8 @@ var ruler = document.createElement('canvas').getContext('2d');
 /**
  * bino-filter: the control for one parameter of the route. It sends bino-change
  * with the new values as soon as the reader has set them. In a row it is a button
- * that shows the value and opens the control.
+ * that shows the value and opens the control. bino-bad says if the reader left a
+ * field that has no full value.
  */
 class BinoFilter extends LitElement {
   static properties = {
@@ -27,7 +28,8 @@ class BinoFilter extends LitElement {
     state: { type: Object },
     epoch: { type: Number }, // a new one is a new page: what is typed goes away
     inRow: { type: Boolean, reflect: true, attribute: 'in-row' },
-    hasChips: { type: Boolean },
+    inMenu: { type: Boolean }, // the popup around it closes with Escape
+    messageEnd: { type: Function },
     texts: { type: Object },
     _halfTyped: { state: true }, // the reader left a field that has no full value
     _isOpen: { state: true }, // the popup
@@ -335,6 +337,11 @@ class BinoFilter extends LitElement {
     this._close();
   }
 
+  updated(changed) {
+    if (!changed.has('_halfTyped') && !changed.has('param')) return;
+    this.dispatchEvent(new CustomEvent('bino-bad', { detail: { name: this.param.name, isBad: this._halfTyped }, bubbles: true, composed: true }));
+  }
+
   _forgetTyped() {
     this._typed.clear();
     this._halfTyped = false;
@@ -375,7 +382,7 @@ class BinoFilter extends LitElement {
     var { param, state, texts } = this;
     var isRequired = param.required && !state.fixed;
     return html`
-      <bino-popup .label=${label} @toggle=${(e) => { this._isOpen = e.target.open; }}>
+      <bino-popup .label=${label} .messageEnd=${this.messageEnd} @toggle=${(e) => { this._isOpen = e.target.open; }}>
         <button slot="button" type="button" class="picker ${state.fixed ? 'fixed' : ''} ${invalid || param.optionsFailed ? 'error' : ''}" id=${id} aria-describedby=${describedBy}
           title=${this.inRow ? label + ': ' + text : nothing}>
           ${state.fixed ? icons.lock : ''}<span><span>${label}</span>${isRequired ? html`<i class="required" aria-hidden="true">*</i><i class="hidden-text"> (${texts.required})</i>` : ''}: <b>${text}</b>${
@@ -486,7 +493,7 @@ class BinoFilter extends LitElement {
       </div>
       ${state.missing && !this._typed.size ? html`
         <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}
-      ${!this.hasChips && state.isSent && !param.required ? html`
+      ${(this.inRow || this.inMenu) && state.isSent && !param.required ? html`
         <button type="button" class="link" @click=${this._onNoRange}>${texts.reset}</button>` : ''}`;
   }
 
@@ -562,7 +569,7 @@ class BinoFilter extends LitElement {
       if (!this._isOpen || e.target.validity.badInput) return;
       e.preventDefault(); // else it also presses the button that gets the focus
       this._close();
-    } else if (e.key === 'Escape' && this._isOpen) {
+    } else if (e.key === 'Escape' && (this._isOpen || this.inMenu)) {
       this._forgetTyped(); // else the field sends it when it loses the focus
       this.requestUpdate();
     }

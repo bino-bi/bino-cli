@@ -891,6 +891,7 @@ func testServeSidebarLongTexts(t *testing.T, layout string) {
 		// The dock cuts the title and has all of it in its name. A menu does not cut, only a field scrolls.
 		checkText(ctx, t, "dock", `((dock, button) => [dock.left >= 0 && dock.right <= innerWidth, button.offsetWidth <= 340, button.ariaLabel, button.title].join(' '))(`+
 			serveShellJS+`.querySelector('#dock').getBoundingClientRect(), `+dockMenuJS+`.querySelector('button'))`, "true true Pages: "+long+" "+long)
+		checkText(ctx, t, "room for the title", dockMenuJS+`.offsetWidth - `+dockMenuJS+`.querySelector('button').offsetWidth + ''`, "0")
 		const cutJS = `(menu => { const box = menu.renderRoot.querySelector('#box').getBoundingClientRect(), cut = [];
 			(function walk(root) { root.querySelectorAll('*').forEach(el => {
 				if (el.offsetWidth && !el.matches('.hidden-text, .picker *, input') && (el.scrollWidth > el.clientWidth && getComputedStyle(el).overflow !== 'visible' || el.getBoundingClientRect().right > box.right)) cut.push(el.localName + ' ' + el.textContent.trim());

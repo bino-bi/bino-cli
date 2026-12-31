@@ -308,12 +308,13 @@ class BinoServeShell extends LitElement {
     #dock > #open-menu {
       flex: 0 1 auto;
       min-width: 0;
+      max-width: 340px;
     }
     #dock .button {
       display: flex;
       gap: 8px;
       align-items: center;
-      max-width: min(340px, 100%);
+      max-width: 100%;
       min-height: 44px;
       padding: 0 13px;
       border: 1px solid transparent;
@@ -326,6 +327,10 @@ class BinoServeShell extends LitElement {
     }
     #dock .button.error {
       border-color: var(--bino-shell-error);
+    }
+    #dock .required {
+      margin-left: -5px;
+      color: var(--bino-shell-error);
     }
     #dock .button .title {
       overflow: hidden;
@@ -441,6 +446,9 @@ class BinoServeShell extends LitElement {
       position: absolute;
       background: var(--bino-surface);
       box-shadow: 0 10px 28px rgb(17 22 26 / 0.16);
+    }
+    :host([stage]) #frame > div {
+      box-shadow: 0 4px 16px rgb(17 22 26 / 0.16); /* the one of a page in serve.css */
     }
     #progress {
       position: absolute;
@@ -565,12 +573,14 @@ class BinoServeShell extends LitElement {
 
   constructor() {
     super();
+    this._messageEnd = this._messageEnd.bind(this);
     this._mq = window.matchMedia('(min-width: 1024px)');
     this._syncMode();
     this.chromeless = false;
     this._path = currentPath;
     this._query = window.location.search;
     this._epoch = 0;
+    this._badFilters = new Set(); // names of the filters with a value that is not complete
     this._loading = false;
     this._busy = false;
     this._covered = false;
@@ -603,14 +613,16 @@ class BinoServeShell extends LitElement {
     var filters = html`
       <bino-filters ?hidden=${this.folded || !queryParams.length} .row=${this.topbar} .params=${queryParams} .query=${this._query}
         .pageQuery=${new URL(this._shownURL || currentURL, window.location.origin).search} .invalid=${invalidParams} .fixed=${fixedParams}
-        .canReset=${canReset} .hasChips=${!this.topbar && !this.stage} .epoch=${this._epoch} .texts=${texts}></bino-filters>`;
+        .canReset=${canReset} .inMenu=${this.stage} .messageEnd=${this.stage && this._messageEnd} .epoch=${this._epoch} .texts=${texts}></bino-filters>`;
     var data = html`
       <p id="read-at" ?hidden=${this.folded || !readAt}>${readAt ? html`${texts.readAt} <time datetime=${readAt}>${new Date(readAt).toLocaleString(texts.locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>` : ''}</p>`;
-    var hasProblem = invalidParams.length || queryParams.some((param) => param.optionsFailed || !fixedParams[param.name] && isMissing(param, this._query));
+    var isAnyMissing = queryParams.some((param) => !fixedParams[param.name] && isMissing(param, this._query));
+    var problem = isAnyMissing || invalidParams.length || queryParams.some((param) => this._badFilters.has(param.name)) ? texts.badFilter
+      : queryParams.some((param) => param.optionsFailed) ? texts.optionsFailed : '';
     var around = this.stage ? html`
       <h1 class="hidden-text" tabindex="-1">${title}</h1>
       <aside id="dock" aria-label=${texts.sidebar} ?hidden=${this.chromeless && count < 2}>
-        <bino-popup id="open-menu" dock .label=${texts.menu} ?hidden=${this.chromeless}>
+        <bino-popup id="open-menu" dock .messageEnd=${this._messageEnd} .label=${texts.menu} ?hidden=${this.chromeless}>
           <button slot="button" type="button" class="button" title=${title} aria-label="${texts.menu}: ${title}" aria-busy=${loadsRoute ? 'true' : nothing}>
             ${loadsRoute ? html`<span class="spinner"></span>` : icons.menu}<span class="title">${title}</span></button>
           <div class="menu">
@@ -621,11 +633,12 @@ class BinoServeShell extends LitElement {
           </div>
         </bino-popup>
         ${queryParams.length ? html`
-          <bino-popup id="filter-menu" dock .label=${texts.filters}>
-            <button slot="button" type="button" class="button ${hasProblem ? 'error' : ''}" aria-label=${texts.openFilters(active)}>
-              ${icons.filter}<span>${texts.filters}</span>${active ? html`<span class="count">${active}</span>` : ''}</button>
+          <bino-popup id="filter-menu" dock .messageEnd=${this._messageEnd} .label=${texts.filters}>
+            <button slot="button" type="button" class="button ${problem ? 'error' : ''}" aria-label=${texts.openFilters(active)} aria-describedby=${problem ? 'filter-problem' : nothing}>
+              ${icons.filter}<span>${texts.filters}</span>${isAnyMissing ? html`<span class="required">*</span>` : ''}${active ? html`<span class="count">${active}</span>` : ''}</button>
             <div class="menu">${filters}</div>
-          </bino-popup>` : ''}
+          </bino-popup>
+          <span id="filter-problem" hidden>${problem}</span>` : ''}
         ${pager ? html`<span class="line"></span>${pager}` : ''}
         ${viewSwitch ? html`<span class="line"></span>${viewSwitch}` : ''}
       </aside>` : this.topbar ? html`
@@ -697,6 +710,7 @@ class BinoServeShell extends LitElement {
     document.addEventListener('keydown', this._onKeydown.bind(this));
     this.addEventListener('bino-change', this._onChange.bind(this));
     this.addEventListener('bino-reset', this._onReset.bind(this));
+    this.addEventListener('bino-bad', this._onBad.bind(this));
     this.addEventListener('bino-cancel', this._cancelLoad.bind(this));
     this.addEventListener('bino-turn', (e) => this._turn(e.detail));
     this.addEventListener('bino-view', (e) => this._setView(e.detail));
@@ -726,6 +740,7 @@ class BinoServeShell extends LitElement {
     this.stage = !this.narrow && config.shell?.layout === 'stage';
     this.folded = !this.narrow && !this.topbar && !this.stage && !!stored(foldedKey);
     if (this._pages && this._pages.paged !== this._isPaged(this._pages)) this._layOut();
+    this._drawWell();
   }
 
   // One page alone fills the stage too.
@@ -801,6 +816,21 @@ class BinoServeShell extends LitElement {
     this._view = view;
     store(viewKey, view);
     this._layOut();
+    this._drawWell();
+  }
+
+  // In a page with a scale the engine draws some charts and tables in another size,
+  // and stage would make that large. Nothing makes the engine draw them well later,
+  // so the report comes again.
+  _drawWell() {
+    if (this.stage && this._pages?.paged && !this._load && this._pages.report.querySelector('.bino-scaled')) this._loadContent(this._shownURL, true, 0);
+  }
+
+  // Where the messages at the top of the content end, in px, and at least the
+  // place of the one that says what loads.
+  _messageEnd() {
+    var messages = [this.renderRoot.querySelector('bino-status[shown]'), this.querySelector('.bino-missing-params-banner')];
+    return Math.max(69, ...messages.map(function(message) { return message ? message.getBoundingClientRect().bottom : 0; }));
   }
 
   // Shows the reports in the view that counts now.
@@ -948,6 +978,14 @@ class BinoServeShell extends LitElement {
     this._apply(e.detail.changes, e.detail.wait);
   }
 
+  _onBad(e) {
+    var { name, isBad } = e.detail;
+    if (this._badFilters.has(name) === isBad) return;
+    if (isBad) this._badFilters.add(name);
+    else this._badFilters.delete(name);
+    this.requestUpdate();
+  }
+
   _onReset() {
     this._epoch++;
     this._apply(resetChanges(queryParams, fixedParams), 0);
@@ -1081,6 +1119,7 @@ class BinoServeShell extends LitElement {
     this._pageIsShown();
     if (wait === undefined || !samePath) this._epoch++;
     this._restoreFocus();
+    this._drawWell(); // the window can have another width now
   }
 
   // The browser loads the page. The feedback stays until it is there, and Cancel
@@ -1171,7 +1210,7 @@ class BinoServeShell extends LitElement {
     this._fit.rebind();
     // In stage the page has its size before the reader sees it.
     var isReady = () => Promise.all([whenQuiet(report, signal),
-      this.stage && pages.paged && Promise.race([pages.drawCurrent(signal), sleep(2000)])]);
+      this.stage && pages.paged && Promise.race([pages.drawCurrent(), sleep(2000)])]);
     await isReady();
     // The reader can turn the page while the report loads.
     while (pages.paged && pages.at !== pageIn(pages) && !signal.aborted) {
@@ -1324,7 +1363,7 @@ class BinoServeShell extends LitElement {
     if (this.topbar && this.renderRoot.querySelector('bino-menu').focusCurrent()) return;
     if (this.stage) {
       // The button of an open menu, so that the menu stays open.
-      this.renderRoot.querySelector('#dock [open] > .button, #dock .button').focus({ preventScroll: true });
+      (this.renderRoot.querySelector('#dock [open] > .button') || this.renderRoot.querySelector('#dock .button')).focus({ preventScroll: true });
       return;
     }
     this.renderRoot.querySelector(this.sheetOpen ? '#close' : 'h1').focus({ preventScroll: true });

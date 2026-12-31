@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -38,9 +39,9 @@ func resizeTo(ctx context.Context, t *testing.T, width, height int64) {
 	}
 }
 
-// stageManifests is a report of three pages in two languages. Its structure
-// charts and its table get narrower or lower when the engine draws them in a page
-// that is scaled up.
+// stageManifests is a report of three pages in two languages, each with its own
+// group separator. Its structure charts and its table get narrower or lower when the
+// engine draws them in a page that is scaled up.
 const stageManifests = `apiVersion: bino.bi/v1alpha1
 kind: LiveReportArtefact
 metadata: {name: dash}
@@ -99,6 +100,11 @@ spec:
   query: |
     SELECT 'Product ' || i AS category, i AS categoryIndex, 100 * i * CASE '${REGION}' WHEN 'EU' THEN 1 ELSE 2 END AS ac1, 90 * i + 40 AS pl1
     FROM range(1, 9) t(i) ORDER BY i
+---
+apiVersion: bino.bi/v1alpha1
+kind: Internationalization
+metadata: {name: numbers}
+spec: {code: de, groupSeparator: thin-space, content: {global.ac1: Ist}}
 `
 
 // drawnPagesJS is what the engine has drawn in each page, also in shadow roots: the
@@ -234,12 +240,32 @@ func TestIntegration_ServeStageScale(t *testing.T) {
 			check("a change of a filter", "/?REGION=US", 1.2)
 			resizeTo(ctx, t, 1200, 700)
 			check("a small window", "/?REGION=US", 0.5)
+			for _, region := range []string{"EU", "US"} { // the engine is busy with the next page while it still draws this one
+				evalVoid(ctx, t, pickJS("REGION", region))
+				waitTrue(ctx, t, `location.search === '`+map[string]string{"US": "?REGION=US"}[region]+`' || location.search === '?REGION=`+region+`'`)
+				check("a filter in a small window", map[string]string{"EU": "/", "US": "/?REGION=US"}[region], 0.5)
+			}
 			resizeTo(ctx, t, size[0], size[1])
 			check("a large window again", "/?REGION=US", 1.2)
 			evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
 			waitTrue(ctx, t, `!document.querySelector('.bino-paged')`)
 			evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
 			check("the other view and back", "/?REGION=US", 1.2)
+			// Below 1024 px and in the fluent view a page is drawn with its scale, and
+			// everything is drawn again when it gets large.
+			resizeTo(ctx, t, 800, 900)
+			reopen(ctx, t, address+"/?REGION=US")
+			waitTrue(ctx, t, pagedReadyJS+` && !document.querySelector('bn-layout-page:not(.bino-drawn)')`)
+			resizeTo(ctx, t, size[0], size[1])
+			check("a small window that gets large", "/?REGION=US", 1.2)
+			evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
+			resizeTo(ctx, t, 1024, 700)
+			reopen(ctx, t, address+"/?REGION=US")
+			waitTrue(ctx, t, loadedJS+` && document.querySelectorAll('bn-layout-page.bino-scaled').length === 3`)
+			time.Sleep(500 * time.Millisecond)
+			resizeTo(ctx, t, size[0], size[1])
+			evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
+			check("the paged view of a report from a small window", "/?REGION=US", 1.2)
 			evalVoid(ctx, t, `document.fonts.dispatchEvent(new Event('loadingdone'))`)
 			time.Sleep(300 * time.Millisecond)
 			check("a font that comes late", "/?REGION=US", 1.2)
@@ -259,20 +285,48 @@ func TestIntegration_ServeStageScale(t *testing.T) {
 			evalVoid(ctx, t, `history.back()`)
 			waitTrue(ctx, t, `location.pathname === '/'`)
 			check("back", "/?REGION=US", 1.2)
-			if tt.settings != "" { // the data comes when the reader sees the page already
-				onNewPage(ctx, t, `window.fetch = (f => async (url, ...rest) => {
-					if (String(url).includes('/data/')) await new Promise(r => setTimeout(r, 2500));
-					return f(url, ...rest);
-				})(window.fetch);`)
+			dataNeeds := func(ms int) {
+				onNewPage(ctx, t, fmt.Sprintf(`window.lateFetch ??= window.fetch;
+					window.fetch = async (url, ...rest) => {
+						if (String(url).includes('/data/')) await new Promise(r => setTimeout(r, %d));
+						return lateFetch(url, ...rest);
+					};`, ms))
+			}
+			if tt.settings != "" { // the data comes when the reader sees the empty page already
+				dataNeeds(2500)
 			}
 			reopen(ctx, t, address+"/de?REGION=US#page=3")
 			check("a link to a page", "/de?REGION=US", 1.2)
+			if tt.settings != "" { // the empty page is over before the data comes
+				dataNeeds(7000)
+				resizeTo(ctx, t, 1024, 700)
+				reopen(ctx, t, address+"/")
+				check("late data in a small window", "/", 0.5)
+			}
 		})
 	}
 }
 
-// The reader does not see a page before it is drawn, and never one that gets
-// larger while he looks at it.
+// On a slow computer the engine needs longer than the shell waits at first. The page
+// gets its size as soon as it is drawn.
+func TestIntegration_ServeStageSlowComputer(t *testing.T) {
+	address := startServePaged(t, stageManifests, "")
+	ctx, _ := a11yBrowser(t, address+"/", 1920)
+	resizeTo(ctx, t, 1920, 1080)
+	if _, err := chromedp.Call(ctx, emulation.SetCPUThrottlingRate, emulation.SetCPUThrottlingRateParams{Rate: 8}); err != nil {
+		t.Fatal(err)
+	}
+	reopen(ctx, t, address+"/")
+	waitTrue(ctx, t, pagedReadyJS)
+	waitTrue(ctx, t, `!document.querySelector('bn-layout-page:not(.bino-drawn)')`)
+	if scale := evalJS[float64](ctx, t, pageScaleJS); scale < 1.2 {
+		t.Errorf("the page has a scale of %.2f, want 1.25", scale)
+	}
+}
+
+// The reader does not see a page before it is drawn, only an empty one of the same
+// size, and never one that gets larger while he looks at it, unless it takes more
+// than 6 s.
 func TestIntegration_ServeStageGrowsOutOfView(t *testing.T) {
 	address := startServePaged(t, stageManifests, "")
 	ctx, _ := a11yBrowser(t, address+"/", 1920)
@@ -280,7 +334,7 @@ func TestIntegration_ServeStageGrowsOutOfView(t *testing.T) {
 	onNewPage(ctx, t, `window.seen = [];
 		(function look() {
 			const cover = document.querySelector('bino-serve-shell')?.shadowRoot?.querySelector('#frame.shown');
-			const page = [...document.querySelectorAll('bn-context:not(.bino-old, .bino-next) > .bino-current')].find(page => getComputedStyle(page).opacity === '1' && getComputedStyle(page.parentElement).opacity === '1');
+			const page = [...document.querySelectorAll('bn-context:not(.bino-old, .bino-next) > .bino-current')].find(page => getComputedStyle(page).visibility === 'visible' && getComputedStyle(page).opacity === '1' && getComputedStyle(page.parentElement).opacity === '1');
 			if (page && !cover) {
 				const scale = (page.getBoundingClientRect().width / page.offsetWidth).toFixed(2) + (page.matches('.bino-drawn') ? '' : ' not drawn');
 				if (seen.at(-1) !== scale) seen.push(scale);
@@ -294,12 +348,23 @@ func TestIntegration_ServeStageGrowsOutOfView(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	checkText(ctx, t, "scales that the reader sees", `seen.join(', ')`, evalJS[string](ctx, t, `(`+pageScaleJS+`).toFixed(2)`))
 
+	// The data comes late.
+	onNewPage(ctx, t, `window.fetch = (f => async (url, ...rest) => {
+		if (String(url).includes('/data/')) await new Promise(r => setTimeout(r, 2500));
+		return f(url, ...rest);
+	})(window.fetch);`)
+	reopen(ctx, t, startServePaged(t, stageManifests, "[serve.args]\ndata-mode = \"url\"\n")+"/")
+	waitTrue(ctx, t, `!!document.querySelector('.bino-current')?.style.getPropertyValue('--bino-fit-scale')`)
+	checkText(ctx, t, "empty page", `(page => { const empty = getComputedStyle(page, '::before'); return [getComputedStyle(page).visibility, empty.visibility, Math.abs(empty.transform.split(/[(,]/)[1] - page.style.getPropertyValue('--bino-fit-scale')) < 0.001].join(' '); })(document.querySelector('.bino-current'))`, "hidden visible true")
+	waitTrue(ctx, t, pagedReadyJS+` && seen.length > 0`)
+	time.Sleep(300 * time.Millisecond)
+	checkText(ctx, t, "scales with late data", `seen.join(', ')`, evalJS[string](ctx, t, `(`+pageScaleJS+`).toFixed(2)`))
+
 	// A page that waits long for its turn, in a window where the pages get smaller.
 	resizeTo(ctx, t, 1024, 700)
 	onNewPage(ctx, t, holdPagesJS)
 	reopen(ctx, t, address+"/")
 	waitTrue(ctx, t, `!!window.isHeld`)
-	time.Sleep(2200 * time.Millisecond) // more than the time that hides the page in view
 	checkText(ctx, t, "scales of the pages that wait", `[...document.querySelectorAll('.bino-waits')].map(page => getComputedStyle(page).transform).join(', ')`, "none, none")
 	evalVoid(ctx, t, `seen.length = 0`)
 	pressKey(ctx, t, kb.ArrowRight)
@@ -339,10 +404,14 @@ func TestIntegration_ServeStageRoom(t *testing.T) {
 			}
 		}
 		checkScale("first page", tt.scale)
+		checkText(ctx, t, name+", empty page while a route loads", `(shadow => shadow('.bino-current') === getComputedStyle(`+serveShellJS+`.querySelector('#frame > div')).boxShadow)(selector => getComputedStyle(document.querySelector(selector)).boxShadow) + ''`, "true")
 		checkText(ctx, t, name, roomJS, "")
 		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._showLoadError(new Error('The server does not answer. '.repeat(9)))`)
 		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._loadingText = 'Loading'`)
 		waitTrue(ctx, t, serveShellJS+`.querySelector('bino-status').matches('[shown]') && !!document.querySelector('.bino-missing-params-banner')`)
+		for deadline := time.Now().Add(2 * time.Second); evalJS[string](ctx, t, roomJS) != "" && time.Now().Before(deadline); { // the page gets smaller
+			time.Sleep(20 * time.Millisecond)
+		}
 		checkText(ctx, t, name+", with a message", roomJS, "")
 		reopen(ctx, t, address+"/one")
 		checkScale("the only page", tt.scale)
@@ -373,8 +442,8 @@ func TestIntegration_ServeStageLaysTextOut(t *testing.T) {
 	onNewPage(ctx, t, `window.log = [];
 		new MutationObserver(records => records.forEach(({target, oldValue}) => {
 			if (target.matches('bn-context') && oldValue?.includes('text-rendering: geometricprecision')) log.push('texts');
-			if (target.matches('.bino-current') && oldValue !== target.getAttribute('style') && +target.style.getPropertyValue('--bino-fit-scale') > 1) log.push('large');
-		})).observe(document, {subtree: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true});`)
+			if (target.matches('.bino-current:not(.bino-draws)') && oldValue?.includes('bino-draws')) log.push('large');
+		})).observe(document, {subtree: true, attributes: true, attributeFilter: ['style', 'class'], attributeOldValue: true});`)
 	reopen(ctx, t, address+"/a")
 	waitTrue(ctx, t, pagedReadyJS+` && log.includes('large') && log.lastIndexOf('texts') > log.indexOf('large')`)
 }
@@ -536,6 +605,107 @@ func TestIntegration_ServeStagePrint(t *testing.T) {
 			evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
 			waitTrue(ctx, t, `!document.querySelector('.bino-paged, .bino-waits')`)
 			checkSheets(t, "fluent", printedSheets(ctx, t), want, 1, 2, 3)
+			if tt.name != "charts" {
+				return
+			}
+			// The next route has another group separator. While its report is drawn, the
+			// engine draws this one again, and a print still has all of its pages.
+			for _, view := range []string{"fluent", "paged"} {
+				evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=`+view+`]').click()`)
+				waitTrue(ctx, t, `!document.querySelector('.bino-waits, .bino-draws')`)
+				evalVoid(ctx, t, holdSwapJS+`;`+clickRouteJS("Umsatz"))
+				waitTrue(ctx, t, `!!document.querySelector('bn-context.bino-next')`)
+				time.Sleep(500 * time.Millisecond)
+				if sheets := printedSheets(ctx, t); len(sheets) != 3 {
+					t.Errorf("%s, print while another route loads: %d sheets, want 3", view, len(sheets))
+				}
+				checkText(ctx, t, view+", message on paper", notPrintedJS, "")
+				evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad()`)
+				if sheets := printedSheets(ctx, t); len(sheets) != 3 {
+					t.Errorf("%s, print after Cancel: %d sheets, want 3", view, len(sheets))
+				}
+				evalVoid(ctx, t, releaseSwapJS)
+				waitTrue(ctx, t, loadedJS+` && document.querySelectorAll('bn-context').length === 1`)
+			}
 		})
+	}
+}
+
+// What a filter needs is on the button of the filters too, and the keys do in the
+// menu what they do in the other layouts.
+func TestIntegration_ServeStageFilterMenu(t *testing.T) {
+	const button = dockFiltersJS + `.querySelector('button')`
+	const problem = `[` + button + `.classList.contains('error'), ` + button + `.querySelector('.required')?.textContent || '-', ` +
+		`(id => id ? ` + serveShellJS + `.getElementById(id).textContent : '-')(` + button + `.getAttribute('aria-describedby'))].join(' ')`
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "stage"})
+	ctx := openSidebar(t, srv.URL+"/detail?REGION=North", 1300)
+
+	// The button that resets all goes away. The menu stays open and has the keys.
+	openDock(ctx, t, dockFiltersJS)
+	evalVoid(ctx, t, filtersJS+`.shadowRoot.querySelector('div + .link').focus()`)
+	pressEnter(ctx, t)
+	waitSidebar(ctx, t, "/detail")
+	waitTrue(ctx, t, dockFiltersJS+`.open && `+deepActive+` === `+button)
+	pressKey(ctx, t, kb.Escape)
+	waitTrue(ctx, t, `!`+dockFiltersJS+`.open && `+deepActive+` === `+button)
+
+	// Escape forgets what is typed.
+	openDock(ctx, t, dockFiltersJS)
+	evalVoid(ctx, t, controlJS("NOTE")+`.focus()`)
+	pressKey(ctx, t, "abc")
+	pressKey(ctx, t, kb.Escape)
+	waitTrue(ctx, t, `!`+dockFiltersJS+`.open`)
+	time.Sleep(200 * time.Millisecond)
+	waitSidebar(ctx, t, "/detail")
+	checkText(ctx, t, "a text after Escape", controlJS("NOTE")+`.value`, "")
+
+	// A value that is not complete, and the menu is closed.
+	reopen(ctx, t, srv.URL+"/start")
+	waitTrue(ctx, t, serveStartedJS)
+	checkText(ctx, t, "all is well", problem, "false - -")
+	openDock(ctx, t, dockFiltersJS)
+	evalVoid(ctx, t, controlJS("COUNT")+`.select()`)
+	pressKey(ctx, t, "-")
+	clickLeft(ctx, t, serveOutletJS)
+	waitTrue(ctx, t, `!`+dockFiltersJS+`.open`)
+	checkText(ctx, t, "half typed", problem, "true - A filter has no valid value.")
+	openDock(ctx, t, dockFiltersJS)
+	evalVoid(ctx, t, controlJS("COUNT")+`.select()`)
+	pressKey(ctx, t, "4")
+	pressEnter(ctx, t)
+	waitSidebar(ctx, t, "/start?COUNT=4")
+	checkText(ctx, t, "typed", problem, "false - -")
+
+	reopen(ctx, t, srv.URL+"/form")
+	waitTrue(ctx, t, serveStartedJS)
+	checkText(ctx, t, "a value is missing", problem, "true * A filter has no valid value.")
+}
+
+// An open menu does not cover what loads, the button that stops it, or an error.
+func TestIntegration_ServeStageMessages(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "stage"})
+	ctx := openSidebar(t, srv.URL+"/start", 1440)
+	const topOf = `.shadowRoot.querySelector('#box').getBoundingClientRect().top`
+	list := filterJS("STORE") + `.querySelector('bino-popup')`
+	for _, size := range [][2]int64{{1440, 900}, {1024, 768}, {1024, 600}} {
+		resizeTo(ctx, t, size[0], size[1])
+		openDock(ctx, t, dockFiltersJS)
+		evalVoid(ctx, t, filterJS("STORE")+`.querySelector('.picker').click()`)
+		waitTrue(ctx, t, list+`.open`)
+		isFree := func(what, bottom string) {
+			t.Helper()
+			waitTrue(ctx, t, bottom+` > 40`)
+			waitTrue(ctx, t, bottom+` <= Math.min(`+dockFiltersJS+topOf+`, `+list+topOf+`)`)
+			if got := evalJS[float64](ctx, t, dockFiltersJS+`.shadowRoot.querySelector('#box').offsetHeight`); got < 130 {
+				t.Errorf("%v, %s: the menu is %.0f px high", size, what, got)
+			}
+		}
+		evalVoid(ctx, t, `void Object.assign(document.querySelector('bino-serve-shell'), {_loadingText: 'Loading', _late: true})`)
+		isFree("message", serveShellJS+`.querySelector('bino-status[shown]').getBoundingClientRect().bottom`)
+		waitTrue(ctx, t, `(box => `+serveShellJS+`.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2).matches('bino-status'))(`+statusJS+`.querySelector('button').getBoundingClientRect())`)
+		evalVoid(ctx, t, `void Object.assign(document.querySelector('bino-serve-shell'), {_loadingText: '', _late: false})`)
+		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._showLoadError(new Error('The server does not answer.'))`)
+		isFree("error", `document.querySelector('.bino-missing-params-banner').getBoundingClientRect().bottom`)
+		evalVoid(ctx, t, `document.querySelector('.bino-missing-params-banner').remove(); `+list+`.close(); `+dockFiltersJS+`.close()`)
 	}
 }

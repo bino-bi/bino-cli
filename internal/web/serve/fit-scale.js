@@ -1,4 +1,4 @@
-import { isPlugin } from './quiet.js';
+import { hasPlugin } from './quiet.js';
 
 /**
  * Fit-to-width page scaling for the serve viewer.
@@ -13,9 +13,9 @@ import { isPlugin } from './quiet.js';
  * before it is drawn: when the engine draws, it compares px of the screen with
  * px of the page, and makes some charts and tables smaller in a page that is
  * scaled up. So the page is drawn out of view and without a scale, see bino-draws
- * in serve.css. A change of the scale draws nothing again. A page with a
- * component of a plugin gets no larger than it is: nobody knows when it draws,
- * and a picture of pixels gets blurred.
+ * in serve.css, and the reader sees an empty page of the later size. A change of
+ * the scale draws nothing again. A page with a component of a plugin gets no larger
+ * than it is: nobody knows when it draws, and a picture of pixels gets blurred.
  *
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
@@ -73,11 +73,17 @@ export function createFitScaler(outlet, largest) {
       var ph = page.offsetHeight;
       if (pw <= 0) return;
       var isLarge = isPaged && largest() > 1;
-      var most = isLarge && !Array.from(page.querySelectorAll('*')).some(isPlugin) ? largest() : 1;
+      var most = isLarge && !hasPlugin(page) ? largest() : 1;
       var fit = Math.min(most, avail / pw, isPaged ? availHeight / ph : 1);
       var waits = isLarge && !page.classList.contains('bino-drawn');
-      page.classList.toggle('bino-draws', waits && fit !== 1);
-      if (waits) fit = Math.min(1, fit);
+      var draws = waits && fit !== 1;
+      if (!draws && page.classList.contains('bino-draws')) {
+        isNew = true;
+        if (page.classList.contains('bino-current')) delete ctx.dataset.turned; // it moved in as an empty page
+      }
+      page.classList.toggle('bino-draws', draws);
+      // The engine can draw it wrong, see _drawWell in serve-app.js.
+      if (!isLarge && fit !== 1 && !page.classList.contains('bino-drawn')) page.classList.add('bino-scaled');
       var before = page.style.getPropertyValue('--bino-fit-scale');
       isNew ||= before !== String(fit);
       isFirst ||= !before;

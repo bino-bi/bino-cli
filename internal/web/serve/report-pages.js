@@ -1,4 +1,4 @@
-import { forgetEngineState, whenDrawn, whenQuiet } from './quiet.js';
+import { forgetEngineState, hasPlugin, whenDrawn, whenQuiet } from './quiet.js';
 
 /** The #place of a page in the address. The first page has none. */
 export function hashOf(at) {
@@ -16,7 +16,8 @@ export function hashOf(at) {
  *
  * serve.css knows these classes: bino-paged on the report, bino-current on the
  * page in view, and bino-waits on a page that is not drawn yet. A page with
- * bino-waits is never printed. fit-scale.js looks for bino-drawn.
+ * bino-waits is never printed. fit-scale.js looks for bino-drawn, on a page that
+ * the engine does not touch any more.
  */
 export class ReportPages {
   constructor(report, onDrawn) {
@@ -65,8 +66,8 @@ export class ReportPages {
     this.paged = paged;
     if (this.paged && !this._isMarked) {
       this._isMarked = true;
-      this.drawAgain();
       this._pages.forEach((page) => {
+        page.classList.add('bino-waits');
         if (this.report.ownerDocument === document) return; // it is drawn already
         var content = document.createDocumentFragment();
         content.append(...page.childNodes);
@@ -86,24 +87,23 @@ export class ReportPages {
     this._fill(this._pages[at]);
   }
 
-  /** All pages wait like new ones until the next drawRest. */
+  /** The engine draws all pages again, drawRest waits for that. They stay in a print. */
   drawAgain() {
-    this._pages.forEach(function(page) {
-      page.classList.add('bino-waits');
-      page.classList.remove('bino-drawn');
-    });
+    this._pages.forEach(function(page) { page.classList.remove('bino-drawn'); });
   }
 
-  /** Waits for the page in view, until signal is aborted. */
-  drawCurrent(signal) {
-    return this._waitFor(this._pages[this.at], signal);
+  /** Waits for the page in view, until stop or drawRest. */
+  drawCurrent() {
+    this.stop();
+    this._stop = new AbortController();
+    return this._waitFor(this._pages[this.at], this._stop.signal);
   }
 
   /** Draws what is not drawn yet: the page in view, then the ones next to it. */
   async drawRest() {
     this.stop();
     var stop = this._stop = new AbortController();
-    var rest = this._pages.filter(isWaiting);
+    var rest = this._isMarked ? this._pages.filter(function(page) { return !page.classList.contains('bino-drawn'); }) : [];
     while (rest.length && !stop.signal.aborted) {
       var page = rest.reduce((a, b) => this._distance(b) < this._distance(a) ? b : a);
       rest.splice(rest.indexOf(page), 1);
@@ -118,12 +118,14 @@ export class ReportPages {
     this._stop?.abort();
   }
 
-  async _waitFor(page, signal) {
-    var isDrawn = await whenDrawn(page, signal);
+  async _waitFor(page, signal, isLater) {
+    // A plugin can move its picture for ever.
+    var isDrawn = await whenDrawn(page, signal, isLater) || hasPlugin(page);
     if (signal.aborted) return;
     page.classList.remove('bino-waits');
     page.classList.toggle('bino-drawn', isDrawn);
     this._onDrawn();
+    if (!isDrawn) this._waitFor(page, signal, true);
   }
 
   // The next page comes before the one before.
