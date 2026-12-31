@@ -5,6 +5,10 @@ metadata:
   description: Serves the report on demand via 'bino serve'.
 spec:
   title: {{ .ReportTitle | yaml }}
+  # The look of the menu and the filters around the report:
+  # shell:
+  #   layout: sidebar # or topbar, or stage for meetings
+  #   header: "**Your company** <small>Sales</small>"
   routes:
     /:
       artefact: {{ .ReportName }}
