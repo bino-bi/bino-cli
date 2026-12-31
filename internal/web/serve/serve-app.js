@@ -821,7 +821,7 @@ class BinoServeShell extends LitElement {
 
   // In a page with a scale the engine draws some charts and tables in another size,
   // and stage would make that large. Nothing makes the engine draw them well later,
-  // so the report comes again.
+  // so the report comes again. Without a new one it gets no larger than it is.
   _drawWell() {
     if (this.stage && this._pages?.paged && !this._load && this._pages.report.querySelector('.bino-scaled')) this._loadContent(this._shownURL, true, 0);
   }
@@ -1187,8 +1187,8 @@ class BinoServeShell extends LitElement {
       // old report again with the new one. So the old report goes out of view
       // and gives its separator up.
       this._covered = this._measurePage();
-      if (this.stage) {
-        this._pages.drawAgain();
+      if (config.shell?.layout === 'stage') { // a small window can get large later
+        this._pages?.drawAgain();
         this._fit.rebind();
       }
       old.removeAttribute('group-separator');
@@ -1297,7 +1297,11 @@ class BinoServeShell extends LitElement {
   _measurePage() {
     var inView = this._pages?.paged ? '.bino-current' : 'bn-layout-page';
     var boxes = Array.from(this.querySelectorAll('bn-context:not(.bino-next, .bino-old) > ' + inView), function(page) {
-      return page.getBoundingClientRect();
+      var box = page.getBoundingClientRect();
+      if (!page.matches('.bino-draws')) return box;
+      // It has no scale now, and the reader sees an empty page with the scale in its place, see serve.css.
+      var scale = page.style.getPropertyValue('--bino-fit-scale');
+      return new DOMRect(box.x + box.width * (1 - scale) / 2, box.y, box.width * scale, box.height * scale);
     });
     var outlet = this._outlet.getBoundingClientRect();
     var box = boxes.find(function(box) { return box.bottom > outlet.top; });

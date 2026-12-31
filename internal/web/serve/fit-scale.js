@@ -15,7 +15,8 @@ import { hasPlugin } from './quiet.js';
  * scaled up. So the page is drawn out of view and without a scale, see bino-draws
  * in serve.css, and the reader sees an empty page of the later size. A change of
  * the scale draws nothing again. A page with a component of a plugin gets no larger
- * than it is: nobody knows when it draws, and a picture of pixels gets blurred.
+ * than it is: nobody knows when it draws, and a picture of pixels gets blurred. The
+ * same is true for a page with bino-scaled, that the engine has drawn with a scale.
  *
  * offsetWidth/offsetHeight report the layout size, which a transform does
  * not change, so re-applying is idempotent.
@@ -73,7 +74,7 @@ export function createFitScaler(outlet, largest) {
       var ph = page.offsetHeight;
       if (pw <= 0) return;
       var isLarge = isPaged && largest() > 1;
-      var most = isLarge && !hasPlugin(page) ? largest() : 1;
+      var most = isLarge && !hasPlugin(page) && !page.classList.contains('bino-scaled') ? largest() : 1;
       var fit = Math.min(most, avail / pw, isPaged ? availHeight / ph : 1);
       var waits = isLarge && !page.classList.contains('bino-drawn');
       var draws = waits && fit !== 1;

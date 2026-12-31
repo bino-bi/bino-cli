@@ -147,7 +147,7 @@ class BinoPopup extends LitElement {
     var left = Math.max(gap, Math.min(button.left, window.innerWidth - box.offsetWidth - gap));
     Object.assign(box.style, {
       left: left + 'px',
-      maxHeight: Math.min(isBelow ? below : above, this.dock ? 560 : 480) + 'px',
+      maxHeight: Math.min(isBelow ? below : above, this.dock ? Infinity : 480) + 'px',
       top: isBelow ? button.bottom + toButton + 'px' : 'auto',
       bottom: isBelow ? 'auto' : window.innerHeight - button.top + toButton + 'px',
       transformOrigin: button.left + button.width / 2 - left + 'px ' + (isBelow ? '0' : '100%') // it grows out of the button

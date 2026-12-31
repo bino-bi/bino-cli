@@ -146,6 +146,22 @@ func (p drawnPage) differsFrom(want drawnPage) string {
 	return ""
 }
 
+// loadFluent returns the three pages at address as soon as they are drawn. The
+// browser has the fluent view.
+func loadFluent(ctx context.Context, t *testing.T, address string) (pages []drawnPage) {
+	t.Helper()
+	reopen(ctx, t, address)
+	waitTrue(ctx, t, `document.querySelectorAll('bn-layout-page').length === 3 && !document.querySelector('.bino-paged')`)
+	for same := 0; same < 3; time.Sleep(200 * time.Millisecond) {
+		now := evalJS[[]drawnPage](ctx, t, drawnPagesJS)
+		if len(pages) == len(now) && !slices.ContainsFunc([]int{0, 1, 2}, func(i int) bool { return now[i].differsFrom(pages[i]) != "" }) {
+			same++
+		}
+		pages = now
+	}
+	return pages
+}
+
 // The engine draws some charts and tables in another size when their page is
 // scaled up. In stage a page is up to 1.7 times as large, and everything in it is
 // where it is in a page without a scale, whatever the reader does after that.
@@ -155,21 +171,8 @@ func TestIntegration_ServeStageScale(t *testing.T) {
 	plain := map[string][]drawnPage{}
 	ref, _ := a11yBrowser(t, address+"/", 1920)
 	onNewPage(ref, t, viewJS("fluent"))
-	load := func(path string) (pages []drawnPage) {
-		t.Helper()
-		reopen(ref, t, address+path)
-		waitTrue(ref, t, `document.querySelectorAll('bn-layout-page').length === 3 && !document.querySelector('.bino-paged')`)
-		for same := 0; same < 3; time.Sleep(200 * time.Millisecond) {
-			now := evalJS[[]drawnPage](ref, t, drawnPagesJS)
-			if len(pages) == len(now) && !slices.ContainsFunc([]int{0, 1, 2}, func(i int) bool { return now[i].differsFrom(pages[i]) != "" }) {
-				same++
-			}
-			pages = now
-		}
-		return pages
-	}
 	for _, path := range []string{"/", "/?REGION=US", "/de?REGION=US"} {
-		plain[path] = load(path)
+		plain[path] = loadFluent(ref, t, address+path)
 		for i, page := range plain[path] {
 			if page.Scale != 1 || len(page.Names) < 200 {
 				t.Fatalf("%s, page %d: %d elements at a scale of %g, want a report without a scale", path, i+1, len(page.Names), page.Scale)
@@ -181,7 +184,7 @@ func TestIntegration_ServeStageScale(t *testing.T) {
 	onNewPage(ref, t, `addEventListener('DOMContentLoaded', () => {
 		document.head.insertAdjacentHTML('beforeend', '<style>bn-layout-page { transform: scale(1.5) !important }</style>');
 	});`)
-	for i, page := range load("/") {
+	for i, page := range loadFluent(ref, t, address+"/") {
 		if got := page.differsFrom(plain["/"][i]); got == "" {
 			t.Errorf("page %d is drawn well while it is scaled up, so this test shows nothing", i+1)
 		}
@@ -307,6 +310,99 @@ func TestIntegration_ServeStageScale(t *testing.T) {
 	}
 }
 
+// The engine draws a report wrong in a small window. When no new report comes, that
+// one gets no larger than it is, and the next one is large and drawn well.
+func TestIntegration_ServeStageKeepsWrongReportSmall(t *testing.T) {
+	address := startServePaged(t, stageManifests, "")
+	ref, _ := a11yBrowser(t, address+"/", 1920)
+	onNewPage(ref, t, viewJS("fluent"))
+	plain := loadFluent(ref, t, address+"/?REGION=US")
+
+	const drawn = loadedJS + ` && ` + pagedReadyJS + ` && !document.querySelector('bn-layout-page:not(.bino-drawn)')`
+	const failJS = `window.realFetch = window.fetch; window.fetch = async () => { throw new Error('offline'); };`
+	for _, tt := range []struct {
+		name  string
+		width int64 // of the window at the start
+		do    func(ctx context.Context, t *testing.T)
+	}{
+		{"Cancel after a resize", 800, func(ctx context.Context, t *testing.T) {
+			evalVoid(ctx, t, `window.realFetch = window.fetch; window.fetch = () => new Promise(() => {}); `+pickJS("REGION", "US"))
+			waitTrue(ctx, t, `!(`+loadedJS+`)`)
+			resizeTo(ctx, t, 2560, 1600)
+			waitTrue(ctx, t, serveShellJS+`.querySelector('#dock')?.offsetHeight > 0`)
+			evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad()`)
+		}},
+		{"no answer after a resize", 800, func(ctx context.Context, t *testing.T) {
+			evalVoid(ctx, t, failJS)
+			resizeTo(ctx, t, 2560, 1600)
+			waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
+		}},
+		// The next route has another group separator, so the engine draws the old report again.
+		{"Cancel before a resize", 2560, func(ctx context.Context, t *testing.T) {
+			resizeTo(ctx, t, 800, 900)
+			waitTrue(ctx, t, `!!`+serveShellJS+`.querySelector('#bar') && `+pageScaleJS+` < 1`)
+			evalVoid(ctx, t, holdSwapJS+`; document.querySelector('bino-serve-shell')._navigateTo('/de')`)
+			waitTrue(ctx, t, `!!document.querySelector('bn-context.bino-next')`)
+			time.Sleep(500 * time.Millisecond)
+			evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad(); `+releaseSwapJS+`; `+failJS)
+			waitTrue(ctx, t, drawn+` && document.querySelectorAll('bn-context').length === 1`)
+			resizeTo(ctx, t, 2560, 1600)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, _ := a11yBrowser(t, address+"/", tt.width)
+			resizeTo(ctx, t, tt.width, 1600)
+			reopen(ctx, t, address+"/")
+			waitTrue(ctx, t, drawn)
+			tt.do(ctx, t)
+			waitTrue(ctx, t, loadedJS+` && !`+serveShellJS+`.querySelector('#bar') && `+pageScaleJS+` > 0.99`)
+			time.Sleep(500 * time.Millisecond)
+			for i, page := range evalJS[[]drawnPage](ctx, t, drawnPagesJS) {
+				if page.Scale > 1.0001 {
+					t.Errorf("page %d of the report from a small window has a scale of %g, want 1", i+1, page.Scale)
+				}
+			}
+			evalVoid(ctx, t, `window.fetch = window.realFetch; document.querySelector('bino-serve-shell')._navigateTo('/?REGION=US')`)
+			waitTrue(ctx, t, `location.search === '?REGION=US' && `+drawn+` && `+pageScaleJS+` > 1.6 && !document.querySelector('.bino-current').getAnimations().length`)
+			for i, page := range evalJS[[]drawnPage](ctx, t, drawnPagesJS) {
+				if diff := page.differsFrom(plain[i]); diff != "" {
+					t.Errorf("the next report, page %d: %s", i+1, diff)
+				}
+			}
+		})
+	}
+}
+
+// The engine comes some seconds after the first click. The next report has another
+// group separator than the text that says that the report loads.
+func TestIntegration_ServeStageLateEngine(t *testing.T) {
+	address := startServePaged(t, stageManifests, "")
+	ref, _ := a11yBrowser(t, address+"/", 1920)
+	onNewPage(ref, t, viewJS("fluent"))
+	plain := loadFluent(ref, t, address+"/de?REGION=US")
+
+	ctx, _ := a11yBrowser(t, address+"/", 1920)
+	resizeTo(ctx, t, 1920, 1080)
+	onNewPage(ctx, t, `window.engine = [];
+		customElements.define = (define => function(name, ...rest) {
+			const run = () => define.call(customElements, name, ...rest);
+			if (window.engine && name.startsWith('bn-')) engine.push(run); else run();
+		})(customElements.define);`)
+	reopen(ctx, t, address+"/")
+	waitTrue(ctx, t, serveStartedJS+` && engine.length > 0`)
+	evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._navigateTo('/de?REGION=US')`)
+	waitTrue(ctx, t, `!!document.querySelector('bn-context.bino-next, .bino-missing-params-banner')`)
+	evalVoid(ctx, t, `(parts => { engine = null; parts.forEach(run => run()); })(engine)`)
+	waitTrue(ctx, t, loadedJS)
+	checkText(ctx, t, "message", `document.querySelector('.bino-missing-params-banner')?.innerText || ''`, "")
+	waitTrue(ctx, t, `location.pathname === '/de' && `+pagedReadyJS+` && !document.querySelector('bn-layout-page:not(.bino-drawn)') && !document.querySelector('.bino-current').getAnimations().length`)
+	for i, page := range evalJS[[]drawnPage](ctx, t, drawnPagesJS) {
+		if diff := page.differsFrom(plain[i]); diff != "" || page.Scale < 1.2 {
+			t.Errorf("page %d has a scale of %g: %s", i+1, page.Scale, diff)
+		}
+	}
+}
+
 // On a slow computer the engine needs longer than the shell waits at first. The page
 // gets its size as soon as it is drawn.
 func TestIntegration_ServeStageSlowComputer(t *testing.T) {
@@ -373,6 +469,38 @@ func TestIntegration_ServeStageGrowsOutOfView(t *testing.T) {
 	waitTrue(ctx, t, pagedReadyJS+` && seen.length > 0`)
 	time.Sleep(300 * time.Millisecond)
 	checkText(ctx, t, "scales after a turn to a page that waits", `seen.filter(scale => scale.includes('not')).join(', ')`, "")
+}
+
+// While a report with another group separator loads, and after Cancel, the engine
+// draws the old one again without a scale. The empty page above it keeps its size.
+func TestIntegration_ServeStageEmptyPage(t *testing.T) {
+	const placeJS = `(el => { const box = el.getBoundingClientRect(); return [box.x, box.y, box.width, box.height].map(Math.round).join(' '); })`
+	const emptyJS = serveShellJS + `.querySelector('#frame.shown > div')`
+	address := startServePaged(t, stageManifests, "")
+	ctx, _ := a11yBrowser(t, address+"/", 1920)
+	for _, size := range [][2]int64{{1920, 1080}, {1024, 700}} {
+		resizeTo(ctx, t, size[0], size[1])
+		reopen(ctx, t, address+"/")
+		waitTrue(ctx, t, pagedReadyJS+` && !document.querySelector('bn-layout-page:not(.bino-drawn)') && !document.querySelector('.bino-current').getAnimations().length`)
+		want := evalJS[string](ctx, t, placeJS+`(document.querySelector('.bino-current'))`)
+		evalVoid(ctx, t, `window.places = [];
+			(function look() {
+				const empty = `+emptyJS+`;
+				if (empty && places.at(-1) !== `+placeJS+`(empty)) places.push(`+placeJS+`(empty));
+				requestAnimationFrame(look);
+			})();
+			`+holdSwapJS+`; `+clickRouteJS("Umsatz"))
+		waitTrue(ctx, t, `!!document.querySelector('bn-context.bino-next') && places.length > 0`)
+		time.Sleep(200 * time.Millisecond)
+		evalVoid(ctx, t, `document.querySelector('bino-serve-shell')._cancelLoad()`)
+		time.Sleep(200 * time.Millisecond)
+		checkText(ctx, t, fmt.Sprintf("%v, empty page while a route loads and after Cancel", size), `places.join(', ')`, want)
+		evalVoid(ctx, t, releaseSwapJS)
+		waitTrue(ctx, t, `!`+emptyJS)
+		evalVoid(ctx, t, clickRouteJS("Umsatz"))
+		waitTrue(ctx, t, `location.pathname === '/de' && `+pagedReadyJS+` && !`+emptyJS)
+		checkText(ctx, t, fmt.Sprintf("%v, empty page until the route is there", size), `places.join(', ')`, want)
+	}
 }
 
 // A page with a component of a plugin gets no larger than it is. All others fill the
@@ -480,6 +608,23 @@ func TestIntegration_ServeStageMenus(t *testing.T) {
 			waitTrue(ctx, t, `!`+menu+`.open && `+deepActive+` === `+menu+`.querySelector('button')`)
 		}
 	}
+
+	// A menu takes the room up to the messages before it scrolls.
+	long := startSidebarServer(t, config.ShellSpec{Layout: "stage"})
+	route := long.artefact.Spec.Routes["/start"]
+	for i := range 5 {
+		route.QueryParams = append(route.QueryParams, config.LiveQueryParamSpec{Name: fmt.Sprintf("MORE%d", i), Optional: true})
+	}
+	long.artefact.Spec.Routes["/start"] = route
+	high := openSidebar(t, long.URL+"/start?REGION=North", 1920)
+	resizeTo(high, t, 1920, 1080)
+	openDock(high, t, dockFiltersJS)
+	waitTrue(high, t, fits(dockFiltersJS)+` && `+dockFiltersJS+boxOf+`.height > 600`)
+	if evalJS[bool](high, t, scrolls(dockFiltersJS)) {
+		t.Error("the menu scrolls in a window that has room for it")
+	}
+	resizeTo(high, t, 1920, 700)
+	waitTrue(high, t, fits(dockFiltersJS)+` && `+scrolls(dockFiltersJS)+` && Math.abs(`+dockFiltersJS+boxOf+`.top - 77) < 2`)
 
 	resizeTo(ctx, t, 1280, 420)
 	openDock(ctx, t, dockFiltersJS)
