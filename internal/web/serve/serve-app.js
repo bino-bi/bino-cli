@@ -716,6 +716,7 @@ class BinoServeShell extends LitElement {
     this._mq.addEventListener('change', this._syncMode.bind(this));
     document.addEventListener('keydown', this._onKeydown.bind(this));
     this.addEventListener('bino-change', this._onChange.bind(this));
+    this.addEventListener('bino-now', () => this._load?.endWait?.());
     this.addEventListener('bino-reset', this._onReset.bind(this));
     this.addEventListener('bino-bad', this._onBad.bind(this));
     this.addEventListener('bino-cancel', this._cancelLoad.bind(this));
@@ -1071,7 +1072,7 @@ class BinoServeShell extends LitElement {
     var place = function() { return hash || (samePath && self._pages?.paged ? hashOf(self._pages.at) : ''); };
     var pageIn = function(pages) { return pages.pageOf(push ? place() : window.location.hash); };
     try {
-      if (wait) await sleep(wait);
+      if (wait) await Promise.race([sleep(wait), new Promise((resolve) => { this._load.endWait = resolve; })]);
       if (stop.signal.aborted) return;
       if (config.error) {
         // The head of an error page has no fonts and no scripts of the report.

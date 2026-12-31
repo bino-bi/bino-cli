@@ -11,11 +11,13 @@ import './bino-popup.js';
 var maxButtons = 6;
 var maxButtonLength = 20;
 var maxNames = 2; // of chosen values on a button, more are their number
+var quietTime = 400; // ms without another change before the page loads
 var ruler = document.createElement('canvas').getContext('2d');
 
 /**
  * bino-filter: the control for one parameter of the route. It sends bino-change
- * with the new values as soon as the reader has set them. In a row it is a button
+ * with the new values as soon as the reader has set them, and bino-now when the
+ * page does not have to wait for more of them. In a row it is a button
  * that shows the value and opens the control. bino-bad says if the reader left a
  * field that has no full value.
  */
@@ -346,6 +348,7 @@ class BinoFilter extends LitElement {
     this._typed = new Map(); // by the name of the field: not sent yet
     this._halfTyped = false;
     this._isOpen = false;
+    this._isKeyDown = false; // a key that is held down changes the value about 30 times a second
   }
 
   willUpdate(changed) {
@@ -465,7 +468,8 @@ class BinoFilter extends LitElement {
       placeholder=${this.param.default ?? ''} min=${options.min ?? nothing} max=${options.max ?? nothing} step=${options.step ?? nothing}
       aria-required=${this.param.required && name === this.param.name ? 'true' : nothing} aria-invalid=${control.invalid ? 'true' : 'false'}
       aria-describedby=${control.describedBy} autocomplete="off"
-      @input=${this._onType} @change=${({ target }) => onceClicked(() => this._send(target, false))} @blur=${({ target }) => onceClicked(() => this._send(target, true))} @keydown=${this._onKeydown}>`;
+      @input=${this._onType} @change=${({ target }) => onceClicked(() => this._send(target, false, this._keyWait()))} @blur=${this._onBlur}
+      @keydown=${this._onKeydown} @keyup=${this._onKeyup}>`;
   }
 
   // The arrow keys in the field do the same.
@@ -501,7 +505,8 @@ class BinoFilter extends LitElement {
     var slider = (id, name, value, end, isAbove) => html`
       <input type="range" id=${id} name=${name} class=${isAbove ? 'above' : ''} aria-label="${control.label} ${end}"
         min=${min} max=${max} step=${step ?? 1} .value=${live(String(value))}
-        aria-describedby=${control.describedBy} @input=${this._onSlide} @change=${this._onSlid}>`;
+        aria-describedby=${control.describedBy} @input=${this._onSlide} @change=${this._onSlid} @blur=${this._onSlideBlur}
+        @keydown=${this._onSlideKeydown} @keyup=${this._onKeyup}>`;
     return html`
       ${this._renderLabel(control, texts.number(String(from)) + ' ' + texts.to + ' ' + texts.number(String(to)), control.id)}
       <div class="sliders" style="--from: ${part(from)}%; --rest: ${100 - part(to)}%">
@@ -573,7 +578,7 @@ class BinoFilter extends LitElement {
     }
     // Nothing is chosen. Without an empty value in the address the default counts.
     if (!values.length && param.allowEmpty && (param.multiple || param.default)) values = [''];
-    this._change({ [param.name]: values }, param.multiple ? 400 : 0);
+    this._change({ [param.name]: values }, param.multiple ? quietTime : 0);
   }
 
   _onType(e) {
@@ -582,7 +587,36 @@ class BinoFilter extends LitElement {
     this.requestUpdate();
   }
 
+  _keyWait() {
+    return this._isKeyDown ? quietTime : 0;
+  }
+
+  _onKeyup() {
+    this._isKeyDown = false;
+  }
+
+  _onBlur({ target }) {
+    this._isKeyDown = false;
+    onceClicked(() => this._send(target, true));
+  }
+
+  _onSlideKeydown(e) {
+    this._isKeyDown = true;
+    if (e.key === 'Enter') this._endWait();
+  }
+
+  _onSlideBlur() {
+    this._isKeyDown = false;
+    onceClicked(() => this._endWait());
+  }
+
+  // The reader is done with a value that is sent already.
+  _endWait() {
+    this.dispatchEvent(new CustomEvent('bino-now', { bubbles: true, composed: true }));
+  }
+
   _onKeydown(e) {
+    this._isKeyDown = e.key !== ' '; // it opens the calendar of a date, and that gets the keyup
     if (e.key === 'Enter' && !e.isComposing) {
       this._send(e.target, true);
       if (!this._isOpen || e.target.validity.badInput) return;
@@ -596,9 +630,12 @@ class BinoFilter extends LitElement {
 
   // isDone: the reader pressed Enter or left the field. Before that a date can
   // be without its day, or in the year 2 on the way to 2026.
-  _send(input, isDone) {
+  _send(input, isDone, wait = 0) {
     var { name, value, type, validity } = input;
-    if (!this._typed.has(name) && !validity.badInput) return;
+    if (!this._typed.has(name) && !validity.badInput) {
+      if (isDone) this._endWait();
+      return;
+    }
     if (validity.badInput) {
       this._halfTyped = isDone;
       return;
@@ -608,7 +645,7 @@ class BinoFilter extends LitElement {
     this.requestUpdate();
     value = value.trim();
     var shown = (name === this.param.name ? this.state.values[0] : this.state.max) || '';
-    if (value !== shown) this._change({ [name]: value ? [value] : null }, 0);
+    if (value !== shown) this._change({ [name]: value ? [value] : null }, wait);
   }
 
   _onStep(direction) {
@@ -616,7 +653,7 @@ class BinoFilter extends LitElement {
     if (direction < 0) input.stepDown();
     else input.stepUp();
     this._typed.set(input.name, input.value);
-    this._send(input, true);
+    this._send(input, true, quietTime);
   }
 
   _onSlide(e) {
@@ -646,7 +683,7 @@ class BinoFilter extends LitElement {
   _onSlid() {
     var changes = Object.fromEntries(Array.from(this._typed, ([name, value]) => [name, [value]]));
     this._typed.clear();
-    this._change(changes, 0);
+    this._change(changes, this._keyWait());
   }
 
   // wait: the reader may go on, so the page loads after this time in ms.

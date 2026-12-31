@@ -188,10 +188,11 @@ A button folds the sidebar to a narrow bar with the first letters of each route.
 
 There is no **Apply**. The report changes on its own:
 
-- at once after a choice, a new date and a click on less or more,
+- at once after a choice, and after a date from the calendar,
 - when the reader lets a slider go,
 - after Enter in a text or a number, or when the reader leaves the field,
-- with `multiple: true`, 0.4 seconds after the last choice.
+- with `multiple: true`, 0.4 seconds after the last choice,
+- 0.4 seconds after the last click on less or more, and after the last key that changes a slider, a date, or a number with the arrow keys. So a key that is held down loads one page and not one for each step. The filter moves at once. Enter or leaving the filter ends the wait.
 
 While a required filter has no value, the parameter form stays.
 
