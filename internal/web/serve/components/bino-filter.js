@@ -540,12 +540,12 @@ class BinoFilter extends LitElement {
       values = itemsOf(param, isChosen ? others : others.concat(value), texts).map(item => item.value)
         .filter(item => (item === value ? !isChosen : others.includes(item)));
     } else {
+      this._close();
       if (isChosen && !(isButton && this._canBeNone())) return;
       values = isChosen || !value ? [] : [value];
     }
     // Nothing is chosen. Without an empty value in the address the default counts.
     if (!values.length && param.allowEmpty && (param.multiple || param.default)) values = [''];
-    if (!param.multiple) this._close();
     this._change({ [param.name]: values }, param.multiple ? 400 : 0);
   }
 

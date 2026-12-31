@@ -354,6 +354,16 @@ func testServeSidebarPicker(t *testing.T, layout string) {
 	checkText(ctx, t, "one value picked", texts("STORE"), "Store: Store D | false | ")
 	checkText(ctx, t, "focus after the pick", focus("STORE"), "button")
 
+	// The value that is already chosen closes the list too.
+	evalVoid(ctx, t, button("STORE")+`.click()`)
+	waitTrue(ctx, t, focus("STORE")+` === 'search'`)
+	for _, key := range "e d" {
+		pressKey(ctx, t, string(key))
+	}
+	pressEnter(ctx, t)
+	waitTrue(ctx, t, `!`+popup("STORE"))
+	checkText(ctx, t, "same value picked", texts("STORE"), "Store: Store D | false | ")
+
 	// A click outside closes it, a search without a result says so.
 	evalVoid(ctx, t, button("STORE")+`.click()`)
 	waitTrue(ctx, t, focus("STORE")+` === 'search'`)
