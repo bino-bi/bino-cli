@@ -52,12 +52,18 @@ func themeStyle(theme config.ShellTheme) string {
 	}
 	theme = theme.WithDefaults()
 	const light, dark = "#ffffff", "#11161a"
-	onAccent, focus, scheme := light, theme.Accent, "light"
+	onAccent, onCanvas, focus, scheme := light, theme.Accent, theme.Accent, "light"
 	if config.ContrastRatio(light, theme.Accent) < config.ContrastRatio(dark, theme.Accent) {
 		onAccent = dark
 	}
 	if config.ContrastRatio(theme.Accent, theme.Background) < 3 { // WCAG for the frame of a control
 		focus = theme.Text
+	}
+	if config.ContrastRatio(theme.Accent, theme.Canvas) < 3 {
+		onCanvas = light
+		if config.ContrastRatio(light, theme.Canvas) < config.ContrastRatio(dark, theme.Canvas) {
+			onCanvas = dark
+		}
 	}
 	if config.ContrastRatio(light, theme.Background) > config.ContrastRatio(dark, theme.Background) {
 		scheme = "dark"
@@ -69,8 +75,8 @@ func themeStyle(theme config.ShellTheme) string {
 	}
 	return fmt.Sprintf("<style>:root { --bino-shell-accent: %s; --bino-shell-background: %s; --bino-shell-text: %s; --bino-shell-canvas: %s; "+
 		"--bino-shell-on-accent: %s; --bino-shell-focus: %s; --bino-shell-scheme: %s; --bino-shell-soft: color-mix(in srgb, %[1]s 14%%, %[2]s); "+
-		"--bino-shell-error: %[8]s; }</style>\n",
-		theme.Accent, theme.Background, theme.Text, theme.Canvas, onAccent, focus, scheme, config.MixColors(badColor, theme.Text, red))
+		"--bino-shell-error: %[8]s; --bino-shell-on-canvas: %[9]s; }</style>\n",
+		theme.Accent, theme.Background, theme.Text, theme.Canvas, onAccent, focus, scheme, config.MixColors(badColor, theme.Text, red), onCanvas)
 }
 
 // menuEntry is a route in the menu.

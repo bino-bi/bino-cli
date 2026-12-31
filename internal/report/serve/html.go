@@ -102,7 +102,7 @@ func injectScript(htmlBytes []byte, liveArtefact config.LiveArtefact, currentPat
 	var b strings.Builder
 	b.WriteString(htmlStr[:headClose])
 	b.WriteString("<title>" + html.EscapeString(routeTitle(currentPath, routeSpec)+" | "+liveArtefact.Spec.Title) + "</title>\n")
-	b.WriteString(themeStyle(liveArtefact.Spec.Shell.Theme))
+	b.WriteString(themeStyle(liveArtefact.Spec.Shell.WithDefaults().Theme))
 	if liveArtefact.Spec.PWA != nil {
 		b.WriteString(buildPWAHeadTags(liveArtefact.Spec.PWA, pwaPrefix(liveArtefact.BasePath)))
 	}
@@ -238,17 +238,17 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		ReadAt        time.Time           `json:"readAt,omitzero"`
 		Version       string              `json:"version"`
 	}
-	shell := liveArtefact.Spec.Shell
+	shell := liveArtefact.Spec.Shell.WithDefaults()
 	cfg := serveConfig{
 		ID:     liveArtefact.Document.Name + liveArtefact.BasePath,
 		Routes: routesJSON,
 		Menu:   buildMenu(liveArtefact),
 		Shell: shellConfig{
-			Layout:     cmp.Or(shell.Layout, "sidebar"),
+			Layout:     shell.Layout,
 			Title:      liveArtefact.Spec.Title,
 			Header:     liveArtefact.HeaderHTML,
 			Footer:     liveArtefact.FooterHTML,
-			View:       cmp.Or(shell.View, "fluent"),
+			View:       shell.View,
 			ViewSwitch: shell.ViewSwitch == nil || *shell.ViewSwitch,
 		},
 		QueryParams:   queryParamsJSON,

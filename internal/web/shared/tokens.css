@@ -124,6 +124,7 @@
   --bino-shell-canvas: #eef2f3;
   --bino-shell-on-accent: #ffffff;
   --bino-shell-focus: var(--bino-shell-accent);
+  --bino-shell-on-canvas: var(--bino-shell-accent);
   --bino-shell-soft: #dff6f8;
   --bino-shell-scheme: light;
 

@@ -71,11 +71,13 @@ type LiveReportArtefactSpec struct {
 // ShellSpec configures the menu, the filters and the frame around a live report.
 type ShellSpec struct {
 	// Layout places the parts: "sidebar" (default) has the menu and the filters
-	// in a column on the left, "topbar" has them above the report.
+	// in a column on the left, "topbar" has them above the report, "stage" has
+	// them in a bar at the bottom of a dark area.
 	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
 
-	// View is how a report with more than one page starts: "fluent" (default)
-	// has all pages below each other, "paged" has one page at a time.
+	// View is how a report with more than one page starts: "fluent" has all
+	// pages below each other, "paged" has one page at a time. Defaults to
+	// "paged" in the layout "stage" and to "fluent" in the others.
 	View string `yaml:"view,omitempty" json:"view,omitempty"`
 
 	// ViewSwitch lets the reader change the view. Defaults to true.
@@ -84,10 +86,10 @@ type ShellSpec struct {
 	// Theme has the colors of the shell. A report page never changes with it.
 	Theme *ShellTheme `yaml:"theme,omitempty" json:"theme,omitempty"`
 
-	// Header is Markdown above or left of the menu. Defaults to spec.title.
+	// Header is Markdown above or left of the menu, in "stage" inside of it. Defaults to spec.title.
 	Header string `yaml:"header,omitempty" json:"header,omitempty"`
 
-	// Footer is Markdown below the filters or the report.
+	// Footer is Markdown below the filters, the report or the menu.
 	Footer string `yaml:"footer,omitempty" json:"footer,omitempty"`
 }
 
@@ -102,7 +104,8 @@ type ShellTheme struct {
 	// Text is the color of the text on Background.
 	Text string `yaml:"text,omitempty" json:"text,omitempty"`
 
-	// Canvas is the color behind the report pages.
+	// Canvas is the color behind the report pages. Its default is dark in the
+	// layout "stage" and light in the others.
 	Canvas string `yaml:"canvas,omitempty" json:"canvas,omitempty"`
 }
 
