@@ -3,6 +3,10 @@ title: LiveReportArtefact
 description: Define interactive web applications with multiple routes and dynamic query parameters.
 ---
 
+import liveSidebar from "../../../assets/live-sidebar.webp";
+import liveTopbar from "../../../assets/live-topbar.webp";
+import liveStage from "../../../assets/live-stage.webp";
+
 `LiveReportArtefact` manifests define production-ready web applications that serve multiple `ReportArtefact`s as navigable pages with support for dynamic query parameter substitution.
 
 ## Minimal definition
@@ -100,6 +104,18 @@ All layouts have the same functions. They differ in the place of the parts:
 - `sidebar` is a column on the left with the header, the menu, the filters and the footer. A bar above the report has the title of the route and the active filters. The reader can fold the column.
 - `topbar` has no column, so the report gets the full width. The first row has the header, the routes as tabs and the switch between the views. The second row has a button for each filter, with its value in it, like "Region: Germany". It opens a menu with the filter. The row is not there for a route without filters. The footer is a thin line below the report.
 - `stage` is for meetings and screen sharing: one large page on a dark area, and a dock at the bottom with everything else. The dock has a button with the title of the route, a button for the filters with the number of the active ones, the pager and the switch between the views. The first button opens a menu with the header, the routes, the time when the data was read, and the footer. The second one opens a menu with all filters. The dock is always in view and never covers the page.
+
+The [full example](#full-example) below with each of them, first `sidebar`:
+
+<img src={liveSidebar.src} alt="A Live Artefact with the layout sidebar. The column on the left has the logo of Acme Corp, the routes Overview, Products and Countries, and the filters Country with three chosen buttons and Months. On the right is one page of the report with the revenue by month and by country, and a pager with Page 1 of 2 below it." style="max-width:100%;border:1px solid var(--sl-color-gray-5);border-radius:0.5rem;margin:1rem 0;" />
+
+The same with `topbar`:
+
+<img src={liveTopbar.src} alt="The same Live Artefact with the layout topbar. The first row has the logo, the tab Overview, the tab Details and the switch between Fluent and Pages. The second row has the buttons Country: 3 and Months: 12. The page of the report is below them, and the footer is a thin line at the bottom." style="max-width:100%;border:1px solid var(--sl-color-gray-5);border-radius:0.5rem;margin:1rem 0;" />
+
+And with `stage`:
+
+<img src={liveStage.src} alt="The same Live Artefact with the layout stage. One large page of the report is on a dark area. The dock below it has the buttons Overview and Filters, the pager with Page 1 of 2 and the switch between the views." style="max-width:100%;border:1px solid var(--sl-color-gray-5);border-radius:0.5rem;margin:1rem 0;" />
 
 Use `sidebar` for many routes or many filters, and when the reader changes the filters often: all of them are in view. Use `topbar` for wide reports, or for a few routes and filters that the reader changes now and then. Use `stage` when you show the report to others.
 
@@ -671,6 +687,275 @@ Access patterns:
 - `/?DEPARTMENT=marketing&YEAR=2023` - overrides YEAR
 - `/?DEPARTMENT=sales&YEAR=1999` - answers with HTTP 400 and the form, because YEAR is below `min`
 
+## Full example
+
+A project in one file, with made-up data. It has all fields of [`spec.shell`](#specshell), a [group of routes](#specroutes-required) and filters that take [more than one value](#more-than-one-value):
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: sales-app
+spec:
+  title: Sales Dashboard
+  language: en
+  shell:
+    layout: sidebar # or topbar, or stage
+    view: paged
+    viewSwitch: true
+    theme:
+      accent: "#1d4ed8"
+      background: "#f8fafc"
+      text: "#0f172a"
+      # Without a canvas it is light, and dark with stage.
+    header: |
+      ![Logo](asset:logo) **Acme Corp** <small>Sales Dashboard</small>
+    footer: |
+      Questions? [Controlling](https://intranet.example.com/controlling)
+  routes:
+    "/":
+      title: Overview
+      layoutPages: [revenue-page, countries-page]
+      queryParams:
+        - &countries
+          name: COUNTRY
+          label: Country
+          type: select
+          multiple: true
+          default: [France, Germany, Italy]
+          options:
+            dataset: country_list
+            valueColumn: country
+        - name: MONTHS
+          label: Months
+          type: number
+          default: "12"
+          options: { min: 1, max: 12 }
+    "/products":
+      title: Products
+      group: Details
+      artefact: products-report
+      queryParams:
+        - name: PRODUCT
+          label: Product
+          type: select
+          multiple: true
+          optional: true # nothing chosen shows all products
+          options:
+            dataset: product_list
+            valueColumn: product
+    "/countries":
+      title: Countries
+      group: Details
+      layoutPages: countries-page
+      queryParams:
+        - *countries
+---
+apiVersion: bino.bi/v1alpha1
+kind: ReportArtefact
+metadata:
+  name: products-report
+spec:
+  title: Products
+  filename: products.pdf
+  language: en
+  layoutPages: products-page
+---
+apiVersion: bino.bi/v1alpha1
+kind: Asset
+metadata:
+  name: logo
+spec:
+  type: image
+  mediaType: image/svg+xml
+  source:
+    inlineBase64: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOCIgZmlsbD0iIzFkNGVkOCIvPjxwYXRoIGQ9Ik05IDIydi02bTcgNlYxMG03IDEydi05IiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iNCIvPjwvc3ZnPg==
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: revenue-page
+spec:
+  titleBusinessUnit: Acme Corp
+  titleMeasures: [{ name: Revenue, unit: EUR k }]
+  titleScenarios: AC, PY
+  titleDateStart: "2025-01-01"
+  titleDateFormat: year
+  messageText: "Revenue in ${COUNTRY}"
+  pageLayout: split-horizontal
+  children:
+    - kind: ChartTime
+      spec:
+        dataset: revenue_by_month
+        chartTitle: By month
+        measureScale: _
+        scenarios: [ac1, pp1]
+        variances: [dac1_pp1_pos]
+        dateInterval: month
+        showOverlayAvg: false
+    - kind: ChartStructure
+      spec:
+        dataset: revenue_by_country
+        chartTitle: By country
+        measureScale: _
+        scenarios: [ac1, pp1]
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: countries-page
+spec:
+  titleBusinessUnit: Acme Corp
+  titleMeasures: [{ name: Revenue, unit: EUR k }]
+  titleScenarios: AC, PY
+  titleDateStart: "2025-01-01"
+  titleDateFormat: year
+  children:
+    - kind: Table
+      spec:
+        dataset: revenue_by_country
+        measureScale: _
+        scenarios: [ac1, pp1]
+        variances: [dac1_pp1_pos, drac1_pp1_pos]
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: products-page
+spec:
+  titleBusinessUnit: Acme Corp
+  titleMeasures: [{ name: Revenue, unit: EUR k }]
+  titleScenarios: AC, PY
+  titleDateStart: "2025-01-01"
+  titleDateFormat: year
+  children:
+    - kind: Table
+      spec:
+        dataset: revenue_by_product
+        measureScale: _
+        scenarios: [ac1, pp1]
+        variances: [dac1_pp1_pos, drac1_pp1_pos]
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: revenue_by_month
+spec:
+  dependencies: [sales, months]
+  query: |
+    SELECT date, sum(ac1 * ac1_share) AS ac1, sum(pp1 * pp1_share) AS pp1
+    FROM sales, months
+    WHERE country IN ('${COUNTRY}') AND month(date) <= ${MONTHS:12}
+    GROUP BY date
+    ORDER BY date
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: revenue_by_country
+spec:
+  dependencies: [sales]
+  query: |
+    SELECT country AS category, row_number() OVER (ORDER BY country) AS categoryIndex, ac1, pp1
+    FROM sales
+    WHERE country IN ('${COUNTRY}')
+    ORDER BY categoryIndex
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: country_list
+spec:
+  dependencies: [sales]
+  query: SELECT country FROM sales ORDER BY country
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales
+spec:
+  type: inline
+  content:
+    - { country: Austria, ac1: 427, pp1: 397 }
+    - { country: France, ac1: 873, pp1: 848 }
+    - { country: Germany, ac1: 1408, pp1: 1289 }
+    - { country: Italy, ac1: 565, pp1: 588 }
+    - { country: Spain, ac1: 554, pp1: 486 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: revenue_by_product
+spec:
+  dependencies: [products]
+  query: |
+    SELECT product AS category, row_number() OVER (ORDER BY product) AS categoryIndex, ac1, pp1
+    FROM products
+    WHERE '' IN ('${PRODUCT}') OR product IN ('${PRODUCT}')
+    ORDER BY categoryIndex
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: product_list
+spec:
+  dependencies: [products]
+  query: SELECT product FROM products ORDER BY product
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: products
+spec:
+  type: inline
+  content:
+    - { product: Chairs, ac1: 812, pp1: 745 }
+    - { product: Desks, ac1: 768, pp1: 790 }
+    - { product: Lamps, ac1: 431, pp1: 388 }
+    - { product: Shelves, ac1: 402, pp1: 415 }
+    - { product: Sofas, ac1: 377, pp1: 301 }
+    - { product: Tables, ac1: 356, pp1: 342 }
+    - { product: Beds, ac1: 298, pp1: 310 }
+    - { product: Mirrors, ac1: 126, pp1: 101 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: months
+spec:
+  type: inline
+  content:
+    - { date: "2025-01-01", ac1_share: 0.070, pp1_share: 0.072 }
+    - { date: "2025-02-01", ac1_share: 0.068, pp1_share: 0.071 }
+    - { date: "2025-03-01", ac1_share: 0.080, pp1_share: 0.079 }
+    - { date: "2025-04-01", ac1_share: 0.079, pp1_share: 0.081 }
+    - { date: "2025-05-01", ac1_share: 0.083, pp1_share: 0.084 }
+    - { date: "2025-06-01", ac1_share: 0.087, pp1_share: 0.086 }
+    - { date: "2025-07-01", ac1_share: 0.080, pp1_share: 0.082 }
+    - { date: "2025-08-01", ac1_share: 0.071, pp1_share: 0.074 }
+    - { date: "2025-09-01", ac1_share: 0.087, pp1_share: 0.086 }
+    - { date: "2025-10-01", ac1_share: 0.091, pp1_share: 0.089 }
+    - { date: "2025-11-01", ac1_share: 0.096, pp1_share: 0.092 }
+    - { date: "2025-12-01", ac1_share: 0.108, pp1_share: 0.104 }
+```
+
+Serve it with `bino serve --live sales-app`.
+
+- `COUNTRY` starts with three countries. The route `/countries` has the same filter, so the choice of the reader comes along.
+- `PRODUCT` is optional. Its query shows all products while nothing is chosen.
+- `bino serve` needs no `ReportArtefact`. The route `/products` has one to show the other form of a route.
+
+## What changed for existing Live Artefacts
+
+From Bino v0.139.0, a Live Artefact looks new without a change in its manifest:
+
+- Every application has a sidebar with the menu and the filters, and a bar above the report. The colors, the header, the footer and the place of the parts are in [`spec.shell`](#specshell). The report pages look as before.
+- There is no **Apply** button. The report changes [as soon as the reader changes a filter](/cli/serve/#menu-and-filters). So a slow query runs more often. The server stops a render that nobody waits for any more.
+- The menu has the routes in the order of the manifest. Before, they were sorted by their paths. To get the old order back, sort the routes in the manifest.
+- A click on another route takes the filters along that this route has too, see [Navigation](#navigation).
+
+The addresses are the same, so old links work.
+
 ## Navigation
 
 LiveReportArtefact applications include built-in navigation. When navigating between routes:
@@ -968,15 +1253,15 @@ Access patterns:
 | `spec.description`                                      | string            | no                                | -                  | Description of the application. Also the fallback for `spec.pwa.description`.                                                                                                                        | `description: "Interactive sales reporting application"`        |
 | `spec.language`                                         | string            | no                                | `de`               | Language of the routes with `layoutPages`. Values: `de`, `en`. A route with an `artefact` uses the language of its `ReportArtefact`. See [spec.language](#speclanguage).                             | `language: en`                                                  |
 | `spec.shell`                                            | object            | no                                | -                  | Layout, colors, header and footer around the report. From Bino v0.139.0. See [spec.shell](#specshell).                                                                                               | `shell: { theme: { accent: "#0B5FFF" } }`                       |
-| `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`, `topbar`, `stage`. See [Layouts](#layouts).                                                                                                   | `layout: sidebar`                                               |
-| `spec.shell.view`                                       | string            | no                                | see description    | Report with all pages below each other or one page at a time. Values: `fluent`, `paged`. Default: `paged` with `layout: stage`, else `fluent`.                                                       | `view: paged`                                                   |
-| `spec.shell.viewSwitch`                                 | boolean           | no                                | `true`             | If `false`, the reader cannot change the view.                                                                                                                                                       | `viewSwitch: false`                                             |
-| `spec.shell.theme.accent`                               | string            | no                                | `#0b727e`          | Color of chosen buttons, of the active menu entry and of the progress line, as `#rrggbb`. The line is white or dark when this color hardly shows on the canvas.                                      | `accent: "#0B5FFF"`                                             |
-| `spec.shell.theme.background`                           | string            | no                                | `#ffffff`          | Color behind the menu, the filters, the header and the footer.                                                                                                                                       | `background: "#101418"`                                         |
-| `spec.shell.theme.text`                                 | string            | no                                | `#11161a`          | Color of the text on `background`. The contrast of the two should be at least 4.5:1.                                                                                                                 | `text: "#f4f6f7"`                                               |
-| `spec.shell.theme.canvas`                               | string            | no                                | see description    | Color behind the report pages. Default: `#22292d` with `layout: stage`, else `#eef2f3`.                                                                                                              | `canvas: "#20262b"`                                             |
-| `spec.shell.header`                                     | string            | no                                | `spec.title`       | Markdown above the menu, or left of it with `topbar`. With `stage` at the top of the menu.                                                                                                           | `header: "![Logo](asset:logo) **Example Company**"`             |
-| `spec.shell.footer`                                     | string            | no                                | -                  | Markdown below the menu and the filters, or below the report with `topbar`. With `stage` at the end of the menu.                                                                                     | `footer: "Questions? [Controlling](https://example.com)"`       |
+| `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`, `topbar`, `stage`. See [Layouts](#layouts). From Bino v0.139.0.                                                                               | `layout: sidebar`                                               |
+| `spec.shell.view`                                       | string            | no                                | see description    | Report with all pages below each other or one page at a time. Values: `fluent`, `paged`. Default: `paged` with `layout: stage`, else `fluent`. From Bino v0.139.0.                                   | `view: paged`                                                   |
+| `spec.shell.viewSwitch`                                 | boolean           | no                                | `true`             | If `false`, the reader cannot change the view. From Bino v0.139.0.                                                                                                                                   | `viewSwitch: false`                                             |
+| `spec.shell.theme.accent`                               | string            | no                                | `#0b727e`          | Color of chosen buttons, of the active menu entry and of the progress line, as `#rrggbb`. The line is white or dark when this color hardly shows on the canvas. From Bino v0.139.0.                  | `accent: "#0B5FFF"`                                             |
+| `spec.shell.theme.background`                           | string            | no                                | `#ffffff`          | Color behind the menu, the filters, the header and the footer. From Bino v0.139.0.                                                                                                                   | `background: "#101418"`                                         |
+| `spec.shell.theme.text`                                 | string            | no                                | `#11161a`          | Color of the text on `background`. The contrast of the two should be at least 4.5:1. From Bino v0.139.0.                                                                                             | `text: "#f4f6f7"`                                               |
+| `spec.shell.theme.canvas`                               | string            | no                                | see description    | Color behind the report pages. Default: `#22292d` with `layout: stage`, else `#eef2f3`. From Bino v0.139.0.                                                                                          | `canvas: "#20262b"`                                             |
+| `spec.shell.header`                                     | string            | no                                | `spec.title`       | Markdown above the menu, or left of it with `topbar`. With `stage` at the top of the menu. From Bino v0.139.0.                                                                                       | `header: "![Logo](asset:logo) **Example Company**"`             |
+| `spec.shell.footer`                                     | string            | no                                | -                  | Markdown below the menu and the filters, or below the report with `topbar`. With `stage` at the end of the menu. From Bino v0.139.0.                                                                 | `footer: "Questions? [Controlling](https://example.com)"`       |
 | `spec.pwa`                                              | object            | no                                | -                  | Progressive Web App configuration. When present, `bino serve` adds a web app manifest, a service worker, and the related tags; when absent, serving behavior is unchanged. See [spec.pwa](#specpwa). | `pwa: { shortName: Sales, icons: [...] }`                       |
 | `spec.pwa.name`                                         | string            | no                                | `spec.title`       | Full application name shown during installation and on splash screens.                                                                                                                               | `name: "Sales Dashboard"`                                       |
 | `spec.pwa.shortName`                                    | string            | no                                | `pwa.name`         | Short name shown under the home screen icon.                                                                                                                                                         | `shortName: Sales`                                              |
@@ -1002,7 +1287,7 @@ Access patterns:
 | `spec.routes[path].queryParams[].label`                 | string            | no                                | the `name`         | Text shown at the filter instead of the name. Not the same as `${NAME_LABEL}`, the label of the chosen option.                                                                                     | `label: "Sales region"`                                         |
 | `spec.routes[path].queryParams[].type`                  | string            | no                                | `string`           | Kind of the filter. Values: `string`, `number`, `number_range`, `select`, `date`, `date_time`. See [Parameter types](#parameter-types).                                                   | `type: select`                                                  |
 | `spec.routes[path].queryParams[].multiple`              | boolean           | no                                | `false`            | If `true`, a `select` takes more than one value. From Bino v0.139.0. See [More than one value](#more-than-one-value).                                                                                | `multiple: true`                                                |
-| `spec.routes[path].queryParams[].default`               | string, or array of strings with `multiple` | no      | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. Without a default, without `optional: true` and without a value the page answers with HTTP 400.                                                                       | `default: "2024"`                                               |
+| `spec.routes[path].queryParams[].default`               | string, or array of strings with `multiple` | no      | -                  | Default value when the parameter is not provided. Must match the type and the options, or be empty. A list from Bino v0.139.0. Without a default, without `optional: true` and without a value the page answers with HTTP 400. | `default: "2024"`                                               |
 | `spec.routes[path].queryParams[].optional`              | boolean           | no                                | `false`            | If `true`, the parameter may be missing without a default. See [Parameters without a request value](#parameters-without-a-request-value).                                                                                                                         | `optional: true`                                                |
 | `spec.routes[path].queryParams[].description`           | string            | no                                | -                  | Human-readable description of what the parameter controls.                                                                                                                                           | `description: "Year to display"`                                |
 | `spec.routes[path].queryParams[].options`               | object            | no                                | -                  | Input configuration for `select`, `number`, and `number_range`. See [Options configuration](#options-configuration).                                                                                 | `options: { min: 2000, max: 2030 }`                             |

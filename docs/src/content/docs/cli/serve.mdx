@@ -182,7 +182,7 @@ See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-typ
 
 ## Menu and filters
 
-From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer, and with [`layout: topbar`](/reference/live-report-artefact/#layouts) the menu and the filters are above the report instead. With [`layout: stage`](/reference/live-report-artefact/#layouts) they are in a dock below one large page, for meetings and screen sharing.
+From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer, and with [`layout: topbar`](/reference/live-report-artefact/#layouts) the menu and the filters are above the report instead. With [`layout: stage`](/reference/live-report-artefact/#layouts) they are in a dock below one large page, for meetings and screen sharing. See [What changed for existing Live Artefacts](/reference/live-report-artefact/#what-changed-for-existing-live-artefacts).
 
 A button folds the sidebar to a narrow bar with the first letters of each route. The browser remembers this. On a screen below 1024 pixels there is only the bar at the top. Its button opens the menu and the filters over the report.
 
@@ -194,6 +194,8 @@ There is no **Apply**. The report changes on its own:
 - with `multiple: true`, 0.4 seconds after the last choice.
 
 While a required filter has no value, the parameter form stays.
+
+A long list has a search field. On a touch screen it is an icon that opens with a tap, so that the keyboard does not cover the list at once.
 
 A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". With `layout: topbar` the value of each filter stands on its button, and more than two values are a number, like "Region: 3". **Reset** sets all filters back to their defaults. With `layout: stage` all filters are in one menu, and its button has the number of the active ones. With these two layouts a range with two sliders also has a **Reset** for this filter alone. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
 
