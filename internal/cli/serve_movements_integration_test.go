@@ -61,7 +61,7 @@ func TestIntegration_ServeEmptyPageFades(t *testing.T) {
 		frame = serveShellJS + `.querySelector('#frame')`
 		// fadeJS keeps what is wrong in each picture of the fade.
 		fadeJS = `window.fade = {opacities: [], wrong: [], drawings: new Set()};
-			window.addEventListener('click', e => { fade.click = [+getComputedStyle(` + frame + `).opacity > 0, !!e.composedPath()[0].closest('bn-context')].join(' '); }, true);
+			window.addEventListener('click', e => { fade.click = [+getComputedStyle(` + frame + `).opacity > 0, e.composedPath().some(el => el.localName === 'bn-context')].join(' '); }, true);
 			const boxes = root => [...root.querySelectorAll('*')].map(el => el.offsetWidth + (el.getBBox?.().width || 0) + (el.shadowRoot ? boxes(el.shadowRoot) : '')).join(' ');
 			const load = window.fetch;
 			window.fetch = async (url, ...rest) => {
@@ -71,7 +71,9 @@ func TestIntegration_ServeEmptyPageFades(t *testing.T) {
 			(function look() {
 				const frame = ` + frame + `, opacity = +getComputedStyle(frame).opacity;
 				if (!frame.matches('.shown') && opacity > 0) {
-					const page = document.querySelector('bn-context:not(.bino-old, .bino-next) > ' + (document.querySelector('.bino-paged') ? '.bino-current' : 'bn-layout-page'));
+					// The page in view, or the first one of them.
+					const page = [...document.querySelectorAll('bn-context:not(.bino-old, .bino-next) > ' + (document.querySelector('.bino-paged') ? '.bino-current' : 'bn-layout-page'))]
+						.find(page => page.getBoundingClientRect().bottom > ` + serveOutletJS + `.getBoundingClientRect().top);
 					const place = el => (box => [box.x, box.y, box.width, box.height].map(Math.round).join(' '))(el.getBoundingClientRect());
 					fade.opacities.push(opacity);
 					if (place(frame.firstElementChild) !== place(page)) fade.wrong.push(place(frame.firstElementChild) + ' over ' + place(page));
@@ -81,15 +83,35 @@ func TestIntegration_ServeEmptyPageFades(t *testing.T) {
 				requestAnimationFrame(look);
 			})();`
 	)
-	for _, tt := range []struct{ layout, view string }{{"sidebar", "fluent"}, {"sidebar", "paged"}, {"stage", "paged"}} {
-		t.Run(tt.layout+" "+tt.view, func(t *testing.T) {
-			address := startServePaged(t, strings.Replace(servePagedManifests, "{view: paged}", "{layout: "+tt.layout+", view: "+tt.view+"}", 1), "")
-			ctx, _ := a11yBrowser(t, address+"/", 1440)
+	const plain = `---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: plain}
+spec: {titleBusinessUnit: Plain page, children: [{kind: Text, spec: {value: "No filters."}}]}
+`
+	for _, tt := range []struct {
+		name, layout, view, from, place string
+		width                           int64
+	}{
+		{"sidebar fluent", "sidebar", "fluent", "/", "", 1440},
+		{"sidebar paged", "sidebar", "paged", "/", "", 1440},
+		{"stage paged", "stage", "paged", "/", "", 1440},
+		// The row with the filters and the bar with the chips come with the new page.
+		{"topbar paged, new filters", "topbar", "paged", "/plain", "", 1440},
+		{"phone paged, new filters", "sidebar", "paged", "/plain", "?REGION=US", 390},
+		// The report ends before the place is at the top.
+		{"phone fluent, last page", "sidebar", "fluent", "/", "#page=3", 390},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			manifests := strings.Replace(servePagedManifests, "{view: paged}", "{layout: "+tt.layout+", view: "+tt.view+"}", 1)
+			manifests = strings.Replace(manifests, "    /formats:", "    /plain: {title: Plain, layoutPages: plain}\n    /formats:", 1) + plain
+			address := startServePaged(t, manifests, "")
+			ctx, _ := a11yBrowser(t, address+tt.from, tt.width)
 			waitTrue(ctx, t, loadedJS+` && document.querySelectorAll('bn-context').length === 1 && document.querySelector('bn-layout-page').offsetWidth > 0`)
 			checkText(ctx, t, "movement", `(style => [style.transitionProperty, style.transitionDuration, style.pointerEvents].join(' '))(getComputedStyle(`+frame+`))`, "opacity 0.2s none")
 			evalVoid(ctx, t, fadeJS)
 			slowDown(ctx, t)
-			evalVoid(ctx, t, clickRouteJS("Formats"))
+			evalVoid(ctx, t, `document.body.insertAdjacentHTML('beforeend', '<a href="/formats`+tt.place+`">'); document.body.lastElementChild.click()`)
 			waitTrue(ctx, t, frame+`.matches('.shown')`)
 			waitTrue(ctx, t, `fade.opacities.length > 3`)
 			checkText(ctx, t, "wrong pictures", `fade.wrong.join(', ')`, "")

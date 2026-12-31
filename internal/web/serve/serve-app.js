@@ -95,6 +95,12 @@ function sleep(ms) {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
 
+// Waits for the updates of a component and of all parts in it. No click comes in between.
+async function whenRendered(component) {
+  await component.updateComplete;
+  await Promise.all(Array.from(component.renderRoot.querySelectorAll('*'), function(part) { return part.updateComplete && whenRendered(part); }));
+}
+
 // Why a page could not be loaded, for the reader. help is what to do about it.
 function loadError(reason, help, id) {
   return Object.assign(new Error(reason), { help: help, id: id });
@@ -1105,7 +1111,6 @@ class BinoServeShell extends LitElement {
       hash = push ? place() : window.location.hash;
       this._swap(samePath && push);
       if (!this._pages.paged && hash) this._scrollToPage(this._pages.at);
-      if (this._covered) this._measurePage(); // the empty page fades out in the place of the new one
     } else {
       hash = '';
       this._showMissingParamsMessage();
@@ -1117,8 +1122,14 @@ class BinoServeShell extends LitElement {
     document.title = page.title;
     this._load = null;
     this._syncAddress();
-    this._endFeedback();
     this._pageIsShown();
+    if (this._covered) {
+      // The filters of the new page can leave it another size. The empty page fades out in its place.
+      await whenRendered(this);
+      this._fit.rebind();
+      this._measurePage(true);
+    }
+    this._endFeedback();
     if (wait === undefined || !samePath) this._epoch++;
     this._restoreFocus();
     this._drawWell(); // the window can have another width now
@@ -1295,8 +1306,9 @@ class BinoServeShell extends LitElement {
   }
 
   // Gives the empty page the size of the page that the reader sees now, and puts
-  // it where the first one starts. False when no page is shown.
-  _measurePage() {
+  // it where the first one starts, or with isNew where that page is. False when no
+  // page is shown.
+  _measurePage(isNew) {
     var inView = this._pages?.paged ? '.bino-current' : 'bn-layout-page';
     var boxes = Array.from(this.querySelectorAll('bn-context:not(.bino-next, .bino-old) > ' + inView), function(page) {
       var box = page.getBoundingClientRect();
@@ -1309,7 +1321,7 @@ class BinoServeShell extends LitElement {
     var box = boxes.find(function(box) { return box.bottom > outlet.top; });
     if (!box) return false;
     this._emptyPage = {
-      top: boxes[0].top - outlet.top + this._outlet.scrollTop + 'px',
+      top: (isNew ? box.top : boxes[0].top + this._outlet.scrollTop) - outlet.top + 'px',
       left: box.left - outlet.left + 'px',
       width: box.width + 'px',
       height: box.height + 'px'
