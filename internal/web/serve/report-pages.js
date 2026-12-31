@@ -108,8 +108,15 @@ export class ReportPages {
       var page = rest.reduce((a, b) => this._distance(b) < this._distance(a) ? b : a);
       rest.splice(rest.indexOf(page), 1);
       var isNew = this._fill(page) || page === this._pages[this.at];
-      this._waitFor(page, stop.signal);
-      if (isNew) await whenQuiet(page, stop.signal); // a picture that does not come stops the others for 2 s only
+      var isDone = this._waitFor(page, stop.signal);
+      if (!isNew) continue;
+      // The others wait: for a picture that does not come, for 2 s only. The engine
+      // says that a tree is done when it draws no other page, see engineWorks.
+      if (page === this._pages[this.at] && page.querySelector('bn-tree')) {
+        await Promise.race([isDone, new Promise(function(resolve) { setTimeout(resolve, 2000); })]);
+      } else {
+        await whenQuiet(page, stop.signal);
+      }
     }
   }
 

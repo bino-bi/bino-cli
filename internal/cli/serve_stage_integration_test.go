@@ -41,7 +41,8 @@ func resizeTo(ctx context.Context, t *testing.T, width, height int64) {
 
 // stageManifests is a report of three pages in two languages, each with its own
 // group separator. Its structure charts and its table get narrower or lower when the
-// engine draws them in a page that is scaled up.
+// engine draws them in a page that is scaled up. The tree needs some steps to fit,
+// and the engine waits before each of them.
 const stageManifests = `apiVersion: bino.bi/v1alpha1
 kind: LiveReportArtefact
 metadata: {name: dash}
@@ -78,12 +79,28 @@ spec: {titleBusinessUnit: "Months in ${REGION}", pageLayout: 2x2, children: [
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
 metadata: {name: products}
-spec: {titleBusinessUnit: "Products in ${REGION}", pageLayout: 2x2, children: [*table, *shares, *bars, *table]}
+spec: {titleBusinessUnit: "Products in ${REGION}", pageLayout: 2x2, children: [
+  *table,
+  *shares,
+  {kind: LayoutCard, spec: {titleBusinessUnit: Outer, children: [
+    {kind: LayoutCard, spec: {titleBusinessUnit: Inner, children: [{kind: Table, spec: {dataset: products, scenarios: [ac1, pl1]}}]}}]}},
+  {kind: Tree, spec: {scale: auto, direction: ltr, nodes: [
+    {id: all, kind: Label, spec: {value: All}},
+    {id: a, kind: Label, spec: {value: A}}, {id: b, kind: Label, spec: {value: B}}, {id: c, kind: Label, spec: {value: C}}, {id: d, kind: Label, spec: {value: D}},
+    {id: e, kind: Label, spec: {value: E}}, {id: f, kind: Label, spec: {value: F}}, {id: g, kind: Label, spec: {value: G}}, {id: h, kind: Label, spec: {value: H}}],
+    edges: [{from: all, to: a}, {from: all, to: b}, {from: all, to: c}, {from: all, to: d}, {from: all, to: e}, {from: all, to: f}, {from: all, to: g}, {from: all, to: h}]}}]}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
 metadata: {name: summary}
-spec: {titleBusinessUnit: "Summary of ${REGION}", pageLayout: 2x2, children: [*shares, *table, *bars]}
+spec: {titleBusinessUnit: "Summary of ${REGION}", pageLayout: 2x2, children: [
+  *shares,
+  *bars,
+  {kind: Grid, spec: {rowHeaders: [Top, Bottom], columnHeaders: [Left, Right], children: [
+    {row: 0, column: 0, kind: Table, spec: {dataset: products, scenarios: [ac1]}},
+    {row: 0, column: 1, kind: Text, spec: {value: "A text in a **cell**"}},
+    {row: 1, column: 1, kind: Text, spec: {value: "Another text"}}]}},
+  {kind: Text, spec: {dataset: long, scale: "0.8", value: "${data.long[0].text}"}}]}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
@@ -102,6 +119,11 @@ spec:
     FROM range(1, 9) t(i) ORDER BY i
 ---
 apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: long}
+spec: {query: "SELECT repeat('A long text that is smaller than the others. ', 40) AS text"}
+---
+apiVersion: bino.bi/v1alpha1
 kind: Internationalization
 metadata: {name: numbers}
 spec: {code: de, groupSeparator: thin-space, content: {global.ac1: Ist}}
@@ -114,7 +136,7 @@ const drawnPagesJS = `[...document.querySelectorAll('bn-context:not(.bino-old, .
 	(function walk(root) {
 		root.querySelectorAll('*').forEach(el => {
 			const box = el.getBoundingClientRect();
-			if (box.width && box.height && !el.closest('style, defs')) {
+			if ((box.width || box.height) && !el.closest('style, defs')) {
 				names.push(el.localName + ' ' + [...el.childNodes].filter(node => node.nodeType === 3).map(node => node.data.trim()).join(''));
 				boxes.push([(box.x - origin.x) / scale, (box.y - origin.y) / scale, box.width / scale, box.height / scale]);
 			}
@@ -417,6 +439,48 @@ func TestIntegration_ServeStageSlowComputer(t *testing.T) {
 	waitTrue(ctx, t, `!document.querySelector('bn-layout-page:not(.bino-drawn)')`)
 	if scale := evalJS[float64](ctx, t, pageScaleJS); scale < 1.2 {
 		t.Errorf("the page has a scale of %.2f, want 1.25", scale)
+	}
+}
+
+// A tree that fits itself waits before each step. When the browser is busy, nothing
+// moves for a long time, but the page is not drawn yet.
+func TestIntegration_ServeStageLateTree(t *testing.T) {
+	address := startServePaged(t, stageManifests, "")
+	ref, _ := a11yBrowser(t, address+"/", 1920)
+	onNewPage(ref, t, viewJS("fluent"))
+	plain := loadFluent(ref, t, address+"/")
+
+	const lateJS = `window.setTimeout = (set => (run, ms, ...rest) => set(run, ms === 150 ? 1000 : ms, ...rest))(window.setTimeout);`
+	for _, tt := range []struct {
+		name          string
+		width, height int64
+		script        string
+		scale         float64
+	}{
+		{"large window", 1920, 1080, lateJS, 1.25},
+		{"small window", 1200, 700, lateJS, 0.76},
+		{"an engine that never says that it is done", 1920, 1080, `Object.defineProperty(window, 'componentRegisterIsRenderedResult', {get: () => false, set() {}});`, 1.25},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, _ := a11yBrowser(t, address+"/", tt.width)
+			resizeTo(ctx, t, tt.width, tt.height)
+			onNewPage(ctx, t, tt.script)
+			reopen(ctx, t, address+"/#page=2")
+			const report = `document.querySelector('bn-context.bino-paged')`
+			waitTrue(ctx, t, `document.querySelectorAll('.bino-draws bn-tree').length === 1`)
+			if evalVoid(ctx, t, report+`.scrollTop = 50`); tt.scale < 1 && evalJS[float64](ctx, t, report+`.scrollTop`) == 0 {
+				t.Error("the empty page does not scroll, so this test shows nothing")
+			}
+			waitTrue(ctx, t, pagedReadyJS+` && !document.querySelector('bn-layout-page:not(.bino-drawn)')`)
+			if top := evalJS[float64](ctx, t, report+`.scrollTop`); top != 0 {
+				t.Errorf("the page is moved up by %g px", top)
+			}
+			for i, page := range evalJS[[]drawnPage](ctx, t, drawnPagesJS) {
+				if diff := page.differsFrom(plain[i]); diff != "" || math.Abs(page.Scale-tt.scale) > 0.01 {
+					t.Errorf("page %d has a scale of %g, want %g: %s", i+1, page.Scale, tt.scale, diff)
+				}
+			}
+		})
 	}
 }
 
