@@ -700,6 +700,10 @@ func TestIntegration_ServeStageRoom(t *testing.T) {
 		reopen(ctx, t, address+"/a?COUNT=2&NOTE=%3Cplugin-chart%3Ex%3C/plugin-chart%3E")
 		waitTrue(ctx, t, pagedReadyJS)
 		checkScale("a component of a plugin", min(1, tt.scale))
+		// One that is still empty does not hide the page.
+		reopen(ctx, t, address+"/a?COUNT=2&NOTE=%3Cplugin-chart%3E%3C/plugin-chart%3E")
+		waitTrue(ctx, t, `!!document.querySelector('.bino-current.bino-waits')?.style.getPropertyValue('--bino-fit-scale')`)
+		checkText(ctx, t, name+", page with an empty component of a plugin", `getComputedStyle(document.querySelector('.bino-current')).visibility`, "visible")
 		reopen(ctx, t, address+"/a")
 		waitTrue(ctx, t, pagedReadyJS)
 		evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=fluent]').click()`)
