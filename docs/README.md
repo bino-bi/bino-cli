@@ -11,7 +11,7 @@ All commands are run from the `docs/` directory:
 ```
 npm install          # Install dependencies
 npm run dev          # Start dev server at localhost:4321
-npm run build        # Build production site
+npm run build        # Build production site and check its links
 npm run preview      # Preview build locally
 ```
 

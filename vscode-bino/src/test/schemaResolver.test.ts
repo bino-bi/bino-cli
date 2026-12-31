@@ -108,6 +108,16 @@ suite('SchemaResolver backend schema', () => {
         assert.ok(resolver.getLayoutChildKinds().includes('Tree'));
     });
 
+    test('offers the fields of a Live Artefact', () => {
+        const resolver = new SchemaResolver(extensionPath);
+        resolver.load();
+        const shell = resolver.getFieldsForKind('LiveReportArtefact').find(f => f.key === 'shell')?.children ?? [];
+        assert.deepStrictEqual(shell.map(f => f.key).sort(), ['footer', 'header', 'layout', 'theme', 'view', 'viewSwitch']);
+        assert.deepStrictEqual(shell.find(f => f.key === 'layout')?.enumValues, ['sidebar', 'topbar', 'stage']);
+        assert.deepStrictEqual(shell.find(f => f.key === 'view')?.enumValues, ['fluent', 'paged']);
+        assert.deepStrictEqual(shell.find(f => f.key === 'theme')?.children?.map(f => f.key).sort(), ['accent', 'background', 'canvas', 'text']);
+    });
+
     test('scenario widgets claim list fields only, not ChartBullet variances', () => {
         const resolver = new SchemaResolver(extensionPath);
         resolver.load();

@@ -56,9 +56,37 @@ export var pickerStyles = css`
     font-size: 13px;
     color: var(--bino-shell-muted);
   }
+  bino-picker > .icon {
+    display: none;
+  }
+  /* bino-popup does not put the focus into the search on a touch screen. So the
+     search is an icon there, on the right of the label, until the reader taps it. */
   @media (pointer: coarse) {
     bino-picker label, bino-picker li button {
       min-height: 44px;
+    }
+    bino-picker input[type="search"], bino-picker > .icon {
+      position: absolute;
+      top: var(--popup-padding);
+      right: var(--popup-padding);
+      transition: width var(--bino-shell-glide), right var(--bino-shell-glide);
+    }
+    bino-picker input[type="search"] {
+      width: 44px;
+      padding: 0 2px 0 40px;
+      border-color: transparent;
+    }
+    bino-picker > .icon {
+      display: block;
+      margin: 13px;
+      pointer-events: none;
+    }
+    bino-picker input[type="search"]:is(:focus, :not(:placeholder-shown)) {
+      width: calc(100% - 2 * var(--popup-padding));
+      border-color: var(--bino-shell-control);
+    }
+    bino-picker input[type="search"]:is(:focus, :not(:placeholder-shown)) + .icon {
+      right: calc(100% - var(--popup-padding) - 44px);
     }
   }
 `;
@@ -90,7 +118,7 @@ class BinoPicker extends LitElement {
     var found = this._found();
     return html`
       <input type="search" class="field" aria-label=${this.texts.search} placeholder=${this.texts.search} autocomplete="off"
-        .value=${live(this._search)} @input=${(e) => { this._search = e.target.value; }}>
+        .value=${live(this._search)} @input=${(e) => { this._search = e.target.value; }}>${icons.search}
       <ul>${found.map(item => html`<li>${this._renderItem(item, this.values.includes(item.value))}</li>`)}</ul>
       ${found.length ? '' : html`<p role="status">${this.texts.nothingFound}</p>`}
     `;

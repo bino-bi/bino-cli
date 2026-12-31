@@ -71,6 +71,13 @@ spec:
   value: "Revenue ${REGION}"
 ```
 
+A consumer can fill a param from a filter of a `LiveReportArtefact` that takes more than one value
+(`multiple: true`, from Bino v0.139.0). In SQL and in a `filter` write such a param in the one form that
+takes them, `region IN ('${REGION}')`. It works with one value too. With `region = '${REGION}'` the
+consumer's `bino serve` does not start. A text like the one above gets the values with a comma between
+them. The menu, the header and the colors (`spec.shell`) are the consumer's, because a package ships no
+`LiveReportArtefact`.
+
 ## Preview with mocks
 
 `mocks/` holds sample data and a small report page that renders the package's definitions. It never

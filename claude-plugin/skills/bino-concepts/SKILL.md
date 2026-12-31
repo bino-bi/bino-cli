@@ -113,6 +113,28 @@ stays fast while `bino build` uses the full data. Operators: `==`, `!=`, `in`, `
 against the `LiveReportArtefact`. Names only need to be unique _after_ filtering.
 Docs: https://cli.bino.bi/concepts/constraints-and-scoped-names/
 
+## Live Artefacts
+
+All of this is from Bino v0.139.0 on. An older `bino` refuses the fields `spec.shell`, `group` and
+`multiple`, and the project does not load.
+
+`bino serve` puts a menu and filters around the report of a `LiveReportArtefact`. The menu has the
+routes in the order of the manifest, and `group` on a route is a heading in it. Each entry of a route's
+`queryParams` is a filter, and it applies at once, there is no Apply button. `spec.shell` sets the look,
+all fields are optional:
+
+- `layout`: `sidebar` (default), `topbar`, or `stage` for meetings (one large page and a dock).
+- `view`: `fluent` (all pages below each other) or `paged` (one page at a time, default with `stage`).
+  `viewSwitch: false` takes away the switch between them.
+- `theme`: `accent`, `background`, `text` and `canvas`, each as `#rrggbb`. It does not change a report page.
+- `header` and `footer`: Markdown. An image is an Asset, `![Logo](asset:logo)`.
+
+A `select` with `multiple: true` takes more than one value, and its `default` can be a list. A query or a
+`filter` takes them in one SQL form only, `region IN ('${REGION}')`: the string has only the reference in
+it. With any other form, like `region = '${REGION}'`, `bino serve` does not start and `bino lint` reports
+`live-artefact-invalid`. PRQL does not take such a parameter.
+Docs: https://cli.bino.bi/reference/live-report-artefact/
+
 ## Inline datasets
 
 A component may carry its own query instead of binding to a DataSet: `spec.dataset: {query,

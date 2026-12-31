@@ -16,6 +16,7 @@ import (
 	"go.lsp.dev/uri"
 
 	"bino.bi/bino/internal/logx"
+	"bino.bi/bino/internal/schema"
 )
 
 // fakeBackend is a canned Backend for handler tests - no daemon, no DuckDB.
@@ -159,6 +160,35 @@ func TestCompletion_SchemaRefAndAllOf(t *testing.T) {
 	labels2 := completionLabels(t, res2)
 	if !contains(labels2, "title") || !contains(labels2, "orderDirection") {
 		t.Errorf("field completion should surface $ref+allOf fields title/orderDirection, got %v", labels2)
+	}
+}
+
+// The bundled schema has the fields of a Live Artefact at any depth.
+func TestCompletion_LiveReportArtefact(t *testing.T) {
+	be := &fakeBackend{schema: schema.DocumentSchemaBytes()}
+	s := NewServer(be, logx.NewTerminalWithColor(io.Discard, io.Discard, false, true).Channel("test"), true, "/proj")
+	const head = "kind: LiveReportArtefact\nmetadata:\n  name: app\nspec:\n"
+	for _, tt := range []struct {
+		text string // the cursor is at its end
+		want []string
+	}{
+		{"  ", []string{"shell", "routes"}},
+		{"  shell:\n    ", []string{"layout", "view", "viewSwitch", "theme", "header", "footer"}},
+		{"  shell:\n    layout: ", []string{"sidebar", "topbar", "stage"}},
+		{"  shell:\n    view: ", []string{"fluent", "paged"}},
+		{"  shell:\n    theme:\n      ", []string{"accent", "background", "text", "canvas"}},
+		{"  routes:\n    /:\n      ", []string{"group", "title", "queryParams"}},
+		{"  routes:\n    /:\n      queryParams:\n        - name: A\n          ", []string{"multiple", "label", "default"}},
+	} {
+		doc := head + tt.text
+		at := strings.LastIndex(doc, "\n")
+		res, _ := s.Completion(context.Background(), completionParams(openDoc(t, s, doc+"\n"), uint32(strings.Count(doc, "\n")), uint32(len(doc)-at-1)))
+		labels := completionLabels(t, res)
+		for _, want := range tt.want {
+			if !contains(labels, want) {
+				t.Errorf("after %q: no %q in %v", tt.text, want, labels)
+			}
+		}
 	}
 }
 
