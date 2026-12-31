@@ -275,6 +275,26 @@ func TestIntegration_ServePagedPrintNothingReady(t *testing.T) {
 	}
 }
 
+// Right after a change of a filter the old report still fades out, and no page of
+// the new one is ready. The print is one sheet with the message then too.
+func TestIntegration_ServePagedPrintWhileOldReportFades(t *testing.T) {
+	address := startServePaged(t, servePagedManifests, "")
+	ctx, _ := a11yBrowser(t, address+"/", 1300)
+	waitTrue(ctx, t, pagedReadyJS)
+	// The old report stays, and the clock stops with the swap, see holdSwapJS.
+	evalVoid(ctx, t, `window.setTimeout = (f => (fn, ms, ...rest) => ms === 200 ? 0 : f(fn, ms, ...rest))(window.setTimeout);
+		void new MutationObserver((_, observer) => {
+			if (!document.querySelector('.bino-old')) return;
+			observer.disconnect();
+			`+holdSwapJS+`;
+		}).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});`+pickJS("REGION", "US"))
+	waitTrue(ctx, t, `!!document.querySelector('.bino-old > bn-layout-page:not(.bino-waits)')`)
+	checkText(ctx, t, "message on paper", notPrintedJS, strings.Replace(missingPagesEN, "2", "3", 1))
+	if sheets := printedSheets(ctx, t); len(sheets) != 1 {
+		t.Errorf("the print has %d sheets, want 1", len(sheets))
+	}
+}
+
 // With the data by url a page is on paper when its data is there, also when the
 // first request fails and the engine asks again. The page in view does not wait for
 // the data of the others.
