@@ -61,6 +61,7 @@ spec:
   title: "Sales Dashboard"
   shell:
     layout: sidebar
+    view: paged
     theme:
       accent: "#0B5FFF"
     header: |
@@ -73,6 +74,8 @@ spec:
 ```
 
 - `layout` - where the menu and the filters are. The only value for now is `sidebar` (default), a column on the left of the report.
+- `view` - how a reader sees a report with more than one page. `fluent` (default) shows all pages below each other. `paged` shows [one page at a time](/cli/serve/#one-page-at-a-time), and it is there faster, because the browser draws the page in view first and the others after it.
+- `viewSwitch` - if the bar above the report has a switch between the two views. Default `true`. The browser remembers the choice of the reader for each Live Artefact. With `false` there is no switch, and an earlier choice does not count.
 - `theme` - up to four colors, each as `#rrggbb`. All other tones come from these four:
   - `accent` - chosen buttons, the active entry of the menu and the progress line. Default `#0b727e`.
   - `background` - behind the menu, the filters, the header and the footer. Default `#ffffff`.
@@ -940,6 +943,8 @@ Access patterns:
 | `spec.language`                                         | string            | no                                | `de`               | Language of the routes with `layoutPages`. Values: `de`, `en`. A route with an `artefact` uses the language of its `ReportArtefact`. See [spec.language](#speclanguage).                             | `language: en`                                                  |
 | `spec.shell`                                            | object            | no                                | -                  | Layout, colors, header and footer around the report. From Bino v0.139.0. See [spec.shell](#specshell).                                                                                               | `shell: { theme: { accent: "#0B5FFF" } }`                       |
 | `spec.shell.layout`                                     | string            | no                                | `sidebar`          | Where the menu and the filters are. Values: `sidebar`.                                                                                                                                               | `layout: sidebar`                                               |
+| `spec.shell.view`                                       | string            | no                                | `fluent`           | Report with all pages below each other or one page at a time. Values: `fluent`, `paged`.                                                                                                             | `view: paged`                                                   |
+| `spec.shell.viewSwitch`                                 | boolean           | no                                | `true`             | If `false`, the reader cannot change the view.                                                                                                                                                       | `viewSwitch: false`                                             |
 | `spec.shell.theme.accent`                               | string            | no                                | `#0b727e`          | Color of chosen buttons, of the active menu entry and of the progress line, as `#rrggbb`.                                                                                                            | `accent: "#0B5FFF"`                                             |
 | `spec.shell.theme.background`                           | string            | no                                | `#ffffff`          | Color behind the menu, the filters, the header and the footer.                                                                                                                                       | `background: "#101418"`                                         |
 | `spec.shell.theme.text`                                 | string            | no                                | `#11161a`          | Color of the text on `background`. The contrast of the two should be at least 4.5:1.                                                                                                                 | `text: "#f4f6f7"`                                               |

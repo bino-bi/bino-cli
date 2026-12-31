@@ -297,6 +297,10 @@ The HTML a component returns and the scripts that draw it follow these rules:
    every redraw. `window.binoPlugin` exists only while bino prints a PDF or
    takes screenshots. In `bino preview`, `bino serve` and older bino releases
    the optional chaining makes the call a no-op.
+   `bino serve` can show [one page at a time](/cli/serve/#one-page-at-a-time).
+   There a page with an empty plugin element counts as not drawn for up to 10
+   seconds, and is not printed. So put the first content into the element, or
+   into its shadow root, when the drawing is ready.
 5. Scripts load in the order `GetAssets` returns them, with the normal HTML
    rules: classic scripts run before module scripts. List a library before the
    element that uses it.

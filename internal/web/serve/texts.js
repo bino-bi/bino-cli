@@ -40,6 +40,18 @@ var en = {
   reset: 'Reset',
   resetAll: 'Reset all filters',
 
+  view: 'View',
+  views: {
+    fluent: { name: 'Fluent', label: 'Fluent, all pages below each other' },
+    paged: { name: 'Pages', label: 'Pages, one at a time' },
+  },
+  previousPage: 'Previous page',
+  nextPage: 'Next page',
+  pageOf: function(number, count) { return 'Page ' + number + ' of ' + count; },
+  notPrinted: function(missing, count) {
+    return missing + ' of ' + count + (missing === 1 ? ' pages is missing here. It was' : ' pages are missing here. They were') + ' not drawn yet. Print again in a moment.';
+  },
+
   loading: function(title) { return 'Loading ' + (title || 'the page') + '.'; },
   late: 'This takes longer than usual.',
   cancel: 'Cancel',
@@ -104,6 +116,18 @@ var de = {
   remove: function(name) { return name + ' entfernen'; },
   reset: 'Zurücksetzen',
   resetAll: 'Alle Filter zurücksetzen',
+
+  view: 'Ansicht',
+  views: {
+    fluent: { name: 'Fließend', label: 'Fließend, alle Seiten untereinander' },
+    paged: { name: 'Seiten', label: 'Seiten, eine nach der anderen' },
+  },
+  previousPage: 'Vorige Seite',
+  nextPage: 'Nächste Seite',
+  pageOf: function(number, count) { return 'Seite ' + number + ' von ' + count; },
+  notPrinted: function(missing, count) {
+    return missing + ' von ' + count + (missing === 1 ? ' Seiten fehlt hier. Sie war' : ' Seiten fehlen hier. Sie waren') + ' noch nicht gezeichnet. Bitte gleich noch einmal drucken.';
+  },
 
   loading: function(title) { return 'Lädt ' + (title || 'die Seite') + '.'; },
   late: 'Das dauert länger als sonst.',

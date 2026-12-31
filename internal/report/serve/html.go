@@ -216,11 +216,14 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	// the older version. So a field keeps its name and type, and new data gets a
 	// new name.
 	type shellConfig struct {
-		Title  string `json:"title"`
-		Header string `json:"header,omitempty"`
-		Footer string `json:"footer,omitempty"`
+		Title      string `json:"title"`
+		Header     string `json:"header,omitempty"`
+		Footer     string `json:"footer,omitempty"`
+		View       string `json:"view"`
+		ViewSwitch bool   `json:"viewSwitch"`
 	}
 	type serveConfig struct {
+		ID            string              `json:"id"` // names the Live Artefact in the storage of the browser
 		Routes        json.RawMessage     `json:"routes"`
 		Menu          []menuEntry         `json:"menu"`
 		Shell         shellConfig         `json:"shell"`
@@ -234,10 +237,18 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		ReadAt        time.Time           `json:"readAt,omitzero"`
 		Version       string              `json:"version"`
 	}
+	shell := liveArtefact.Spec.Shell
 	cfg := serveConfig{
-		Routes:        routesJSON,
-		Menu:          buildMenu(liveArtefact),
-		Shell:         shellConfig{Title: liveArtefact.Spec.Title, Header: liveArtefact.HeaderHTML, Footer: liveArtefact.FooterHTML},
+		ID:     liveArtefact.Document.Name + liveArtefact.BasePath,
+		Routes: routesJSON,
+		Menu:   buildMenu(liveArtefact),
+		Shell: shellConfig{
+			Title:      liveArtefact.Spec.Title,
+			Header:     liveArtefact.HeaderHTML,
+			Footer:     liveArtefact.FooterHTML,
+			View:       cmp.Or(shell.View, "fluent"),
+			ViewSwitch: shell.ViewSwitch == nil || *shell.ViewSwitch,
+		},
 		QueryParams:   queryParamsJSON,
 		MissingParams: missingParamsJSON,
 		InvalidParams: invalidParams,

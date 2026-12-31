@@ -199,6 +199,18 @@ A filter that differs from its default stands in the bar, with a button that tak
 
 The texts are in German when the shown route is in German, and in English for all others. At an unknown address the route `/` sets the language.
 
+### One page at a time
+
+For a report with more than one page, the bar has a switch, from Bino v0.139.0. **Fluent** shows all pages below each other. **Pages** shows one page that fits the window, and a pager below it with the number of the page. The browser remembers the choice for each Live Artefact. [`spec.shell.view`](/reference/live-report-artefact/#specshell) sets the view that a report starts with, and `viewSwitch: false` takes the switch away.
+
+To turn a page, use one of these:
+
+- the arrows of the pager,
+- the arrow keys, Page Up, Page Down, Home and End. In a field, in the menu and in the filters these keys keep their own work,
+- a swipe to the left or to the right on a touch screen.
+
+The number of the page is in the address, like `/region#page=2`. A link to this address opens the page, in the fluent view it scrolls there. A number that is too high opens the last page, and a link to another `#name` opens the page with this element. Back and Forward go through the pages. A change of a filter keeps the page, or opens the last one if the new report has fewer pages. Another route starts with its first page.
+
 ### Filters that a proxy sets
 
 A proxy in front of `bino serve` can set a query parameter for the viewer, for example the region that belongs to the login. Then the viewer should see this filter, but not change it. For this the proxy adds the request header `X-Bino-Fixed-Params` with the names of the parameters, separated by commas:
@@ -225,7 +237,7 @@ While the next page loads, the reader sees after the click:
 | 0.6 seconds | A line that says what loads.                                                                                                                                            |
 | 3 seconds   | The line says that it takes longer than usual, and has a **Cancel** button that leads back to the report from before.                                                   |
 
-Other values on the same route keep the place in the report. Another route starts at the top.
+Other values on the same route keep the place in the report. Another route starts at the top. In [the view with one page at a time](#one-page-at-a-time) the next report is complete when the page in view is drawn. The browser draws its other pages after that.
 
 When the next page cannot be loaded, the old report stays, and a message above it says why. The menu, the filters and the address go back to the old report, also after a click on Back or Forward.
 
@@ -242,6 +254,8 @@ A click in the menu can also get an answer that does not come from `bino serve`,
 ## Printing
 
 Print a page from the browser to get it on paper or as a PDF. Each page of the report takes one sheet. The sidebar, the bar with the title and a message above the report are not printed. The sheets have the size of the first page. A page that is larger than the first one is made smaller to fit.
+
+In [the view with one page at a time](#one-page-at-a-time) all pages are printed too. The browser draws the hidden ones after the page in view, which takes a moment in a long report. A print before that has only the pages that are ready, and a sheet in front of them says how many are missing.
 
 ## Default Arguments via bino.toml
 

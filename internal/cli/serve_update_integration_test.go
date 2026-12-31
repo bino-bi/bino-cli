@@ -42,7 +42,7 @@ func serveOldThenNew(t *testing.T) (address string, update func()) {
 		"/a": {Title: "A", QueryParams: []config.LiveQueryParamSpec{{Name: "REGION", Optional: true}}},
 		"/b": {Title: "B"}, "/form": {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "NEEDED"}}}, "/broken": {Title: "Broken"},
 	}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: routes, PWA: &config.PWASpec{Name: "App", ShortName: "App"}}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{View: "paged"}, Routes: routes, PWA: &config.PWASpec{Name: "App", ShortName: "App"}}}
 	mux := http.NewServeMux()
 	assets := web.Handler("/__bino/")
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +67,7 @@ func serveOldThenNew(t *testing.T) (address string, update func()) {
 				status = http.StatusBadRequest
 				page = serve.BuildMissingParamsHTML(artefact, path, route, r.URL.RawQuery, nil, got.MissingNames, got.Invalid, serve.DatasetOptions{}, "v1")
 			default:
-				page = serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><p id="r">`+route.Title+" "+got.Params["REGION"]+`</p></bn-context>`),
+				page = serve.BuildHTML(serve.WithStyles(shellFrame()), []byte(`<bn-context><bn-layout-page><p id="r">`+route.Title+" "+got.Params["REGION"]+`</p></bn-layout-page><bn-layout-page><p>2</p></bn-layout-page></bn-context>`),
 					artefact, path, route, r.URL.RawQuery, nil, serve.DatasetOptions{}, time.Time{}, "v1")
 			}
 			if !updated.Load() {
@@ -102,6 +102,8 @@ func openOldServe(t *testing.T, address string) context.Context {
 }
 
 const (
+	pagesInViewJS = `[...document.querySelectorAll('bn-context:not(.bino-old) > bn-layout-page p')].filter(p => p.checkVisibility({visibilityProperty: true})).length`
+
 	serveIsNewJS = `!!document.querySelector('bino-serve-shell').shadowRoot.querySelector('bino-menu')`
 	oldPanelJS   = serveShellJS + `.querySelector('bino-control-panel').shadowRoot`
 )
@@ -129,10 +131,13 @@ func TestIntegration_ServeUpdateOldWorker(t *testing.T) {
 	}
 	clickRoute(ctx, t, "B")
 	waitPage(ctx, t, "/b", "B | App", "", "B ")
+	if got := evalJS[int](ctx, t, pagesInViewJS); got != 1 {
+		t.Errorf("%d pages in view, want the first one", got)
+	}
 }
 
 // A tab that was open during the update has the script of v0.138.1. It reads the
-// page data of the new server.
+// page data of the new server, and shows all pages of a report.
 func TestIntegration_ServeUpdateOldTab(t *testing.T) {
 	address, update := serveOldThenNew(t)
 	ctx := openOldServe(t, address)
@@ -159,6 +164,9 @@ func TestIntegration_ServeUpdateOldTab(t *testing.T) {
 	}
 	if got := evalJS[string](ctx, t, oldPanelJS+`.querySelector('#param-REGION').value`); got != "EU" {
 		t.Errorf("REGION = %q, want EU", got)
+	}
+	if got := evalJS[int](ctx, t, pagesInViewJS); got != 2 {
+		t.Errorf("%d pages in view, want 2", got)
 	}
 	if evalJS[bool](ctx, t, serveIsNewJS+` || !window.sameTab`) {
 		t.Error("the tab was loaded again, so the old script was not tested")

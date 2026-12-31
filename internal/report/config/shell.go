@@ -12,10 +12,12 @@ import (
 
 // ShellSpec configures what `bino serve` shows around the report.
 type ShellSpec struct {
-	Layout string     `json:"layout,omitempty"` // sidebar is the default and the only one
-	Theme  ShellTheme `json:"theme,omitzero"`
-	Header string     `json:"header,omitempty"` // Markdown
-	Footer string     `json:"footer,omitempty"` // Markdown
+	Layout     string     `json:"layout,omitempty"`     // sidebar is the default and the only one
+	View       string     `json:"view,omitempty"`       // fluent (default) or paged
+	ViewSwitch *bool      `json:"viewSwitch,omitempty"` // the reader may change the view, default true
+	Theme      ShellTheme `json:"theme,omitzero"`
+	Header     string     `json:"header,omitempty"` // Markdown
+	Footer     string     `json:"footer,omitempty"` // Markdown
 }
 
 // ShellTheme has the colors of the shell as #rrggbb.
