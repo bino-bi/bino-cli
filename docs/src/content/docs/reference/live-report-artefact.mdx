@@ -88,7 +88,7 @@ The theme does not change a report page. `spec.pwa.themeColor` and `spec.pwa.bac
 
 The header and the footer take the same Markdown as a [Text](/reference/text/), also with HTML in it:
 
-- An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line. With `topbar` the header is one line, so the small text stands right of the other one. A header that is too long for its place is cut there.
+- An image names an [Asset](/reference/asset/): `![Logo](asset:logo)`. In the header, a logo at the start stands left of the text, and `<small>` makes a second, smaller line. With `topbar` the header is one line, so the small text stands right of the other one, and a line break is a space. A header that is too long for its place is cut there. The footer is a thin line, and an image in it is at most 24 pixels high.
 - A link to another site opens in a new tab. A link that starts with `/` stays inside the app, also with [`--base-path`](/cli/serve/#run-below-a-path-of-a-host).
 - They are the same for every viewer and each route. A query parameter does not fill a `${NAME}` in them, only an environment variable or the inline default does.
 - They are not printed.
@@ -102,7 +102,7 @@ Both layouts have the same functions. They differ in the place of the parts:
 
 Use `sidebar` for many routes or many filters, and when the reader changes the filters often: all of them are in view. Use `topbar` for wide reports, or for a few routes and filters that the reader changes now and then.
 
-With `topbar` a [group of routes](#specroutes-required) is one tab that opens a menu. The tabs that have no room are in a menu at the end, "More" or "Mehr". The tab of the shown route is always in view.
+With `topbar` a [group of routes](#specroutes-required) is one tab that opens a menu. The tabs that have no room are in a menu at the end, "More" or "Mehr". The tab of the shown route is always in view. For a route in a group it has the names of both, like "Details: Regions".
 
 On a screen below 1024 pixels both layouts are the same: a small bar, with a button that opens the menu and the filters over the report.
 
