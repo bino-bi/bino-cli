@@ -27,7 +27,7 @@ var serveVersionRe = regexp.MustCompile(`,"version":"[^"]*"`)
 // version in the page data. After update it is the app of today. Only the
 // service worker stays the old one: a browser looks for a new one after it has
 // loaded a page.
-func serveOldThenNew(t *testing.T) (address string, update func()) {
+func serveOldThenNew(t *testing.T, layout string) (address string, update func()) {
 	t.Helper()
 	old := map[string][]byte{}
 	for path, file := range map[string]string{"/sw.js": "sw.js", "/__bino/static/serve.js": "serve.js"} {
@@ -42,7 +42,7 @@ func serveOldThenNew(t *testing.T) (address string, update func()) {
 		"/a": {Title: "A", QueryParams: []config.LiveQueryParamSpec{{Name: "REGION", Optional: true}}},
 		"/b": {Title: "B"}, "/form": {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "NEEDED"}}}, "/broken": {Title: "Broken"},
 	}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{View: "paged"}, Routes: routes, PWA: &config.PWASpec{Name: "App", ShortName: "App"}}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{Layout: layout, View: "paged"}, Routes: routes, PWA: &config.PWASpec{Name: "App", ShortName: "App"}}}
 	mux := http.NewServeMux()
 	assets := web.Handler("/__bino/")
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -110,8 +110,10 @@ const (
 
 // The worker of v0.138.1 answers the web files from its cache by address. The
 // new page has new addresses, so it gets the new script.
-func TestIntegration_ServeUpdateOldWorker(t *testing.T) {
-	address, update := serveOldThenNew(t)
+func TestIntegration_ServeUpdateOldWorker(t *testing.T) { eachLayout(t, testServeUpdateOldWorker) }
+
+func testServeUpdateOldWorker(t *testing.T, layout string) {
+	address, update := serveOldThenNew(t, layout)
 	ctx := openOldServe(t, address)
 	update()
 	if err := chromedp.Do(ctx, chromedp.Navigate(address+"/a")); err != nil {
@@ -138,8 +140,10 @@ func TestIntegration_ServeUpdateOldWorker(t *testing.T) {
 
 // A tab that was open during the update has the script of v0.138.1. It reads the
 // page data of the new server, and shows all pages of a report.
-func TestIntegration_ServeUpdateOldTab(t *testing.T) {
-	address, update := serveOldThenNew(t)
+func TestIntegration_ServeUpdateOldTab(t *testing.T) { eachLayout(t, testServeUpdateOldTab) }
+
+func testServeUpdateOldTab(t *testing.T, layout string) {
+	address, update := serveOldThenNew(t, layout)
 	ctx := openOldServe(t, address)
 	evalVoid(ctx, t, `window.sameTab = true`)
 	update()

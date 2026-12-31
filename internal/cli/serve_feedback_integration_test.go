@@ -23,7 +23,7 @@ import (
 // serveTallPages serves /a, /b and /form with two pages each. A request with
 // WAIT waits until the client stops it and is counted then, with WAIT=page only
 // one for a whole page. version is the version of the engine.
-func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, stopped *atomic.Int32) {
+func serveTallPages(t *testing.T, layout string) (srv *httptest.Server, version *atomic.Value, stopped *atomic.Int32) {
 	t.Helper()
 	version, stopped = &atomic.Value{}, &atomic.Int32{}
 	version.Store("v1")
@@ -36,7 +36,7 @@ func serveTallPages(t *testing.T) (srv *httptest.Server, version *atomic.Value, 
 		"/a": {Title: "Page A", QueryParams: params}, "/b": {Title: "Page B", QueryParams: params},
 		"/form": {Title: "Form", QueryParams: []config.LiveQueryParamSpec{{Name: "NEEDED"}}},
 	}
-	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Routes: routes}}
+	artefact := config.LiveArtefact{Spec: config.LiveReportArtefactSpec{Title: "App", Shell: config.ShellSpec{Layout: layout}, Routes: routes}}
 	mux := http.NewServeMux()
 	mux.Handle("/__bino/", web.Handler("/__bino/"))
 	for path, route := range routes {
@@ -81,7 +81,7 @@ func openTallPage(ctx context.Context, t *testing.T, address string) {
 
 // What the reader sees while a page loads, with the time after the click.
 func TestIntegration_ServeShellFeedback(t *testing.T) {
-	srv, _, stopped := serveTallPages(t)
+	srv, _, stopped := serveTallPages(t, "")
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	// Each fact is noted when it is true for the first time.
 	const watch = `(facts => {
@@ -168,8 +168,10 @@ func waitStopped(t *testing.T, stopped *atomic.Int32, before int32) {
 
 // The empty page and Cancel take the focus away. After the load it is back where
 // it was. A filter keeps it while the page loads.
-func TestIntegration_ServeShellFocus(t *testing.T) {
-	srv, _, _ := serveTallPages(t)
+func TestIntegration_ServeShellFocus(t *testing.T) { eachLayout(t, testServeShellFocus) }
+
+func testServeShellFocus(t *testing.T, layout string) {
+	srv, _, _ := serveTallPages(t, layout)
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	openTallPage(ctx, t, srv.URL+"/a")
 	evalVoid(ctx, t, `void document.querySelector('#r').insertAdjacentHTML('afterend', '<button id="inside">x</button>')`)
@@ -182,6 +184,10 @@ func TestIntegration_ServeShellFocus(t *testing.T) {
 		}
 	}
 	inside, filter := `document.querySelector('#inside')`, filterJS("REGION")+`.querySelector('[value=US]')`
+	value := filter
+	if layout == "topbar" { // the value is in a menu, that gives the focus to its button
+		filter = filterJS("REGION") + `.querySelector('.picker')`
+	}
 	const click = `document.querySelector('bino-serve-shell')._navigateTo('/b?WAIT=1')`
 	const lost = serveOutletJS + `.inert && ` + deepActive + ` === document.body`
 	for from, during := range map[string]string{inside: lost, filter: deepActive + ` === ` + filter} {
@@ -197,14 +203,20 @@ func TestIntegration_ServeShellFocus(t *testing.T) {
 	waitTrue(ctx, t, `!!document.querySelector('.bino-missing-params-banner')`)
 	focusIs("after a load that failed", inside)
 	openTallPage(ctx, t, srv.URL+"/a")
-	evalVoid(ctx, t, filter+`.focus(); `+filter+`.click()`)
+	if layout == "topbar" {
+		evalVoid(ctx, t, filter+`.click()`)
+		waitTrue(ctx, t, deepActive+` !== `+filter+` && `+value+`.offsetHeight > 0`)
+	}
+	evalVoid(ctx, t, value+`.focus(); `+value+`.click()`)
 	waitTrue(ctx, t, `document.querySelectorAll('bn-context').length === 1 && document.querySelector('#r').textContent === 'Page A US'`)
 	focusIs("after a load that worked", filter)
 }
 
 // A report in a frame does not take the focus from the page around it when a load ends.
-func TestIntegration_ServeShellFocusInFrame(t *testing.T) {
-	srv, _, _ := serveTallPages(t)
+func TestIntegration_ServeShellFocusInFrame(t *testing.T) { eachLayout(t, testServeShellFocusInFrame) }
+
+func testServeShellFocusInFrame(t *testing.T, layout string) {
+	srv, _, _ := serveTallPages(t, layout)
 	around := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/around" {
 			srv.Config.Handler.ServeHTTP(w, r)
@@ -218,7 +230,7 @@ func TestIntegration_ServeShellFocusInFrame(t *testing.T) {
 	inFrame := func(js string) string {
 		return `document.querySelector('iframe').contentWindow.eval(` + strconv.Quote(js) + `)`
 	}
-	filter := filterJS("REGION") + `.querySelector('[value=US]')`
+	filter := filterJS("REGION") + `.querySelector('` + map[string]string{"sidebar": "[value=US]", "topbar": ".picker"}[layout] + `')`
 	for _, tt := range []struct{ name, during, focus string }{
 		{"reader stays in the frame", inFrame(filter + `.blur()`), `document.activeElement.tagName === 'IFRAME' && ` + inFrame(deepActive+` === `+filter)},
 		{"reader goes to the page around it", `document.querySelector('#field').focus()`, `document.activeElement.id === 'field'`},
@@ -247,7 +259,7 @@ func TestIntegration_ServeShellFocusInFrame(t *testing.T) {
 
 // A proxy can show the pages in a sandbox. There they have no origin.
 func TestIntegration_ServeShellSandbox(t *testing.T) {
-	srv, _, _ := serveTallPages(t)
+	srv, _, _ := serveTallPages(t, "")
 	sandbox := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -273,7 +285,7 @@ func TestIntegration_ServeShellSandbox(t *testing.T) {
 // Other values keep the place in the report. Another page starts at the top, and
 // so do Back and Forward.
 func TestIntegration_ServeShellScroll(t *testing.T) {
-	srv, _, _ := serveTallPages(t)
+	srv, _, _ := serveTallPages(t, "")
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	openTallPage(ctx, t, srv.URL+"/a")
 	for _, step := range []struct {
@@ -296,7 +308,7 @@ func TestIntegration_ServeShellScroll(t *testing.T) {
 
 // Nothing fades and nothing moves for a reader who does not want it.
 func TestIntegration_ServeShellReducedMotion(t *testing.T) {
-	srv, _, _ := serveTallPages(t)
+	srv, _, _ := serveTallPages(t, "")
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	if _, err := chromedp.Call(ctx, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}},
@@ -323,7 +335,7 @@ func TestIntegration_ServeShellReducedMotion(t *testing.T) {
 // After an update of the server the next page is loaded as a whole: the script
 // and the engine in the tab are the old ones.
 func TestIntegration_ServeShellNewVersion(t *testing.T) {
-	srv, version, _ := serveTallPages(t)
+	srv, version, _ := serveTallPages(t, "")
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	loaded := func(address, report string, whole bool) {
 		t.Helper()
@@ -351,7 +363,7 @@ func TestIntegration_ServeShellNewVersion(t *testing.T) {
 // While the browser loads a whole page after an update, the reader still sees that
 // the click counts, and can cancel it.
 func TestIntegration_ServeShellNewVersionFeedback(t *testing.T) {
-	srv, version, stopped := serveTallPages(t)
+	srv, version, stopped := serveTallPages(t, "")
 	ctx, _ := a11yBrowser(t, srv.URL+"/a", 1300)
 	const state = `[location.pathname, document.querySelector('#r').textContent, ` + activeJS + `,
 		!!` + serveShellJS + `.querySelector('#progress'), ` + statusJS + `.textContent.trim()].join(' | ')`
