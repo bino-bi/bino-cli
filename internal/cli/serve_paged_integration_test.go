@@ -33,11 +33,15 @@ func servePages(t *testing.T, shell config.ShellSpec) (address string, use func(
 	four := "4"
 	params := []config.LiveQueryParamSpec{{Name: "COUNT", Default: &four}, {Name: "NOTE", Optional: true}}
 	routes := map[string]config.LiveRouteSpec{
-		"/a": {Title: "A", QueryParams: params}, "/b": {Title: "B", Language: "de", QueryParams: params[1:]}, "/one": {Title: "One"},
+		"/a": {Title: "A", QueryParams: params}, "/b": {Title: "B", Language: "de", QueryParams: params[1:]}, "/one": {Title: "One", Group: "Others"},
 	}
 	var inUse atomic.Pointer[config.LiveArtefact]
 	use = func(name string, shell config.ShellSpec) {
-		inUse.Store(&config.LiveArtefact{Document: config.Document{Name: name}, Spec: config.LiveReportArtefactSpec{Title: "App", Shell: shell, Routes: routes}})
+		artefact := &config.LiveArtefact{Document: config.Document{Name: name}, Spec: config.LiveReportArtefactSpec{Title: "App", Shell: shell, Routes: routes}}
+		if _, err := serve.BuildShell(artefact, nil); err != nil {
+			t.Fatal(err)
+		}
+		inUse.Store(artefact)
 	}
 	use("dash", shell)
 	mux := http.NewServeMux()
@@ -238,10 +242,13 @@ func testServePagedKeys(t *testing.T, layout string) {
 	for _, tt := range []struct{ name, focus string }{
 		{"text field of the report", `document.querySelector('bn-layout-page input')`},
 		{"text field of a filter", controlJS("NOTE")},
-		{"menu", menuJS + `.querySelector('a')`},
+		{"menu", menuJS + map[string]string{"sidebar": `.querySelector('a')`, "topbar": `.querySelector('bino-popup a')`}[layout]},
 	} {
 		if tt.name == "text field of a filter" {
 			openRowMenu(ctx, t, layout, "NOTE")
+		} else if tt.name == "menu" && layout == "topbar" {
+			evalVoid(ctx, t, menuJS+`.querySelector('bino-popup button').click()`)
+			waitTrue(ctx, t, deepActive+` === `+tt.focus)
 		}
 		evalVoid(ctx, t, tt.focus+`.focus()`)
 		if !evalJS[bool](ctx, t, deepActive+` === `+tt.focus) {
@@ -266,6 +273,16 @@ func testServePagedKeys(t *testing.T, layout string) {
 	at("Enter on next on the last page", 4)
 	pressKey(ctx, t, kb.ArrowLeft)
 	at("a key while a button has the focus", 3)
+
+	// A tab has no use for these keys. It gets the focus when what had it is gone.
+	if layout == "topbar" {
+		evalVoid(ctx, t, menuJS+`.querySelector('bino-popup').close()`)
+		for i, tab := range []string{`a.tab`, `bino-popup button`} {
+			evalVoid(ctx, t, menuJS+`.querySelector('`+tab+`').focus()`)
+			pressKey(ctx, t, []string{kb.ArrowLeft, kb.ArrowRight}[i])
+			at("a key on "+tab, 2+i)
+		}
+	}
 
 	// A key that is held down makes one entry in the history.
 	before := evalJS[int](ctx, t, `history.length`)

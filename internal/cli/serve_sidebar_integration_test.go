@@ -482,9 +482,8 @@ func testServeSidebarFixedFilter(t *testing.T, layout string) {
 	srv := startSidebarServer(t, config.ShellSpec{Layout: layout})
 	srv.fixed = " REGION ,COUNT,,UNKNOWN"
 	ctx := openSidebar(t, srv.URL+"/start?REGION=South&REGION=North&COUNT=4&NOTE=a", 1300)
-	// The row has the name of the filter in the same text.
 	locked := func(name string) string {
-		return `(root => root.querySelector('.locked')?.textContent.trim().replace(/^(Region|Count|Year): /, '') + ' ' + root.querySelectorAll('button:not(.picker), input').length + ' ' + !!root.querySelector('.locked svg'))(` + filterJS(name) + `)`
+		return `(root => root.querySelector('.locked')?.textContent.trim() + ' ' + root.querySelectorAll('button:not(.picker), input').length + ' ' + !!root.querySelector('.locked svg'))(` + filterJS(name) + `)`
 	}
 	checkText(ctx, t, "REGION", locked("REGION"), "North, South (cannot be changed here) 0 true")
 	checkText(ctx, t, "COUNT", locked("COUNT"), "4 (cannot be changed here) 0 true")
@@ -721,7 +720,7 @@ func testServeSidebarLanguage(t *testing.T, layout string) {
 			...[...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data.trim()),
 			...(el.shadowRoot ? texts(el.shadowRoot) : [])]).filter(Boolean);
 	})(document.body).filter((text, i, all) => /\p{L}{2}/u.test(text) && all.indexOf(text) === i).sort().join('\n')`
-	names := []string{"Berlin", "Bremen", "City", "Count", "Details", "Dresden", "Erfurt", "Export", "Hamburg", "Kiel", "Köln", "Mainz", "North", "Region", "Sales", "South", "Span", "Store", "Store B", "West"}
+	names := []string{"Berlin", "Bremen", "City", "Count", "Details", "Dresden", "Erfurt", "Export", "Hamburg", "Kiel", "Köln", "Mainz", "North", "Note", "Region", "Sales", "South", "Span", "Store", "Store B", "West"}
 	check := func(lang string, want ...string) {
 		t.Helper()
 		want = append(want, names...)
@@ -730,19 +729,18 @@ func testServeSidebarLanguage(t *testing.T, layout string) {
 		checkText(ctx, t, "texts in "+lang, allTexts, strings.Join(want, "\n"))
 	}
 	en := []string{"Pages", "Filters", "No selection", "Search", "Count: less", "Count: more", "1 to 5", "Span minimum", "Span maximum",
-		"Reset all filters", "Count: 5", "Span: 1 to 5", "Start"}
+		"Reset all filters", "Reset", "empty", "cannot be changed here", "Count: 5", "Span: 1 to 5", "Start"}
 	de := []string{"Seiten", "Filter", "Keine Auswahl", "Suchen", "Count: weniger", "Count: mehr", "1 bis 5", "Span Minimum", "Span Maximum",
-		"Alle Filter zurücksetzen", "Count: 5", "Span: 1 bis 5", "Übersicht"}
+		"Alle Filter zurücksetzen", "Zurücksetzen", "leer", "hier nicht änderbar", "Count: 5", "Span: 1 bis 5", "Übersicht"}
 	if layout == "topbar" {
 		names = append(names, "Plain", "Form") // the title of a tab, that can be cut
-		en = append(en, "Übersicht", "1 chosen", "More", "City: Kiel", "Region: No selection", "Store: Store B", "Note: empty", "(cannot be changed here)", "Note: empty (cannot be changed here)")
-		de = append(de, "Start", "1 gewählt", "Mehr", "City: Kiel", "Region: Keine Auswahl", "Store: Store B", "Note: leer", "(hier nicht änderbar)", "Note: leer (hier nicht änderbar)")
+		en = append(en, "Übersicht", "1 chosen", "More", "City: Kiel", "Region: No selection", "Store: Store B", "Note: empty")
+		de = append(de, "Start", "1 gewählt", "Mehr", "City: Kiel", "Region: Keine Auswahl", "Store: Store B", "Note: leer")
 	} else {
-		names = append(names, "Note")
-		en = append(en, "Menu and filters", "Fold the sidebar", "Close", "Open the filters", "Open the filters, 3 active", "Open menu and filters", "empty", "cannot be changed here",
-			"Active filters", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5", "Reset")
-		de = append(de, "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen", "leer", "hier nicht änderbar",
-			"Aktive Filter", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen", "Zurücksetzen")
+		en = append(en, "Menu and filters", "Fold the sidebar", "Close", "Open the filters", "Open the filters, 3 active", "Open menu and filters",
+			"Active filters", "Remove City: Kiel", "Remove Count: 5", "Remove Span: 1 to 5")
+		de = append(de, "Menü und Filter", "Seitenleiste einklappen", "Schließen", "Filter öffnen", "Filter öffnen, 3 aktiv", "Menü und Filter öffnen",
+			"Aktive Filter", "City: Kiel entfernen", "Count: 5 entfernen", "Span: 1 bis 5 entfernen")
 	}
 	check("en", en...)
 	evalVoid(ctx, t, clickRouteJS("Übersicht"))

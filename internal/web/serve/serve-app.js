@@ -39,7 +39,7 @@ var stepsOfKey = {
   ArrowRight: 1, ArrowDown: 1, PageDown: 1, End: Infinity
 };
 // Where these keys and a swipe have their own work.
-var fields = '#side, bino-menu, bino-filters, input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="slider"]';
+var fields = '#side, bino-popup[open], bino-filters, input, textarea, select, [contenteditable], [role="menu"], [role="listbox"], [role="slider"]';
 
 // The address without a #place in the page.
 function addressURL() {
@@ -399,6 +399,9 @@ class BinoServeShell extends LitElement {
       border-radius: 14px;
       box-shadow: 0 8px 26px rgb(0 0 0 / 0.2);
       transform: translateX(-50%);
+    }
+    #content:has(~ #foot) #pager {
+      bottom: 14px; /* the footer keeps the distance to the edge of the screen */
     }
     #view {
       flex: 0 1000 auto; /* its texts go before a chip does */

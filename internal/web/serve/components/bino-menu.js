@@ -159,11 +159,19 @@ class BinoMenu extends LitElement {
       color: var(--bino-shell-text);
     }
     .tab[aria-current] {
+      max-width: min(320px, var(--room)); /* nothing else says which page is open */
       font-weight: 550; /* a bold one would move the others */
     }
     .tab span {
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .tab .title {
+      flex: 0 1 auto;
+    }
+    .tab .group-name {
+      flex: 0 100000 auto; /* it goes before the title does. With less the title loses a letter */
+      min-width: 2em;
     }
     .tab .icon {
       width: 14px;
@@ -228,7 +236,7 @@ class BinoMenu extends LitElement {
     return html`
       <ul class="tabs">
         ${this._tabGroups().map(group => html`<li>${group.title ? this._renderGroupTab(group) : this._renderLink(group.entries[0], true)}</li>`)}
-        <li>${this._renderPopup(this.texts.morePages, nothing, false, html`<span>${this.texts.morePages}</span>${icons.down}`, this._renderGroups(this._rest))}</li>
+        <li>${this._renderPopup(this.texts.morePages, nothing, false, false, html`<span>${this.texts.morePages}</span>${icons.down}`, this._renderGroups(this._rest))}</li>
       </ul>`;
   }
 
@@ -242,16 +250,18 @@ class BinoMenu extends LitElement {
   _renderGroupTab(group) {
     var current = group.entries.includes(this.current) && this.current;
     var text = current ? group.title + ': ' + current.title : group.title;
-    return this._renderPopup(group.title, text, !!current, html`
-      ${current ? html`<span>${group.title}:</span><span class="title">${current.title}</span>` : html`<span class="title">${group.title}</span>`}
-      ${current && this.loading ? html`<span class="spinner"></span>` : icons.down}`,
+    var loads = !!current && this.loading;
+    return this._renderPopup(group.title, text, !!current, loads, html`
+      ${current ? html`<span class="group-name">${group.title}:</span><span class="title">${current.title}</span>` : html`<span class="title">${group.title}</span>`}
+      ${loads ? html`<span class="spinner"></span>` : icons.down}`,
       html`<ul>${group.entries.map(entry => html`<li>${this._renderLink(entry)}</li>`)}</ul>`);
   }
 
-  _renderPopup(label, title, isCurrent, text, links) {
+  _renderPopup(label, title, isCurrent, loads, text, links) {
     return html`
       <bino-popup .label=${label}>
-        <button slot="button" type="button" class="tab" title=${title} aria-current=${isCurrent ? 'true' : nothing}>${text}</button>
+        <button slot="button" type="button" class="tab" title=${title}
+          aria-current=${isCurrent ? 'true' : nothing} aria-busy=${loads ? 'true' : nothing}>${text}</button>
         <div class="links" @click=${this._onLinkClick}>${links}</div>
       </bino-popup>`;
   }
@@ -294,6 +304,7 @@ class BinoMenu extends LitElement {
     var list = this.renderRoot.querySelector('.tabs');
     var tabs = Array.from(list.children);
     tabs.forEach(function(tab) { tab.hidden = false; });
+    list.style.setProperty('--room', list.clientWidth - tabs.at(-1).offsetWidth - tabGap + 'px');
     var widths = tabs.map(function(tab) { return Math.ceil(tab.getBoundingClientRect().width) + tabGap; });
     var more = tabs.pop();
     var room = list.clientWidth + tabGap - widths.pop();

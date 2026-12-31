@@ -54,9 +54,8 @@ class BinoPopup extends LitElement {
   constructor() {
     super();
     this.open = false;
-    this._place = this._place.bind(this);
+    this._follow = this._follow.bind(this);
     this._onPointerdown = this._onPointerdown.bind(this);
-    this._resize = new ResizeObserver(this._place);
     this.addEventListener('keydown', this._onKeydown);
     this.addEventListener('focusout', this._onFocusout);
   }
@@ -85,12 +84,9 @@ class BinoPopup extends LitElement {
   _setOpen(open) {
     if (this.open === open) return;
     this.open = open;
-    var change = open ? 'addEventListener' : 'removeEventListener';
-    window[change]('resize', this._place);
-    window[change]('scroll', this._place, true);
-    document[change]('pointerdown', this._onPointerdown, true);
-    if (open) this._resize.observe(this._button);
-    else this._resize.disconnect();
+    document[open ? 'addEventListener' : 'removeEventListener']('pointerdown', this._onPointerdown, true);
+    if (open) this._frame = requestAnimationFrame(this._follow);
+    else cancelAnimationFrame(this._frame);
     this.dispatchEvent(new CustomEvent('toggle'));
   }
 
@@ -119,6 +115,12 @@ class BinoPopup extends LitElement {
     var isTouch = window.matchMedia('(pointer: coarse)').matches;
     var content = this.querySelector(':scope > :not([slot])');
     ((!isTouch && firstControl(content.shadowRoot || content)) || this.renderRoot.getElementById('box')).focus();
+  }
+
+  // What stands before the button can move it at any time, and no event says so.
+  _follow() {
+    this._frame = requestAnimationFrame(this._follow);
+    this._place();
   }
 
   _place() {

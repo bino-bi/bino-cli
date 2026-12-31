@@ -76,8 +76,23 @@ class BinoMarkup extends LitElement {
       display: inline;
       margin-left: 6px;
     }
+    :host([line]) :is(ul, ol) {
+      display: flex;
+      flex-wrap: inherit;
+      gap: 4px 16px;
+      padding: 0;
+      list-style: none;
+    }
+    :host([line]) :is(ul, ol, blockquote) {
+      margin: 0;
+    }
+    :host([line]) img {
+      width: auto;
+      max-height: 24px;
+    }
     :host([line][place="header"]) {
       flex-wrap: nowrap;
+      max-height: 40px;
       font-size: 17px;
       white-space: nowrap;
       /* room for the focus ring */
@@ -90,6 +105,9 @@ class BinoMarkup extends LitElement {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    :host([line][place="header"]) img {
+      max-height: none;
     }
     :host([line]) .logo {
       flex-wrap: nowrap;
@@ -109,6 +127,7 @@ class BinoMarkup extends LitElement {
   }
 
   updated() {
+    if (this.line) this.renderRoot.querySelectorAll('br').forEach(function(br) { br.replaceWith('\u2002'); /* a wide space */ });
     // A name of two lines stays next to the logo, so it needs a box of its own.
     if (this.getAttribute('place') === 'header') this.renderRoot.querySelectorAll('p').forEach(function(line) {
       if (line.childNodes.length < 2 || !line.firstChild.matches?.('img, a:has(> img)')) return;

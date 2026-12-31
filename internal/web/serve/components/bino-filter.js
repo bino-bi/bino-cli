@@ -1,5 +1,6 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { live } from 'lit/directives/live.js';
+import { onceClicked } from '../click.js';
 import { icons } from '../icons.js';
 import { describe, hasSliders, itemsOf, labelOf, maxOf, namesOf, positions, valuesOf, withChanges } from '../filter-state.js';
 import { base } from './base.js';
@@ -22,6 +23,7 @@ class BinoFilter extends LitElement {
     param: { type: Object },
     // values and max: what the page uses. refused: the answer of the server to
     // them. missing: the page needs a value. fixed: the reader cannot change it.
+    // isSent: the values are in the address.
     state: { type: Object },
     epoch: { type: Number }, // a new one is a new page: what is typed goes away
     inRow: { type: Boolean, reflect: true, attribute: 'in-row' },
@@ -114,16 +116,34 @@ class BinoFilter extends LitElement {
       min-width: 270px;
       padding: 14px;
     }
-    :host([in-row]) .locked, :host([in-row]) .picker {
-      align-items: center;
+    :host([in-row]) .popup > .link {
+      align-self: start;
+    }
+    :host([in-row]) .picker {
       width: auto;
-      min-height: 36px;
       white-space: nowrap;
     }
-    :host([in-row]) :is(.locked, .picker) span {
-      max-width: 260px;
+    /* The label is cut before the value is. */
+    :host([in-row]) .picker > span {
+      display: flex;
+      max-width: 270px;
+    }
+    :host([in-row]) .picker span span, :host([in-row]) .picker b {
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    :host([in-row]) .picker b {
+      flex: none;
+      max-width: 170px;
+      margin-left: 0.3em;
+    }
+    :host([in-row]) .picker.fixed {
+      padding: 5px 2px;
+      border-color: transparent;
+    }
+    :host([in-row]) .picker.fixed b {
+      font-weight: 400;
+      color: inherit;
     }
     :host([in-row]) .picker:hover, :host([in-row]) .picker[aria-expanded="true"] {
       border-color: var(--bino-shell-focus);
@@ -339,7 +359,6 @@ class BinoFilter extends LitElement {
     var describedBy = [param.description ? id + '-desc' : '', param.optionsFailed ? id + '-options' : '', error ? id + '-error' : '']
       .filter(Boolean).join(' ') || nothing;
     var control = { id: id, label: labelOf(param), describedBy: describedBy, invalid: !!error };
-    if (this.inRow && state.fixed) return this._renderLockedInRow(control);
     var content = html`
       ${state.fixed ? this._renderLocked(control) : this._renderControl(control)}
       ${param.optionsFailed ? html`<p class="note error" id="${id}-options">${texts.optionsFailed}</p>` : ''}
@@ -352,11 +371,14 @@ class BinoFilter extends LitElement {
 
   // A button with the label and text. It opens a box with content.
   _renderPopup({ id, label, describedBy, invalid }, text, content) {
+    var { param, state, texts } = this;
+    var isRequired = param.required && !state.fixed;
     return html`
       <bino-popup .label=${label} @toggle=${(e) => { this._isOpen = e.target.open; }}>
-        <button slot="button" type="button" class="picker ${invalid || this.param.optionsFailed ? 'error' : ''}" id=${id} aria-describedby=${describedBy}
+        <button slot="button" type="button" class="picker ${state.fixed ? 'fixed' : ''} ${invalid || param.optionsFailed ? 'error' : ''}" id=${id} aria-describedby=${describedBy}
           title=${this.inRow ? label + ': ' + text : nothing}>
-          <span>${label}${this.param.required ? html`<i class="required" aria-hidden="true">*</i><i class="hidden-text"> (${this.texts.required})</i>` : ''}: <b>${text}</b></span>${icons.down}
+          ${state.fixed ? icons.lock : ''}<span><span>${label}</span>${isRequired ? html`<i class="required" aria-hidden="true">*</i><i class="hidden-text"> (${texts.required})</i>` : ''}: <b>${text}</b>${
+            state.fixed ? html`<i class="hidden-text"> (${texts.locked})</i>` : ''}</span>${icons.down}
         </button>
         <div class="popup">${content}</div>
       </bino-popup>`;
@@ -384,13 +406,6 @@ class BinoFilter extends LitElement {
     return html`
       ${this._renderLabel(control)}
       <p class="locked" id=${control.id}>${icons.lock}<span>${describe(param, state.values, state.max, texts)} (${texts.locked})</span></p>`;
-  }
-
-  _renderLockedInRow({ id, label }) {
-    var { param, state, texts } = this;
-    var text = label + ': ' + describe(param, state.values, state.max, texts);
-    var more = ' (' + texts.locked + ')' + (param.description ? ' ' + param.description : '');
-    return html`<p class="locked" id=${id} title=${text + more}>${icons.lock}<span>${text}<span class="hidden-text">${more}</span></span></p>`;
   }
 
   _renderControl(control) {
@@ -425,7 +440,7 @@ class BinoFilter extends LitElement {
       placeholder=${this.param.default ?? ''} min=${options.min ?? nothing} max=${options.max ?? nothing} step=${options.step ?? nothing}
       aria-required=${this.param.required && name === this.param.name ? 'true' : nothing} aria-invalid=${control.invalid ? 'true' : 'false'}
       aria-describedby=${control.describedBy} autocomplete="off"
-      @input=${this._onType} @change=${(e) => this._send(e.target, false)} @blur=${(e) => this._send(e.target, true)} @keydown=${this._onKeydown}>`;
+      @input=${this._onType} @change=${({ target }) => onceClicked(() => this._send(target, false))} @blur=${({ target }) => onceClicked(() => this._send(target, true))} @keydown=${this._onKeydown}>`;
   }
 
   // The arrow keys in the field do the same.
@@ -469,7 +484,9 @@ class BinoFilter extends LitElement {
         ${slider(control.id + '-max', param.name + '_max', to, texts.maximum, false)}
       </div>
       ${state.missing && !this._typed.size ? html`
-        <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}`;
+        <button type="button" class="link" @click=${this._onFullRange}>${texts.fullRange}</button>` : ''}
+      ${this.inRow && state.isSent && !param.required ? html`
+        <button type="button" class="link" @click=${this._onNoRange}>${texts.reset}</button>` : ''}`;
   }
 
   _renderSelect(control) {
@@ -593,6 +610,12 @@ class BinoFilter extends LitElement {
     this._onSlid();
   }
 
+  // The full range is a value too. In a sidebar the chip takes the range away.
+  _onNoRange() {
+    this.renderRoot.querySelector('.sliders input').focus(); // the button goes away
+    this._change(Object.fromEntries(namesOf(this.param).map(name => [name, null])), 0);
+  }
+
   _onSlid() {
     var changes = Object.fromEntries(Array.from(this._typed, ([name, value]) => [name, [value]]));
     this._typed.clear();
@@ -609,6 +632,7 @@ class BinoFilter extends LitElement {
       ...state,
       values: param.name in changes ? valuesOf(param, query) : state.values,
       max: param.name + '_max' in changes ? maxOf(param, query) : state.max,
+      isSent: !!query,
       refused: null
     };
     this.dispatchEvent(new CustomEvent('bino-change', { detail: { changes: changes, wait: wait }, bubbles: true, composed: true }));

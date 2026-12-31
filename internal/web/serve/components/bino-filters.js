@@ -60,6 +60,7 @@ class BinoFilters extends LitElement {
     return {
       values: valuesOf(param, this.query),
       max: maxOf(param, this.query),
+      isSent: !!pick(this.query, namesOf(param)),
       missing: isMissing(param, this.query),
       refused: isUnchanged && this.invalid.find(invalid => invalid.name === param.name)
     };

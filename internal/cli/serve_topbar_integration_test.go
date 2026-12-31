@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -137,24 +139,32 @@ func TestIntegration_ServeTopbarMenuInWindow(t *testing.T) {
 		waitTrue(ctx, t, openPopupJS+`.length === 1`)
 		time.Sleep(250 * time.Millisecond) // it grows
 	}
+	resize := func(ctx context.Context, width, height int64) {
+		t.Helper()
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, height)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	routes := serveManyRoutes(t)
 	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar"})
 	for _, height := range []int64{800, 400} {
 		ctx := openSidebar(t, routes+"/1", 1100)
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, height)); err != nil {
-			t.Fatal(err)
-		}
+		resize(ctx, 1100, height)
 		more := moreJS + `.querySelector('button')`
 		click(ctx, more)
 		waitTrue(ctx, t, inWindowJS+` && `+boxJS+`.right > 1000 && `+boxJS+`.left < `+more+`.getBoundingClientRect().left`)
 		if scrolls := evalJS[bool](ctx, t, `(list => list.scrollHeight > list.clientHeight)(`+moreJS+`.querySelector('.links'))`); scrolls != (height == 400) {
 			t.Errorf("height %d: the menu scrolls: %t", height, scrolls)
 		}
+		// In a wider window the button moves, and its menu with it.
+		for _, width := range []int64{1440, 1700} {
+			before := evalJS[float64](ctx, t, more+`.getBoundingClientRect().left`)
+			resize(ctx, width, height)
+			waitTrue(ctx, t, fmt.Sprintf(`(left => left > %f + 100 && Math.abs(`+boxJS+`.left - Math.min(left, innerWidth - 8 - `+boxJS+`.width)) < 1)(`+more+`.getBoundingClientRect().left)`, before))
+		}
 
 		ctx = openSidebar(t, srv.URL+"/start?REGION=North&REGION=South&CITY=Berlin&CITY=Bremen&NOTE=a+long+note+with+text", 1100)
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(1100, height)); err != nil {
-			t.Fatal(err)
-		}
+		resize(ctx, 1100, height)
 		for _, name := range []string{"REGION", "CITY", "STORE", "SPAN"} {
 			click(ctx, filterJS(name)+`.querySelector('.picker')`)
 			waitTrue(ctx, t, inWindowJS)
@@ -278,4 +288,178 @@ func TestIntegration_ServeTopbarFilters(t *testing.T) {
 
 	// The two rows are as high as the parts in them, and the header is one line.
 	checkText(ctx, t, "height", `[...`+serveShellJS+`.querySelectorAll('#routes, bino-filters, #routes bino-markup')].map(el => el.offsetHeight <= 54).join()`, "true,true,true")
+}
+
+// clickLeft is a click of the mouse near the left edge of an element.
+func clickLeft(ctx context.Context, t *testing.T, js string) {
+	t.Helper()
+	at := evalJS[[]float64](ctx, t, `(b => [b.left + 8, b.top + b.height / 2])(`+js+`.getBoundingClientRect())`)
+	if err := chromedp.Do(ctx, chromedp.MouseClickXY(at[0], at[1])); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A click takes the focus from a field, and the field sends its text. The row must
+// not move under the pointer before the click is done.
+func TestIntegration_ServeTopbarClickAfterTyping(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar"})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North", 1300)
+	button := func(name string) string { return filterJS(name) + `.querySelector('.picker')` }
+	typeNote := func(text string) {
+		t.Helper()
+		clickLeft(ctx, t, button("NOTE"))
+		waitTrue(ctx, t, deepActive+` === `+controlJS("NOTE"))
+		for _, key := range text {
+			pressKey(ctx, t, string(key))
+		}
+	}
+	typeNote("Quarter four")
+	clickLeft(ctx, t, filtersJS+`.shadowRoot.querySelector('.link')`)
+	waitTrue(ctx, t, `location.search === '' && `+loadedJS)
+	checkText(ctx, t, "after Reset", rowTextsJS, "Region: No selection, City: No selection, Store: Store B, Count: 3, Note: empty, Span: 0 to 9")
+
+	typeNote("Quarter four")
+	clickLeft(ctx, t, button("SPAN"))
+	waitSidebar(ctx, t, "/start?NOTE=Quarter+four")
+	waitTrue(ctx, t, button("SPAN")+`.ariaExpanded === 'true' && `+deepActive+` === `+controlJS("SPAN"))
+
+	// The menu of the right button can take its release. The next text is sent too.
+	typeNote("!")
+	at := evalJS[[]float64](ctx, t, `(b => [b.left + 8, b.top + 8])(document.querySelector('#r').getBoundingClientRect())`)
+	if _, err := chromedp.Call(ctx, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: input.DispatchMouseEventTypeMousePressed, X: at[0], Y: at[1], Button: input.MouseButtonRight, ClickCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitSidebar(ctx, t, "/start?NOTE=Quarter+four!")
+	evalVoid(ctx, t, button("NOTE")+`.click()`)
+	waitTrue(ctx, t, deepActive+` === `+controlJS("NOTE"))
+	pressKey(ctx, t, "?")
+	pressKey(ctx, t, kb.Tab)
+	waitSidebar(ctx, t, "/start?NOTE=Quarter+four!?")
+}
+
+// The tab of a group says which of its routes is open, also with a long name of
+// the group, and while that route loads.
+func TestIntegration_ServeTopbarGroupTab(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar", Header: "**A company with a long name**"})
+	srv.artefact.Spec.Routes["/detail"] = config.LiveRouteSpec{Title: "Regionen und Länder", Group: "Vertrieb und Marketing International, Archiv"}
+	srv.artefact.Spec.Routes["/zoom"] = config.LiveRouteSpec{Title: "Regionen nach Quartal", Group: "Details"}
+	for _, width := range []int64{1440, 1024} {
+		for path, title := range map[string]string{"/detail": "Regionen und Länder", "/zoom": "Regionen nach Quartal"} {
+			ctx := openSidebar(t, srv.URL+path, width)
+			tab := menuJS + `.querySelector('.tab[aria-current]')`
+			checkText(ctx, t, "title of "+path, `(title => {
+				const text = document.createRange(); // a part of a pixel less already cuts the last letter
+				text.selectNodeContents(title);
+				return title.textContent + (text.getBoundingClientRect().width > title.getBoundingClientRect().width ? ' is cut' : '');
+			})(`+tab+`.querySelector('.title'))`, title)
+			if !evalJS[bool](ctx, t, `(b => b.right <= innerWidth - 8 && b.width <= 320)(`+tab+`.getBoundingClientRect()) && `+tab+`.scrollWidth <= `+tab+`.clientWidth && `+tab+`.querySelector('span').clientWidth > 20`) {
+				t.Errorf("the tab of %s at %d px has no room for its texts", path, width)
+			}
+		}
+	}
+	ctx := openSidebar(t, srv.URL+"/start", 1440)
+	srv.set(func() { srv.hold = true })
+	evalVoid(ctx, t, clickRouteJS("Regionen nach Quartal"))
+	waitTrue(ctx, t, menuJS+`.querySelector('.tab[aria-busy=true]')?.textContent.includes('Quartal')`)
+}
+
+// A locked filter opens a menu too. It has all values and the messages.
+func TestIntegration_ServeTopbarLockedFilter(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar"})
+	srv.fixed = "CITY"
+	ctx := openSidebar(t, srv.URL+"/start?CITY=Berlin&CITY=Bremen&CITY=Dresden&CITY=Erfurt", 1300)
+	button := filterJS("CITY") + `.querySelector('.picker')`
+	checkText(ctx, t, "button", button+`.textContent.trim()`, "City: 4 (cannot be changed here)")
+	evalVoid(ctx, t, button+`.focus()`)
+	pressKey(ctx, t, kb.Enter)
+	waitTrue(ctx, t, openPopupJS+`.length === 1 && (`+deepActive+`).id === 'box'`)
+	checkText(ctx, t, "menu", filterJS("CITY")+`.querySelector('.popup').textContent.replace(/\s+/g, ' ').trim()`, "City Berlin, Bremen, Dresden, Erfurt (cannot be changed here)")
+	pressKey(ctx, t, kb.Escape)
+	waitTrue(ctx, t, openPopupJS+`.length === 0 && `+deepActive+` === `+button)
+
+	pages := serveSelectPages(t, "topbar")
+	defer pages.Close()
+	ctx = openSidebar(t, pages.URL+"/failed?REGION=XX", 1300)
+	evalVoid(ctx, t, filtersJS+`.fixed = {REGION: ['XX']}`)
+	waitTrue(ctx, t, `!!`+filterJS("REGION")+`.querySelector('svg')`)
+	checkText(ctx, t, "failed options", filterJS("REGION")+`.querySelector('.popup .error').textContent + ' ' + `+filterJS("REGION")+`.querySelector('.picker').getAttribute('aria-describedby')`,
+		"Options could not be loaded. param-REGION-options")
+}
+
+// A long label is cut, and not the value after it.
+func TestIntegration_ServeTopbarLongLabel(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar"})
+	const long = "Vertriebsregion laut Rahmenvertrag und Nachtrag"
+	items := &config.LiveQueryParamOptions{Items: []config.LiveQueryParamOptionItem{{Value: "Nord"}, {Value: long}}}
+	params := make([]config.LiveQueryParamSpec, 0, 3)
+	for _, name := range []string{"A", "B", "C"} {
+		params = append(params, config.LiveQueryParamSpec{Name: name, Label: long, Type: "select", Optional: name != "B", Options: items})
+	}
+	srv.artefact.Spec.Routes["/plain"] = config.LiveRouteSpec{Title: "Plain", QueryParams: params}
+	srv.fixed = "C"
+	ctx := openSidebar(t, srv.URL+"/plain?A=Nord&B=Nord&C=Nord", 1300)
+	for _, name := range []string{"A", "B", "C"} {
+		checkText(ctx, t, name, `(button => {
+			const value = button.querySelector('b'), box = value.getBoundingClientRect(), label = button.querySelector('span span');
+			return value.textContent + (value.scrollWidth > value.clientWidth || box.right > button.getBoundingClientRect().right - 20 ? ' is cut' : '')
+				+ (label.scrollWidth > label.clientWidth && label.clientWidth > 80 ? ', the label is cut' : '') + (button.offsetWidth > 330 ? ', too wide' : '');
+		})(`+filterJS(name)+`.querySelector('.picker'))`, "Nord, the label is cut")
+	}
+	// A long value has a limit too.
+	evalVoid(ctx, t, filterJS("A")+`.querySelector('.picker').click()`)
+	evalVoid(ctx, t, pickJS("A", long))
+	waitTrue(ctx, t, `(button => button.querySelector('b').textContent === '`+long+`' && button.offsetWidth <= 330)(`+filterJS("A")+`.querySelector('.picker'))`)
+}
+
+// A range with sliders has a button that takes it away, the sliders cannot do that.
+func TestIntegration_ServeTopbarRemoveRange(t *testing.T) {
+	srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar"})
+	ctx := openSidebar(t, srv.URL+"/start?REGION=North&SPAN=0&SPAN_max=9", 1300)
+	const reset = `.querySelector('.popup .link')`
+	evalVoid(ctx, t, filterJS("SPAN")+`.querySelector('.picker').click()`)
+	waitTrue(ctx, t, deepActive+` === `+controlJS("SPAN"))
+	checkText(ctx, t, "button", filterJS("SPAN")+reset+`.textContent`, "Reset")
+	evalVoid(ctx, t, filterJS("SPAN")+reset+`.focus()`)
+	pressKey(ctx, t, kb.Enter)
+	waitSidebar(ctx, t, "/start?REGION=North")
+	waitTrue(ctx, t, `!`+filterJS("SPAN")+reset+` && `+deepActive+` === `+controlJS("SPAN"))
+	pressKey(ctx, t, kb.ArrowRight)
+	waitSidebar(ctx, t, "/start?REGION=North&SPAN=1&SPAN_max=9")
+	waitTrue(ctx, t, `!!`+filterJS("SPAN")+reset)
+}
+
+// The header is one line and the footer a thin one, whatever the author writes.
+func TestIntegration_ServeTopbarOneLine(t *testing.T) {
+	const logo = "<img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='120'/%3E\" alt=\"\">"
+	for _, header := range []string{"**Company**  \nReport 2026  \nSales", logo + " **Company**<br><small>Report</small>", "- One\n- Two\n- Three", "1. One\n2. Two", "# Company\n\n> Report\n\nSales"} {
+		srv := startSidebarServer(t, config.ShellSpec{Layout: "topbar", Header: header, Footer: logo + "\n\nQuestions?<br>Controlling\n\n- One\n- Two"})
+		ctx := openSidebar(t, srv.URL+"/start", 1300)
+		checkText(ctx, t, header, `['#routes', '#foot'].map(id => `+serveShellJS+`.querySelector(id).offsetHeight).map((height, i) => height > [54, 45][i] ? height : 'ok').join(' ')`, "ok ok")
+		checkText(ctx, t, "lines of "+header, `(root => {
+			const range = document.createRange(), tops = new Set();
+			const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, node => node.data.trim() && !node.parentNode.closest('style') ? 1 : 2);
+			while (walk.nextNode()) {
+				range.selectNodeContents(walk.currentNode);
+				for (const box of range.getClientRects()) if (box.width) tops.add(Math.round((box.top + box.bottom) / 20));
+			}
+			return String(tops.size);
+		})(`+serveShellJS+`.querySelector('bino-markup[place=header]').shadowRoot)`, "1")
+	}
+}
+
+// On a device with a bar over the edge of the screen the footer keeps the distance
+// to it, and the pager only the one to the footer.
+func TestIntegration_ServeTopbarPagerAboveFooter(t *testing.T) {
+	address, use := servePages(t, config.ShellSpec{Layout: "topbar", View: "paged", Footer: "Questions?"})
+	const place = `(shell => [...['#foot', '#pager'].map(id => shell.querySelector(id)?.getBoundingClientRect())])(` + serveShellJS + `)`
+	for footer, want := range map[string]string{"Questions?": "14", "": "34"} {
+		use("dash", config.ShellSpec{Layout: "topbar", View: "paged", Footer: footer})
+		ctx := openPages(t, address+"/a", 1300)
+		bottom := int64(20)
+		if _, err := chromedp.Call(ctx, emulation.SetSafeAreaInsetsOverride, emulation.SetSafeAreaInsetsOverrideParams{Insets: &emulation.SafeAreaInsets{Bottom: &bottom}}); err != nil {
+			t.Fatal(err)
+		}
+		waitTrue(ctx, t, `!!`+place+`[1]`)
+		checkText(ctx, t, "room below the pager, with the footer '"+footer+"'", `(([foot, pager]) => String((foot ? foot.top : innerHeight) - pager.bottom))(`+place+`)`, want)
+	}
 }
