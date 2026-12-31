@@ -1404,6 +1404,14 @@ class BinoServeShell extends LitElement {
   }
 
   _onPopState() {
+    // Back while a click still loads takes the click back. An entry of an older
+    // script has no number, and with the address in view the report only comes again.
+    var load = this._load;
+    if (load && !load.isBack && load.url !== this._shownURL && history.state !== null && history.state < this._shownEntry) {
+      this._giveUp();
+      history.go(this._shownEntry - history.state);
+      return;
+    }
     if (this._shownURL !== addressURL()) {
       this._loadContent(addressURL(), false);
       return;
