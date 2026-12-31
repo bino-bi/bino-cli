@@ -8,12 +8,14 @@ var gap = 8;
  * bino-popup: a button that opens a box next to it, for the element with
  * slot="button" and the one after it. The box is below the button, or above it
  * when there is more room, and always inside the window. toggle is sent when it
- * opens or closes.
+ * opens or closes. dock: the button is in the dock at the bottom of the window.
  */
 class BinoPopup extends LitElement {
   static properties = {
     open: { type: Boolean, reflect: true },
     label: { type: String },
+    dock: { type: Boolean, reflect: true },
+    messageEnd: { type: Function }, // says where the messages at the top of the window end, a box above the button stays below them
   };
 
   static styles = [base, css`
@@ -31,6 +33,11 @@ class BinoPopup extends LitElement {
       background: var(--bino-shell-background);
       box-shadow: 0 12px 34px rgb(0 0 0 / 0.22);
       animation: grow 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    :host([dock]) #box {
+      width: 330px;
+      border-radius: 16px;
+      box-shadow: 0 14px 40px rgb(0 0 0 / 0.4);
     }
     #box:focus-visible {
       outline: none; /* the box itself has the focus only when it opens */
@@ -130,17 +137,19 @@ class BinoPopup extends LitElement {
       return;
     }
     var box = this.renderRoot.getElementById('box');
-    var below = window.innerHeight - button.bottom - 2 * gap;
-    var above = button.top - 2 * gap;
+    var toButton = this.dock ? 17 : gap; // 10 from the edge of the dock
+    var below = window.innerHeight - button.bottom - toButton - gap;
+    var above = button.top - toButton - gap;
+    if (this.messageEnd) above = Math.max(above - this.messageEnd(), Math.min(above, 130)); // a low window has no room for both
     var isBelow = below >= Math.min(300, above);
     box.style.minWidth = button.width + 'px';
     box.style.maxWidth = window.innerWidth - 2 * gap + 'px';
     var left = Math.max(gap, Math.min(button.left, window.innerWidth - box.offsetWidth - gap));
     Object.assign(box.style, {
       left: left + 'px',
-      maxHeight: Math.min(isBelow ? below : above, 480) + 'px',
-      top: isBelow ? button.bottom + gap + 'px' : 'auto',
-      bottom: isBelow ? 'auto' : window.innerHeight - button.top + gap + 'px',
+      maxHeight: Math.min(isBelow ? below : above, this.dock ? Infinity : 480) + 'px',
+      top: isBelow ? button.bottom + toButton + 'px' : 'auto',
+      bottom: isBelow ? 'auto' : window.innerHeight - button.top + toButton + 'px',
       transformOrigin: button.left + button.width / 2 - left + 'px ' + (isBelow ? '0' : '100%') // it grows out of the button
     });
   }

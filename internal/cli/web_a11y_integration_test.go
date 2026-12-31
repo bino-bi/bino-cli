@@ -194,12 +194,15 @@ func testServeFiltersServerMissing(t *testing.T, layout string) {
 	checkParamError(ctx, t, "server missing after typing and a re-render", false)
 }
 
-// openRowMenu opens the filter, which is behind a button in topbar.
+// openRowMenu opens the filter, which is behind a button in topbar and in stage.
 func openRowMenu(ctx context.Context, t *testing.T, layout, name string) {
 	t.Helper()
 	if layout == "topbar" {
 		evalVoid(ctx, t, filterJS(name)+`.querySelector('.picker').click()`)
 		waitTrue(ctx, t, deepActive+` === `+controlJS(name))
+	} else if layout == "stage" {
+		openDock(ctx, t, dockFiltersJS)
+		evalVoid(ctx, t, controlJS(name)+`.focus()`)
 	}
 }
 
@@ -228,6 +231,7 @@ func checkParamError(ctx context.Context, t *testing.T, step string, invalid boo
 // What is folded away, in the closed sheet or in a closed menu cannot get the focus.
 func TestIntegration_ServeClosedPartsNotFocusable(t *testing.T) {
 	sheet, menu := serveShellJS+`.querySelector('#open-sheet')`, filterJS("s")+`.querySelector('.picker')`
+	dock := dockMenuJS + `.querySelector('button')`
 	for _, tt := range []struct {
 		layout               string
 		width                int64
@@ -235,6 +239,8 @@ func TestIntegration_ServeClosedPartsNotFocusable(t *testing.T) {
 	}{
 		{"sidebar", 700, "#side", sheet, serveShellJS + `.querySelector('#side').inert`},
 		{"topbar", 700, "#side", sheet, serveShellJS + `.querySelector('#side').inert`},
+		{"stage", 700, "#side", sheet, serveShellJS + `.querySelector('#side').inert`},
+		{"stage", 1200, ".menu", dock, dock + `.ariaExpanded === 'false'`},
 		{"sidebar", 1200, "bino-filters", serveShellJS + `.querySelector('#fold')`, filtersJS + `.offsetHeight === 0`},
 		{"topbar", 1200, "bino-popup > .popup, bino-popup > .links", menu, menu + `.ariaExpanded === 'false'`},
 	} {

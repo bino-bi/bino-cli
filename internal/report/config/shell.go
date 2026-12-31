@@ -12,8 +12,8 @@ import (
 
 // ShellSpec configures what `bino serve` shows around the report.
 type ShellSpec struct {
-	Layout     string     `json:"layout,omitempty"`     // sidebar (default) or topbar
-	View       string     `json:"view,omitempty"`       // fluent (default) or paged
+	Layout     string     `json:"layout,omitempty"`     // sidebar (default), topbar or stage
+	View       string     `json:"view,omitempty"`       // fluent or paged, the default is paged only in stage
 	ViewSwitch *bool      `json:"viewSwitch,omitempty"` // the reader may change the view, default true
 	Theme      ShellTheme `json:"theme,omitzero"`
 	Header     string     `json:"header,omitempty"` // Markdown
@@ -26,6 +26,18 @@ type ShellTheme struct {
 	Background string `json:"background,omitempty"`
 	Text       string `json:"text,omitempty"`
 	Canvas     string `json:"canvas,omitempty"` // behind the report pages
+}
+
+// WithDefaults fills the layout and what depends on it.
+func (s ShellSpec) WithDefaults() ShellSpec {
+	s.Layout = cmp.Or(s.Layout, "sidebar")
+	view := "fluent"
+	if s.Layout == "stage" {
+		view = "paged"
+		s.Theme.Canvas = cmp.Or(s.Theme.Canvas, "#22292d")
+	}
+	s.View = cmp.Or(s.View, view)
+	return s
 }
 
 // WithDefaults fills the colors that the manifest does not set.

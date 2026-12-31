@@ -182,7 +182,7 @@ See [LiveReportArtefact reference](/reference/live-report-artefact#parameter-typ
 
 ## Menu and filters
 
-From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer, and with [`layout: topbar`](/reference/live-report-artefact/#layouts) the menu and the filters are above the report instead.
+From Bino v0.139.0, every Live Artefact has a sidebar on the left with a header, the menu, the filters and a footer. Above the report is a bar with the title of the route and the active filters. The manifest needs no change for it. [`spec.shell`](/reference/live-report-artefact/#specshell) sets the colors, the header and the footer, and with [`layout: topbar`](/reference/live-report-artefact/#layouts) the menu and the filters are above the report instead. With [`layout: stage`](/reference/live-report-artefact/#layouts) they are in a dock below one large page, for meetings and screen sharing.
 
 A button folds the sidebar to a narrow bar with the first letters of each route. The browser remembers this. On a screen below 1024 pixels there is only the bar at the top. Its button opens the menu and the filters over the report.
 
@@ -195,13 +195,13 @@ There is no **Apply**. The report changes on its own:
 
 While a required filter has no value, the parameter form stays.
 
-A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". With `layout: topbar` the value of each filter stands on its button, and more than two values are a number, like "Region: 3". **Reset** sets all filters back to their defaults. With `layout: topbar` the menu of a range with two sliders also has a **Reset** for this filter alone. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
+A filter that differs from its default stands in the bar, with a button that takes it away. More than three values of one filter stand there as their number, like "Region: 4 chosen". With `layout: topbar` the value of each filter stands on its button, and more than two values are a number, like "Region: 3". **Reset** sets all filters back to their defaults. With `layout: stage` all filters are in one menu, and its button has the number of the active ones. With these two layouts a range with two sliders also has a **Reset** for this filter alone. When the reader goes to another route, the filters that this route has too [come along](/reference/live-report-artefact/#navigation), also one that changes while the route loads. When the options of a filter could not be loaded, the filter says so and keeps its value.
 
 The texts are in German when the shown route is in German, and in English for all others. At an unknown address the route `/` sets the language.
 
 ### One page at a time
 
-For a report with more than one page, the bar has a switch, from Bino v0.139.0. **Fluent** shows all pages below each other. **Pages** shows one page that fits the window, and a pager below it with the number of the page. The browser remembers the choice for each Live Artefact. [`spec.shell.view`](/reference/live-report-artefact/#specshell) sets the view that a report starts with, and `viewSwitch: false` takes the switch away.
+For a report with more than one page, the bar has a switch, with `layout: stage` it is in the dock, from Bino v0.139.0. **Fluent** shows all pages below each other. **Pages** shows one page that fits the window, and a pager below it with the number of the page. The browser remembers the choice for each Live Artefact. [`spec.shell.view`](/reference/live-report-artefact/#specshell) sets the view that a report starts with. Without it that is **Fluent**, and with `layout: stage` **Pages**. `viewSwitch: false` takes the switch away.
 
 To turn a page, use one of these:
 

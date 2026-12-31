@@ -1,4 +1,4 @@
-import { forgetEngineState, whenDrawn, whenQuiet } from './quiet.js';
+import { forgetEngineState, hasPlugin, whenDrawn, whenQuiet } from './quiet.js';
 
 /** The #place of a page in the address. The first page has none. */
 export function hashOf(at) {
@@ -16,10 +16,17 @@ export function hashOf(at) {
  *
  * serve.css knows these classes: bino-paged on the report, bino-current on the
  * page in view, and bino-waits on a page that is not drawn yet. A page with
- * bino-waits is never printed.
+ * bino-waits is never printed. fit-scale.js looks for bino-grows, on a page that
+ * can get larger than its own size, and for bino-drawn, on one that the engine does
+ * not touch any more.
+ *
+ * canGrow: the layout has large pages. A page with a tree or with a component of a
+ * plugin does not grow and is drawn as in the other layouts: nobody knows which
+ * step of a tree that fits itself is the last one, or when a plugin draws, and a
+ * picture of pixels gets blurred.
  */
 export class ReportPages {
-  constructor(report, onDrawn) {
+  constructor(report, onDrawn, canGrow) {
     this.report = report;
     this.paged = false;
     this.at = 0; // the page in view, only in the paged view
@@ -27,6 +34,7 @@ export class ReportPages {
     this._contents = new Map(); // of the pages that are empty
     this._isMarked = false;
     this._onDrawn = onDrawn;
+    this._pages.forEach(function(page) { page.classList.toggle('bino-grows', canGrow && !page.querySelector('bn-tree') && !hasPlugin(page)); });
     forgetEngineState();
   }
 
@@ -62,7 +70,7 @@ export class ReportPages {
   }
 
   setPaged(paged) {
-    this.paged = paged && this.count > 1;
+    this.paged = paged;
     if (this.paged && !this._isMarked) {
       this._isMarked = true;
       this._pages.forEach((page) => {
@@ -86,11 +94,24 @@ export class ReportPages {
     this._fill(this._pages[at]);
   }
 
+  /** The engine draws all pages again, drawRest waits for that. They stay in a print. */
+  drawAgain() {
+    this._pages.forEach(function(page) { page.classList.remove('bino-drawn'); });
+  }
+
+  /** Waits for the page in view when it can grow, until stop or drawRest. */
+  drawCurrent() {
+    this.stop();
+    if (!grows(this._pages[this.at])) return;
+    this._stop = new AbortController();
+    return this._waitFor(this._pages[this.at], this._stop.signal);
+  }
+
   /** Draws what is not drawn yet: the page in view, then the ones next to it. */
   async drawRest() {
     this.stop();
     var stop = this._stop = new AbortController();
-    var rest = this._pages.filter(isWaiting);
+    var rest = this._isMarked ? this._pages.filter(function(page) { return !page.classList.contains('bino-drawn'); }) : [];
     while (rest.length && !stop.signal.aborted) {
       var page = rest.reduce((a, b) => this._distance(b) < this._distance(a) ? b : a);
       rest.splice(rest.indexOf(page), 1);
@@ -105,11 +126,13 @@ export class ReportPages {
     this._stop?.abort();
   }
 
-  async _waitFor(page, signal) {
-    await whenDrawn(page, signal);
+  async _waitFor(page, signal, isLater) {
+    var isDrawn = await whenDrawn(page, signal, grows(page), isLater) || !grows(page);
     if (signal.aborted) return;
     page.classList.remove('bino-waits');
+    page.classList.toggle('bino-drawn', isDrawn);
     this._onDrawn();
+    if (!isDrawn) this._waitFor(page, signal, true);
   }
 
   // The next page comes before the one before.
@@ -129,6 +152,10 @@ export class ReportPages {
 
 function isWaiting(page) {
   return page.classList.contains('bino-waits');
+}
+
+function grows(page) {
+  return page.classList.contains('bino-grows');
 }
 
 function nameOf(hash) {

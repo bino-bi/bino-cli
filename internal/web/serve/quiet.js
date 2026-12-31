@@ -26,21 +26,31 @@ export function whenQuiet(report, signal) {
  * is no end after 2 s while something loads. After a change of its size the
  * engine waits 80 ms before it draws a chart again, so 60 ms are too short here.
  * An element of a plugin that is still empty gets 10 s, it can be empty on purpose.
+ *
+ * It resolves to true when nothing moves any more, and to false when it gave up.
+ * isStrict: the time in which the browser is busy, with another page for example, does
+ * not count, because the engine cannot draw in it.
+ * isLater: there is no hurry, so look less often.
  */
-export function whenDrawn(page, signal) {
+export function whenDrawn(page, signal, isStrict, isLater) {
   return new Promise(function(resolve) {
     var look = observe(page);
     var loadedAt = 0;
+    var lookedAt = 0;
+    var rest = 0;
 
     function next() {
       var { quiet, time, loads, hasEmpty } = look();
       if (loads || (hasEmpty && time < 10000) || engineAsks(page.parentElement)) loadedAt = time;
       var calm = time - loadedAt;
-      if (signal.aborted || (page.offsetWidth > 0 && (Math.min(quiet, calm) >= 120 || calm >= 2000))) {
-        resolve();
+      rest = quiet && calm ? rest + Math.min(time - lookedAt, isStrict ? 40 : Infinity) : 0;
+      lookedAt = time;
+      var isDrawn = rest >= 120;
+      if (signal.aborted || (page.offsetWidth > 0 && (isDrawn || calm >= 2000))) {
+        resolve(isDrawn);
       } else {
         // The engine draws nothing in a background tab, and there are no frames in it.
-        setTimeout(function() { requestAnimationFrame(next); }, time < 2000 ? 0 : 250);
+        setTimeout(function() { requestAnimationFrame(next); }, time < 2000 && !isLater ? 0 : 250);
       }
     }
     next();
@@ -101,6 +111,11 @@ function measure(root) {
   walk(root);
   if (root.shadowRoot) walk(root.shadowRoot);
   return { geometry: geometry, loads: loads, hasEmpty: hasEmpty };
+}
+
+/** If a page has a component of a plugin. */
+export function hasPlugin(page) {
+  return Array.from(page.querySelectorAll('*')).some(isPlugin);
 }
 
 function isPlugin(el) {

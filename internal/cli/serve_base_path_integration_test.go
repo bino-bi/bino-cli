@@ -37,9 +37,14 @@ func startServeCommand(t *testing.T, workdir string) string {
 	address, stopped := make(chan string, 1), make(chan struct{})
 	go func() {
 		defer close(stopped)
+		var url string
 		for lines := bufio.NewScanner(out); lines.Scan(); {
 			log.WriteString(lines.Text() + "\n")
-			if _, url, ok := strings.Cut(lines.Text(), "Serving at "); ok {
+			if _, after, ok := strings.Cut(lines.Text(), "Serving at "); ok {
+				url = after
+			}
+			// The last line. A test can start a second command only when this one has written it.
+			if strings.Contains(lines.Text(), "Press Ctrl+C to stop") {
 				address <- url
 			}
 		}

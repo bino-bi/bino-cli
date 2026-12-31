@@ -1801,15 +1801,14 @@
       "properties": {
         "layout": {
           "type": "string",
-          "enum": ["sidebar", "topbar"],
+          "enum": ["sidebar", "topbar", "stage"],
           "default": "sidebar",
-          "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left. 'topbar' has the menu as tabs and the filters as buttons above the report, which gets the full width."
+          "description": "Where the menu and the filters stand. 'sidebar' has them in a column on the left. 'topbar' has the menu as tabs and the filters as buttons above the report, which gets the full width. 'stage' is for meetings and screen sharing: one large page on a dark area, and everything else in a bar at the bottom."
         },
         "view": {
           "type": "string",
           "enum": ["fluent", "paged"],
-          "default": "fluent",
-          "description": "How a report with more than one page starts. 'fluent' has all pages below each other, 'paged' has one page at a time and buttons to turn it."
+          "description": "How a report with more than one page starts. 'fluent' has all pages below each other, 'paged' has one page at a time and buttons to turn it. The default depends on the layout: 'paged' in 'stage', 'fluent' in the others."
         },
         "viewSwitch": {
           "type": "boolean",
@@ -1822,11 +1821,11 @@
         },
         "header": {
           "type": "string",
-          "description": "Markdown above the menu, or left of it in 'topbar', for example a logo with ![Logo](asset:logo) and a company name. If omitted, spec.title is shown."
+          "description": "Markdown above the menu, or left of it in 'topbar', or at the top of the page menu in 'stage', for example a logo with ![Logo](asset:logo) and a company name. If omitted, spec.title is shown."
         },
         "footer": {
           "type": "string",
-          "description": "Markdown below the filters, or below the report in 'topbar', for example a contact link."
+          "description": "Markdown below the filters, or below the report in 'topbar', or at the end of the page menu in 'stage', for example a contact link."
         }
       },
       "additionalProperties": false
@@ -1856,8 +1855,7 @@
         "canvas": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$",
-          "default": "#eef2f3",
-          "description": "Color behind the report pages, as #rrggbb."
+          "description": "Color behind the report pages, as #rrggbb. The default is #22292d in the layout 'stage' and #eef2f3 in the others."
         }
       },
       "additionalProperties": false

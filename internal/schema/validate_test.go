@@ -1411,6 +1411,7 @@ func TestValidate_LiveReportArtefactShell(t *testing.T) {
 		"{layout: sidebar, header: '**A**', footer: 'B'}":                                         true,
 		"{theme: {accent: '#0B727e', background: '#ffffff', text: '#11161a', canvas: '#eef2f3'}}": true,
 		"{layout: topbar}":           true,
+		"{layout: stage}":            true,
 		"{layout: top}":              false,
 		"{theme: {accent: teal}}":    false,
 		"{theme: {accent: '#fff'}}":  false,

@@ -116,6 +116,9 @@ func TestThemeStyle(t *testing.T) {
 		{"one color", config.ShellTheme{Accent: "#1f3a2f"}, []string{"accent: #1f3a2f", "background: #ffffff", "text: #11161a", "canvas: #eef2f3", "on-accent: #ffffff", "focus: #1f3a2f", "scheme: light"}},
 		{"dark", config.ShellTheme{Accent: "#ecc152", Background: "#1f3a2f", Text: "#f5f2e4"}, []string{"on-accent: #11161a", "focus: #ecc152", "scheme: dark"}},
 		{"accent that does not show on the background", config.ShellTheme{Accent: "#ffe783"}, []string{"on-accent: #11161a", "focus: #11161a", "scheme: light"}},
+		{"accent that shows on the canvas", config.ShellTheme{Accent: "#0b727e"}, []string{"on-canvas: #0b727e"}},
+		{"accent that does not show on a dark canvas", config.ShellTheme{Accent: "#0b727e", Canvas: "#22292d"}, []string{"on-canvas: #ffffff"}},
+		{"accent that does not show on a light canvas", config.ShellTheme{Accent: "#ffe783"}, []string{"on-canvas: #11161a"}},
 	} {
 		got := themeStyle(tt.theme)
 		for _, want := range tt.want {
@@ -160,6 +163,11 @@ func TestBuildHTML_Shell(t *testing.T) {
 		`"view":"fluent","viewSwitch":true`:  {Layout: "topbar", View: "fluent"},
 		`"view":"paged","viewSwitch":true`:   {View: "paged"},
 		`"view":"fluent","viewSwitch":false`: {ViewSwitch: new(false)},
+		`"layout":"stage",`:                  {Layout: "stage"},
+		`"view":"paged","viewSwitch":false`:  {Layout: "stage", ViewSwitch: new(false)},
+		`"view":"fluent"`:                    {Layout: "stage", View: "fluent"},
+		"--bino-shell-canvas: #22292d;":      {Layout: "stage"},
+		"--bino-shell-canvas: #f3f5f6;":      {Layout: "stage", Theme: config.ShellTheme{Canvas: "#f3f5f6"}},
 	} {
 		live := config.LiveArtefact{
 			Document: config.Document{Name: "sales"},

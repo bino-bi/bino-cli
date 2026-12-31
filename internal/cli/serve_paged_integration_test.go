@@ -242,13 +242,15 @@ func testServePagedKeys(t *testing.T, layout string) {
 	for _, tt := range []struct{ name, focus string }{
 		{"text field of the report", `document.querySelector('bn-layout-page input')`},
 		{"text field of a filter", controlJS("NOTE")},
-		{"menu", menuJS + map[string]string{"sidebar": `.querySelector('a')`, "topbar": `.querySelector('bino-popup a')`}[layout]},
+		{"menu", menuJS + map[string]string{"sidebar": `.querySelector('a')`, "topbar": `.querySelector('bino-popup a')`, "stage": `.querySelector('a')`}[layout]},
 	} {
 		if tt.name == "text field of a filter" {
 			openRowMenu(ctx, t, layout, "NOTE")
 		} else if tt.name == "menu" && layout == "topbar" {
 			evalVoid(ctx, t, menuJS+`.querySelector('bino-popup button').click()`)
 			waitTrue(ctx, t, deepActive+` === `+tt.focus)
+		} else if tt.name == "menu" && layout == "stage" {
+			openDock(ctx, t, dockMenuJS)
 		}
 		evalVoid(ctx, t, tt.focus+`.focus()`)
 		if !evalJS[bool](ctx, t, deepActive+` === `+tt.focus) {
@@ -283,6 +285,13 @@ func testServePagedKeys(t *testing.T, layout string) {
 			at("a key on "+tab, 2+i)
 		}
 	}
+	if layout == "stage" {
+		for i, menu := range []string{dockMenuJS, dockFiltersJS} {
+			evalVoid(ctx, t, menu+`.close(); `+menu+`.querySelector('button').focus()`)
+			pressKey(ctx, t, []string{kb.ArrowLeft, kb.ArrowRight}[i])
+			at("a key on a button of the dock", 2+i)
+		}
+	}
 
 	// A key that is held down makes one entry in the history.
 	before := evalJS[int](ctx, t, `history.length`)
@@ -303,27 +312,32 @@ func testServePagedSwitch(t *testing.T, layout string) {
 	yes, no := true, false
 	address, use := servePages(t, config.ShellSpec{Layout: layout})
 	ctx := openPages(t, address+"/a", 1300)
-	const fluent, paged = "/a, A 1 + A 2 + A 3 + A 4, no pager, ", "/a, A 1, Page 1 of 4, "
-	waitPages(ctx, t, "default", fluent+"fluent")
-	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=paged]').click()`)
-	waitPages(ctx, t, "choice", paged+"paged")
+	const paged = "/a, A 1, Page 1 of 4, "
+	sees := map[string]string{"fluent": "/a, A 1 + A 2 + A 3 + A 4, no pager, ", "paged": paged}
+	first, other := "fluent", "paged"
+	if layout == "stage" {
+		first, other = other, first
+	}
+	waitPages(ctx, t, "default", sees[first]+first)
+	evalVoid(ctx, t, viewSwitchJS+`.querySelector('[value=`+other+`]').click()`)
+	waitPages(ctx, t, "choice", sees[other]+other)
 	for _, tt := range []struct {
 		what, name string
 		shell      config.ShellSpec
 		want       string
 	}{
-		{"the next visit", "dash", config.ShellSpec{Layout: layout}, paged + "paged"},
-		{"another view in the manifest", "dash", config.ShellSpec{Layout: layout, View: "fluent", ViewSwitch: &yes}, paged + "paged"},
-		{"another Live Artefact", "other", config.ShellSpec{Layout: layout}, fluent + "fluent"},
-		{"no switch", "dash", config.ShellSpec{Layout: layout, ViewSwitch: &no}, fluent + "no switch"},
-		{"no switch, paged", "other", config.ShellSpec{Layout: layout, View: "paged", ViewSwitch: &no}, paged + "no switch"},
+		{"the next visit", "dash", config.ShellSpec{Layout: layout}, sees[other] + other},
+		{"another view in the manifest", "dash", config.ShellSpec{Layout: layout, View: first, ViewSwitch: &yes}, sees[other] + other},
+		{"another Live Artefact", "other", config.ShellSpec{Layout: layout}, sees[first] + first},
+		{"no switch", "dash", config.ShellSpec{Layout: layout, ViewSwitch: &no}, sees[first] + "no switch"},
+		{"no switch, other view", "other", config.ShellSpec{Layout: layout, View: other, ViewSwitch: &no}, sees[other] + "no switch"},
 	} {
 		use(tt.name, tt.shell)
 		reopen(ctx, t, address+"/a")
 		waitPages(ctx, t, tt.what, tt.want)
 	}
 
-	use("dash", config.ShellSpec{Layout: layout, View: "paged"})
+	use("new", config.ShellSpec{Layout: layout, View: "paged"})
 	reopen(ctx, t, address+"/one")
 	waitPages(ctx, t, "one page", "/one, One 1, no pager, no switch")
 	evalVoid(ctx, t, clickRouteJS("A"))
@@ -383,18 +397,19 @@ func TestIntegration_ServePagedScreenReader(t *testing.T) {
 }
 
 // A page of any format is in view as a whole and does not stand below the pager.
-// It gets no larger than it is.
+// It gets no larger than it is, and in stage up to 1.7 times as large.
 func TestIntegration_ServePagedFormats(t *testing.T) { eachLayout(t, testServePagedFormats) }
 
 func testServePagedFormats(t *testing.T, layout string) {
-	const placeJS = `(() => {
+	placeJS := `(() => {
+		const largest = ` + serveShellJS + `.querySelector('#dock') ? 1.7 : 1;
 		const page = document.querySelector('.bino-current'), box = page.getBoundingClientRect(), outlet = ` + serveOutletJS + `, area = outlet.getBoundingClientRect();
 		const pager = ` + serveShellJS + `.querySelector('bino-pager').getBoundingClientRect(), scale = box.width / page.offsetWidth;
 		const foot = ` + serveShellJS + `.querySelector('#foot');
 		const free = {left: box.left - area.left, right: area.right - box.right, top: box.top - area.top, bottom: pager.top - box.bottom};
-		const isFull = Math.min(free.left, free.top) < 33 || scale > 0.99;
+		const isFull = Math.min(free.left, free.top) < 33 || scale > largest - 0.01;
 		return [Object.values(free).every(n => n >= 8) ? '' : 'no space ' + JSON.stringify(free), Math.abs(free.left - free.right) < 1 ? '' : 'not in the middle',
-			isFull ? '' : 'too small', scale <= 1.001 ? '' : 'too large', foot?.offsetHeight && foot.getBoundingClientRect().top < pager.bottom ? 'pager on the footer' : '',
+			isFull ? '' : 'too small', scale <= largest + 0.001 ? '' : 'too large', foot?.offsetHeight && foot.getBoundingClientRect().top < pager.bottom ? 'pager on the footer' : '',
 			outlet.scrollHeight > outlet.clientHeight || outlet.scrollWidth > outlet.clientWidth ? 'scrolls' : ''].filter(Boolean).join(', ');
 	})()`
 	address, _ := servePages(t, config.ShellSpec{Layout: layout, View: "paged", Footer: "Questions?"})
@@ -456,6 +471,8 @@ func testServePagedLowWindow(t *testing.T, layout string) {
 		}
 		for number := 1; number <= 4; number++ {
 			waitTrue(ctx, t, fmt.Sprintf(`%s === 'Page %d of 4'`, pagerJS+`.querySelector('p').textContent`, number))
+			// In stage the report loads again when the window gets wide, and a page has its place when it is drawn.
+			waitTrue(ctx, t, `(shell => shell.narrow === innerWidth < 1024 && !shell._load && !document.querySelector('.bino-current.bino-draws'))(document.querySelector('bino-serve-shell'))`)
 			for deadline := time.Now().Add(2 * time.Second); evalJS[string](ctx, t, placeJS) != tt.want && time.Now().Before(deadline); {
 				time.Sleep(20 * time.Millisecond)
 			}
