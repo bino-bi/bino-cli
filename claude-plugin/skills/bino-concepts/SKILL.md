@@ -115,10 +115,13 @@ Docs: https://cli.bino.bi/concepts/constraints-and-scoped-names/
 
 ## Live Artefacts
 
+All of this is from Bino v0.139.0 on. An older `bino` refuses the fields `spec.shell`, `group` and
+`multiple`, and the project does not load.
+
 `bino serve` puts a menu and filters around the report of a `LiveReportArtefact`. The menu has the
 routes in the order of the manifest, and `group` on a route is a heading in it. Each entry of a route's
-`queryParams` is a filter, and it applies at once, there is no Apply button. From Bino v0.139.0,
-`spec.shell` sets the look, all fields are optional:
+`queryParams` is a filter, and it applies at once, there is no Apply button. `spec.shell` sets the look,
+all fields are optional:
 
 - `layout`: `sidebar` (default), `topbar`, or `stage` for meetings (one large page and a dock).
 - `view`: `fluent` (all pages below each other) or `paged` (one page at a time, default with `stage`).
