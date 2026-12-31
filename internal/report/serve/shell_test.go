@@ -151,10 +151,13 @@ func TestThemeStyle_ErrorColor(t *testing.T) {
 	}
 }
 
-// The page data has the view and the switch also when the manifest does not.
-func TestBuildHTML_View(t *testing.T) {
+// The page data has the layout, the view and the switch also when the manifest
+// does not.
+func TestBuildHTML_Shell(t *testing.T) {
 	for want, shell := range map[string]config.ShellSpec{
-		`"view":"fluent","viewSwitch":true`:  {},
+		`"layout":"sidebar",`:                {},
+		`"layout":"topbar",`:                 {Layout: "topbar"},
+		`"view":"fluent","viewSwitch":true`:  {Layout: "topbar", View: "fluent"},
 		`"view":"paged","viewSwitch":true`:   {View: "paged"},
 		`"view":"fluent","viewSwitch":false`: {ViewSwitch: new(false)},
 	} {

@@ -216,6 +216,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 	// the older version. So a field keeps its name and type, and new data gets a
 	// new name.
 	type shellConfig struct {
+		Layout     string `json:"layout"`
 		Title      string `json:"title"`
 		Header     string `json:"header,omitempty"`
 		Footer     string `json:"footer,omitempty"`
@@ -243,6 +244,7 @@ func buildScript(liveArtefact config.LiveArtefact, currentPath string, routeSpec
 		Routes: routesJSON,
 		Menu:   buildMenu(liveArtefact),
 		Shell: shellConfig{
+			Layout:     cmp.Or(shell.Layout, "sidebar"),
 			Title:      liveArtefact.Spec.Title,
 			Header:     liveArtefact.HeaderHTML,
 			Footer:     liveArtefact.FooterHTML,

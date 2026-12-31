@@ -12,7 +12,7 @@ import (
 
 // ShellSpec configures what `bino serve` shows around the report.
 type ShellSpec struct {
-	Layout     string     `json:"layout,omitempty"`     // sidebar is the default and the only one
+	Layout     string     `json:"layout,omitempty"`     // sidebar (default) or topbar
 	View       string     `json:"view,omitempty"`       // fluent (default) or paged
 	ViewSwitch *bool      `json:"viewSwitch,omitempty"` // the reader may change the view, default true
 	Theme      ShellTheme `json:"theme,omitzero"`
