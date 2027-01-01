@@ -133,6 +133,14 @@ func TestReadTables(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name: "macros with named arguments",
+			spec: query(`SELECT * FROM bino_cum(src := 'actuals_csv', source := 'ac1', reset := 'year', grain := 'month')
+				JOIN bino_rolling(source := 'pl1', span := '12 months', grain := 'month', SRC => 'plan_csv') USING ("date")
+				JOIN bino_shift(src := 'prior_csv', source := 'ac1', shift := '1 year', grain := 'month') USING ("date")`),
+			want:   []string{"actuals_csv", "plan_csv", "prior_csv"},
+			wantOK: true,
+		},
+		{
 			name:   "running total macro over a cte",
 			spec:   query(`WITH a AS (SELECT * FROM sales_csv) SELECT * FROM bino_cum('a', 'ac1', 'year', 'month')`),
 			want:   []string{"sales_csv"},
