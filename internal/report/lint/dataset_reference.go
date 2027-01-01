@@ -35,6 +35,14 @@ type boundName struct {
 	key, path, name string
 }
 
+// withoutData says per spec key what the page lacks without the dataset.
+var withoutData = map[string]string{
+	"dataset":    "the component shows no data",
+	"sumDataset": "the total row has no values",
+	"totals":     "the totals have no values",
+	"panels":     "the panel shows no data",
+}
+
 // datasetReferenceUndefined reports a dataset name that stands for no DataSet
 // and no DataSource. The component would say "No data". Constraints do not
 // count: a DataSet that exists for another artefact only is not a typo. The
@@ -131,7 +139,7 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 		}
 		if !r.defined(b.name) {
 			what, hint := r.describe(b.name)
-			report(b.path, b.name, fmt.Sprintf("%s is not defined, so the component shows no data%s", what, hint))
+			report(b.path, b.name, fmt.Sprintf("%s is not defined, so %s%s", what, withoutData[b.key], hint))
 		}
 	}
 	if c.ref == "" {
