@@ -92,6 +92,17 @@ Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets 
 name (no table functions, no file access); profile_data(name) gives row count, column
 statistics, top values and the gaps of date columns.
 
+SQL functions in a DataSet query: bino_cum(src, source, reset, grain) is a running total such
+as a year to date, bino_rolling(src, source, span, grain) a rolling sum such as 12 months. Do not
+write these with a window function by hand: it counts rows, so a missing row gives a wrong number.
+src is the name of a DataSource or CTE in quotes, with the columns date and source (a slot like
+ac1). All other columns say which rows belong together, so aggregate to one row per period first:
+  WITH m AS (SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1
+             FROM sales GROUP BY ALL)
+  SELECT * EXCLUDE (cum) REPLACE (cum AS ac1) FROM bino_cum('m', 'ac1', 'year', 'month')
+bino_num(text) reads a German number, bino_month(text) a month name. A DataSet fills a previous
+period (pp1) with derive, without SQL. A German CSV file gets locale: de.
+
 Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
 learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
 validation are your guardrails.
