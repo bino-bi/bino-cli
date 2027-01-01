@@ -280,7 +280,7 @@ WHERE _bino_back IS NOT NULL`, name, runningMacroCTEs(RollingMacroName), Rolling
 // numMacroSQL is the definition of bino_num(t): a text in German notation as a
 // DOUBLE, such as '1.234,56', '1.234,56-' or '(1.234,56)'. Every other text is
 // NULL, also '12.5' and '0.123', where the dot cannot be a thousands separator,
-// and a text with two signs. A value that is a number already stays as it is:
+// a text with two signs, and one with a line break. A value that is a number already stays as it is:
 // as a text, 1.234 would read as 1234.
 //
 // The minus is left out of a zero, because -0.0 is a DOUBLE of its own.
@@ -288,7 +288,7 @@ func numMacroSQL() string {
 	const digits = `([1-9]\d{0,2}(\.\d{3})+|\d+)(,\d+)?`
 	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(t) AS (CASE
   WHEN regexp_matches(typeof(t), '^(DECIMAL|DOUBLE|FLOAT|[A-Z]*INT)') THEN TRY_CAST(t::VARCHAR AS DOUBLE)
-  WHEN regexp_full_match(trim(t::VARCHAR), '[-+]?\s*%[2]s|%[2]s\s*-|\(\s*%[2]s\s*\)')
+  WHEN regexp_full_match(trim(t::VARCHAR), '[-+]? *%[2]s|%[2]s *-|\( *%[2]s *\)')
     THEN CASE WHEN regexp_matches(t::VARCHAR, '[-(].*[1-9]|[1-9].*-') THEN -1 ELSE 1 END
       * TRY_CAST(replace(regexp_replace(t::VARCHAR, '[^0-9,]', '', 'g'), ',', '.') AS DOUBLE)
 END)`, NumMacroName, digits)

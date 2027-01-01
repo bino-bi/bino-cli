@@ -55,6 +55,14 @@ func TestBinoNum(t *testing.T) {
 		"-":               nil,
 		"k.A.":            nil,
 		"5\n6":            nil,
+		"-\n5":            nil,
+		"-\r\n5":          nil,
+		"(\n5)":           nil,
+		"(5\n)":           nil,
+		"5\n-":            nil,
+		"\n5":             nil,
+		"5\n":             nil,
+		"-\t5":            nil,
 		"1.234,56\x00abc": nil,
 	}
 	for in, want := range tests {
