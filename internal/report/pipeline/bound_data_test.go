@@ -193,6 +193,27 @@ func TestBuild_BrokenSource(t *testing.T) {
 	}
 }
 
+// An inline DataSource has a generated name, which a message does not show. A
+// warning goes to the fact sheet, so it has no reason: that can hold a secret.
+func TestBuild_BrokenInlineSource(t *testing.T) {
+	dir := t.TempDir()
+	docs := []config.Document{
+		boundDoc(t, dir, "DataSource", "_inline_datasource_1", `{"type": "csv", "path": "missing.csv"}`),
+		boundDoc(t, dir, "LayoutPage", "p", `{"children": [{"kind": "Table", "spec": {"dataset": "$_inline_datasource_1"}}]}`),
+	}
+	art := config.Artifact{Document: usesDoc("ReportArtefact", "r", `{}`)}
+	b := &Builder{Workdir: dir, EngineVersion: "v1.0.0"}
+	if _, err := b.RenderArtefactHTML(context.Background(), docs, art); err == nil || !strings.Contains(err.Error(), ": the inline DataSource cannot be read: ") {
+		t.Errorf("error = %v", err)
+	}
+	var got []string
+	b.ContinueOnQueryError = true
+	b.DataChecks.OnFinding = func(f lint.Finding) { got = append(got, f.Message) }
+	if _, err := b.RenderArtefactHTML(context.Background(), docs, art); err != nil || len(got) != 1 || got[0] != "the inline DataSource cannot be read" {
+		t.Errorf("findings = %q, error = %v", got, err)
+	}
+}
+
 // viewPlugin has the DataSource kind View, and it draws every other kind.
 type viewPlugin struct{ sqlPlugin }
 

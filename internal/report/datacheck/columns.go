@@ -117,15 +117,24 @@ func (c *checker) bindingNames(bindings []string) string {
 	names := make([]string, len(bindings))
 	for i, b := range bindings {
 		if name, ok := strings.CutPrefix(c.canonical(b), "$"); ok {
-			names[i] = fmt.Sprintf("DataSource %q", name)
+			names[i] = dataName("DataSource", name)
 		} else {
-			names[i] = fmt.Sprintf("DataSet %q", name)
+			names[i] = dataName("DataSet", name)
 		}
 	}
 	if len(names) == 1 {
 		return names[0]
 	}
 	return "none of " + strings.Join(names, ", ")
+}
+
+// dataName is how a message calls a DataSet or a DataSource. An inline one has
+// a generated name, which nobody wrote.
+func dataName(kind, name string) string {
+	if strings.HasPrefix(name, "_inline_") {
+		return "the inline " + kind
+	}
+	return fmt.Sprintf("%s %q", kind, name)
 }
 
 // caseHint names a column that differs only in case: the engine reads the

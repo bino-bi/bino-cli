@@ -166,7 +166,7 @@ func SourceErrorFinding(doc config.Document, err error) lint.Finding {
 	if sp, ok := s.json(&doc)["spec"].(map[string]any); ok && sp["path"] != nil {
 		path = "spec.path"
 	}
-	return s.finding(&doc, lint.RuleSourceUnreadable, "error", path, fmt.Sprintf("DataSource %q cannot be read: %s", doc.Name, oneLine(err.Error())))
+	return s.finding(&doc, lint.RuleSourceUnreadable, "error", path, fmt.Sprintf("%s cannot be read: %s", dataName("DataSource", doc.Name), oneLine(err.Error())))
 }
 
 // csvFinding places a CSV issue on the spec option it concerns, or on the
