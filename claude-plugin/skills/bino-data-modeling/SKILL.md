@@ -65,7 +65,7 @@ prior-year column and do not hand-write a self-join; declare the slot on the Dat
 
 ```yaml
 spec:
-  query: SELECT region, regionIndex, ac1, date FROM sales # no pp column here
+  query: SELECT region AS category, regionIndex AS categoryIndex, ac1, date FROM sales # no pp column here
   dependencies:
     - sales
   derive:
@@ -77,12 +77,18 @@ bino matches rows of the same identity (every column except `date` and the scena
 earlier and fills the slot; rows without a prior period get NULL. Record it in the DATA PLAN's
 `datasets[].derived` as "derived, not supplied" with its `shift` and `grain`. If the source already
 carries the column, keep it in the query and declare the same shape under `assert:` so the build
-checks it. The caption follows the shift: a year shift is captioned `PY`, anything else `PP`.
+checks it. The caption follows the shift: a year shift keeps `PY` for `pp1` and `PY2` for
+`pp2`, anything else is captioned `PP`.
 
 One trap: the index twins (`categoryIndex`, `rowGroupIndex`, …) are part of the identity, so compute
 them from a stable attribute, never as a per-period rank. An identity that exists only in the prior
 period is kept: `derive` adds its row with an empty actual and the slot filled, so the drop stays
 visible.
+
+Filter the years in the component, not in the DataSet: the rows of the first year stay in the DataSet,
+because the second year needs them. Give every Table and chart on it a
+`filter: "date >= '2024-01-01'"`. Without it a Table adds the actuals of both years and compares them
+with one prior year.
 
 ## Honest failure - unmet[] over fabrication
 
