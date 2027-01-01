@@ -456,9 +456,25 @@ func (c *checker) checkCSVFiles(ctx context.Context) {
 	}
 }
 
+// canonical returns the spelling that c.columns has for a binding. The engine
+// finds a DataSet also as "$name", and a loaded DataSource also as "name".
+func (c *checker) canonical(binding string) string {
+	name, _ := strings.CutPrefix(binding, "$")
+	isSet := c.src.doc("DataSet", name) != nil
+	isSource := c.src.doc("DataSource", name) != nil || c.columns["$"+name] != nil
+	switch {
+	case isSet && !isSource:
+		return name
+	case isSource && !isSet:
+		return "$" + name
+	}
+	return binding
+}
+
 // bindingColumns returns the columns of a component's dataset binding;
 // ok is false when they are unknown (not probed, failed, or no such name).
 func (c *checker) bindingColumns(ctx context.Context, binding string) (columnSet, bool) {
+	binding = c.canonical(binding)
 	if set, ok := c.columns[binding]; ok {
 		return set, set != nil
 	}

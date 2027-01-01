@@ -65,14 +65,22 @@ func (c DataChecks) checkScenarios(ctx context.Context, d drawnData, docs []conf
 		return
 	}
 	columns := map[string][]string{}
+	// A component can name both with and without the "$".
+	bound := func(name string) bool { return d.bound[name] || d.bound["$"+name] }
 	for _, r := range d.results {
-		if d.bound[r.Name] {
+		if bound(r.Name) {
 			columns[r.Name] = rowColumns(r.Data, true)
 		}
 	}
 	for _, r := range d.sources {
-		if d.bound["$"+r.Name] {
+		if bound(r.Name) {
 			columns["$"+r.Name] = rowColumns(r.Data, false)
+		}
+	}
+	for _, r := range d.results {
+		if columns["$"+r.Name] != nil { // which of the two the engine shows is not known
+			delete(columns, r.Name)
+			delete(columns, "$"+r.Name)
 		}
 	}
 	for _, f := range datacheck.ScenarioColumns(ctx, docs, columns, constraintCtx, c.KindProvider, more) {

@@ -102,20 +102,20 @@ func (c *checker) checkRead(ctx context.Context, r read, locate func() (doc *con
 	if rule == lint.RuleScenarioColumn && token != "" && token != r.column {
 		what = fmt.Sprintf("variance %s needs column %q", token, r.column)
 	}
-	msg := fmt.Sprintf("%s, which %s does not have", what, bindingNames(r.bindings))
+	msg := fmt.Sprintf("%s, which %s does not have", what, c.bindingNames(r.bindings))
 	if hint := caseHint(r.column, sets); hint != "" {
 		msg += "; " + hint
 	}
 	c.findings = append(c.findings, c.src.finding(doc, rule, "error", path, msg))
 }
 
-func bindingNames(bindings []string) string {
+func (c *checker) bindingNames(bindings []string) string {
 	names := make([]string, len(bindings))
 	for i, b := range bindings {
-		if name, ok := strings.CutPrefix(b, "$"); ok {
+		if name, ok := strings.CutPrefix(c.canonical(b), "$"); ok {
 			names[i] = fmt.Sprintf("DataSource %q", name)
 		} else {
-			names[i] = fmt.Sprintf("DataSet %q", b)
+			names[i] = fmt.Sprintf("DataSet %q", name)
 		}
 	}
 	if len(names) == 1 {

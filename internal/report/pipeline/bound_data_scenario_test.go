@@ -66,6 +66,8 @@ spec:
 		{"derived", page("p", child("{kind: Table, spec: {dataset: derived, scenarios: [ac1, pp1]}}")), "", nil},
 		{"rows of a source differ", page("p", child("{kind: Table, spec: {dataset: $src, scenarios: [ac1, pp1]}}")), "", nil},
 		{"missing in a source", page("p", child("{kind: Table, spec: {dataset: $src, scenarios: [ac1, pl1]}}")), "", []string{`42: scenarios reads column "pl1", which DataSource "src" does not have`}},
+		{"a DataSet with the sign of a source", page("p", child("{kind: Table, spec: {dataset: $sales, scenarios: [ac1, pl1]}}")), "", []string{`42: scenarios reads column "pl1", which DataSet "sales" does not have`}},
+		{"a source without its sign", page("p", child("{kind: Table, spec: {dataset: $src}}")+"\n    - {kind: Table, spec: {dataset: src, scenarios: [pl1]}}"), "", []string{`43: scenarios reads column "pl1", which DataSource "src" does not have`}},
 		{"a card that is not drawn has the name of the page", page("card", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1]}}")), "", nil},
 		{"a page has the name of a card", page("card", child("{kind: Table, spec: {dataset: sales, scenarios: [pl1]}}")), "", []string{`42: scenarios reads column "pl1", which DataSet "sales" does not have`}},
 		{"a page draws the card of its name", page("card", child("{kind: LayoutCard, ref: card}")), "", []string{`34: scenarios reads column "pp8", which DataSet "sales" does not have`}},
@@ -120,6 +122,19 @@ spec:
 				t.Errorf("the check ran %d queries", queries-without)
 			}
 		})
+	}
+}
+
+// Both are in the page under one name, and the engine shows one of them.
+func TestBuild_ScenarioColumns_SourceAndDataSetOfOneName(t *testing.T) {
+	docs := []config.Document{
+		usesDoc("DataSource", "x", `{"type": "inline", "content": [{"category": "a", "ac1": 1}]}`),
+		usesDoc("DataSet", "x", `{"query": "SELECT category, 1 AS fc1 FROM x"}`),
+		usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "spec": {"dataset": "$x", "scenarios": ["ac1"]}}, {"kind": "Table", "spec": {"dataset": "x", "scenarios": ["ac1"]}}]}`),
+	}
+	b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{OnFinding: func(f lint.Finding) { t.Errorf("finding = %+v", f) }}}
+	if _, err := b.RenderArtefactHTML(context.Background(), docs, config.Artifact{Document: usesDoc("ReportArtefact", "r", `{}`)}); err != nil {
+		t.Fatal(err)
 	}
 }
 
