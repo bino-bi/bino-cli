@@ -12,7 +12,8 @@ Add a data source to the current bino report. Source: **$ARGUMENTS**
      open end) that starts at the header row. Never both. Blank rows are left out, but a note or a
      total below the table is read as a row: end the `range` above it.
    - **CSV**: `columns` maps names to types and does not rename. A file without a header row needs
-     `header: false` and `columnNames` in the order of the file, next to `columns` or alone.
+     `header: false` and `columnNames` in the order of the file, next to `columns` or alone. Names and
+     types together always need `header`, also when it is `true`.
    - **Credentialed sources** (any database / S3 / WebDAV / `connection` block): this is a hard human
      gate. Write only the `*FromEnv` skeleton - **never an inline secret** - and ask the human to set
      the env vars. Don't introspect a live connection on their behalf without confirmation.

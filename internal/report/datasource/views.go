@@ -717,9 +717,17 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 }
 
 // checkCSVColumns refuses types without names for a file declared to have no
-// header row: spec.columns is a map, so it does not know the order.
+// header row: spec.columns is a map, so it does not know the order. Types with
+// names need a declared header: DuckDB takes the first row of a file with only
+// text for a header, and one of numbers for data.
 func checkCSVColumns(spec sourceSpec) error {
-	if len(spec.Columns) > 0 && len(spec.ColumnNames) == 0 && spec.Header != nil && !*spec.Header {
+	if len(spec.Columns) == 0 {
+		return nil
+	}
+	if len(spec.ColumnNames) > 0 && spec.Header == nil {
+		return errors.New("columnNames with columns needs header: write header: false when the file has no header row, or header: true when columnNames replaces the names in its header row")
+	}
+	if len(spec.ColumnNames) == 0 && spec.Header != nil && !*spec.Header {
 		return errors.New("header: false with columns needs columnNames: columnNames has the names in the order of the file, columns has their types")
 	}
 	return nil

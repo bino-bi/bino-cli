@@ -80,8 +80,21 @@ func TestCSVColumns(t *testing.T) {
 		{
 			name: "new names for a header, types by the new names",
 			csv:  "Filiale;Plan;Ist\nA;10;20\n",
-			spec: `"columnNames": ["store", "pl1", "ac1"], "columns": {"ac1": "VARCHAR"}`,
+			spec: `"header": true, "columnNames": ["store", "pl1", "ac1"], "columns": {"ac1": "VARCHAR"}`,
 			want: `[{"ac1":"20","pl1":10,"store":"A"}]`,
+		},
+		{
+			name: "no header, only text",
+			csv:  "A;x\nB;y\n",
+			spec: `"header": false, "columnNames": ["store", "code"], "columns": {"code": "VARCHAR"}`,
+			want: `[{"code":"x","store":"A"},{"code":"y","store":"B"}]`,
+		},
+		{
+			// DuckDB would take the first row for a header and drop it.
+			name:    "only text, names and types, header not declared",
+			csv:     "A;x\nB;y\n",
+			spec:    `"columnNames": ["store", "code"], "columns": {"code": "VARCHAR"}`,
+			wantErr: []string{"columnNames with columns needs header", "header: false", "header: true"},
 		},
 		{
 			name:    "unknown column name",

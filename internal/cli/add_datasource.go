@@ -738,7 +738,8 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 		if data.CSVDelimiter != "" && data.CSVDelimiter != "," {
 			spec.Delimiter = data.CSVDelimiter
 		}
-		if data.CSVHeader != nil && !*data.CSVHeader {
+		// Names and types together need the header setting, also when it is true.
+		if data.CSVHeader != nil && (!*data.CSVHeader || len(data.Columns) > 0 && len(data.CSVColumnNames) > 0) {
 			spec.Header = data.CSVHeader
 		}
 		if data.CSVSkipRows > 0 {

@@ -68,6 +68,7 @@ func TestInspectCSVColumnTypes(t *testing.T) {
 		{"types in another order than the file", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"id": "BIGINT", "name": "VARCHAR"}}, ""},
 		{"name that the file does not have", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"amount": "DOUBLE"}}, "amount"},
 		{"types without names or header", "Ada,1\nNik,2\n", CSVOptions{Header: &no, Columns: map[string]string{"id": "BIGINT"}}, "columnNames"},
+		{"names and types without header", "Ada,x\nNik,y\n", CSVOptions{ColumnNames: []string{"name", "code"}, Columns: map[string]string{"code": "VARCHAR"}}, "header: false"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

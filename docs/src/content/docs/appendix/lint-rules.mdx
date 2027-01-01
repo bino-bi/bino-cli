@@ -1451,7 +1451,7 @@ The file of a local `csv` DataSource does not match its declared options. `bino 
 - the first row is a header that is read as data: every column is `VARCHAR`, but the values below the first row are numbers or dates.
 - a header value also occurs as data in its column: the first row may be data, not a header.
 - the file uses another delimiter than `delimiter`.
-- `columns` names a column that the file does not have, or it is set with `header: false` and without `columnNames`.
+- `columns` names a column that the file does not have, or it is set with `header: false` and without `columnNames`, or with `columnNames` and without `header`.
 - a date column has values that `dateFormat` does not parse. The message shows such a value and the format DuckDB detects.
 
 The finding is on the option it concerns, or on `path`. URLs, globs and directories are not checked.

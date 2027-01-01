@@ -29,7 +29,9 @@ spec:
 	}{
 		{"csv types", `{type: csv, path: a.csv, columns: {a: INTEGER}}`, ""},
 		{"csv names and types", `{type: csv, path: a.csv, header: false, columnNames: [a], columns: {a: INTEGER}}`, ""},
-		{"csv new names for a header", `{type: csv, path: a.csv, columnNames: [a], columns: {a: INTEGER}}`, ""},
+		{"csv names and types without header", `{type: csv, path: a.csv, columnNames: [a], columns: {a: INTEGER}}`, "header"},
+		{"csv names only", `{type: csv, path: a.csv, columnNames: [a]}`, ""},
+		{"csv new names for a header", `{type: csv, path: a.csv, header: true, columnNames: [a], columns: {a: INTEGER}}`, ""},
 		{"csv types without names or header", `{type: csv, path: a.csv, header: false, columns: {a: INTEGER}}`, "columnNames"},
 		{"excel range", `{type: excel, path: a.xlsx, range: "A4:D7"}`, ""},
 		{"excel range with an open end", `{type: excel, path: a.xlsx, range: "B4:AC", header: false}`, ""},

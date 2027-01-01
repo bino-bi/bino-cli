@@ -75,6 +75,21 @@ func TestBuildDataSourceDocumentWizardFields(t *testing.T) {
 		}
 	})
 
+	t.Run("CSV with new names for the header row keeps header: true", func(t *testing.T) {
+		header := true
+		data := DataSourceManifestData{
+			Name:           "c",
+			Type:           DataSourceTypeCSV,
+			Path:           "data/c.csv",
+			CSVHeader:      &header,
+			Columns:        map[string]string{"name": "VARCHAR"},
+			CSVColumnNames: []string{"id", "name"},
+		}
+		if got := validateDoc(t, buildDataSourceDocument(data)); !strings.Contains(got, "header: true") {
+			t.Errorf("expected header in output:\n%s", got)
+		}
+	})
+
 	t.Run("Excel with reader options validates", func(t *testing.T) {
 		header := false
 		base := DataSourceManifestData{Name: "book", Type: DataSourceTypeExcel, Path: "data/book.xlsx"}

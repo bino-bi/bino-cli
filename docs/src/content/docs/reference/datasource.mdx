@@ -79,7 +79,7 @@ Any option that is set switches bino from `read_csv_auto` to `read_csv` with exp
 | Field              | Type     | DuckDB parameter    | Description                                                                            |
 | ------------------ | -------- | ------------------- | -------------------------------------------------------------------------------------- |
 | `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                               |
-| `header`           | boolean  | `header`            | Whether the first row defines column names. When omitted, DuckDB detects it.           |
+| `header`           | boolean  | `header`            | Whether the first row has the names. [Detected](#when-to-set-header) if omitted.       |
 | `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                                           |
 | `thousands`        | string   | `thousands`         | Thousands separator in numeric values (for example `"."`).                             |
 | `decimalSeparator` | string   | `decimal_separator` | Decimal point character (for example `","`).                                           |
@@ -88,6 +88,18 @@ Any option that is set switches bino from `read_csv_auto` to `read_csv` with exp
 | `columnNames`      | string[] | `names`             | Column names in the order of the file. They replace the names of a header row.         |
 
 `columns` finds a column by its name, so the order in the map does not matter and the file can have more columns. A name that the file does not have is an error. `columns` does not rename a column. Use `columnNames` for that, or an alias in the DataSet query.
+
+### When to set header
+
+Without `header`, DuckDB detects from the data whether the first row is a header. It can be wrong:
+
+- In a file with only text columns and no header row, it takes the first row for a header. The row is then missing in the data. Set `header: false`.
+- It takes a header row of numbers, for example `2024;2025`, for data. Set `header: true`.
+
+With `columns` the setting does not come from detection:
+
+- `columns` alone: the first row is the header, because the names must come from there.
+- `columns` with `columnNames`: `header` is required. Write `header: false` when the file has no header row, or `header: true` when `columnNames` replaces the names in the header row.
 
 ### European number format
 
@@ -125,7 +137,7 @@ spec:
     reading: "DECIMAL(8,3)"
 ```
 
-A file without a header row has no names to find. `columnNames` gives them in the order of the file, and `columns` then sets the types by these names. `header: false` with `columns` alone is an error.
+A file without a header row has no names to find. `columnNames` gives them in the order of the file, and `columns` then sets the types by these names. `header: false` with `columns` alone is an error, and so are `columnNames` and `columns` without `header`.
 
 ### Custom column names
 
@@ -652,7 +664,7 @@ All document kinds share these metadata fields.
 | `spec.sample.size`         | integer or string          | yes         | -                                                                     | Number of rows (integer ≥ 1) or percentage (`"10%"`) to sample. Required inside the object form.                                                                                                     | `size: 10000`                         |
 | `spec.sample.method`       | string                     | no          | DuckDB default (`system` for percentages, `reservoir` for row counts) | Sampling method. Values: `bernoulli`, `reservoir`, `system`.                                                                                                                                         | `method: reservoir`                   |
 | `spec.delimiter`           | string                     | no          | auto                                                                  | CSV field delimiter (max 4 chars).                                                                                                                                                                   | `delimiter: ";"`                      |
-| `spec.header`              | boolean                    | no          | auto                                                                  | Whether the first row defines column names (`csv` and `excel`).                                                                                                                                      | `header: false`                       |
+| `spec.header`              | boolean                    | conditional | auto                                                                  | Whether the first row defines column names (`csv` and `excel`). `true` for a `csv` with `columns` alone. Required for a `csv` with `columns` and `columnNames`.                                      | `header: false`                       |
 | `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines (`csv`) or sheet rows (`excel`) to skip before the header row (minimum `0`).                                                                                                         | `skipRows: 2`                         |
 | `spec.thousands`           | string                     | no          | -                                                                     | Thousands separator in numeric values (max 1 char).                                                                                                                                                  | `thousands: "."`                      |
 | `spec.decimalSeparator`    | string                     | no          | -                                                                     | Decimal point character (max 1 char).                                                                                                                                                                | `decimalSeparator: ","`               |

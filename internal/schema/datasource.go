@@ -69,7 +69,8 @@ type DataSourceSpec struct {
 	Delimiter string `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`
 
 	// Header indicates whether the CSV file or Excel sheet has a header row.
-	// DuckDB detects it if not specified.
+	// If not specified, DuckDB detects it, but with Columns alone the first row
+	// of a CSV file is the header. Required with Columns and ColumnNames together.
 	Header *bool `yaml:"header,omitempty" json:"header,omitempty"`
 
 	// SkipRows is the number of rows to skip at the beginning of the file.
@@ -94,7 +95,7 @@ type DataSourceSpec struct {
 	DateFormat string `yaml:"dateFormat,omitempty" json:"dateFormat,omitempty"`
 
 	// Columns maps a CSV column name to its DuckDB type (e.g., "amount": "DECIMAL(10,2)").
-	// With Header false it needs ColumnNames.
+	// With Header false it needs ColumnNames, with ColumnNames it needs Header.
 	Columns map[string]string `yaml:"columns,omitempty" json:"columns,omitempty"`
 
 	// Ephemeral marks the datasource as non-cacheable.

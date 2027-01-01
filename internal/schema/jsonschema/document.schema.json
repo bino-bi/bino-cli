@@ -672,7 +672,7 @@
         },
         "header": {
           "type": "boolean",
-          "description": "Whether the first row of a CSV file or an Excel sheet has the column names. When not set, it is detected from the data. Types 'csv' and 'excel' only."
+          "description": "Whether the first row of a CSV file or an Excel sheet has the column names. When not set, it is detected from the data. With 'columns' alone, the first row of a CSV file is always the header. With 'columns' and 'columnNames' together it must be set. Set it also for a CSV file without a header row that has only text: its first row is taken for a header. Types 'csv' and 'excel' only."
         },
         "skipRows": {
           "type": "integer",
@@ -693,7 +693,7 @@
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Names of the CSV columns in the order of the file. For a file without a header row, or to replace the names of the header row. Use 'columns' next to it for the types. CSV only."
+          "description": "Names of the CSV columns in the order of the file. For a file without a header row, or to replace the names of the header row. Use 'columns' next to it for the types, then 'header' must be set. CSV only."
         },
         "dateFormat": {
           "type": "string",
@@ -702,7 +702,7 @@
         "columns": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "Map of CSV column name to DuckDB type (for example 'amount': 'DECIMAL(10,2)'). The names are those of the header row, or those of 'columnNames' when it is set. The order does not matter, columns that are not listed keep the detected type, and an unknown name is an error. With 'header: false' it needs 'columnNames'. CSV only."
+          "description": "Map of CSV column name to DuckDB type (for example 'amount': 'DECIMAL(10,2)'). The names are those of the header row, or those of 'columnNames' when it is set. The order does not matter, columns that are not listed keep the detected type, and an unknown name is an error. With 'header: false' it needs 'columnNames', and with 'columnNames' it needs 'header'. CSV only."
         },
         "sample": {
           "$ref": "#/$defs/sampleConfig",
@@ -796,6 +796,13 @@
             "required": ["type", "header"]
           },
           "then": { "dependentRequired": { "columns": ["columnNames"] } }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "csv" } },
+            "required": ["type", "columnNames"]
+          },
+          "then": { "dependentRequired": { "columns": ["header"] } }
         },
         {
           "if": {
@@ -1454,6 +1461,13 @@
             "required": ["type", "header"]
           },
           "then": { "dependentRequired": { "columns": ["columnNames"] } }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "csv" } },
+            "required": ["type", "columnNames"]
+          },
+          "then": { "dependentRequired": { "columns": ["header"] } }
         },
         {
           "if": {

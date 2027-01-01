@@ -154,6 +154,9 @@ func getSuggestion(err SchemaError) string {
 	if strings.Contains(desc, "'columnnames' required") {
 		return "'columns' has only the types; without a header row 'columnNames' must list the names in the order of the file"
 	}
+	if strings.Contains(desc, "'header' required, if 'columns'") {
+		return "Write 'header: false' when the file has no header row, or 'header: true' when 'columnNames' replaces the names in it"
+	}
 	if strings.HasSuffix(field, "range") && strings.Contains(desc, "pattern") {
 		return "Write the cells as A4:D7, or as A4:D to read to the end of the sheet"
 	}

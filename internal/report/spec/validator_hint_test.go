@@ -88,6 +88,7 @@ func TestHint(t *testing.T) {
 func TestHintDataSourceOptions(t *testing.T) {
 	for _, tc := range []struct{ spec, want string }{
 		{`{"type": "csv", "path": "a.csv", "header": false, "columns": {"a": "INTEGER"}}`, "in the order of the file"},
+		{`{"type": "csv", "path": "a.csv", "columnNames": ["a"], "columns": {"a": "INTEGER"}}`, "header: false"},
 		{`{"type": "excel", "path": "a.xlsx", "range": "a4:d7"}`, "A4:D"},
 		{`{"type": "excel", "path": "a.xlsx", "range": "A4:D7", "skipRows": 3}`, "start the range at the header row"},
 	} {
