@@ -119,6 +119,33 @@ func TestRunLSPScaffoldCreatesValidManifests(t *testing.T) {
 	}
 }
 
+func TestRunLSPScaffoldHeaderlessCSV(t *testing.T) {
+	dir, csv := newWizardProject(t)
+	payload := fmt.Sprintf(`{
+		"dataSource": {"name":"sales_src","type":"csv","path":%q,"header":false,
+			"columnNames":["id","name","amount"],"columns":{"amount":"DOUBLE"}}
+	}`, csv)
+
+	var buf bytes.Buffer
+	if err := runLSPScaffold(context.Background(), dir, []byte(payload), &buf); err != nil {
+		t.Fatalf("scaffold: %v", err)
+	}
+	var res lspScaffoldResult
+	if err := json.Unmarshal(buf.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || len(res.Files) != 1 {
+		t.Fatalf("scaffold failed: %s", buf.String())
+	}
+	b, err := os.ReadFile(filepath.Join(dir, res.Files[0].Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte("columnNames:")) || !bytes.Contains(b, []byte("amount: DOUBLE")) {
+		t.Errorf("manifest must keep columnNames and columns:\n%s", b)
+	}
+}
+
 // TestRunLSPCreateLayoutPage covers the Add-element palette's create path: a
 // LayoutPage skeleton (no children yet) and one with referenced children must
 // both be written and placed by project convention.

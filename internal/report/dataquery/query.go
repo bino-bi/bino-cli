@@ -13,6 +13,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasummary"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 const (
@@ -104,7 +105,7 @@ func Query(ctx context.Context, docs []config.Document, ambiguous config.Ambigui
 		return res, explain(ambiguous, err)
 	}
 
-	rows, err := s.conn.QueryContext(ctx, wrapped)
+	rows, err := duckdb.QueryRows(ctx, s.conn, wrapped)
 	if err != nil {
 		return res, explain(ambiguous, err)
 	}

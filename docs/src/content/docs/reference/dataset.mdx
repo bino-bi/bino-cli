@@ -295,6 +295,29 @@ These fields determine how data is hierarchically organized and sorted.
 | `setname`   | `string` | Dataset identifier. Used by some charts to distinguish multiple query results. A Table with `interval: setname` shows one column block per `setname`.    |
 | `setnameIndex` | `number` | Optional sort order of the `setname` groups of a Table with `interval: setname`. Lower values come first. Needs `setname` and template engine v1.0.0-next.39 or newer. See [Order of the setname groups](/reference/table/#order-of-the-setname-groups).|
 
+### Dates in the rows
+
+A component gets the rows as JSON, so a date is a text there:
+
+| DuckDB type | Text                   |
+| ----------- | ---------------------- |
+| `DATE`      | `2024-01-15`           |
+| `TIMESTAMP` | `2024-01-15T08:30:00Z` |
+
+The `filter` of a component compares this text. With a `DATE` column write the plain day, also with `<`, `<=` and `IN`:
+
+```yaml
+filter: "date <= '2024-01-15'"
+```
+
+A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024-01-15`. Cast such a column in the query: `ts::DATE AS date`. A parameter of the type `date` is a plain day, so it matches a `DATE` column. One of the type `date_time` always has a time, so it does not fit a `DATE` column. The result of `date_trunc` is a `TIMESTAMP`, also for a `DATE`, and needs the cast too: `date_trunc('month', date)::DATE AS month`.
+
+Earlier versions wrote a `DATE` with its midnight. So a filter like `date = '2024-01-15T00:00:00Z'` on a `DATE` column must lose the time part: `date = '2024-01-15'`.
+
+The difference of two `DATE` values is a number of days, not an interval: `date_end - date_start` can be `30`. A `DATE` has no time zone, so `AT TIME ZONE` gives its midnight in that zone: `date AT TIME ZONE 'Europe/Berlin'` is `2024-01-14T23:00:00Z` for `2024-01-15`.
+
+A date without quotes in a manifest is the plain day too: `default: 2024-01-15` of a parameter, a value in `constants`, or a date in the rows of an `inline` DataSource, where the column becomes a `DATE`. When another row of this column has a time, the column is a timestamp and the day is its midnight. So `filter: "date = '${DAY}'"` finds the rows of that day. To compare with a `TIMESTAMP` at midnight, write the value with its time and in quotes: `"2024-01-15T00:00:00Z"`. A parameter of the type `date` drops this time, and one of the type `date_time` adds it to a plain day.
+
 ### Custom `_` columns
 
 Any column whose name starts with `_` passes through untouched: data validation ignores it, the engine does not read it, and it reaches the rendered rows as an extra column. The one consumer today is the Table's [`attributes`](/reference/table/#computed-attribute-columns) expressions, e.g. `set(_leiter)`. Use this namespace for anything the report needs per row that is not part of the standard schema, either in the query (`'kEUR' AS _unit`) or as a [constant column](#constant-columns).

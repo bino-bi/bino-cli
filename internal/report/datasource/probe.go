@@ -114,9 +114,9 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 		}
 	}
 
-	base, err := buildViewSourceSQL(spec)
+	base, err := buildViewSourceSQL(ctx, db, spec)
 	if err != nil {
-		return nil, err
+		return nil, explainCSVError(err)
 	}
 
 	cols, rows, truncated, err := sampleAndDescribe(ctx, db, base, limit)
@@ -129,7 +129,8 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 
 	if spec.Type == sourceTypeCSV {
 		if path, ok := localFilePath(spec); ok {
-			result.DetectedCSV = sniffCSV(ctx, db, path)
+			delimiter, _, _ := csvDelimiter(ctx, db, spec) //nolint:errcheck // the source was read above
+			result.DetectedCSV = sniffCSV(ctx, db, path, delimiter)
 		}
 	}
 
@@ -152,7 +153,7 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 	query := fmt.Sprintf("SELECT * FROM (%s) AS _probe LIMIT %d", base, limit+1) //nolint:gosec // G201: base comes from buildViewSourceSQL (internal, escaped), not user free-text
 	rows, err := db.QueryContext(ctx, query)                                     // codeql[go/sql-injection] source SELECT is built from an escaped, developer-supplied spec on a local ephemeral session
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("introspect source: %w", err)
+		return nil, nil, false, fmt.Errorf("introspect source: %w", explainCSVError(err))
 	}
 	defer rows.Close()
 
@@ -182,7 +183,7 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 		}
 		row := make(map[string]any, len(cols))
 		for i, c := range cols {
-			row[c.Name] = normalizeValue(values[i])
+			row[c.Name] = normalizeValue(values[i], c.Type)
 		}
 		sample = append(sample, row)
 	}
@@ -193,10 +194,14 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 }
 
 // sniffCSV runs DuckDB's sniff_csv to surface auto-detected CSV options.
+// delimiter is the one that is known from the declared columns, or "".
 // Best-effort: returns nil if sniffing fails.
-func sniffCSV(ctx context.Context, db *sql.DB, path string) *DetectedCSV {
-	query := fmt.Sprintf("SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv('%s')", escapeSQLString(path)) //nolint:gosec // G201: path is SQL-string-escaped
-	row := db.QueryRowContext(ctx, query)                                                                     // codeql[go/sql-injection] path is SQL-escaped; sniffs a local developer-selected file
+func sniffCSV(ctx context.Context, db *sql.DB, path, delimiter string) *DetectedCSV {
+	query, args := "SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv(?)", []any{path}
+	if delimiter != "" {
+		query, args = "SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv(?, delim = ?)", []any{path, delimiter}
+	}
+	row := db.QueryRowContext(ctx, query, args...)
 	var (
 		delim    sql.NullString
 		header   sql.NullBool

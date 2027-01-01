@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 func TestInlinePayloadHash(t *testing.T) {
@@ -176,6 +178,38 @@ func TestInlineToCSV(t *testing.T) {
 			// Check for expected content if specified
 			if tc.wantContain != "" && !strings.Contains(string(csvData), tc.wantContain) {
 				t.Errorf("expected CSV to contain %q, got:\n%s", tc.wantContain, string(csvData))
+			}
+		})
+	}
+}
+
+// TestInlineDates has the values as the loader writes them: a day without quotes
+// is a plain day, a value with a time ends with Z.
+func TestInlineDates(t *testing.T) {
+	for _, tt := range []struct{ name, content, want string }{
+		{"day first", `[{"d": "2026-01-31"}, {"d": "2026-02-28T08:30:00Z"}]`,
+			`[{"d":"2026-01-31T00:00:00Z","m":1},{"d":"2026-02-28T08:30:00Z","m":2}]`},
+		{"time first", `[{"d": "2026-02-28T08:30:00Z"}, {"d": null}, {"d": "2026-01-31"}]`,
+			`[{"d":"2026-02-28T08:30:00Z","m":2},{"d":null,"m":null},{"d":"2026-01-31T00:00:00Z","m":1}]`},
+		{"only days", `[{"d": "2026-01-31"}, {"d": "2026-02-28"}]`, `[{"d":"2026-01-31","m":1},{"d":"2026-02-28","m":2}]`},
+		{"time in another column", `[{"d": "2026-01-31", "t": "2026-02-28T08:30:00Z"}]`, `[{"d":"2026-01-31","m":1}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			session := openTestSession(t, nil)
+			doc := config.Document{Kind: "DataSource", Name: "days", Raw: json.RawMessage(`{"spec": {"type": "inline", "content": ` + tt.content + `}}`)}
+			diags, err := RegisterViews(t.Context(), session, []config.Document{doc}, &ViewsOptions{TempDir: t.TempDir()})
+			if err != nil || len(diags) > 0 {
+				t.Fatalf("register views: %v, %v", err, diags)
+			}
+			if _, err := session.DB().ExecContext(t.Context(), "CREATE VIEW months AS SELECT d, month(d) AS m FROM days"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := QueryView(t.Context(), session.DB(), nil, "months", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("rows = %s\nwant   %s", got, tt.want)
 			}
 		})
 	}

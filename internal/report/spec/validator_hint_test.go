@@ -1,6 +1,8 @@
 package spec
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -79,5 +81,44 @@ func TestHint(t *testing.T) {
 				t.Errorf("Hint(%q) = %q, want it to mention %q", tc.err.Description, got, tc.contains)
 			}
 		})
+	}
+}
+
+// TestHintDataSourceOptions runs the schema, so that the hints follow its words.
+func TestHintDataSourceOptions(t *testing.T) {
+	for _, tc := range []struct{ spec, want string }{
+		{`{"type": "csv", "path": "a.csv", "header": false, "columns": {"a": "INTEGER"}}`, "in the order of the file"},
+		{`{"type": "csv", "path": "a.csv", "columnNames": ["a"], "columns": {"a": "INTEGER"}}`, "header: false"},
+		{`{"type": "excel", "path": "a.xlsx", "range": "a4:d7"}`, "A4:D"},
+		{`{"type": "excel", "path": "a.xlsx", "range": "A4:D7", "skipRows": 3}`, "start the range at the header row"},
+	} {
+		err := ValidateDocument([]byte(`{"apiVersion": "bino.bi/v1alpha1", "kind": "DataSource", "metadata": {"name": "src"}, "spec": ` + tc.spec + `}`))
+		var invalid *SchemaValidationError
+		if !errors.As(err, &invalid) {
+			t.Errorf("%s: error = %v, want a schema error", tc.spec, err)
+			continue
+		}
+		hints := ""
+		for _, e := range invalid.Errors {
+			hints += Hint(e) + "\n"
+		}
+		if !strings.Contains(hints, tc.want) {
+			t.Errorf("%s: errors = %v, hints = %q, want %q in them", tc.spec, err, hints, tc.want)
+		}
+	}
+}
+
+func TestInlineDataSourceKeepsRange(t *testing.T) {
+	const in = `{"type":"excel","path":"a.xlsx","sheet":"S","range":"A4:D7"}`
+	var ds InlineDataSource
+	if err := json.Unmarshal([]byte(in), &ds); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != in {
+		t.Errorf("spec = %s, want %s", out, in)
 	}
 }

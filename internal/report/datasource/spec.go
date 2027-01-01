@@ -126,6 +126,10 @@ type sourceSpec struct {
 	// When empty, DuckDB reads the first sheet.
 	Sheet string `json:"sheet,omitempty"`
 
+	// Range is the cell range to read for excel sources, for example A4:D7.
+	// A4:D has no last row.
+	Range string `json:"range,omitempty"`
+
 	// Connection holds all non-credential SQL database connection parameters (postgres_query, mysql_query).
 	// This includes host, port, database, user, and an optional reference to a ConnectionSecret.
 	// The ConnectionSecret contains only credentials (password), not connection details.
@@ -138,7 +142,7 @@ type sourceSpec struct {
 	// Where the gateway is comes from the environment or bino.toml.
 	Gateway string `json:"gateway"`
 
-	// CSV reader options
+	// CSV reader options. Excel sources use Header and SkipRows too.
 	Delimiter        string            `json:"delimiter,omitempty"`
 	Header           *bool             `json:"header,omitempty"`
 	SkipRows         int               `json:"skipRows,omitempty"`
@@ -147,6 +151,10 @@ type sourceSpec struct {
 	ColumnNames      []string          `json:"columnNames,omitempty"`
 	DateFormat       string            `json:"dateFormat,omitempty"`
 	Columns          map[string]string `json:"columns,omitempty"`
+
+	// Not declared: how to read the files of a CSV glob, and ViewsOptions.LongLived.
+	glob      csvGlob
+	longLived bool
 
 	// Ephemeral controls whether the datasource should be refetched on every build.
 	// If nil (not set), ephemeral status is auto-detected based on source type:

@@ -35,7 +35,9 @@ type CSVIssue struct {
 // CSVReport is what InspectCSV detected in a CSV file.
 type CSVReport struct {
 	// Delimiter, HasHeader and DateFormat are what DuckDB's sniffer detects
-	// without any declared option. DateFormat is empty when no column is a date.
+	// without any declared option but skipRows. With declared columns the
+	// delimiter is the one that fits them. DateFormat is empty when no column is
+	// a date.
 	Delimiter  string `json:"delimiter"`
 	HasHeader  bool   `json:"hasHeader"`
 	DateFormat string `json:"dateFormat,omitempty"`
@@ -86,10 +88,15 @@ func LocalCSV(doc config.Document) (path string, declared CSVOptions, ok bool) {
 func InspectCSV(ctx context.Context, db *sql.DB, path string, declared CSVOptions) (CSVReport, error) {
 	var rep CSVReport
 	quoted := escapeSQLString(path)
-	// The sniffer reads the file as the build does after the declared skip.
+	// The sniffer reads the file as the build does after the declared skip, and
+	// with the delimiter that the declared columns ask for.
 	skip := ""
 	if declared.SkipRows > 0 {
 		skip = fmt.Sprintf(", skip = %d", declared.SkipRows)
+	}
+	if d, _, err := csvDelimiter(ctx, db, declared.spec(path)); err == nil && d != "" {
+		declared.Delimiter = d
+		skip += fmt.Sprintf(", delim = '%s'", escapeSQLString(d))
 	}
 
 	var dateFormat sql.NullString
@@ -110,14 +117,17 @@ func InspectCSV(ctx context.Context, db *sql.DB, path string, declared CSVOption
 			"the file is delimited by %s, but delimiter is %s", showDelimiter(rep.Delimiter), showDelimiter(d))})
 	}
 
-	source := declaredCSVSource(quoted, declared)
-	cols, err := queryColumns(ctx, db, source+" LIMIT 0")
+	var cols []ProbeColumn
+	source, err := buildViewSourceSQL(ctx, db, declared.spec(path))
+	if err == nil {
+		cols, err = queryColumns(ctx, db, source+" LIMIT 0")
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
 		if !delimiterWrong {
-			rep.Issues = append(rep.Issues, CSVIssue{Message: "the declared options cannot read the file: " + firstLine(err.Error())})
+			rep.Issues = append(rep.Issues, CSVIssue{Message: "the declared options cannot read the file: " + firstLine(explainCSVError(err).Error())})
 		}
 	} else {
 		rep.Columns = cols
@@ -142,9 +152,11 @@ func InspectCSV(ctx context.Context, db *sql.DB, path string, declared CSVOption
 	return rep, nil
 }
 
-// declaredCSVSource is the SELECT the build runs for the file.
-func declaredCSVSource(quotedPath string, declared CSVOptions) string {
-	params := buildCSVParams(sourceSpec{
+// spec is the DataSource of the local file path with the options.
+func (declared CSVOptions) spec(path string) sourceSpec {
+	return sourceSpec{
+		Type:             sourceTypeCSV,
+		Path:             path,
 		Delimiter:        declared.Delimiter,
 		Header:           declared.Header,
 		SkipRows:         declared.SkipRows,
@@ -153,11 +165,7 @@ func declaredCSVSource(quotedPath string, declared CSVOptions) string {
 		ColumnNames:      declared.ColumnNames,
 		DateFormat:       declared.DateFormat,
 		Columns:          declared.Columns,
-	})
-	if params == "" {
-		return fmt.Sprintf("SELECT * FROM read_csv_auto('%s')", quotedPath)
 	}
-	return fmt.Sprintf("SELECT * FROM read_csv('%s', %s)", quotedPath, params)
 }
 
 // headerIssues looks for a header row that is missing, read as data, or

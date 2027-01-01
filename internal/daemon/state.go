@@ -100,6 +100,7 @@ func (s *State) Refresh(ctx context.Context) error {
 	_, err = datasource.RegisterViews(ctx, s.session, introspect, &datasource.ViewsOptions{
 		TempDir:           s.tempDir,
 		GatewayLookupOnly: true,
+		LongLived:         true,
 	})
 	if err != nil {
 		s.logger.Warnf("register views: %v", err)
@@ -495,7 +496,7 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		return rowsPreview{}, fmt.Errorf("unsupported kind: %s", targetDoc.Kind)
 	}
 
-	rows, err := s.session.DB().QueryContext(ctx, query)
+	rows, err := duckdb.QueryRows(ctx, s.session.DB(), query)
 	if err != nil {
 		return rowsPreview{}, ambiguous.Explain(fmt.Errorf("query: %w", err))
 	}
@@ -532,7 +533,7 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		}
 		row := make(map[string]any, len(cols))
 		for i, col := range cols {
-			row[col] = normalizeValue(values[i])
+			row[col] = normalizeValue(values[i], colTypes[i].DatabaseTypeName())
 		}
 		results = append(results, row)
 	}
@@ -560,7 +561,7 @@ func (s *State) BuildGraph(ctx context.Context) (*graph.Graph, error) {
 }
 
 // normalizeValue converts database values to JSON-serializable types.
-func normalizeValue(v any) any {
+func normalizeValue(v any, typ string) any {
 	if v == nil {
 		return nil
 	}
@@ -572,6 +573,6 @@ func normalizeValue(v any) any {
 		}
 		return string(val)
 	default:
-		return duckdb.NormalizeValue(val)
+		return duckdb.NormalizeColumnValue(val, typ)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -57,6 +58,32 @@ func TestInspectCSVNoHeader(t *testing.T) {
 	}
 }
 
+func TestInspectCSVColumnTypes(t *testing.T) {
+	no := false
+	tests := []struct {
+		name     string
+		body     string
+		declared CSVOptions
+		want     string // "" means no issue
+	}{
+		{"types in another order than the file", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"id": "BIGINT", "name": "VARCHAR"}}, ""},
+		{"name that the file does not have", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"amount": "DOUBLE"}}, "amount"},
+		{"types without names or header", "Ada,1\nNik,2\n", CSVOptions{Header: &no, Columns: map[string]string{"id": "BIGINT"}}, "columnNames"},
+		{"names and types without header", "Ada,x\nNik,y\n", CSVOptions{ColumnNames: []string{"name", "code"}, Columns: map[string]string{"code": "VARCHAR"}}, "header: false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(issueOptions(inspect(t, tt.body, tt.declared)), "\n")
+			if tt.want == "" && got != "" {
+				t.Errorf("issues = %s, want none", got)
+			}
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("issues = %q, want %q in it", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestInspectCSVHeaderReadAsData(t *testing.T) {
 	f := false
 	rep := inspect(t, "id,amount\n1,42.5\n2,37.0\n", CSVOptions{Header: &f})
@@ -77,6 +104,26 @@ func TestInspectCSVDelimiter(t *testing.T) {
 	rep := inspect(t, "id;name;amount\n1;Ada;42\n2;Nik;37\n", CSVOptions{Delimiter: ","})
 	if len(rep.Issues) != 1 || rep.Issues[0].Option != "delimiter" || !strings.Contains(rep.Issues[0].Message, `";"`) {
 		t.Fatalf("issues = %v", issueOptions(rep))
+	}
+}
+
+// The rows have a comma in the text, so DuckDB takes it for the delimiter.
+func TestInspectCSVDelimiterFromColumns(t *testing.T) {
+	body := "Adresse;Tag\nHauptstr. 1, 10115 Berlin, Deutschland;31.01.2026\nNebenstr. 2, 20095 Hamburg, Deutschland;28.02.2026\n"
+	columns := map[string]string{"Adresse": "VARCHAR", "Tag": "DATE"}
+	for _, delimiter := range []string{"", ";"} {
+		rep := inspect(t, body, CSVOptions{Delimiter: delimiter, Columns: columns, DateFormat: "%d.%m.%Y"})
+		if len(rep.Issues) != 0 || rep.Delimiter != ";" || len(rep.Columns) != 2 {
+			t.Errorf("delimiter %q: issues = %v, report %+v", delimiter, issueOptions(rep), rep)
+		}
+	}
+	rep := inspect(t, body, CSVOptions{Delimiter: "|", Columns: columns})
+	if got := issueOptions(rep); len(got) != 1 || !strings.HasPrefix(got[0], "delimiter:") {
+		t.Errorf("wrong delimiter: issues = %v", got)
+	}
+	rep = inspect(t, body, CSVOptions{Columns: map[string]string{"Umsatz": "DOUBLE"}})
+	if got := issueOptions(rep); len(got) != 1 || !strings.Contains(got[0], "set delimiter") {
+		t.Errorf("unknown name: issues = %v", got)
 	}
 }
 
@@ -109,5 +156,36 @@ func TestInspectCSVSkipRows(t *testing.T) {
 	rep := inspect(t, body, CSVOptions{Delimiter: ";", SkipRows: 2})
 	if len(rep.Issues) != 0 || rep.Delimiter != ";" || !rep.HasHeader {
 		t.Errorf("skipRows must apply to the sniffer, got %+v %v", rep, issueOptions(rep))
+	}
+}
+
+// The check and the probe show a column as the build reads it, with the name in
+// columns.
+func TestCSVColumnsCaseInCheckAndProbe(t *testing.T) {
+	const body = "F;AC1\nA;10\n"
+	columns := map[string]string{"ac1": "DOUBLE"}
+	want := []ProbeColumn{{Name: "F", Type: "VARCHAR"}, {Name: "ac1", Type: "DOUBLE"}}
+	rep := inspect(t, body, CSVOptions{Columns: columns})
+	if len(rep.Issues) != 0 || !reflect.DeepEqual(rep.Columns, want) {
+		t.Errorf("check: columns = %v, issues = %v, want %v", rep.Columns, issueOptions(rep), want)
+	}
+	rep = inspect(t, "AC1;ac1\n1;2\n", CSVOptions{Columns: columns})
+	if len(rep.Issues) != 1 || !strings.Contains(rep.Issues[0].Message, "ac1_1") {
+		t.Errorf("check: issues = %v, want the two columns", issueOptions(rep))
+	}
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "data.csv"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Probe(ctx, openProbeSession(ctx, t), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type": "csv", "path": "data.csv", "columns": {"ac1": "DOUBLE"}}`), BaseDir: dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Columns, want) {
+		t.Errorf("probe: columns = %v, want %v", res.Columns, want)
 	}
 }

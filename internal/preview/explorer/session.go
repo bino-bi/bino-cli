@@ -100,6 +100,7 @@ func (s *Session) Refresh(ctx context.Context, docs []config.Document) error {
 	diags, err := datasource.RegisterViews(ctx, s.session, docs, &datasource.ViewsOptions{
 		TempDir:           s.tempDir,
 		GatewayLookupOnly: true,
+		LongLived:         true,
 	})
 	for _, d := range diags {
 		s.logger.Warnf("explorer: %v", d)

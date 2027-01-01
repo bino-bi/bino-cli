@@ -504,6 +504,8 @@ func TestDefaultRulesIncludesAllRules(t *testing.T) {
 		"dataset-dependency-unused",
 		// Constant columns
 		"dataset-constants-spec",
+		// DataSource options
+		"datasource-option-unused",
 		// Annotations
 		"annotation-target-missing",
 		"annotation-arrow-pages",

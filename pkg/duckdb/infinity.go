@@ -77,3 +77,15 @@ func NormalizeValue(v any) any {
 	}
 	return v
 }
+
+// NormalizeColumnValue is NormalizeValue for a value of a column of DuckDB type
+// typ. A DATE becomes "2006-01-02": a component filter compares it as text, and
+// with the midnight of a time.Time it is not equal to the day. A DATE inside a
+// LIST, STRUCT or MAP is unchanged.
+func NormalizeColumnValue(v any, typ string) any {
+	v = NormalizeValue(v)
+	if t, ok := v.(time.Time); ok && typ == "DATE" {
+		return t.Format(time.DateOnly)
+	}
+	return v
+}

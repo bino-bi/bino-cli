@@ -71,6 +71,25 @@ func TestProbeCSV(t *testing.T) {
 	}
 }
 
+func TestProbeCSVDelimiterFromColumns(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	body := "Adresse;Umsatz\nHauptstr. 1, 10115 Berlin, Deutschland;10\nNebenstr. 2, 20095 Hamburg, Deutschland;20\n"
+	if err := os.WriteFile(filepath.Join(dir, "data.csv"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Probe(ctx, openProbeSession(ctx, t), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type":"csv","path":"data.csv","columns":{"Adresse":"VARCHAR","Umsatz":"DOUBLE"}}`),
+		BaseDir:  dir,
+	})
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if len(res.Columns) != 2 || len(res.SampleRows) != 2 || res.DetectedCSV == nil || res.DetectedCSV.Delimiter != ";" {
+		t.Errorf("result = %+v, detected %+v, want two columns, two rows and the delimiter ;", res, res.DetectedCSV)
+	}
+}
+
 func TestProbeParquet(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -138,14 +157,19 @@ func TestSheetNames(t *testing.T) {
 }
 
 func TestExcelSheetParamSQL(t *testing.T) {
-	// URL paths bypass the file-existence check, so this verifies the sheet
-	// parameter wiring without a real workbook.
-	spec := sourceSpec{Type: sourceTypeExcel, Path: "https://example.com/book.xlsx", Sheet: "Q2"}
-	got, err := buildViewSourceSQL(spec)
+	needExcel(t)
+	path := filepath.Join(t.TempDir(), "book.xlsx")
+	writeXLSX(t, path, []string{"Q1", "Q2"}, [][]any{{"x"}}, [][]any{{"Filiale", "Ist"}, {"A", 20}})
+	session := openTestSession(t, nil)
+	if err := session.InstallAndLoadExtensions(context.Background(), []string{"excel"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceSpec{Type: sourceTypeExcel, Path: path, Sheet: "Q2"}
+	got, err := buildViewSourceSQL(context.Background(), session.DB(), spec)
 	if err != nil {
 		t.Fatalf("buildViewSourceSQL: %v", err)
 	}
-	want := "SELECT * FROM read_xlsx('https://example.com/book.xlsx', sheet = 'Q2')"
+	want := "SELECT * FROM (SELECT * FROM read_xlsx('" + path + "', stop_at_empty = false, sheet = 'Q2') WHERE concat_ws('|', '', *COLUMNS(*)) <> '')"
 	if got != want {
 		t.Errorf("got:  %s\nwant: %s", got, want)
 	}

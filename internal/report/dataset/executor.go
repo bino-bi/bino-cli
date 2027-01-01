@@ -14,6 +14,7 @@ package dataset
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -102,7 +103,7 @@ var shiftMacroRevision = duckdb.ShiftMacroRevision
 
 // cacheKeyVersion is the version of the dataset cache key and of the rows that
 // are stored under it.
-const cacheKeyVersion = 3
+const cacheKeyVersion = 4
 
 // dataSetSpec mirrors the new minimal DataSet spec structure.
 type dataSetSpec struct {
@@ -713,7 +714,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	startTime := time.Now()
 
 	// Execute query
-	rows, err := db.QueryContext(queryCtx, query)
+	rows, err := duckdb.QueryRows(queryCtx, db, query)
 	if err != nil {
 		err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
 		// Log failed query execution if logger is available
@@ -779,20 +780,17 @@ func logQueryExecError(session *duckdb.Session, query, datasetName string, start
 	})
 }
 
-type rowScanner interface {
-	Next() bool
-	Scan(...any) error
-	Columns() ([]string, error)
-	Err() error
-}
-
 // scanRows scans rows into maps and also returns column names and rows as strings
 // for CSV embedding in build logs. maxRows bounds the result size (0 = unlimited);
 // exceeding it is an error so a capped result can never silently ship as complete data.
-func scanRows(rows rowScanner, maxRows int) (results []map[string]any, columns []string, rowStrings [][]string, err error) {
-	cols, err := rows.Columns()
+func scanRows(rows *sql.Rows, maxRows int) (results []map[string]any, columns []string, rowStrings [][]string, err error) {
+	types, err := rows.ColumnTypes()
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	cols := make([]string, len(types))
+	for i, t := range types {
+		cols[i] = t.Name()
 	}
 
 	values := make([]any, len(cols))
@@ -811,7 +809,7 @@ func scanRows(rows rowScanner, maxRows int) (results []map[string]any, columns [
 		row := make(map[string]any, len(cols))
 		rowStr := make([]string, len(cols))
 		for i, col := range cols {
-			v := duckdb.NormalizeValue(values[i])
+			v := duckdb.NormalizeColumnValue(values[i], types[i].DatabaseTypeName())
 			row[col] = v
 			rowStr[i] = valueToString(v)
 		}

@@ -221,7 +221,7 @@ spec:
 	want := `[` +
 		`{"d":"infinity","id":1,"ts":"infinity","tstz":"infinity"},` +
 		`{"d":"-infinity","id":2,"ts":"-infinity","tstz":"-infinity"},` +
-		`{"d":"2024-01-15T00:00:00Z","id":3,"ts":"2024-01-15T08:30:00Z","tstz":"2024-01-15T08:30:00Z"},` +
+		`{"d":"2024-01-15","id":3,"ts":"2024-01-15T08:30:00Z","tstz":"2024-01-15T08:30:00Z"},` +
 		`{"d":null,"id":4,"ts":null,"tstz":null}]`
 	if string(got) != want {
 		t.Errorf("rows =\n%s\nwant\n%s", got, want)

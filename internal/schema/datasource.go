@@ -61,12 +61,16 @@ type DataSourceSpec struct {
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `yaml:"sheet,omitempty" json:"sheet,omitempty"`
 
+	// Range is the cell range to read, for example A4:D7 (for type "excel").
+	Range string `yaml:"range,omitempty" json:"range,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	// Defaults to comma if not specified.
 	Delimiter string `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`
 
-	// Header indicates whether the CSV file has a header row.
-	// Defaults to true if not specified.
+	// Header indicates whether the CSV file or Excel sheet has a header row.
+	// If not specified, DuckDB detects it, but with Columns alone the first row
+	// of a CSV file is the header. Required with Columns and ColumnNames together.
 	Header *bool `yaml:"header,omitempty" json:"header,omitempty"`
 
 	// SkipRows is the number of rows to skip at the beginning of the file.
@@ -84,15 +88,14 @@ type DataSourceSpec struct {
 	// DecimalSeparator is the decimal point character in numeric values (e.g., ',' for European format).
 	DecimalSeparator string `yaml:"decimalSeparator,omitempty" json:"decimalSeparator,omitempty"`
 
-	// ColumnNames provides explicit column names for CSV files.
-	// Mutually exclusive with Columns.
+	// ColumnNames are the names of the CSV columns in the order of the file.
 	ColumnNames []string `yaml:"columnNames,omitempty" json:"columnNames,omitempty"`
 
 	// DateFormat is a DuckDB strftime format string for parsing date values (e.g., '%d/%m/%Y').
 	DateFormat string `yaml:"dateFormat,omitempty" json:"dateFormat,omitempty"`
 
-	// Columns specifies a map of column name to DuckDB type for CSV files (e.g., "amount": "DECIMAL(10,2)").
-	// Mutually exclusive with ColumnNames.
+	// Columns maps a CSV column name to its DuckDB type (e.g., "amount": "DECIMAL(10,2)").
+	// With Header false it needs ColumnNames, with ColumnNames it needs Header.
 	Columns map[string]string `yaml:"columns,omitempty" json:"columns,omitempty"`
 
 	// Ephemeral marks the datasource as non-cacheable.

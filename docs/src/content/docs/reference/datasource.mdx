@@ -38,7 +38,7 @@ All attributes are listed in the [Attribute Reference](#attribute-reference) bel
 The example above shows the `csv` variant. The alternatives are `inline` with
 embedded rows (see [Inline datasource](#inline-datasource)), `parquet` with a
 `path` (see [Parquet files](#parquet-files)), `excel` with a `path` and an
-optional `sheet`, `postgres_query` / `mysql_query` with `connection` and
+optional `sheet` (see [Excel files](#excel-files)), `postgres_query` / `mysql_query` with `connection` and
 `query` (see [PostgreSQL query](#postgresql-query) and [MySQL query](#mysql-query)),
 and `gateway` with `gateway` and `query` (see [Gateway query](#gateway-query)).
 
@@ -76,16 +76,42 @@ spec:
 When the default auto-detection does not produce the right result, add CSV reader options to `spec`.
 Any option that is set switches bino from `read_csv_auto` to `read_csv` with explicit parameters.
 
-| Field              | Type     | DuckDB parameter    | Description                                                               |
-| ------------------ | -------- | ------------------- | ------------------------------------------------------------------------- |
-| `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                  |
-| `header`           | boolean  | `header`            | Whether the first row defines column names. Default `true`.               |
-| `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                              |
-| `thousands`        | string   | `thousands`         | Thousands separator in numeric values (for example `"."`).                |
-| `decimalSeparator` | string   | `decimal_separator` | Decimal point character (for example `","`).                              |
-| `dateFormat`       | string   | `dateformat`        | Date format using DuckDB strftime specifiers (for example `"%d/%m/%Y"`).  |
-| `columns`          | object   | `columns`           | Map of column name to DuckDB type. Mutually exclusive with `columnNames`. |
-| `columnNames`      | string[] | `names`             | Explicit column names. Mutually exclusive with `columns`.                 |
+| Field              | Type     | DuckDB parameter    | Description                                                                            |
+| ------------------ | -------- | ------------------- | -------------------------------------------------------------------------------------- |
+| `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                               |
+| `header`           | boolean  | `header`            | Whether the first row has the names. [Detected](#when-to-set-header) if omitted.       |
+| `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                                           |
+| `thousands`        | string   | `thousands`         | Thousands separator in numeric values (for example `"."`).                             |
+| `decimalSeparator` | string   | `decimal_separator` | Decimal point character (for example `","`).                                           |
+| `dateFormat`       | string   | `dateformat`        | Date format using DuckDB strftime specifiers (for example `"%d/%m/%Y"`).               |
+| `columns`          | object   | `types`             | Map of column name to DuckDB type. Columns that are not listed keep the detected type. |
+| `columnNames`      | string[] | `names`             | Column names in the order of the file. They replace the names of a header row.         |
+
+`columns` finds a column by its name, so the order in the map does not matter and the file can have more columns. A name that the file does not have is an error. `columns` does not rename a column. Use `columnNames` for that, or an alias in the DataSet query. Only upper and lower case of the letters a to z can differ: with `ac1: DOUBLE` and the header `AC1`, the column is `ac1`. Write a name with letters such as `Ä` exactly as in the header. When the header has both `AC1` and `ac1`, DuckDB names the second one `ac1_1`. Use these two names then.
+
+With a glob or a directory, `columns` reads each file by its own header row. The order of the columns and the case of the names can differ. Each file must have all columns in `columns`, otherwise it is an error. Other columns can be missing in a file and are then null in its rows. `columnNames` goes by position, so there all files need the same order.
+
+### When to set header
+
+Without `header`, DuckDB detects from the data whether the first row is a header. It can be wrong:
+
+- In a file with only text columns and no header row, it takes the first row for a header. The row is then missing in the data. Set `header: false`.
+- It takes a header row of numbers, for example `2024;2025`, for data. Set `header: true`.
+
+With `columns` the setting does not come from detection:
+
+- `columns` alone: the first row is the header, because the names must come from there.
+- `columns` with `columnNames`: `header` is required. Write `header: false` when the file has no header row, or `header: true` when `columnNames` replaces the names in the header row.
+
+### When to set delimiter
+
+Without `delimiter`, DuckDB detects it from the rows. Commas in a text (`Hauptstr. 1, 10115 Berlin`) or in a number (`1,5`) can lead it to the wrong one. With `columns`, Bino then takes the first of `;`, `,`, tab and `|` that gives the declared columns. With `columnNames` too, the file must also have as many columns as names. Set `delimiter` when the file uses another character, or when you do not declare `columns`.
+
+### When to set dateFormat
+
+Without `dateFormat`, DuckDB detects the format. `02/01/2026` can be two days, and when all dates of a file are like that, DuckDB takes the first number for the day. Set `dateFormat: "%m/%d/%Y"` when the month comes first.
+
+With a glob or a directory and `columns`, the format of the first file decides when the files do not agree which number is the day. So `02/01/2026` in the second file is the first of February when the first file has `01/31/2026`. When it is the other way round, the build stops with an error at `01/31/2026`. Files with formats that cannot be mixed up, like `31.01.2026` and `2026-02-01`, are each read with their own.
 
 ### European number format
 
@@ -116,11 +142,14 @@ spec:
   type: csv
   path: ./data/sensors.csv
   header: false
+  columnNames: [ts, device_id, reading]
   columns:
     ts: "TIMESTAMP"
     device_id: "INTEGER"
     reading: "DECIMAL(8,3)"
 ```
+
+A file without a header row has no names to find. `columnNames` gives them in the order of the file, and `columns` then sets the types by these names. `header: false` with `columns` alone is an error, and so are `columnNames` and `columns` without `header`.
 
 ### Custom column names
 
@@ -136,6 +165,59 @@ spec:
   header: false
   columnNames: [date, region, amount]
 ```
+
+## Excel files
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: budget
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  sheet: Q1 2026
+```
+
+Bino reads the first sheet, or the one in `sheet`, to its last row. A row without any value is left out. A row with one empty cell or more stays, and the empty cells are null. Without `range`, the first row sets the columns: from its first to its last filled cell.
+
+The first row with a value below the header sets the type of each column. An empty cell in that row counts as a number, so a text further down in the same column stops the build.
+
+### Excel reader options
+
+| Field      | Type    | Description                                                                                |
+| ---------- | ------- | ------------------------------------------------------------------------------------------ |
+| `sheet`    | string  | Name of the worksheet. Default: the first one.                                             |
+| `range`    | string  | Cells to read, header row first: `A4:D7`, or `A4:D` to read to the end of the sheet.       |
+| `skipRows` | integer | Number of sheet rows to skip before the header row. Blank rows below them are skipped too. |
+| `header`   | boolean | Whether the first row defines column names. When omitted, DuckDB detects it.               |
+
+The CSV options `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns` and `columnNames` have no effect on an Excel file. The lint rule [`datasource-option-unused`](/appendix/lint-rules/#datasource-option-unused) reports them. Cast a column in the DataSet query to change its type.
+
+With `header: false` DuckDB names the columns after the cells: `A1`, `B1`, or `A`, `B` when `range` or `skipRows` is set.
+
+### Title above the table, notes or totals below it
+
+When the header row is not the first row of the sheet, set the number of rows above it:
+
+```yaml
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  skipRows: 3 # the header is in row 4
+```
+
+A note or a total below the table is read as a row too, also after a blank row. A total then counts twice in a sum, and a text in a number column stops the build. Leave such rows out with `range`:
+
+```yaml
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  range: A4:D7
+```
+
+`range` already starts at the header row, so it does not go together with `skipRows`.
 
 ## Parquet files
 
@@ -581,6 +663,7 @@ All document kinds share these metadata fields.
 | `spec.content`             | array or string            | conditional | -                                                                     | Inline data as a YAML array of objects or a JSON array encoded as a string. Required when `type: inline` and `spec.inline` is not set.                                                               | see below                             |
 | `spec.path`                | string                     | conditional | -                                                                     | File path, directory, glob pattern, or URL. Required when type is `excel`, `csv`, or `parquet`.                                                                                                      | `path: ./data/*.csv`                  |
 | `spec.sheet`               | string                     | no          | first sheet                                                           | Worksheet name to read for `type: excel`. When omitted, the first worksheet is used.                                                                                                                 | `sheet: "Q1 2024"`                    |
+| `spec.range`               | string                     | no          | whole sheet                                                           | Cells to read for `type: excel`, header row first: `A4:D7`, or `A4:D` to read to the end of the sheet. Not together with `skipRows`.                                                                 | `range: A4:D7`                        |
 | `spec.connection`          | object                     | conditional | -                                                                     | Database connection details (no credentials). Required when type is `postgres_query` or `mysql_query`.                                                                                               | see below                             |
 | `spec.connection.host`     | string                     | yes         | -                                                                     | Database server hostname or IP address. Required inside `spec.connection`.                                                                                                                           | `host: db.example.com`                |
 | `spec.connection.port`     | integer                    | yes         | -                                                                     | Database server port, 1-65535. Required inside `spec.connection`.                                                                                                                                    | `port: 5432`                          |
@@ -594,14 +677,14 @@ All document kinds share these metadata fields.
 | `spec.sample`              | integer, string, or object | no          | -                                                                     | Row sampling via DuckDB `USING SAMPLE`. An integer (≥ 1) samples rows, a string samples a percentage (`"10%"`), an object also picks the method.                                                     | `sample: 1000`                        |
 | `spec.sample.size`         | integer or string          | yes         | -                                                                     | Number of rows (integer ≥ 1) or percentage (`"10%"`) to sample. Required inside the object form.                                                                                                     | `size: 10000`                         |
 | `spec.sample.method`       | string                     | no          | DuckDB default (`system` for percentages, `reservoir` for row counts) | Sampling method. Values: `bernoulli`, `reservoir`, `system`.                                                                                                                                         | `method: reservoir`                   |
-| `spec.delimiter`           | string                     | no          | auto                                                                  | CSV field delimiter (max 4 chars).                                                                                                                                                                   | `delimiter: ";"`                      |
-| `spec.header`              | boolean                    | no          | `true`                                                                | Whether the first row defines column names (CSV only).                                                                                                                                               | `header: false`                       |
-| `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines to skip before reading data (minimum `0`).                                                                                                                                           | `skipRows: 2`                         |
+| `spec.delimiter`           | string                     | no          | auto                                                                  | CSV field delimiter (max 4 chars). See [When to set delimiter](#when-to-set-delimiter).                                                                                                              | `delimiter: ";"`                      |
+| `spec.header`              | boolean                    | conditional | auto                                                                  | Whether the first row defines column names (`csv` and `excel`). `true` for a `csv` with `columns` alone. Required for a `csv` with `columns` and `columnNames`.                                      | `header: false`                       |
+| `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines (`csv`) or sheet rows (`excel`) to skip before the header row (minimum `0`).                                                                                                         | `skipRows: 2`                         |
 | `spec.thousands`           | string                     | no          | -                                                                     | Thousands separator in numeric values (max 1 char).                                                                                                                                                  | `thousands: "."`                      |
 | `spec.decimalSeparator`    | string                     | no          | -                                                                     | Decimal point character (max 1 char).                                                                                                                                                                | `decimalSeparator: ","`               |
 | `spec.dateFormat`          | string                     | no          | -                                                                     | Date format using DuckDB strftime specifiers.                                                                                                                                                        | `dateFormat: "%d/%m/%Y"`              |
-| `spec.columnNames`         | string[]                   | no          | -                                                                     | Explicit column names, at least one. For `type: csv` mutually exclusive with `columns`.                                                                                                              | `columnNames: [date, region, amount]` |
-| `spec.columns`             | object                     | no          | -                                                                     | Column name to DuckDB type mapping. For `type: csv` mutually exclusive with `columnNames`.                                                                                                           | see below                             |
+| `spec.columnNames`         | string[]                   | no          | -                                                                     | CSV column names in the order of the file, at least one. They replace the names of a header row. Required with `header: false` when `columns` is set.                                                | `columnNames: [date, region, amount]` |
+| `spec.columns`             | object                     | no          | -                                                                     | CSV column name to DuckDB type mapping, found by name. Columns that are not listed keep the detected type.                                                                                           | see below                             |
 
 #### Inline content
 

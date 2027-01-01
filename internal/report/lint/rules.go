@@ -52,6 +52,8 @@ func DefaultRules() []Rule {
 		datasetDependencyUnused,
 		// Constant columns
 		datasetConstantsSpec,
+		// DataSource options
+		dataSourceOptionUnused,
 		// Annotations
 		annotationTargetMissing,
 		annotationArrowPages,

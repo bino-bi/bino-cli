@@ -398,12 +398,14 @@ type scaffoldDataSource struct {
 	Type             string              `json:"type"`
 	Path             string              `json:"path"`
 	Sheet            string              `json:"sheet"`
+	Range            string              `json:"range"`
 	Delimiter        string              `json:"delimiter"`
 	Header           *bool               `json:"header"`
 	SkipRows         int                 `json:"skipRows"`
 	Thousands        string              `json:"thousands"`
 	DecimalSeparator string              `json:"decimalSeparator"`
 	DateFormat       string              `json:"dateFormat"`
+	ColumnNames      []string            `json:"columnNames"`
 	Columns          map[string]string   `json:"columns"`
 	Ephemeral        *bool               `json:"ephemeral"`
 	Connection       *scaffoldConnection `json:"connection"`
@@ -551,12 +553,14 @@ func dataSourceManifestFromPayload(ds scaffoldDataSource, manifestDir string) Da
 		Type:                parseScaffoldType(ds.Type),
 		Path:                relativeManifestPath(manifestDir, ds.Path),
 		Sheet:               ds.Sheet,
+		Range:               ds.Range,
 		CSVDelimiter:        ds.Delimiter,
 		CSVHeader:           ds.Header,
 		CSVSkipRows:         ds.SkipRows,
 		CSVThousands:        ds.Thousands,
 		CSVDecimalSeparator: ds.DecimalSeparator,
 		CSVDateFormat:       ds.DateFormat,
+		CSVColumnNames:      ds.ColumnNames,
 		Columns:             ds.Columns,
 		Ephemeral:           ds.Ephemeral,
 		DBQuery:             ds.Query,

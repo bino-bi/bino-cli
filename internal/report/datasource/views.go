@@ -2,6 +2,7 @@
 package datasource
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -40,6 +41,10 @@ type ViewsOptions struct {
 	// source is fetched only when another document names it (see
 	// gatewayReadBy); the others get no view and send no request.
 	GatewayAll bool
+
+	// LongLived is for views that stay when a file changes. They have no delimiter
+	// and no quotes of the files they were made with, so each query is slower.
+	LongLived bool
 
 	// Secrets loads the secrets also when no view needs them.
 	Secrets bool
@@ -99,6 +104,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		baseDir := filepath.Dir(doc.File)
 		spec.Name = doc.Name
 		spec.BaseDir = baseDir
+		spec.longLived = opts != nil && opts.LongLived
 
 		// Handle inline sources separately
 		if spec.Type == sourceTypeInline {
@@ -575,9 +581,9 @@ func createInlineView(ctx context.Context, db *sql.DB, session *duckdb.Session, 
 
 // createView executes CREATE OR REPLACE VIEW for a single DataSource.
 func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v viewDef) error {
-	sourceSQL, err := buildViewSourceSQL(v.spec)
+	sourceSQL, err := buildViewSourceSQL(ctx, db, v.spec)
 	if err != nil {
-		return err
+		return explainCSVError(err)
 	}
 
 	// Append USING SAMPLE clause if configured
@@ -610,7 +616,7 @@ func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v view
 	session.LogQueryExec(meta)
 
 	if execErr != nil {
-		return fmt.Errorf("execute CREATE VIEW: %w", execErr)
+		return fmt.Errorf("execute CREATE VIEW: %w", explainCSVError(execErr))
 	}
 
 	return nil
@@ -619,17 +625,26 @@ func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v view
 // buildViewSourceSQL builds the source SELECT query for a DataSource.
 // This is the query that becomes the view definition.
 // Note: inline sources are not supported here - they are handled separately.
-func buildViewSourceSQL(spec sourceSpec) (string, error) {
+func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (string, error) {
 	switch spec.Type {
 	case sourceTypeExcel:
-		if sheet := strings.TrimSpace(spec.Sheet); sheet != "" {
-			return buildFileSourceSQLWithParams(spec, "read_xlsx", fmt.Sprintf("sheet = '%s'", escapeSQLString(sheet)))
-		}
-		return buildFileSourceSQL(spec, "read_xlsx")
+		return buildExcelSourceSQL(ctx, db, spec)
 	case sourceTypeCSV:
+		delimiter, glob, err := csvDelimiter(ctx, db, spec)
+		if err != nil && len(spec.ColumnNames) == 0 {
+			return "", err
+		}
+		if spec.longLived {
+			glob.quoting = "" // another file can come with others
+			if !glob.byName || len(spec.ColumnNames) == 0 {
+				glob.delimiter = ""
+			}
+		}
+		spec.Delimiter = cmp.Or(spec.Delimiter, delimiter, glob.delimiter)
+		spec.glob = glob
 		return buildCSVSourceSQL(spec)
 	case sourceTypeParquet:
-		return buildFileSourceSQL(spec, "read_parquet")
+		return buildFileSourceSQL(spec, "read_parquet", "")
 	case sourceTypePostgresQuery:
 		return buildPostgresSourceSQL(spec)
 	case sourceTypeMySQLQuery:
@@ -643,34 +658,36 @@ func buildViewSourceSQL(spec sourceSpec) (string, error) {
 	}
 }
 
-// buildFileSourceSQL creates a query for file-based sources (excel, parquet).
-func buildFileSourceSQL(spec sourceSpec, readerFn string) (string, error) {
-	return buildFileSourceSQLWithParams(spec, readerFn, "")
+// buildFileSourceSQL creates a query for file-based sources (csv, parquet) with
+// optional extra DuckDB parameters.
+func buildFileSourceSQL(spec sourceSpec, readerFn, extraParams string) (string, error) {
+	files, err := sourceFiles(spec)
+	if err != nil {
+		return "", err
+	}
+	if extraParams != "" {
+		extraParams = ", " + extraParams
+	}
+	return fmt.Sprintf("SELECT * FROM %s('%s'%s)", readerFn, escapeSQLString(files[0]), extraParams), nil
 }
 
-// buildFileSourceSQLWithParams creates a query for file-based sources with optional extra DuckDB parameters.
-func buildFileSourceSQLWithParams(spec sourceSpec, readerFn string, extraParams string) (string, error) {
+// sourceFiles resolves the path of a file-based source to what its reader gets:
+// one path, URL or glob, or every matching file for Excel.
+func sourceFiles(spec sourceSpec) ([]string, error) {
 	path := strings.TrimSpace(spec.Path)
 	if path == "" {
-		return "", fmt.Errorf("path is required for %s datasources", spec.Type)
-	}
-
-	formatCall := func(fn, resolvedPath string) string {
-		if extraParams != "" {
-			return fmt.Sprintf("SELECT * FROM %s('%s', %s)", fn, escapeSQLString(resolvedPath), extraParams)
-		}
-		return fmt.Sprintf("SELECT * FROM %s('%s')", fn, escapeSQLString(resolvedPath))
+		return nil, fmt.Errorf("path is required for %s datasources", spec.Type)
 	}
 
 	// URLs (http, https, s3) are passed directly to DuckDB
 	if pathutil.IsURL(path) {
-		return formatCall(readerFn, path), nil
+		return []string{path}, nil
 	}
 
 	// Resolve local path relative to the manifest file
 	resolved, err := pathutil.Resolve(spec.BaseDir, path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	// Check if path is a directory - auto-generate glob pattern
@@ -681,46 +698,184 @@ func buildFileSourceSQLWithParams(spec sourceSpec, readerFn string, extraParams 
 
 	// Handle glob patterns
 	if pathutil.HasGlob(resolved) {
-		// read_xlsx doesn't support globs, so we need to expand and UNION ALL
-		if readerFn == "read_xlsx" {
+		// read_xlsx doesn't support globs, so we need to expand
+		if spec.Type == sourceTypeExcel {
 			matches, err := doublestar.FilepathGlob(resolved)
 			if err != nil {
-				return "", fmt.Errorf("expand glob %s: %w", resolved, err)
+				return nil, fmt.Errorf("expand glob %s: %w", resolved, err)
 			}
 			if len(matches) == 0 {
-				return "", fmt.Errorf("no files match pattern %s", resolved)
+				return nil, fmt.Errorf("no files match pattern %s", resolved)
 			}
-			// For a single file, just read it directly
-			if len(matches) == 1 {
-				return formatCall(readerFn, matches[0]), nil
-			}
-			// For multiple files, UNION ALL them together
-			var parts []string
-			for _, m := range matches {
-				parts = append(parts, formatCall(readerFn, m))
-			}
-			return strings.Join(parts, " UNION ALL "), nil
+			return matches, nil
 		}
 		// Other readers (csv, parquet) support globs natively
-		return formatCall(readerFn, resolved), nil
+		return []string{resolved}, nil
 	}
 
 	// Check file exists
 	if _, err := os.Stat(resolved); err != nil {
-		return "", err
+		return nil, err
 	}
 
-	return formatCall(readerFn, resolved), nil
+	return []string{resolved}, nil
 }
 
 // buildCSVSourceSQL creates a query for CSV datasources, using read_csv with explicit
 // parameters when any CSV reader options are set, or read_csv_auto otherwise.
 func buildCSVSourceSQL(spec sourceSpec) (string, error) {
+	if err := checkCSVColumns(spec); err != nil {
+		return "", err
+	}
 	params := buildCSVParams(spec)
 	if params == "" {
-		return buildFileSourceSQLWithParams(spec, "read_csv_auto", "")
+		return buildFileSourceSQL(spec, "read_csv_auto", "")
 	}
-	return buildFileSourceSQLWithParams(spec, "read_csv", params)
+	params += spec.glob.dates
+	if spec.glob.byName {
+		params += ", union_by_name = true"
+	}
+	source, err := buildFileSourceSQL(spec, "read_csv", params)
+	if err != nil || len(spec.Columns) == 0 || len(spec.ColumnNames) > 0 {
+		return source, err
+	}
+	// DuckDB finds a name without regard to case and returns it as in the header.
+	names := make([]string, 0, len(spec.Columns))
+	for name := range spec.Columns {
+		names = append(names, fmt.Sprintf("%[1]s AS %[1]s", quoteIdent(name)))
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("SELECT * RENAME (%s) FROM (%s)", strings.Join(names, ", "), source), nil
+}
+
+// csvDelimiter returns the delimiter with which the file has the declared
+// columns. DuckDB goes by the rows alone, and takes the comma in a text or a
+// number for the delimiter. It returns "" when DuckDB finds the columns on its
+// own and when spec has no types. When no delimiter fits, the error says why the
+// one of spec does not. The csvGlob is for more than one file.
+func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, csvGlob, error) {
+	if len(spec.Columns) == 0 {
+		return "", csvGlob{}, nil
+	}
+	declared := spec.Delimiter
+	candidates := []string{"", ";", ",", "\t", "|"}
+	if strings.Contains(spec.DecimalSeparator+spec.Thousands, ",") {
+		candidates = []string{";", "\t", "|", "", ","}
+	}
+	if declared != "" {
+		candidates = []string{declared}
+	}
+	var declaredErr error
+	for _, delimiter := range candidates {
+		spec.Delimiter = delimiter
+		glob, err := csvFits(ctx, db, spec)
+		if err == nil {
+			return delimiter, glob, nil
+		}
+		if strings.HasPrefix(err.Error(), "IO Error") || strings.HasPrefix(err.Error(), "HTTP Error") {
+			return "", csvGlob{}, err // there is no file to read, and a URL is slow to fail
+		}
+		if delimiter == declared {
+			declaredErr = err
+		}
+	}
+	return "", csvGlob{}, declaredErr
+}
+
+// csvFits returns an error when the file does not have the declared columns with
+// the options of spec. DuckDB refuses a type for a name that is not in the header
+// row, but of a glob it asks only that one file has the name, so each file is
+// read on its own. Names from columnNames fit any file, so there the number of
+// columns and the types of the first rows decide. For more than one file it
+// returns how to read them together.
+func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (csvGlob, error) {
+	source, err := buildCSVSourceSQL(spec)
+	if err != nil {
+		return csvGlob{}, err
+	}
+	if len(spec.ColumnNames) > 0 {
+		names, err := csvNames(ctx, db, source, csvSampleRows)
+		if err == nil {
+			err = checkCSVNames(spec, len(names))
+		}
+		if err != nil {
+			return csvGlob{}, err
+		}
+	}
+	paths, err := sourceFiles(spec)
+	if err != nil {
+		return csvGlob{}, err
+	}
+	var found sql.NullString
+	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT string_agg(file, chr(10)) FROM glob('%s')", escapeSQLString(paths[0]))).Scan(&found); err != nil { //nolint:gosec // G201: path is SQL-string-escaped
+		return csvGlob{}, err
+	}
+	if files := strings.Split(found.String, "\n"); len(files) > 1 {
+		return csvGlobFits(ctx, db, spec, files)
+	}
+	if len(spec.ColumnNames) > 0 {
+		return csvGlob{}, nil // read above
+	}
+	_, err = csvFileFits(ctx, db, spec, found.String)
+	return csvGlob{}, err
+}
+
+// checkCSVNames refuses a file with another number of columns than columnNames.
+func checkCSVNames(spec sourceSpec, columns int) error {
+	if columns != len(spec.ColumnNames) {
+		return fmt.Errorf("the file has %d columns, columnNames has %d", columns, len(spec.ColumnNames))
+	}
+	return nil
+}
+
+// csvNames returns the column names of source after it has read limit rows.
+func csvNames(ctx context.Context, db *sql.DB, source string, limit int) ([]string, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("%s LIMIT %d", source, limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() { //nolint:revive // only the error counts
+	}
+	return names, rows.Err()
+}
+
+// checkCSVColumns refuses types without names for a file declared to have no
+// header row: spec.columns is a map, so it does not know the order. Types with
+// names need a declared header: DuckDB takes the first row of a file with only
+// text for a header, and one of numbers for data.
+func checkCSVColumns(spec sourceSpec) error {
+	if len(spec.Columns) == 0 {
+		return nil
+	}
+	if len(spec.ColumnNames) > 0 && spec.Header == nil {
+		return errors.New("columnNames with columns needs header: write header: false when the file has no header row, or header: true when columnNames replaces the names in its header row")
+	}
+	if len(spec.ColumnNames) == 0 && spec.Header != nil && !*spec.Header {
+		return errors.New("header: false with columns needs columnNames: columnNames has the names in the order of the file, columns has their types")
+	}
+	return nil
+}
+
+// explainCSVError adds what DuckDB does not know: where the names in
+// spec.columns come from, and that the delimiter can be the reason.
+func explainCSVError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "COLUMN_TYPES error"):
+		return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames; with the wrong delimiter the names are not found either, then set delimiter): %w", err)
+	case strings.Contains(err.Error(), "Duplicate named argument"):
+		return fmt.Errorf("columns has a name twice, upper and lower case do not count (a file with the columns AC1 and ac1 has the names AC1 and ac1_1): %w", err)
+	case strings.Contains(err.Error(), "detect the CSV Header"):
+		return fmt.Errorf("the file has fewer columns than columnNames (when the rows are not split at the right character, set delimiter): %w", err)
+	default:
+		return err
+	}
 }
 
 // buildCSVParams builds the DuckDB parameter string from CSV reader options on the spec.
@@ -731,8 +886,16 @@ func buildCSVParams(spec sourceSpec) string {
 	if spec.Delimiter != "" {
 		parts = append(parts, fmt.Sprintf("delim = '%s'", escapeSQLString(spec.Delimiter)))
 	}
-	if spec.Header != nil {
+	if spec.glob.quoting != "" {
+		parts = append(parts, spec.glob.quoting)
+	}
+	switch {
+	case spec.Header != nil:
 		parts = append(parts, fmt.Sprintf("header = %t", *spec.Header))
+	case len(spec.Columns) > 0 && len(spec.ColumnNames) == 0:
+		// The names can only be from a header row. DuckDB takes one of numbers
+		// (2024;2025) for data when it has to guess.
+		parts = append(parts, "header = true")
 	}
 	if spec.SkipRows > 0 {
 		parts = append(parts, fmt.Sprintf("skip = %d", spec.SkipRows))
@@ -747,7 +910,9 @@ func buildCSVParams(spec sourceSpec) string {
 		parts = append(parts, fmt.Sprintf("dateformat = '%s'", escapeSQLString(spec.DateFormat)))
 	}
 	if len(spec.Columns) > 0 {
-		parts = append(parts, fmt.Sprintf("columns = %s", formatDuckDBStruct(spec.Columns)))
+		// types goes by name. The columns parameter goes by position, and the
+		// order of the manifest is gone here.
+		parts = append(parts, fmt.Sprintf("types = %s", formatDuckDBStruct(spec.Columns)))
 	}
 	if len(spec.ColumnNames) > 0 {
 		parts = append(parts, fmt.Sprintf("names = %s", formatDuckDBList(spec.ColumnNames)))
@@ -957,6 +1122,10 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 	if err != nil {
 		return nil, fmt.Errorf("get columns: %w", err)
 	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, fmt.Errorf("get column types: %w", err)
+	}
 
 	var result []map[string]any
 	for rows.Next() {
@@ -973,7 +1142,7 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 		}
 		row := make(map[string]any, len(columns))
 		for idx, col := range columns {
-			row[col] = normalizeValue(scanTargets[idx])
+			row[col] = normalizeValue(scanTargets[idx], types[idx].DatabaseTypeName())
 		}
 		result = append(result, row)
 	}

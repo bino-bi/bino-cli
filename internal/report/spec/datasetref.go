@@ -217,13 +217,16 @@ type InlineDataSource struct {
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `json:"sheet,omitempty"`
 
+	// Range is the cell range to read, for example A4:D7 (for type "excel").
+	Range string `json:"range,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	Delimiter string `json:"delimiter,omitempty"`
 
-	// Header indicates whether the CSV file has a header row.
+	// Header indicates whether the CSV file or Excel sheet has a header row.
 	Header *bool `json:"header,omitempty"`
 
-	// SkipRows is the number of rows to skip at the beginning of the CSV file.
+	// SkipRows is the number of rows to skip at the beginning of the CSV file or Excel sheet.
 	SkipRows int `json:"skipRows,omitempty"`
 
 	// Thousands is the thousands separator in numeric values.
@@ -232,13 +235,13 @@ type InlineDataSource struct {
 	// DecimalSeparator is the decimal point character in numeric values.
 	DecimalSeparator string `json:"decimalSeparator,omitempty"`
 
-	// ColumnNames provides explicit column names for CSV files.
+	// ColumnNames are the names of the CSV columns in the order of the file.
 	ColumnNames []string `json:"columnNames,omitempty"`
 
 	// DateFormat is a DuckDB strftime format string for parsing date values.
 	DateFormat string `json:"dateFormat,omitempty"`
 
-	// Columns specifies a map of column name to DuckDB type for CSV files.
+	// Columns maps a CSV column name to its DuckDB type.
 	Columns map[string]string `json:"columns,omitempty"`
 
 	// Ephemeral marks the datasource as non-cacheable.

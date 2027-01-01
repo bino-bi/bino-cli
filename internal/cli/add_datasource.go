@@ -304,9 +304,9 @@ Modes:
 	cmd.Flags().StringVar(&flagDBQuery, "db-query", "", "SQL query for database and gateway sources")
 	cmd.Flags().StringVar(&flagGateway, "gateway", "", "Data gateway name (for type gateway)")
 	cmd.Flags().StringVar(&flagCSVDelimiter, "csv-delimiter", "", "CSV delimiter character")
-	cmd.Flags().BoolVar(&flagCSVHeader, "csv-header", true, "CSV has header row")
-	cmd.Flags().BoolVar(&flagCSVNoHeader, "csv-no-header", false, "CSV has no header row")
-	cmd.Flags().IntVar(&flagCSVSkipRows, "csv-skip-rows", 0, "Number of rows to skip in CSV")
+	cmd.Flags().BoolVar(&flagCSVHeader, "csv-header", true, "CSV or Excel file has a header row")
+	cmd.Flags().BoolVar(&flagCSVNoHeader, "csv-no-header", false, "CSV or Excel file has no header row")
+	cmd.Flags().IntVar(&flagCSVSkipRows, "csv-skip-rows", 0, "Number of rows to skip in a CSV or Excel file")
 	cmd.Flags().StringSliceVar(&flagConstraint, "constraint", nil, "Constraints (repeatable)")
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output file path")
 	cmd.Flags().StringVar(&flagAppendTo, "append-to", "", "Append to existing multi-doc YAML file")
@@ -738,7 +738,8 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 		if data.CSVDelimiter != "" && data.CSVDelimiter != "," {
 			spec.Delimiter = data.CSVDelimiter
 		}
-		if data.CSVHeader != nil && !*data.CSVHeader {
+		// Names and types together need the header setting, also when it is true.
+		if data.CSVHeader != nil && (!*data.CSVHeader || len(data.Columns) > 0 && len(data.CSVColumnNames) > 0) {
 			spec.Header = data.CSVHeader
 		}
 		if data.CSVSkipRows > 0 {
@@ -752,6 +753,11 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 	case DataSourceTypeExcel:
 		spec.Path = data.Path
 		spec.Sheet = data.Sheet
+		spec.Range = data.Range
+		if data.CSVHeader != nil && !*data.CSVHeader {
+			spec.Header = data.CSVHeader
+		}
+		spec.SkipRows = data.CSVSkipRows
 
 	case DataSourceTypeParquet, DataSourceTypeJSON:
 		spec.Path = data.Path
@@ -767,17 +773,10 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 	return doc
 }
 
-// applyColumnTyping sets either the explicit column-type map or the column-name
-// list on the spec. The two are mutually exclusive in the schema, so a non-empty
-// Columns map takes precedence over CSVColumnNames.
+// applyColumnTyping sets the column names and the column types on the spec.
 func applyColumnTyping(spec *schema.DataSourceSpec, data DataSourceManifestData) {
-	if len(data.Columns) > 0 {
-		spec.Columns = data.Columns
-		return
-	}
-	if len(data.CSVColumnNames) > 0 {
-		spec.ColumnNames = data.CSVColumnNames
-	}
+	spec.ColumnNames = data.CSVColumnNames
+	spec.Columns = data.Columns
 }
 
 // convertDataSourceType converts CLI DataSourceType to schema.DataSourceType.

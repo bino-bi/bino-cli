@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // DateString captures a date value that may be specified as either a date string
@@ -43,6 +46,20 @@ func (d DateString) MarshalJSON() ([]byte, error) {
 // String returns the underlying string value.
 func (d DateString) String() string {
 	return string(d)
+}
+
+// PlainDays makes a text of each date without quotes and without a time in node,
+// so 2026-01-31 stays 2026-01-31. The YAML decoder would read it as a time, and
+// then it is 2026-01-31T00:00:00Z, which is not equal to a DATE in the rows.
+func PlainDays(node *yaml.Node) {
+	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" {
+		if day, err := time.Parse("2006-1-2", node.Value); err == nil {
+			node.SetString(day.Format(time.DateOnly))
+		}
+	}
+	for _, child := range node.Content {
+		PlainDays(child)
+	}
 }
 
 // NormalizeDateString normalizes a date or datetime string.

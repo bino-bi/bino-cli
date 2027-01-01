@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -274,6 +275,32 @@ func TestHandleExport(t *testing.T) {
 	}
 	if records[1][0] != "150" || records[1][1] != "East" {
 		t.Errorf("first data row = %v, want [150 East]", records[1])
+	}
+}
+
+// A DATE has no time part, as in the rows a component gets. A TIMESTAMP keeps it.
+func TestExplorerDates(t *testing.T) {
+	handler := Handler(setupTestSession(t))
+	post := func(path string) *httptest.ResponseRecorder {
+		body := `{"sql": "SELECT '2026-01-31'::DATE AS d, '2026-01-31'::TIMESTAMP AS ts, 'infinity'::DATE AS i, NULL::DATE AS n", "limit": 10}`
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	var resp queryResponse
+	if err := json.NewDecoder(post("/__explorer/query").Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	want := []any{"2026-01-31", "2026-01-31T00:00:00Z", "infinity", nil}
+	if resp.Error != "" || len(resp.Rows) != 1 || !reflect.DeepEqual(resp.Rows[0], want) {
+		t.Errorf("rows = %v, error = %q, want %v", resp.Rows, resp.Error, want)
+	}
+
+	const wantCSV = "d,ts,i,n\n2026-01-31,2026-01-31T00:00:00Z,infinity,\n"
+	if got := post("/__explorer/export").Body.String(); got != wantCSV {
+		t.Errorf("export = %q, want %q", got, wantCSV)
 	}
 }
 

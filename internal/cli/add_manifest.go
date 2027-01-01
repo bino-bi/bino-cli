@@ -397,6 +397,9 @@ type DataSourceManifestData struct {
 	// Excel-specific options
 	Sheet string
 
+	// For excel: optional cell range (A4:D7).
+	Range string
+
 	// CSV-specific options
 	CSVDelimiter        string
 	CSVHeader           *bool
@@ -406,8 +409,7 @@ type DataSourceManifestData struct {
 	CSVDateFormat       string
 	CSVColumnNames      []string
 
-	// Columns maps column name to DuckDB type, locking the schema.
-	// Mutually exclusive with CSVColumnNames.
+	// Columns maps column name to DuckDB type.
 	Columns map[string]string
 
 	// Ephemeral, when set, marks the datasource as non-cacheable.

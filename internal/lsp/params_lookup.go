@@ -54,6 +54,7 @@ func (s *Server) fileContent(path string) (string, bool) {
 // decodeDocParams extracts metadata.params from a parsed document via the same
 // YAML→JSON round-trip the loader uses, so type handling stays identical.
 func decodeDocParams(root *yaml.Node) ([]config.LayoutPageParamSpec, bool) {
+	reportspec.PlainDays(root)
 	var raw any
 	if err := root.Decode(&raw); err != nil {
 		return nil, false

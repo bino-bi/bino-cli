@@ -224,7 +224,7 @@ func (h *BinoHostServer) QueryDuckDB(ctx context.Context, req *pluginv1.QueryReq
 		}
 	}
 
-	rows, err := db.QueryContext(ctx, req.GetSql())
+	rows, err := duckdb.QueryRows(ctx, db, req.GetSql())
 	if err != nil {
 		return &pluginv1.QueryResponse{
 			Diagnostics: append(diags, &pluginv1.Diagnostic{

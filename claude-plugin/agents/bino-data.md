@@ -28,7 +28,9 @@ inline in your prompt.
 1. `describe_project()` to see what data already exists, and `registry_packages()` for installed
    packages: one may already ship the `DataSource` or `DataSet` you need (skip if the tool is missing).
 2. **Probe** the source from `source_hint`: build the bare `DataSource` spec and call
-   `introspect_source(spec, sheet?, limit?)` to learn real columns / sheets / sample rows.
+   `introspect_source(spec, sheet?, limit?)` to learn real columns / sheets / sample rows. Column
+   names like `A1` or a title as a column name mean the header row was missed: see "Read the file
+   right" in `bino-data-modeling`.
 3. **Map** raw columns → scenario slots (`ac/pp/fc/pl`) + the variances the brief's primary message
    needs (`d_`/`dr_`, the brief's favorable direction). A `pp` slot without a source column is
    declared with `derive:` when the source has rows for the prior period (see `bino-data-modeling`).

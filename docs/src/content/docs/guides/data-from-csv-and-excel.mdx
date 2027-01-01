@@ -62,7 +62,19 @@ spec:
   path: ./data/budget.xlsx
 ```
 
-Depending on your query engine setup, you may use additional options (sheet, range) via the underlying Excel support.
+Bino reads the first sheet to its last row and leaves out blank rows. Set `sheet` to read another sheet.
+
+Many sheets have a title above the table. Skip it with `skipRows`, or name the cells with `range`. Use `range` also when there is a note or a total below the table, because Bino would read it as data:
+
+```yaml
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  sheet: Budget
+  range: A4:D7 # the header is in row 4
+```
+
+See [DataSource reference - Excel reader options](/reference/datasource/#excel-reader-options) for all options.
 
 ## 3. Dataset over CSV/Excel
 

@@ -413,9 +413,9 @@ func applyLiveArtefactDefaults(spec *LiveReportArtefactSpec) {
 }
 
 // normalizeDefaults brings the defaults that are no free text into the form that
-// a request sends. It removes the spaces and line breaks around them, and the time
-// that YAML adds to a date without quotes: 2024-12-31 is 2024-12-31T00:00:00Z. The
-// values of a DataSet are not known here and can have spaces.
+// a request sends. It removes the spaces and line breaks around them, and gives a
+// date and a date_time the form of their type. The values of a DataSet are not
+// known here and can have spaces.
 func normalizeDefaults(routes map[string]LiveRouteSpec) {
 	for _, route := range routes {
 		for _, p := range route.QueryParams {
@@ -438,10 +438,8 @@ func (p LiveQueryParamSpec) normalizeDefault(text string) string {
 		return text // the spaces are a part of the option
 	case p.Type == "select" && p.Options != nil && p.Options.Dataset != "":
 		return strings.Trim(text, "\r\n")
-	case p.Type == "date":
-		return reportspec.NormalizeDateString(strings.TrimSpace(text))
 	default:
-		return strings.TrimSpace(text)
+		return normalizeDateParam(p.Type, strings.TrimSpace(text))
 	}
 }
 

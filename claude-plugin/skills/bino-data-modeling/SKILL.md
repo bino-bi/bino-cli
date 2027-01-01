@@ -12,6 +12,23 @@ description:
 Turn raw, probed source columns into the IBCS data model the report needs - and be honest when the
 data can't answer the brief. Apply `bino-ibcs` for the scenario/variance meanings.
 
+## Read the file right
+
+Check the columns and sample rows of `introspect_source` before you model anything.
+
+- **CSV**: `columns` (name to DuckDB type) finds a column by its name and never renames one. Columns
+  you do not list keep the detected type. A file without a header row needs `header: false` and
+  `columnNames` in the order of the file; add `columns` for the types. `columnNames` and `columns`
+  together always need `header`: `false` for no header row, `true` to replace the names in it. Without
+  `header`, the first row of a file with only text is taken for a header and is missing in the data.
+  Set `delimiter` when columns run together or a text is cut at a comma; `columns` alone often finds it.
+- **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
+  `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
+  both. Blank rows are left out. A note or a total below the table is read as a row, so a total would
+  count twice: end the `range` above it.
+- The CSV options (`delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`,
+  `columnNames`) do nothing on other types. Cast in the DataSet SQL instead.
+
 ## Map raw columns → scenarios
 
 From the brief's `scenario_setup`, decide which raw column carries each scenario slot:
@@ -48,6 +65,9 @@ _impact_, not sign - a cost decrease is `pos`. If the favorable sign is genuinel
 
 1. `get_columns("$<source>")` to get the **real** raw column names before writing any SQL.
 2. Write typed SQL that outputs the scenario-coded measure columns + the grain dimension(s).
+   Cast a day column to `DATE`: a component gets it as `2026-01-31`, so its `filter` can say
+   `date <= '2026-01-31'`. A `TIMESTAMP` keeps its time (`2026-01-31T00:00:00Z`) and does not match.
+   An unquoted date in a manifest (param default, constant, inline row) is the plain day as well.
 3. `validate_draft(yaml)` before writing the manifest; fix every diagnostic.
 4. After the data manifests exist, run the **single** `validate_project(execute_queries:true)` pass
    for the run (this executes the SQL - see the safety rules in `bino-orchestration`). Read its
