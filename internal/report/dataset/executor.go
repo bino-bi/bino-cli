@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,9 +98,9 @@ type ExecuteOptions struct {
 	NoCache bool
 }
 
-// shiftMacroRevision is the bino_shift revision hashed into the cache digest
-// of declaring datasets; a variable so tests can bump it.
-var shiftMacroRevision = duckdb.ShiftMacroRevision
+// macroRevisions are the revisions of Bino's own macros that are hashed into
+// the cache digest; a copy so tests can bump one.
+var macroRevisions = maps.Clone(duckdb.MacroRevisions)
 
 // cacheKeyVersion is the version of the dataset cache key and of the rows that
 // are stored under it.
@@ -395,6 +396,27 @@ func computeDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// calledMacros returns the Bino macros that the dataset uses, sorted: bino_shift
+// with derive or assert, and every macro whose name is in the query text. It
+// does not parse the query. A name in a comment counts too, which only costs
+// one more run after a macro change.
+func calledMacros(doc config.Document, spec dataSetSpec) []string {
+	var text strings.Builder
+	for _, q := range []reportspec.QueryField{spec.Query, spec.Prql} {
+		// A file that cannot be read is reported where it is hashed.
+		if s, err := q.ResolveQuery(filepath.Dir(doc.File)); err == nil {
+			text.WriteString(strings.ToLower(s))
+		}
+	}
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(macroRevisions)) {
+		if strings.Contains(text.String(), name) || name == duckdb.ShiftMacroName && spec.declares() {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // computeDigestWithDeps computes a cache key that includes both the dataset
 // definition and the content hashes of all dependent datasource files.
 // This ensures the cache is invalidated when source data files change.
@@ -413,10 +435,10 @@ func computeDigestWithDeps(doc config.Document, spec dataSetSpec, dataSourceInde
 	// so rows cached by another DuckDB version must not be reused.
 	fmt.Fprintf(h, "duckdb:%s", duckdb.LibraryVersion())
 
-	// A derived/asserted result depends on the bino_shift macro; a macro fix
+	// The result depends on the Bino macros that the query calls; a macro fix
 	// must invalidate it and leave every other dataset's key unchanged.
-	if spec.declares() {
-		fmt.Fprintf(h, "%s:%d", duckdb.ShiftMacroName, shiftMacroRevision)
+	for _, name := range calledMacros(doc, spec) {
+		fmt.Fprintf(h, "%s:%d", name, macroRevisions[name])
 	}
 
 	// Any query may call a plugin macro, so a changed macro body must not

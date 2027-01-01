@@ -112,6 +112,17 @@ const (
 	MonthMacroName = "bino_month"
 )
 
+// MacroRevisions has the revision of every macro that a query can call. Bump
+// one when the results of the macro change: a DataSet that calls it includes
+// the revision in its cache digest.
+var MacroRevisions = map[string]int{
+	ShiftMacroName:   ShiftMacroRevision,
+	CumMacroName:     1,
+	RollingMacroName: 1,
+	NumMacroName:     1,
+	MonthMacroName:   1,
+}
+
 // runningMacroCTEs are the common table expressions that bino_cum and
 // bino_rolling share. fn is the public name for the error messages. _bino_cur
 // has the rows of src and the added ones, with four more columns:
