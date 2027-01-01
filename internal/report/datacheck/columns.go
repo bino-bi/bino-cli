@@ -168,13 +168,8 @@ func (c *checker) locate(node *graph.Node, r read, item int) (doc *config.Docume
 		// the name of a page with parameters has a "#" of its own
 		key := strings.TrimPrefix(node.Name, parent+"#")
 		var ok bool
-		for _, rootKind := range []string{"LayoutPage", "LayoutCard"} {
-			for _, d := range c.src.byKey[rootKind+":"+parent] {
-				if places, fallback, ok = c.walkLayout(d, key, item); ok {
-					break
-				}
-			}
-			if ok {
+		for _, d := range c.src.byKey[node.Attributes["parentKind"]+":"+parent] {
+			if places, fallback, ok = c.walkLayout(d, key, item); ok {
 				break
 			}
 		}

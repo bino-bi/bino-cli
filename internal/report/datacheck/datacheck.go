@@ -292,7 +292,9 @@ func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[st
 		}
 	}
 	if len(pages) > 0 {
-		c.only = func(n *graph.Node) bool { return pages[n.Attributes["parent"]] }
+		c.only = func(n *graph.Node) bool {
+			return n.Attributes["parentKind"] == string(graph.NodeLayoutPage) && pages[n.Attributes["parent"]]
+		}
 		for _, g := range buildGraphs(ctx, docs, kindProvider) {
 			c.checkComponentColumns(ctx, g)
 		}
