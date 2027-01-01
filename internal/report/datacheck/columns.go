@@ -21,6 +21,7 @@ var optionalColumns = map[string]bool{"setnameIndex": true}
 type read struct {
 	column, role, field string
 	bindings            []string
+	text                string // of the whole filter, when the read is for the place of one
 }
 
 // checkComponentColumns reports the columns a component reads that its
@@ -30,7 +31,7 @@ type read struct {
 func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 	ids := make([]string, 0, len(g.Nodes))
 	for id, n := range g.Nodes {
-		if n.Kind == graph.NodeComponent && len(n.Columns) > 0 && (c.only == nil || c.only(n)) {
+		if n.Kind == graph.NodeComponent && (len(n.Columns) > 0 || len(n.Filters) > 0) && (c.only == nil || c.only(n)) {
 			ids = append(ids, id)
 		}
 	}
@@ -48,6 +49,9 @@ func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 				}
 				c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locate(node, r, p.Item) })
 			}
+		}
+		for _, f := range node.Filters {
+			c.checkFilter(f, func(r read) (*config.Document, string, string) { return c.locate(node, r, -1) })
 		}
 	}
 }
@@ -201,7 +205,7 @@ func (c *checker) locate(node *graph.Node, r read, item int) (doc *config.Docume
 		if sp == nil {
 			continue
 		}
-		if v, has := sp[field]; has {
+		if v, has := fieldValue(sp, field); has {
 			sub, tok := matchValue(v, r)
 			path = base + "." + field
 			if sub != "" {
@@ -218,7 +222,11 @@ func (c *checker) locate(node *graph.Node, r read, item int) (doc *config.Docume
 func (c *checker) locateRef(m Component, r read) (doc *config.Document, path, token string) {
 	inSpec := func(v any, at string) bool {
 		own, _ := v.(map[string]any)
-		sub, tok := matchValue(own[r.field], r)
+		value, _ := fieldValue(own, r.field)
+		if text, _ := value.(string); r.text != "" && strings.TrimSpace(text) != r.text { // another use of the document, with its own filter
+			return false
+		}
+		sub, tok := matchValue(value, r)
 		if tok == "" {
 			return false
 		}
@@ -254,6 +262,7 @@ func (c *checker) locateRef(m Component, r read) (doc *config.Document, path, to
 			return d, path, token
 		}
 	}
+	r.text = "" // it can have params here
 	if doc = c.src.doc(m.Kind, m.Ref); doc == nil || !inSpec(c.src.json(doc)["spec"], "spec") {
 		path = "spec"
 	}

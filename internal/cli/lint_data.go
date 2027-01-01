@@ -14,6 +14,7 @@ import (
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/diagnostics"
 	"bino.bi/bino/internal/report/lint"
+	"bino.bi/bino/internal/report/pipeline"
 )
 
 // dataRun is the input of the --with-data checks.
@@ -147,6 +148,7 @@ func checkVariant(ctx, dataCtx context.Context, out *Output, run dataRun, docs [
 		v.appended = append(v.appended, run.runner.Apply(diagnostics.AnnotationPointFindings(ctx, docs, results))...)
 		v.appended = append(v.appended, run.runner.Apply(diagnostics.CategoryIntervalPositionFindings(docs, results))...)
 		v.appended = append(v.appended, run.runner.Apply(diagnostics.SmallMultipleOverrideFindings(docs, results))...)
+		v.appended = append(v.appended, run.runner.Apply(pipeline.LintFilters(dataCtx, docs, results, run.kinds))...)
 		v.prepend = tableDefaultEngineFindings(run.projectRoot, run.projectCfg, docs, results)
 	}
 	return v

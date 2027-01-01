@@ -24,7 +24,7 @@ func TestBuild_EmptyPageMistakes(t *testing.T) {
 	const head = `apiVersion: bino.bi/v1alpha1
 kind: DataSet
 metadata: {name: sales}
-spec: {query: "SELECT 'a' AS category, 1 AS categoryIndex, 1 AS ac1"}
+spec: {query: "SELECT 'a' AS category, 1 AS categoryIndex, 1 AS ac1, DATE '2026-01-01' AS day, date_trunc('month', day) AS month"}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
@@ -43,7 +43,7 @@ spec: {dataset: typo}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: LayoutPage
-metadata: {name: p, params: [{name: DS, default: sales}]}
+metadata: {name: p, params: [{name: DS, default: sales}, {name: MONTH, type: date, default: 2026-01-01}]}
 spec:
   children:
     - {kind: Table, spec: {dataset: `
@@ -70,6 +70,10 @@ spec: {filename: r.pdf, title: R}
 		{name: "missing file", table: "$raw, scenarios: [ac1]", code: 2, want: `DataSource "raw" cannot be read`, place: "14:25"},
 		{name: "missing file, query errors are warnings", table: "$raw, scenarios: [ac1]", flags: []string{"--warn-on-query-errors"}, want: `DataSource "raw" cannot be read`, rule: "datasource-unreadable", place: "14:25"},
 		{name: "missing scenario column", table: "sales, scenarios: [ac1, pl1]", want: `scenarios reads column "pl1", which DataSet "sales" does not have`, rule: "scenario-column", place: "26:61"},
+		{name: "day against a time", table: `sales, scenarios: [ac1], filter: "month = '${MONTH}'"`, want: `filter compares column "month" as text with a plain day, but DataSet "sales" has days with a time`, rule: "filter-day-time", place: "26:70"},
+		{name: "day against a time, >= and <", table: `sales, scenarios: [ac1], filter: "month >= '${MONTH}' AND month < '2026-02-01'"`},
+		{name: "day against a day", table: `sales, scenarios: [ac1], filter: "day = '${MONTH}'"`},
+		{name: "time against a day", table: `sales, scenarios: [ac1], filter: "day = '2026-01-01T00:00:00Z'"`, want: `filter compares column "day" as text with a day and a time, but DataSet "sales" has plain days`, rule: "filter-day-time", place: "26:70"},
 		{name: "name from a parameter", table: `"${DS}", scenarios: [ac1]`},
 		{name: "DataSet of another artefact", table: "shots, scenarios: [ac1]"},
 		{name: "unused mistakes", table: "sales, scenarios: [ac1]"},
