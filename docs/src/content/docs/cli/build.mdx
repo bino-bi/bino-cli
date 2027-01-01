@@ -404,6 +404,7 @@ A mistake in a name or a column can leave a component without data, and the page
 | The component binds a DataSource as `$name`, in the Markdown of a `DocumentArtefact` also as `name`, and it cannot be read, for example a missing file | The build fails with exit code 2, as for a failed query | `--warn-on-query-errors` |
 | A scenario or variance needs a column that the rows do not have | A build warning, [`scenario-column`](/appendix/lint-rules/#scenario-column) | `[lint]` in `bino.toml`: disable the rule |
 | A measure of ChartScatter, ChartBubble or ChartBullet names a scenario slot (`ac1` to `pl4`) that the rows do not have | A build warning, [`dataset-column`](/appendix/lint-rules/#dataset-column) | `[lint]` in `bino.toml`: disable the rule |
+| A `filter` compares a plain day with a column whose dates have a time, or the other way round | A build warning, [`filter-day-time`](/appendix/lint-rules/#filter-day-time) | `[lint]` in `bino.toml`: disable the rule |
 
 The build does not check every column, see [`scenario-column`](/appendix/lint-rules/#scenario-column), and not the names in the placeholders of a `Text`. The message has the file, line and column. A build that fails writes it to the terminal, and with `--log-format json` as a JSON line with `file`, `line` and `column`. A build that goes on lists it in the warnings of the build log, and in `lint` of the JSON build log.
 

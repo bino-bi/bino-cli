@@ -64,11 +64,12 @@ This will:
 3. Report every DataSource that cannot be read and that a component binds: [`datasource-unreadable`](/appendix/lint-rules/#datasource-unreadable).
 4. Sniff the file of every local CSV DataSource: [`csv-format`](/appendix/lint-rules/#csv-format) for a missing header row, a header row read as data, a delimiter other than the declared one, and dates that the declared `dateFormat` does not parse.
 5. Execute all DataSet queries and validate the results against the [DataSet schema](/reference/dataset/#standard-dataset-schema).
-6. Report data validation warnings alongside lint findings.
+6. Compare the days in the filters of the components with the dates in the rows: [`filter-day-time`](/appendix/lint-rules/#filter-day-time) for a plain day where the rows have a time, and the other way round.
+7. Report data validation warnings alongside lint findings.
 
 With this flag the points of [annotations](/reference/annotation/) are also checked against the data, see [`annotation-point-missing`](/appendix/lint-rules/#annotation-point-missing).
 
-Every data finding has the file and line of the field that is wrong, in the console and in the `--lint-log-format json` log. SQL errors, missing columns and unreadable DataSources are errors, CSV findings are warnings. `[lint]` in `bino.toml` can disable or re-grade them like any other rule. The warnings of step 6 belong to a DataSet and not to a line: the JSON log lists them under `data_warnings`, each with `dataset` and `message`.
+Every data finding has the file and line of the field that is wrong, in the console and in the `--lint-log-format json` log. SQL errors, missing columns and unreadable DataSources are errors, CSV and filter findings are warnings. `[lint]` in `bino.toml` can disable or re-grade them like any other rule. The warnings of step 7 belong to a DataSet and not to a line: the JSON log lists them under `data_warnings`, each with `dataset` and `message`.
 
 With constraints in the project, the data checks run once for each ReportArtefact and ScreenshotArtefact in build mode and for each ReportArtefact a LiveReportArtefact route serves in serve mode, on the documents the constraints select there, as in the build and in serve. A DataSet or DataSource that no artefact selects is named in one info finding [`data-unchecked`](/appendix/lint-rules/#data-unchecked).
 

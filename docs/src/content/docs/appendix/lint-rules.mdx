@@ -80,6 +80,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `dataset-sql` | DataSet SQL | Error | A DataSet query must run in DuckDB. Needs `--with-data`. |
 | `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. `bino build` reports a missing scenario slot of a measure as a warning. |
 | `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
+| `filter-day-time` | Filter Day And Time | Warning | A component filter must not compare a plain day with a column whose dates have a time, or a day and a time with a column of plain days. Needs `--with-data`. `bino build` reports it too. |
 | `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds must be readable. Needs `--with-data`. |
 | `csv-format` | CSV Format | Warning | A local CSV file must match the declared header, delimiter and `dateFormat`. Needs `--with-data`. |
 | `data-timeout` | Data Timeout | Info | The `--with-data` checks stopped at `--data-timeout`; the message names what was not checked. |
@@ -1425,6 +1426,47 @@ In `bino build` the check runs on the rows that the build loaded, so no query ru
 - the totals of a chart: `sumScenarios` and `totals.scenarios`, and the columns of `sumDataset` and `totals.dataset`.
 
 `bino lint --with-data` does not check the last two either.
+
+### filter-day-time
+
+The `filter` of a component compares texts, see [Dates in the rows](/reference/dataset/#dates-in-the-rows). The rows of a `DATE` column have `2026-01-31`, those of a `TIMESTAMP` column have `2026-01-31T00:00:00Z`. So some comparisons give wrong rows:
+
+| Rows | Filter with | Wrong | Right |
+| ---- | ----------- | ----- | ----- |
+| `2026-01-31T00:00:00Z` | `'2026-01-31'` | `=`, `<>`, `IN`, `<=`, `>`, the end of `BETWEEN` | `>=`, `<`, the start of `BETWEEN` |
+| `2026-01-31` | `'2026-01-31T00:00:00Z'` | `=`, `<>`, `IN`, `>=`, `<`, the start of `BETWEEN` | `<=`, `>`, the end of `BETWEEN` |
+
+No row is equal, so `=` finds nothing and `<>` leaves nothing out. With the others the rows of that one day are on the wrong side: `<=` on a `TIMESTAMP` loses them. The rule reports only the wrong ones. With a `DATE` column and another time than midnight, `>=` and `<` are right too.
+
+```yaml
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  query: |
+    SELECT region AS category, date_trunc('month', day) AS date, ac1   -- a TIMESTAMP
+    FROM raw_sales
+---
+kind: Table
+metadata:
+  name: january
+spec:
+  dataset: sales
+  filter: "date = '2026-01-01'"   # reported here: no row is equal
+```
+
+**Fix:** when the rows have a time, cast the column in the SQL: `date_trunc('month', day)::DATE AS date`. When the rows have plain days, write the plain day: `date = '2026-01-31'`. A parameter with this value needs the type `date`, not `date_time`.
+
+The check reads the loaded rows, so it only looks at a column where every value has the same form. A column with another text in it is not checked, and not one without values. It knows the comparison of a column with a text by `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `BETWEEN`. It also reports a day that no row has at the moment, because the next data can have it. A parameter is checked with the value that the page has in the artefact, and a page that is drawn with several values has one warning.
+
+Not checked are:
+
+- a filter that a [dataset default](/reference/dataset/#dataset-defaults) sets, such as a `_spec_` column;
+- a component in a card that a Tree node draws;
+- a filter with `${panel.label}`, or with the parameter in `panels.param` of a SmallMultiple;
+- an expression, such as `SUBSTRING(date, 1, 10) = '2026-01-31'`, and `LIKE`;
+- the form of the time, for example one without `Z`;
+- with `bino lint --with-data`, a Tree node with a `ref`, and a parameter of a ScreenshotArtefact or of a request to `bino serve`.
 
 ### datasource-unreadable
 
