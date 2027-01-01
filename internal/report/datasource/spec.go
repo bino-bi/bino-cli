@@ -152,6 +152,9 @@ type sourceSpec struct {
 	DateFormat       string            `json:"dateFormat,omitempty"`
 	Columns          map[string]string `json:"columns,omitempty"`
 
+	// quoting is not declared, see csvDialect.
+	quoting string
+
 	// Ephemeral controls whether the datasource should be refetched on every build.
 	// If nil (not set), ephemeral status is auto-detected based on source type:
 	//   - postgres_query, mysql_query, gateway: always ephemeral (data may change)

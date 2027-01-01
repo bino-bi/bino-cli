@@ -129,7 +129,7 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 
 	if spec.Type == sourceTypeCSV {
 		if path, ok := localFilePath(spec); ok {
-			delimiter, _ := csvDelimiter(ctx, db, spec) //nolint:errcheck // the source was read above
+			delimiter, _, _ := csvDelimiter(ctx, db, spec) //nolint:errcheck // the source was read above
 			result.DetectedCSV = sniffCSV(ctx, db, path, delimiter)
 		}
 	}

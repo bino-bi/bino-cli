@@ -94,7 +94,7 @@ func InspectCSV(ctx context.Context, db *sql.DB, path string, declared CSVOption
 	if declared.SkipRows > 0 {
 		skip = fmt.Sprintf(", skip = %d", declared.SkipRows)
 	}
-	if d, err := csvDelimiter(ctx, db, declared.spec(path)); err == nil && d != "" {
+	if d, _, err := csvDelimiter(ctx, db, declared.spec(path)); err == nil && d != "" {
 		declared.Delimiter = d
 		skip += fmt.Sprintf(", delim = '%s'", escapeSQLString(d))
 	}
