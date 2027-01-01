@@ -16,6 +16,11 @@ import (
 	"bino.bi/bino/internal/report/spec"
 )
 
+// smallMultiple is the spec of a page with a SmallMultiple of structure charts.
+func smallMultiple(dataset, base, panels string) string {
+	return `{"children": [{"kind": "SmallMultiple", "spec": {"dataset": "` + dataset + `", "unitScaling": 1, "scale": 1, "base": {"kind": "ChartStructure", "spec": ` + base + `}, "panels": ` + panels + `}}]}`
+}
+
 const inlineRows = `{"type": "inline", "content": [{"rowGroup": "a", "ac1": 1}]}`
 
 func boundDoc(t *testing.T, dir, kind, name, spec string) config.Document {
@@ -54,6 +59,11 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
 			return d
 		}()}, `{"layoutPages": [{"page": "p", "params": {"DS": "typo"}}]}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
+		{"every panel has its own dataset", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("typo", "{}", `{"items": [{"label": "a", "dataset": "sales"}]}`))}, `{}`, ""},
+		{"a panel reads the shared dataset", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("typo", "{}", `{"items": [{"label": "a", "dataset": "sales"}, {"label": "b"}]}`))}, `{}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
+		{"no panel without rows", []config.Document{usesDoc("DataSet", "none", `{"query": "SELECT 'a' AS category WHERE false"}`),
+			usesDoc("LayoutPage", "p", smallMultiple("none", `{"sumDataset": "sum_${panel.label}"}`, `{"by": "category"}`))}, `{}`, ""},
+		{"wrong total of a panel", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("sales", "{}", `{"items": [{"label": "a", "spec": {"sumDataset": "typo"}}]}`))}, `{}`, `DataSet "typo" is not defined, so the total row has no values (dataset-reference-undefined)`},
 		{"only for another artefact", []config.Document{func() config.Document {
 			d := usesDoc("DataSet", "draft", `{"query": "SELECT 1 AS ac1"}`)
 			c, err := spec.ParseConstraint("mode==preview")
@@ -130,6 +140,9 @@ func TestBuild_BrokenSource(t *testing.T) {
 		{"bound, query errors are warnings", func(dir string) []config.Document {
 			return []config.Document{boundDoc(t, dir, "LayoutPage", "p", table("$sales"))}
 		}, true, false},
+		{"no panel reads it", func(dir string) []config.Document {
+			return []config.Document{boundDoc(t, dir, "LayoutPage", "p", smallMultiple("$sales", "{}", `{"items": [{"label": "a", "dataset": "$good"}]}`))}
+		}, false, false},
 		{"not used", func(dir string) []config.Document {
 			return []config.Document{boundDoc(t, dir, "LayoutPage", "p", table("$good")), boundDoc(t, dir, "Table", "t", `{"dataset": "$sales"}`)}
 		}, false, false},

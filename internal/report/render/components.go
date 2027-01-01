@@ -317,9 +317,13 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 	}
 	var used []string
 	names := append(strings.Split(p.Dataset.Join(","), ","), p.SumDataset, p.Totals.Dataset)
+	read := map[string]bool{}
+	if rc.uses != nil && (kind != "SmallMultiple" || panelsReadDataset(specRaw)) {
+		read = rc.uses.Read
+	}
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
-			rc.dataRefs[name] = true
+			rc.dataRefs[name], read[name] = true, true
 			source, isSource := strings.CutPrefix(name, "$")
 			if isSource {
 				used = append(used, "DataSource:"+source)

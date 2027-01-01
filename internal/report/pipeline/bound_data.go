@@ -50,7 +50,7 @@ type drawnData struct {
 	// docs are the documents of the render, allDocs also those that constraints
 	// leave out. drawn are the documents with the drawn components.
 	docs, allDocs, drawn []config.Document
-	// bound has the dataset names as the components write them.
+	// bound has the dataset names that the components read, as they write them.
 	bound   map[string]bool
 	results []dataset.Result
 	sources []datasource.Result
@@ -108,12 +108,9 @@ func (c DataChecks) checkPages(ctx context.Context, d drawnData, facts *render.F
 // component documents in d.drawn as they are.
 func (c DataChecks) checkDocument(ctx context.Context, root string, d drawnData, artefact config.Document, tolerant bool) error {
 	components := d.drawn
-	d.bound = map[string]bool{}
+	d.bound = lint.DatasetNames(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(components))
 	var drawn []datacheck.Component
 	for _, doc := range lint.DocumentsFromConfig(components) {
-		for _, name := range lint.DatasetNames(doc) {
-			d.bound[name] = true
-		}
 		var payload struct {
 			Spec json.RawMessage `json:"spec"`
 		}

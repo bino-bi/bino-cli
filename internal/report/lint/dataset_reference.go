@@ -28,18 +28,20 @@ type componentRef struct {
 	kind, ref string
 	spec      map[string]any
 	path      string // of the object in its document, "" for the document
-	// base is true for the base of a SmallMultiple, whose dataset is never used.
-	base bool
+	// unused has the spec keys that no panel of a SmallMultiple reads: in its
+	// base the dataset, and in both what every panels.items entry replaces.
+	unused map[string]bool
 	// markdown is true for a ":ref" in the Markdown of a DocumentArtefact.
 	markdown bool
 }
 
-// boundName is a dataset name in a component spec.
+// boundName is a dataset name in a component spec. key is the spec key that a
+// ref replaces, use the key in withoutData.
 type boundName struct {
-	key, path, name string
+	key, use, path, name string
 }
 
-// withoutData says per spec key what the page lacks without the dataset.
+// withoutData says per use what the page lacks without the dataset.
 var withoutData = map[string]string{
 	"dataset":    "the component shows no data",
 	"sumDataset": "the total row has no values",
@@ -143,7 +145,11 @@ func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *dataset
 		r.components = append(r.components, append(componentsOf(doc), markdownRefs(doc)...))
 	}
 	for _, list := range r.components {
-		for _, c := range list {
+		for i := range list {
+			if c := &list[i]; c.kind == "SmallMultiple" && c.ref != "" {
+				c.unused = map[string]bool{"dataset": itemsReplace("dataset", r.withTargets(*c)...)}
+			}
+			c := list[i]
 			for _, b := range boundNames(c) {
 				r.bound[b.name] = true
 			}
@@ -159,7 +165,7 @@ func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *dataset
 				r.kept[target] = map[string]bool{}
 			}
 			for _, key := range []string{"dataset", "sumDataset", "totals", "panels"} {
-				if _, own := c.spec[key]; !own && (key != "dataset" || !c.base) {
+				if !replaces(c.spec, key) && !c.unused[key] {
 					r.kept[target][key] = true
 				}
 			}
@@ -203,6 +209,9 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 	target := doc.Kind + ":" + doc.Name
 	kept, hasRef := r.kept[target]
 	for _, b := range boundNames(c) {
+		if r.isUnused(doc, c, b.key) {
+			continue
+		}
 		if c.path == "" && !kept[b.key] {
 			if r.inMarkdown[target] {
 				if !r.rendered && r.sources[b.name] && !isPluginKind(c.kind) {
@@ -212,10 +221,11 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 				continue
 			}
 		}
-		if !r.defined(b.name) {
-			what, hint := r.describe(b.name, r.takesNoSource(c, b.key))
-			report(b.path, b.name, fmt.Sprintf("%s is not defined, so %s%s", what, withoutData[b.key], hint))
+		if r.defined(b.name) {
+			continue
 		}
+		what, hint := r.describe(b.name, r.takesNoSource(c, b.use))
+		report(b.path, b.name, fmt.Sprintf("%s is not defined, so %s%s", what, withoutData[b.use], hint))
 	}
 	if c.ref == "" {
 		return findings
@@ -229,7 +239,7 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 				continue
 			}
 			for _, b := range boundNames(tc) {
-				if _, own := c.spec[b.key]; own || c.base && b.key == "dataset" || r.defined(b.name) {
+				if replaces(c.spec, b.key) || c.unused[b.key] || r.defined(b.name) {
 					continue
 				}
 				what, _ := r.describe(b.name, false)
@@ -238,6 +248,23 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 		}
 	}
 	return findings
+}
+
+// isUnused reports whether no panel reads what c binds with key. For a document
+// the refs to it decide that.
+func (r *datasetRefs) isUnused(doc Document, c componentRef, key string) bool {
+	return c.unused[key] && (c.path != "" || !r.kept[doc.Kind+":"+doc.Name][key])
+}
+
+// withTargets returns the spec of c and those of the documents that it refers to.
+func (r *datasetRefs) withTargets(c componentRef) []map[string]any {
+	specs := []map[string]any{c.spec}
+	for _, target := range r.byName[c.kind+":"+c.ref] {
+		if all := componentsOf(target); len(all) > 0 {
+			specs = append(specs, all[0].spec)
+		}
+	}
+	return specs
 }
 
 // defined reports whether the engine finds data under name. It keeps DataSets
@@ -253,17 +280,11 @@ func (r *datasetRefs) defined(name string) bool {
 
 // takesNoSource reports whether the field of c takes a DataSet only: the dataset
 // of a panel, and that of a SmallMultiple with panels.by.
-func (r *datasetRefs) takesNoSource(c componentRef, key string) bool {
-	if key != "dataset" || c.kind != "SmallMultiple" {
-		return key == "panels"
+func (r *datasetRefs) takesNoSource(c componentRef, use string) bool {
+	if use != "dataset" || c.kind != "SmallMultiple" {
+		return use == "panels"
 	}
-	specs := []map[string]any{c.spec}
-	for _, target := range r.byName[c.kind+":"+c.ref] {
-		if all := componentsOf(target); len(all) > 0 {
-			specs = append(specs, all[0].spec)
-		}
-	}
-	return slices.ContainsFunc(specs, func(s map[string]any) bool {
+	return slices.ContainsFunc(r.withTargets(c), func(s map[string]any) bool {
 		panels, _ := s["panels"].(map[string]any)
 		return panels["by"] != nil
 	})
@@ -329,12 +350,18 @@ func editDistance(a, b string) int {
 	return row[len(b)]
 }
 
-// DatasetNames returns the dataset names that the components of a document bind.
-func DatasetNames(doc Document) []string {
-	var out []string
-	for _, c := range componentsOf(doc) {
-		for _, b := range boundNames(c) {
-			out = append(out, b.name)
+// DatasetNames returns the dataset names that the components in checked read,
+// some of docs.
+func DatasetNames(docs, checked []Document) map[string]bool {
+	r := newDatasetRefs(docs, checked, nil)
+	out := map[string]bool{}
+	for i, doc := range checked {
+		for _, c := range r.components[i] {
+			for _, b := range boundNames(c) {
+				if !r.isUnused(doc, c, b.key) {
+					out[b.name] = true
+				}
+			}
 		}
 	}
 	return out
@@ -387,7 +414,7 @@ func componentsOf(doc Document) []componentRef {
 	}
 	var out []componentRef
 	var walk func(c componentRef)
-	child := func(v any, path string, base bool) {
+	child := func(v any, path string, unused map[string]bool) {
 		node, _ := v.(map[string]any)
 		kind, _ := node["kind"].(string)
 		if kind == "" {
@@ -395,9 +422,12 @@ func componentsOf(doc Document) []componentRef {
 		}
 		componentSpec, _ := node["spec"].(map[string]any)
 		ref, _ := node["ref"].(string)
-		walk(componentRef{kind: kind, ref: strings.TrimSpace(ref), spec: componentSpec, path: path, base: base})
+		walk(componentRef{kind: kind, ref: strings.TrimSpace(ref), spec: componentSpec, path: path, unused: unused})
 	}
 	walk = func(c componentRef) {
+		if c.kind == "SmallMultiple" {
+			c.unused = map[string]bool{"dataset": itemsReplace("dataset", c.spec)}
+		}
 		out = append(out, c)
 		if isPluginKind(c.kind) {
 			return
@@ -405,16 +435,54 @@ func componentsOf(doc Document) []componentRef {
 		for _, key := range []string{"children", "nodes"} {
 			items, _ := c.spec[key].([]any)
 			for i, item := range items {
-				child(item, joinLintPath(c.path, "spec."+key+"."+strconv.Itoa(i)), false)
+				child(item, joinLintPath(c.path, "spec."+key+"."+strconv.Itoa(i)), nil)
 			}
 		}
 		if c.kind == "SmallMultiple" {
-			child(c.spec["base"], joinLintPath(c.path, "spec.base"), true)
+			child(c.spec["base"], joinLintPath(c.path, "spec.base"), map[string]bool{
+				"dataset": true, "sumDataset": itemsReplace("sumDataset", c.spec), "totals": itemsReplace("totals", c.spec),
+			})
 		}
 	}
 	rootSpec, _ := root["spec"].(map[string]any)
 	walk(componentRef{kind: doc.Kind, spec: rootSpec})
 	return out
+}
+
+// itemsReplace reports whether the panels of a SmallMultiple are entries of
+// panels.items that each have their own value for key. specs are the spec of the
+// SmallMultiple and those of its documents; the items of the first one count.
+func itemsReplace(key string, specs ...map[string]any) bool {
+	var items []any
+	for _, s := range specs {
+		panels, _ := s["panels"].(map[string]any)
+		if panels["by"] != nil {
+			return false
+		}
+		if list, ok := panels["items"].([]any); ok && items == nil {
+			items = list
+		}
+	}
+	return len(items) > 0 && !slices.ContainsFunc(items, func(item any) bool {
+		panel, _ := item.(map[string]any)
+		if key == "dataset" {
+			name, _ := panel["dataset"].(string)
+			return name == ""
+		}
+		itemSpec, _ := panel["spec"].(map[string]any)
+		return !replaces(itemSpec, key)
+	})
+}
+
+// replaces reports whether fields, merged over another spec, give the dataset name
+// of key a new value. Objects merge field by field.
+func replaces(fields map[string]any, key string) bool {
+	v, ok := fields[key]
+	field := map[string]string{"totals": "dataset", "panels": "items"}[key]
+	if object, isObject := v.(map[string]any); isObject && field != "" {
+		_, ok = object[field]
+	}
+	return ok
 }
 
 // layoutKinds are the built-in documents that are a component or hold some.
@@ -426,30 +494,33 @@ var layoutKinds = map[string]bool{
 // boundNames returns the dataset names in the spec of a component.
 func boundNames(c componentRef) []boundName {
 	var out []boundName
-	add := func(key, path string, v any) {
+	add := func(key, use, path string, v any) {
 		s, _ := v.(string)
 		for _, name := range strings.Split(s, ",") { // the engine splits it too
 			if name = strings.TrimSpace(name); name != "" {
-				out = append(out, boundName{key, joinLintPath(c.path, "spec."+path), name})
+				out = append(out, boundName{key, use, joinLintPath(c.path, "spec."+path), name})
 			}
 		}
 	}
-	if !c.base { // the dataset of the SmallMultiple replaces it
-		add("dataset", "dataset", c.spec["dataset"])
-		list, _ := c.spec["dataset"].([]any)
-		for i, v := range list {
-			add("dataset", "dataset."+strconv.Itoa(i), v)
-		}
+	add("dataset", "dataset", "dataset", c.spec["dataset"])
+	list, _ := c.spec["dataset"].([]any)
+	for i, v := range list {
+		add("dataset", "dataset", "dataset."+strconv.Itoa(i), v)
 	}
-	add("sumDataset", "sumDataset", c.spec["sumDataset"])
+	add("sumDataset", "sumDataset", "sumDataset", c.spec["sumDataset"])
 	totals, _ := c.spec["totals"].(map[string]any)
-	add("totals", "totals.dataset", totals["dataset"])
+	add("totals", "totals", "totals.dataset", totals["dataset"])
 	if c.kind == "SmallMultiple" {
 		panels, _ := c.spec["panels"].(map[string]any)
 		items, _ := panels["items"].([]any)
 		for i, item := range items {
 			panel, _ := item.(map[string]any)
-			add("panels", "panels.items."+strconv.Itoa(i)+".dataset", panel["dataset"])
+			path := "panels.items." + strconv.Itoa(i)
+			add("panels", "panels", path+".dataset", panel["dataset"])
+			itemSpec, _ := panel["spec"].(map[string]any)
+			add("panels", "sumDataset", path+".spec.sumDataset", itemSpec["sumDataset"])
+			totals, _ := itemSpec["totals"].(map[string]any)
+			add("panels", "totals", path+".spec.totals.dataset", totals["dataset"])
 		}
 	}
 	return out

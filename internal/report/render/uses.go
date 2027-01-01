@@ -13,6 +13,9 @@ import (
 type Uses struct {
 	// Data has the names that the components bind, "$x" for a DataSource.
 	Data map[string]bool
+	// Read is Data without the names that no drawn component reads: the dataset
+	// of a SmallMultiple can be one of them.
+	Read map[string]bool
 	// AnyData is true when a plugin draws a component. It can read every
 	// DataSet, and nothing says which.
 	AnyData bool
@@ -28,7 +31,7 @@ func FindUses(ctx context.Context, docs []config.Document, results []dataset.Res
 	rc := newRenderCtx(logx.WithLogger(ctx, logx.Nop()), docs, constraintCtx, allDocs, nil, nil, "")
 	rc.withDatasetResults(results)
 	rc.dataRefs = map[string]bool{}
-	rc.uses = &Uses{Data: rc.dataRefs}
+	rc.uses = &Uses{Data: rc.dataRefs, Read: map[string]bool{}}
 	for _, doc := range docs {
 		if doc.Kind != "LayoutPage" {
 			continue

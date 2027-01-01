@@ -412,12 +412,8 @@ func (c *checker) checkBoundSources() {
 	if len(c.viewErrs) == 0 {
 		return
 	}
-	bound := map[string]bool{}
-	for _, d := range lint.DocumentsFromConfig(c.docs) {
-		for _, name := range lint.DatasetNames(d) {
-			bound[name] = true
-		}
-	}
+	docs := lint.DocumentsFromConfig(c.docs)
+	bound := lint.DatasetNames(docs, docs)
 	for _, name := range sortedKeys(c.viewErrs) {
 		if c.usedViewErrs[name] || !bound["$"+name] && (!bound[name] || c.src.doc("DataSet", name) != nil) {
 			continue

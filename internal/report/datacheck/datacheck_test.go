@@ -343,6 +343,7 @@ spec:
 		{"bound", map[string]string{"table.yaml": table("$raw")}, 1},
 		{"bound without the dollar sign", map[string]string{"table.yaml": table("raw")}, 1},
 		{"a DataSet has the name", map[string]string{"table.yaml": table("raw"), "set.yaml": strings.Replace(salesSet, "name: sales", "name: raw", 1), "src.yaml": salesSource}, 0},
+		{"no panel reads it", map[string]string{"sales.yaml": salesSource + "---\n" + salesSet, "sm.yaml": "apiVersion: bino.bi/v1alpha1\nkind: SmallMultiple\nmetadata: {name: sm}\nspec: {dataset: $raw, unitScaling: 1, scale: 1, base: {kind: Table, spec: {}}, panels: {items: [{label: a, dataset: sales}]}}\n"}, 0},
 		{"not used", map[string]string{"table.yaml": table("sales"), "sales.yaml": salesSource + "---\n" + salesSet}, 0},
 		{"read by a DataSet", map[string]string{"table.yaml": table("$raw"), "set.yaml": strings.Replace(salesSet, "sales_src", "raw", 1)}, 0},
 	}

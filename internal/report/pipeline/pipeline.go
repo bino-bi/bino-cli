@@ -515,7 +515,7 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 	}
 	if opts.Mode == RenderModeBuild {
 		uses := render.FindUses(ctx, docs, datasetResults, opts.Format, opts.ConstraintContext, opts.AllDocs)
-		drawn := drawnData{docs: docs, allDocs: opts.AllDocs, drawn: uses.Docs, bound: uses.Data, results: datasetResults, sources: result.Sources, diags: renderDiags}
+		drawn := drawnData{docs: docs, allDocs: opts.AllDocs, drawn: uses.Docs, bound: uses.Read, results: datasetResults, sources: result.Sources, diags: renderDiags}
 		if drawn.allDocs == nil {
 			drawn.allDocs = docs
 		}
@@ -1909,16 +1909,15 @@ func documentDataScope(ctx context.Context, logger logx.Logger, docs []config.Do
 func withTotals(g *reportgraph.Graph, docs []config.Document, root *reportgraph.Node) []*reportgraph.Node {
 	roots := []*reportgraph.Node{root}
 	below := g.CollectReachable(roots)
-	for _, doc := range lint.DocumentsFromConfig(docs) {
+	all := lint.DocumentsFromConfig(docs)
+	drawn := slices.DeleteFunc(slices.Clone(all), func(doc lint.Document) bool {
 		node := g.NodeByManifest(doc.Kind, doc.Name)
-		if node == nil || node.Kind != reportgraph.NodeComponent || below[node.ID] == nil {
-			continue
-		}
-		for _, name := range lint.DatasetNames(doc) {
-			for _, kind := range []string{"DataSet", "DataSource"} {
-				if data := g.NodeByManifest(kind, strings.TrimPrefix(name, "$")); data != nil {
-					roots = append(roots, data)
-				}
+		return node == nil || node.Kind != reportgraph.NodeComponent || below[node.ID] == nil
+	})
+	for name := range lint.DatasetNames(all, drawn) {
+		for _, kind := range []string{"DataSet", "DataSource"} {
+			if data := g.NodeByManifest(kind, strings.TrimPrefix(name, "$")); data != nil {
+				roots = append(roots, data)
 			}
 		}
 	}
