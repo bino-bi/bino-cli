@@ -397,6 +397,9 @@ type DataSourceManifestData struct {
 	// Excel-specific options
 	Sheet string
 
+	// For excel: optional cell range (A4:D7).
+	Range string
+
 	// CSV-specific options
 	CSVDelimiter        string
 	CSVHeader           *bool

@@ -141,11 +141,11 @@ func TestExcelSheetParamSQL(t *testing.T) {
 	// URL paths bypass the file-existence check, so this verifies the sheet
 	// parameter wiring without a real workbook.
 	spec := sourceSpec{Type: sourceTypeExcel, Path: "https://example.com/book.xlsx", Sheet: "Q2"}
-	got, err := buildViewSourceSQL(spec)
+	got, err := buildViewSourceSQL(context.Background(), nil, spec)
 	if err != nil {
 		t.Fatalf("buildViewSourceSQL: %v", err)
 	}
-	want := "SELECT * FROM read_xlsx('https://example.com/book.xlsx', sheet = 'Q2')"
+	want := "SELECT * FROM (SELECT * FROM read_xlsx('https://example.com/book.xlsx', stop_at_empty = false, sheet = 'Q2') WHERE concat_ws('|', '', *COLUMNS(*)) <> '')"
 	if got != want {
 		t.Errorf("got:  %s\nwant: %s", got, want)
 	}

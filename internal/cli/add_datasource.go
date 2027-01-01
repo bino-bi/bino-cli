@@ -304,9 +304,9 @@ Modes:
 	cmd.Flags().StringVar(&flagDBQuery, "db-query", "", "SQL query for database and gateway sources")
 	cmd.Flags().StringVar(&flagGateway, "gateway", "", "Data gateway name (for type gateway)")
 	cmd.Flags().StringVar(&flagCSVDelimiter, "csv-delimiter", "", "CSV delimiter character")
-	cmd.Flags().BoolVar(&flagCSVHeader, "csv-header", true, "CSV has header row")
-	cmd.Flags().BoolVar(&flagCSVNoHeader, "csv-no-header", false, "CSV has no header row")
-	cmd.Flags().IntVar(&flagCSVSkipRows, "csv-skip-rows", 0, "Number of rows to skip in CSV")
+	cmd.Flags().BoolVar(&flagCSVHeader, "csv-header", true, "CSV or Excel file has a header row")
+	cmd.Flags().BoolVar(&flagCSVNoHeader, "csv-no-header", false, "CSV or Excel file has no header row")
+	cmd.Flags().IntVar(&flagCSVSkipRows, "csv-skip-rows", 0, "Number of rows to skip in a CSV or Excel file")
 	cmd.Flags().StringSliceVar(&flagConstraint, "constraint", nil, "Constraints (repeatable)")
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output file path")
 	cmd.Flags().StringVar(&flagAppendTo, "append-to", "", "Append to existing multi-doc YAML file")
@@ -752,6 +752,11 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 	case DataSourceTypeExcel:
 		spec.Path = data.Path
 		spec.Sheet = data.Sheet
+		spec.Range = data.Range
+		if data.CSVHeader != nil && !*data.CSVHeader {
+			spec.Header = data.CSVHeader
+		}
+		spec.SkipRows = data.CSVSkipRows
 
 	case DataSourceTypeParquet, DataSourceTypeJSON:
 		spec.Path = data.Path

@@ -61,12 +61,15 @@ type DataSourceSpec struct {
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `yaml:"sheet,omitempty" json:"sheet,omitempty"`
 
+	// Range is the cell range to read, for example A4:D7 (for type "excel").
+	Range string `yaml:"range,omitempty" json:"range,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	// Defaults to comma if not specified.
 	Delimiter string `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`
 
-	// Header indicates whether the CSV file has a header row.
-	// Defaults to true if not specified.
+	// Header indicates whether the CSV file or Excel sheet has a header row.
+	// DuckDB detects it if not specified.
 	Header *bool `yaml:"header,omitempty" json:"header,omitempty"`
 
 	// SkipRows is the number of rows to skip at the beginning of the file.

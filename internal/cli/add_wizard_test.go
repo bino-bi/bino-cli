@@ -74,6 +74,24 @@ func TestBuildDataSourceDocumentWizardFields(t *testing.T) {
 			t.Errorf("expected sheet in output:\n%s", got)
 		}
 	})
+
+	t.Run("Excel with reader options validates", func(t *testing.T) {
+		header := false
+		base := DataSourceManifestData{Name: "book", Type: DataSourceTypeExcel, Path: "data/book.xlsx"}
+
+		skip := base
+		skip.CSVHeader, skip.CSVSkipRows = &header, 3
+		got := validateDoc(t, buildDataSourceDocument(skip))
+		if !strings.Contains(got, "header: false") || !strings.Contains(got, "skipRows: 3") {
+			t.Errorf("expected header and skipRows in output:\n%s", got)
+		}
+
+		cells := base
+		cells.Range = "A4:D7"
+		if got := validateDoc(t, buildDataSourceDocument(cells)); !strings.Contains(got, "range: A4:D7") {
+			t.Errorf("expected range in output:\n%s", got)
+		}
+	})
 }
 
 // TestTypedSelectDataSetValidates verifies the wizard's end product: a DataSet

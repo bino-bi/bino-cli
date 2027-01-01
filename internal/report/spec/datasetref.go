@@ -217,13 +217,16 @@ type InlineDataSource struct {
 	// Sheet specifies the Excel sheet name or index (for type "excel").
 	Sheet string `json:"sheet,omitempty"`
 
+	// Range is the cell range to read, for example A4:D7 (for type "excel").
+	Range string `json:"range,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	Delimiter string `json:"delimiter,omitempty"`
 
-	// Header indicates whether the CSV file has a header row.
+	// Header indicates whether the CSV file or Excel sheet has a header row.
 	Header *bool `json:"header,omitempty"`
 
-	// SkipRows is the number of rows to skip at the beginning of the CSV file.
+	// SkipRows is the number of rows to skip at the beginning of the CSV file or Excel sheet.
 	SkipRows int `json:"skipRows,omitempty"`
 
 	// Thousands is the thousands separator in numeric values.

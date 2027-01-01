@@ -646,6 +646,11 @@
           "type": "string",
           "description": "Worksheet name to read for 'excel' datasources. When omitted, the first sheet is used."
         },
+        "range": {
+          "type": "string",
+          "pattern": "^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}([1-9][0-9]*)?$",
+          "description": "Cells to read for 'excel' datasources, with the header row first (for example 'A4:D7', or 'A4:D' to read to the end of the sheet). Use it for a sheet with a title above the table, or with notes or totals around it. Not together with 'skipRows'."
+        },
         "connection": { "$ref": "#/$defs/sqlConnection" },
         "query": {
           "type": "string",
@@ -663,26 +668,26 @@
         "delimiter": {
           "type": "string",
           "maxLength": 4,
-          "description": "Field delimiter character for CSV files (for example ';' or '|'). Defaults to auto-detection when not set."
+          "description": "Field delimiter character for CSV files (for example ';' or '|'). Defaults to auto-detection when not set. CSV only."
         },
         "header": {
           "type": "boolean",
-          "description": "Whether the CSV file has a header row. When true (the default), the first row defines column names."
+          "description": "Whether the first row of a CSV file or an Excel sheet has the column names. When not set, it is detected from the data. Types 'csv' and 'excel' only."
         },
         "skipRows": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of lines to skip at the beginning of the CSV file before reading data."
+          "description": "Number of lines (type 'csv') or sheet rows (type 'excel') to skip before the header row. For Excel, blank rows below them are skipped too. Types 'csv' and 'excel' only."
         },
         "thousands": {
           "type": "string",
           "maxLength": 1,
-          "description": "Thousands separator in numeric values (for example '.' for '1.000.000')."
+          "description": "Thousands separator in numeric values (for example '.' for '1.000.000'). CSV only."
         },
         "decimalSeparator": {
           "type": "string",
           "maxLength": 1,
-          "description": "Decimal point character in numeric values (for example ',' for '3,14')."
+          "description": "Decimal point character in numeric values (for example ',' for '3,14'). CSV only."
         },
         "columnNames": {
           "type": "array",
@@ -692,7 +697,7 @@
         },
         "dateFormat": {
           "type": "string",
-          "description": "Date format string using DuckDB strftime specifiers (for example '%d/%m/%Y')."
+          "description": "Date format string using DuckDB strftime specifiers (for example '%d/%m/%Y'). CSV only."
         },
         "columns": {
           "type": "object",
@@ -788,9 +793,16 @@
         {
           "if": {
             "properties": { "type": { "const": "csv" }, "header": { "const": false } },
-            "required": ["type", "header", "columns"]
+            "required": ["type", "header"]
           },
-          "then": { "required": ["columnNames"] }
+          "then": { "dependentRequired": { "columns": ["columnNames"] } }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "excel" } },
+            "required": ["type", "range", "skipRows"]
+          },
+          "then": { "properties": { "skipRows": { "const": 0 } } }
         }
       ]
     },
@@ -1337,7 +1349,12 @@
         },
         "sheet": {
           "type": "string",
-          "description": "Worksheet name to read for 'excel' datasources. When omitted, the first sheet is used."
+          "description": "Worksheet name for 'excel'. Default: the first sheet."
+        },
+        "range": {
+          "type": "string",
+          "pattern": "^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}([1-9][0-9]*)?$",
+          "description": "Cells for 'excel', such as 'A4:D7'. Not with 'skipRows'."
         },
         "connection": { "$ref": "#/$defs/sqlConnection" },
         "query": {
@@ -1360,12 +1377,12 @@
         },
         "header": {
           "type": "boolean",
-          "description": "Whether the CSV file has a header row."
+          "description": "Whether the file has a header row."
         },
         "skipRows": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of lines to skip at the beginning of the CSV file."
+          "description": "Number of rows to skip before the header row."
         },
         "thousands": {
           "type": "string",
@@ -1381,7 +1398,7 @@
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Names of the CSV columns in the order of the file. For a file without a header row, or to replace the names of the header row. Use 'columns' next to it for the types. CSV only."
+          "description": "CSV column names in file order."
         },
         "dateFormat": {
           "type": "string",
@@ -1390,7 +1407,7 @@
         "columns": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "Map of CSV column name to DuckDB type. The names are those of the header row, or those of 'columnNames' when it is set. With 'header: false' it needs 'columnNames'. CSV only."
+          "description": "Map of CSV column name to DuckDB type."
         },
         "sample": {
           "$ref": "#/$defs/sampleConfig",
@@ -1434,9 +1451,16 @@
         {
           "if": {
             "properties": { "type": { "const": "csv" }, "header": { "const": false } },
-            "required": ["type", "header", "columns"]
+            "required": ["type", "header"]
           },
-          "then": { "required": ["columnNames"] }
+          "then": { "dependentRequired": { "columns": ["columnNames"] } }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "excel" } },
+            "required": ["type", "range", "skipRows"]
+          },
+          "then": { "properties": { "skipRows": { "const": 0 } } }
         }
       ]
     },

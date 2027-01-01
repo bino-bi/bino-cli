@@ -12,6 +12,20 @@ description:
 Turn raw, probed source columns into the IBCS data model the report needs - and be honest when the
 data can't answer the brief. Apply `bino-ibcs` for the scenario/variance meanings.
 
+## Read the file right
+
+Check the columns and sample rows of `introspect_source` before you model anything.
+
+- **CSV**: `columns` (name to DuckDB type) finds a column by its name and never renames one. Columns
+  you do not list keep the detected type. A file without a header row needs `header: false` and
+  `columnNames` in the order of the file; add `columns` for the types.
+- **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
+  `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
+  both. Blank rows are left out. A note or a total below the table is read as a row, so a total would
+  count twice: end the `range` above it.
+- The CSV options (`delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`,
+  `columnNames`) do nothing on other types. Cast in the DataSet SQL instead.
+
 ## Map raw columns → scenarios
 
 From the brief's `scenario_setup`, decide which raw column carries each scenario slot:

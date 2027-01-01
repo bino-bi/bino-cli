@@ -38,7 +38,7 @@ All attributes are listed in the [Attribute Reference](#attribute-reference) bel
 The example above shows the `csv` variant. The alternatives are `inline` with
 embedded rows (see [Inline datasource](#inline-datasource)), `parquet` with a
 `path` (see [Parquet files](#parquet-files)), `excel` with a `path` and an
-optional `sheet`, `postgres_query` / `mysql_query` with `connection` and
+optional `sheet` (see [Excel files](#excel-files)), `postgres_query` / `mysql_query` with `connection` and
 `query` (see [PostgreSQL query](#postgresql-query) and [MySQL query](#mysql-query)),
 and `gateway` with `gateway` and `query` (see [Gateway query](#gateway-query)).
 
@@ -141,6 +141,57 @@ spec:
   header: false
   columnNames: [date, region, amount]
 ```
+
+## Excel files
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: budget
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  sheet: Q1 2026
+```
+
+Bino reads the first sheet, or the one in `sheet`, to its last row. A row without any value is left out. A row with one empty cell or more stays, and the empty cells are null. Without `range`, the first row sets the columns: from its first to its last filled cell.
+
+### Excel reader options
+
+| Field      | Type    | Description                                                                                |
+| ---------- | ------- | ------------------------------------------------------------------------------------------ |
+| `sheet`    | string  | Name of the worksheet. Default: the first one.                                             |
+| `range`    | string  | Cells to read, header row first: `A4:D7`, or `A4:D` to read to the end of the sheet.       |
+| `skipRows` | integer | Number of sheet rows to skip before the header row. Blank rows below them are skipped too. |
+| `header`   | boolean | Whether the first row defines column names. When omitted, DuckDB detects it.               |
+
+The CSV options `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns` and `columnNames` have no effect on an Excel file. The lint rule [`datasource-option-unused`](/appendix/lint-rules/#datasource-option-unused) reports them. Cast a column in the DataSet query to change its type.
+
+With `header: false` DuckDB names the columns after the cells: `A1`, `B1`, or `A`, `B` when `range` or `skipRows` is set.
+
+### Title above the table, notes or totals below it
+
+When the header row is not the first row of the sheet, set the number of rows above it:
+
+```yaml
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  skipRows: 3 # the header is in row 4
+```
+
+A note or a total below the table is read as a row too, also after a blank row. A total then counts twice in a sum, and a text in a number column stops the build. Leave such rows out with `range`:
+
+```yaml
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  range: A4:D7
+```
+
+`range` already starts at the header row, so it does not go together with `skipRows`.
 
 ## Parquet files
 
@@ -586,6 +637,7 @@ All document kinds share these metadata fields.
 | `spec.content`             | array or string            | conditional | -                                                                     | Inline data as a YAML array of objects or a JSON array encoded as a string. Required when `type: inline` and `spec.inline` is not set.                                                               | see below                             |
 | `spec.path`                | string                     | conditional | -                                                                     | File path, directory, glob pattern, or URL. Required when type is `excel`, `csv`, or `parquet`.                                                                                                      | `path: ./data/*.csv`                  |
 | `spec.sheet`               | string                     | no          | first sheet                                                           | Worksheet name to read for `type: excel`. When omitted, the first worksheet is used.                                                                                                                 | `sheet: "Q1 2024"`                    |
+| `spec.range`               | string                     | no          | whole sheet                                                           | Cells to read for `type: excel`, header row first: `A4:D7`, or `A4:D` to read to the end of the sheet. Not together with `skipRows`.                                                                 | `range: A4:D7`                        |
 | `spec.connection`          | object                     | conditional | -                                                                     | Database connection details (no credentials). Required when type is `postgres_query` or `mysql_query`.                                                                                               | see below                             |
 | `spec.connection.host`     | string                     | yes         | -                                                                     | Database server hostname or IP address. Required inside `spec.connection`.                                                                                                                           | `host: db.example.com`                |
 | `spec.connection.port`     | integer                    | yes         | -                                                                     | Database server port, 1-65535. Required inside `spec.connection`.                                                                                                                                    | `port: 5432`                          |
@@ -600,8 +652,8 @@ All document kinds share these metadata fields.
 | `spec.sample.size`         | integer or string          | yes         | -                                                                     | Number of rows (integer ≥ 1) or percentage (`"10%"`) to sample. Required inside the object form.                                                                                                     | `size: 10000`                         |
 | `spec.sample.method`       | string                     | no          | DuckDB default (`system` for percentages, `reservoir` for row counts) | Sampling method. Values: `bernoulli`, `reservoir`, `system`.                                                                                                                                         | `method: reservoir`                   |
 | `spec.delimiter`           | string                     | no          | auto                                                                  | CSV field delimiter (max 4 chars).                                                                                                                                                                   | `delimiter: ";"`                      |
-| `spec.header`              | boolean                    | no          | `true`                                                                | Whether the first row defines column names (CSV only).                                                                                                                                               | `header: false`                       |
-| `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines to skip before reading data (minimum `0`).                                                                                                                                           | `skipRows: 2`                         |
+| `spec.header`              | boolean                    | no          | auto                                                                  | Whether the first row defines column names (`csv` and `excel`).                                                                                                                                      | `header: false`                       |
+| `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines (`csv`) or sheet rows (`excel`) to skip before the header row (minimum `0`).                                                                                                         | `skipRows: 2`                         |
 | `spec.thousands`           | string                     | no          | -                                                                     | Thousands separator in numeric values (max 1 char).                                                                                                                                                  | `thousands: "."`                      |
 | `spec.decimalSeparator`    | string                     | no          | -                                                                     | Decimal point character (max 1 char).                                                                                                                                                                | `decimalSeparator: ","`               |
 | `spec.dateFormat`          | string                     | no          | -                                                                     | Date format using DuckDB strftime specifiers.                                                                                                                                                        | `dateFormat: "%d/%m/%Y"`              |

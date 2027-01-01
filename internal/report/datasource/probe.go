@@ -114,7 +114,7 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 		}
 	}
 
-	base, err := buildViewSourceSQL(spec)
+	base, err := buildViewSourceSQL(ctx, db, spec)
 	if err != nil {
 		return nil, err
 	}

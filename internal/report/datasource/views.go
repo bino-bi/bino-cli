@@ -575,7 +575,7 @@ func createInlineView(ctx context.Context, db *sql.DB, session *duckdb.Session, 
 
 // createView executes CREATE OR REPLACE VIEW for a single DataSource.
 func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v viewDef) error {
-	sourceSQL, err := buildViewSourceSQL(v.spec)
+	sourceSQL, err := buildViewSourceSQL(ctx, db, v.spec)
 	if err != nil {
 		return err
 	}
@@ -619,17 +619,14 @@ func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v view
 // buildViewSourceSQL builds the source SELECT query for a DataSource.
 // This is the query that becomes the view definition.
 // Note: inline sources are not supported here - they are handled separately.
-func buildViewSourceSQL(spec sourceSpec) (string, error) {
+func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (string, error) {
 	switch spec.Type {
 	case sourceTypeExcel:
-		if sheet := strings.TrimSpace(spec.Sheet); sheet != "" {
-			return buildFileSourceSQLWithParams(spec, "read_xlsx", fmt.Sprintf("sheet = '%s'", escapeSQLString(sheet)))
-		}
-		return buildFileSourceSQL(spec, "read_xlsx")
+		return buildExcelSourceSQL(ctx, db, spec)
 	case sourceTypeCSV:
 		return buildCSVSourceSQL(spec)
 	case sourceTypeParquet:
-		return buildFileSourceSQL(spec, "read_parquet")
+		return buildFileSourceSQL(spec, "read_parquet", "")
 	case sourceTypePostgresQuery:
 		return buildPostgresSourceSQL(spec)
 	case sourceTypeMySQLQuery:
@@ -643,34 +640,36 @@ func buildViewSourceSQL(spec sourceSpec) (string, error) {
 	}
 }
 
-// buildFileSourceSQL creates a query for file-based sources (excel, parquet).
-func buildFileSourceSQL(spec sourceSpec, readerFn string) (string, error) {
-	return buildFileSourceSQLWithParams(spec, readerFn, "")
+// buildFileSourceSQL creates a query for file-based sources (csv, parquet) with
+// optional extra DuckDB parameters.
+func buildFileSourceSQL(spec sourceSpec, readerFn, extraParams string) (string, error) {
+	files, err := sourceFiles(spec)
+	if err != nil {
+		return "", err
+	}
+	if extraParams != "" {
+		extraParams = ", " + extraParams
+	}
+	return fmt.Sprintf("SELECT * FROM %s('%s'%s)", readerFn, escapeSQLString(files[0]), extraParams), nil
 }
 
-// buildFileSourceSQLWithParams creates a query for file-based sources with optional extra DuckDB parameters.
-func buildFileSourceSQLWithParams(spec sourceSpec, readerFn string, extraParams string) (string, error) {
+// sourceFiles resolves the path of a file-based source to what its reader gets:
+// one path, URL or glob, or every matching file for Excel.
+func sourceFiles(spec sourceSpec) ([]string, error) {
 	path := strings.TrimSpace(spec.Path)
 	if path == "" {
-		return "", fmt.Errorf("path is required for %s datasources", spec.Type)
-	}
-
-	formatCall := func(fn, resolvedPath string) string {
-		if extraParams != "" {
-			return fmt.Sprintf("SELECT * FROM %s('%s', %s)", fn, escapeSQLString(resolvedPath), extraParams)
-		}
-		return fmt.Sprintf("SELECT * FROM %s('%s')", fn, escapeSQLString(resolvedPath))
+		return nil, fmt.Errorf("path is required for %s datasources", spec.Type)
 	}
 
 	// URLs (http, https, s3) are passed directly to DuckDB
 	if pathutil.IsURL(path) {
-		return formatCall(readerFn, path), nil
+		return []string{path}, nil
 	}
 
 	// Resolve local path relative to the manifest file
 	resolved, err := pathutil.Resolve(spec.BaseDir, path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	// Check if path is a directory - auto-generate glob pattern
@@ -681,36 +680,27 @@ func buildFileSourceSQLWithParams(spec sourceSpec, readerFn string, extraParams 
 
 	// Handle glob patterns
 	if pathutil.HasGlob(resolved) {
-		// read_xlsx doesn't support globs, so we need to expand and UNION ALL
-		if readerFn == "read_xlsx" {
+		// read_xlsx doesn't support globs, so we need to expand
+		if spec.Type == sourceTypeExcel {
 			matches, err := doublestar.FilepathGlob(resolved)
 			if err != nil {
-				return "", fmt.Errorf("expand glob %s: %w", resolved, err)
+				return nil, fmt.Errorf("expand glob %s: %w", resolved, err)
 			}
 			if len(matches) == 0 {
-				return "", fmt.Errorf("no files match pattern %s", resolved)
+				return nil, fmt.Errorf("no files match pattern %s", resolved)
 			}
-			// For a single file, just read it directly
-			if len(matches) == 1 {
-				return formatCall(readerFn, matches[0]), nil
-			}
-			// For multiple files, UNION ALL them together
-			var parts []string
-			for _, m := range matches {
-				parts = append(parts, formatCall(readerFn, m))
-			}
-			return strings.Join(parts, " UNION ALL "), nil
+			return matches, nil
 		}
 		// Other readers (csv, parquet) support globs natively
-		return formatCall(readerFn, resolved), nil
+		return []string{resolved}, nil
 	}
 
 	// Check file exists
 	if _, err := os.Stat(resolved); err != nil {
-		return "", err
+		return nil, err
 	}
 
-	return formatCall(readerFn, resolved), nil
+	return []string{resolved}, nil
 }
 
 // buildCSVSourceSQL creates a query for CSV datasources, using read_csv with explicit
@@ -721,9 +711,9 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 	}
 	params := buildCSVParams(spec)
 	if params == "" {
-		return buildFileSourceSQLWithParams(spec, "read_csv_auto", "")
+		return buildFileSourceSQL(spec, "read_csv_auto", "")
 	}
-	return buildFileSourceSQLWithParams(spec, "read_csv", params)
+	return buildFileSourceSQL(spec, "read_csv", params)
 }
 
 // checkCSVColumns refuses types without names for a file declared to have no

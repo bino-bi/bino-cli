@@ -398,6 +398,7 @@ type scaffoldDataSource struct {
 	Type             string              `json:"type"`
 	Path             string              `json:"path"`
 	Sheet            string              `json:"sheet"`
+	Range            string              `json:"range"`
 	Delimiter        string              `json:"delimiter"`
 	Header           *bool               `json:"header"`
 	SkipRows         int                 `json:"skipRows"`
@@ -552,6 +553,7 @@ func dataSourceManifestFromPayload(ds scaffoldDataSource, manifestDir string) Da
 		Type:                parseScaffoldType(ds.Type),
 		Path:                relativeManifestPath(manifestDir, ds.Path),
 		Sheet:               ds.Sheet,
+		Range:               ds.Range,
 		CSVDelimiter:        ds.Delimiter,
 		CSVHeader:           ds.Header,
 		CSVSkipRows:         ds.SkipRows,

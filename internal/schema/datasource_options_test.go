@@ -31,6 +31,12 @@ spec:
 		{"csv names and types", `{type: csv, path: a.csv, header: false, columnNames: [a], columns: {a: INTEGER}}`, ""},
 		{"csv new names for a header", `{type: csv, path: a.csv, columnNames: [a], columns: {a: INTEGER}}`, ""},
 		{"csv types without names or header", `{type: csv, path: a.csv, header: false, columns: {a: INTEGER}}`, "columnNames"},
+		{"excel range", `{type: excel, path: a.xlsx, range: "A4:D7"}`, ""},
+		{"excel range with an open end", `{type: excel, path: a.xlsx, range: "B4:AC", header: false}`, ""},
+		{"excel skipRows", `{type: excel, path: a.xlsx, skipRows: 3}`, ""},
+		{"excel range in small letters", `{type: excel, path: a.xlsx, range: "a4:d7"}`, "pattern"},
+		{"excel range without a last column", `{type: excel, path: a.xlsx, range: "A4:"}`, "pattern"},
+		{"excel range and skipRows", `{type: excel, path: a.xlsx, range: "A4:D7", skipRows: 3}`, "skipRows"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

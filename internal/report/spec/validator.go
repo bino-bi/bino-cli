@@ -120,9 +120,6 @@ func getSuggestion(err SchemaError) string {
 
 	// Missing required field
 	if strings.Contains(desc, "missing propert") {
-		if strings.Contains(desc, "'columnnames'") {
-			return "'columns' has only the types; without a header row 'columnNames' must list the names in the order of the file"
-		}
 		if strings.Contains(field, "kind") {
 			return "Add 'kind: <DocumentType>' to specify the document type"
 		}
@@ -151,6 +148,17 @@ func getSuggestion(err SchemaError) string {
 		if strings.Contains(desc, "want object") {
 			return "Use YAML mapping syntax with 'key: value' pairs"
 		}
+	}
+
+	// DataSource reader options
+	if strings.Contains(desc, "'columnnames' required") {
+		return "'columns' has only the types; without a header row 'columnNames' must list the names in the order of the file"
+	}
+	if strings.HasSuffix(field, "range") && strings.Contains(desc, "pattern") {
+		return "Write the cells as A4:D7, or as A4:D to read to the end of the sheet"
+	}
+	if strings.HasSuffix(field, "skiprows") && strings.Contains(desc, "must be 0") {
+		return "'skipRows' does not go together with 'range': start the range at the header row"
 	}
 
 	// Additional properties
