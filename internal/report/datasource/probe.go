@@ -116,7 +116,7 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 
 	base, err := buildViewSourceSQL(ctx, db, spec)
 	if err != nil {
-		return nil, err
+		return nil, explainCSVError(err)
 	}
 
 	cols, rows, truncated, err := sampleAndDescribe(ctx, db, base, limit)
@@ -129,7 +129,8 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 
 	if spec.Type == sourceTypeCSV {
 		if path, ok := localFilePath(spec); ok {
-			result.DetectedCSV = sniffCSV(ctx, db, path, csvDelimiter(ctx, db, spec))
+			delimiter, _ := csvDelimiter(ctx, db, spec) //nolint:errcheck // the source was read above
+			result.DetectedCSV = sniffCSV(ctx, db, path, delimiter)
 		}
 	}
 

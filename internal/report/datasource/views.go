@@ -577,7 +577,7 @@ func createInlineView(ctx context.Context, db *sql.DB, session *duckdb.Session, 
 func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v viewDef) error {
 	sourceSQL, err := buildViewSourceSQL(ctx, db, v.spec)
 	if err != nil {
-		return err
+		return explainCSVError(err)
 	}
 
 	// Append USING SAMPLE clause if configured
@@ -624,8 +624,12 @@ func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (strin
 	case sourceTypeExcel:
 		return buildExcelSourceSQL(ctx, db, spec)
 	case sourceTypeCSV:
+		delimiter, err := csvDelimiter(ctx, db, spec)
+		if err != nil && len(spec.ColumnNames) == 0 {
+			return "", err
+		}
 		if spec.Delimiter == "" {
-			spec.Delimiter = csvDelimiter(ctx, db, spec)
+			spec.Delimiter = delimiter
 		}
 		return buildCSVSourceSQL(spec)
 	case sourceTypeParquet:
@@ -716,62 +720,144 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 	if params == "" {
 		return buildFileSourceSQL(spec, "read_csv_auto", "")
 	}
-	return buildFileSourceSQL(spec, "read_csv", params)
+	if len(spec.Columns) == 0 || len(spec.ColumnNames) > 0 {
+		return buildFileSourceSQL(spec, "read_csv", params)
+	}
+	// A glob can have files with another order of the columns. Without
+	// union_by_name DuckDB then drops declared types.
+	source, err := buildFileSourceSQL(spec, "read_csv", params+", union_by_name = true")
+	if err != nil {
+		return "", err
+	}
+	// DuckDB finds a name without regard to case and returns it as in the header.
+	names := make([]string, 0, len(spec.Columns))
+	for name := range spec.Columns {
+		names = append(names, fmt.Sprintf("%[1]s AS %[1]s", quoteIdent(name)))
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("SELECT * RENAME (%s) FROM (%s)", strings.Join(names, ", "), source), nil
 }
 
 // csvDelimiter returns the delimiter with which the file has the declared
 // columns. DuckDB goes by the rows alone, and takes the comma in a text or a
 // number for the delimiter. It returns "" when DuckDB finds the columns on its
-// own, when no delimiter fits and when spec has no types.
-func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) string {
+// own and when spec has no types. When no delimiter fits, the error says why the
+// one of spec does not.
+func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, error) {
 	if len(spec.Columns) == 0 {
-		return ""
+		return "", nil
 	}
+	declared := spec.Delimiter
 	candidates := []string{"", ";", ",", "\t", "|"}
 	if strings.Contains(spec.DecimalSeparator+spec.Thousands, ",") {
 		candidates = []string{";", "\t", "|", "", ","}
 	}
-	if spec.Delimiter != "" {
-		candidates = []string{spec.Delimiter}
+	if declared != "" {
+		candidates = []string{declared}
 	}
+	var declaredErr error
 	for _, delimiter := range candidates {
 		spec.Delimiter = delimiter
-		fits, err := csvFits(ctx, db, spec)
-		if fits {
-			return delimiter
+		err := csvFits(ctx, db, spec)
+		if err == nil {
+			return delimiter, nil
 		}
-		if err != nil && (strings.HasPrefix(err.Error(), "IO Error") || strings.HasPrefix(err.Error(), "HTTP Error")) {
-			return "" // there is no file to read, and a URL is slow to fail
+		if strings.HasPrefix(err.Error(), "IO Error") || strings.HasPrefix(err.Error(), "HTTP Error") {
+			return "", err // there is no file to read, and a URL is slow to fail
+		}
+		if delimiter == declared {
+			declaredErr = err
 		}
 	}
-	return ""
+	return "", declaredErr
 }
 
-// csvFits reports whether the file has the declared columns with the options of
-// spec. DuckDB refuses a type for a name that is not in the header row. Names
-// from columnNames fit any file, so there the number of columns and the types of
-// the first rows decide.
-func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (bool, error) {
+// csvFits returns an error when the file does not have the declared columns with
+// the options of spec. DuckDB refuses a type for a name that is not in the header
+// row, but of a glob it asks only that one file has the name, so each file is
+// read on its own. Names from columnNames fit any file, so there the number of
+// columns and the types of the first rows decide.
+func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) error {
 	source, err := buildCSVSourceSQL(spec)
 	if err != nil {
-		return false, err
+		return err
 	}
-	limit := 0
 	if len(spec.ColumnNames) > 0 {
-		limit = csvSampleRows
+		names, err := csvNames(ctx, db, source, csvSampleRows)
+		if err == nil && len(names) != len(spec.ColumnNames) {
+			err = fmt.Errorf("the file has %d columns, columnNames has %d", len(names), len(spec.ColumnNames))
+		}
+		return err
 	}
+	paths, err := sourceFiles(spec)
+	if err != nil {
+		return err
+	}
+	var files sql.NullString
+	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT string_agg(file, chr(10)) FROM glob('%s')", escapeSQLString(paths[0]))).Scan(&files); err != nil { //nolint:gosec // G201: path is SQL-string-escaped
+		return err
+	}
+	if !strings.Contains(files.String, "\n") {
+		return csvFileFits(ctx, db, spec)
+	}
+	for file := range strings.SplitSeq(files.String, "\n") {
+		spec.Path = file
+		if err := csvFileFits(ctx, db, spec); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	return nil
+}
+
+// csvFileFits is csvFits for one file with a header row. It also refuses a name
+// that can be two columns of the file.
+func csvFileFits(ctx context.Context, db *sql.DB, spec sourceSpec) error {
+	source, err := buildCSVSourceSQL(spec)
+	if err != nil {
+		return err
+	}
+	names, err := csvNames(ctx, db, source, 0)
+	if err != nil {
+		return err
+	}
+	for column := range spec.Columns {
+		// For a header row AC1;ac1 the names are AC1 and ac1_1.
+		if !slices.ContainsFunc(names, func(name string) bool {
+			return strings.HasPrefix(strings.ToLower(name), strings.ToLower(column)+"_")
+		}) {
+			continue
+		}
+		raw := spec
+		raw.Columns, raw.Header = nil, new(bool)
+		head, err := buildCSVSourceSQL(raw)
+		if err != nil {
+			return err
+		}
+		var first, second string
+		err = db.QueryRowContext(ctx, fmt.Sprintf( //nolint:gosec // G201: path and name are SQL-string-escaped
+			"SELECT n[1], n[2] FROM (SELECT list(value) AS n FROM (UNPIVOT (SELECT COLUMNS(*)::VARCHAR FROM (%s LIMIT 1)) ON COLUMNS(*)) WHERE lower(value) = lower('%s')) WHERE len(n) > 1",
+			head, escapeSQLString(column))).Scan(&first, &second)
+		if err == nil && first != column {
+			return fmt.Errorf("columns has %[3]s, but the header row has %[1]s and %[2]s. DuckDB does not see upper and lower case and names the second one %[2]s_1: write %[1]s or %[2]s_1 in columns", first, second, column)
+		}
+	}
+	return nil
+}
+
+// csvNames returns the column names of source after it has read limit rows.
+func csvNames(ctx context.Context, db *sql.DB, source string, limit int) ([]string, error) {
 	rows, err := db.QueryContext(ctx, fmt.Sprintf("%s LIMIT %d", source, limit))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer rows.Close()
 	names, err := rows.Columns()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for rows.Next() { //nolint:revive // only the error counts
 	}
-	return rows.Err() == nil && (len(spec.ColumnNames) == 0 || len(names) == len(spec.ColumnNames)), rows.Err()
+	return names, rows.Err()
 }
 
 // checkCSVColumns refuses types without names for a file declared to have no
@@ -799,6 +885,8 @@ func explainCSVError(err error) error {
 		return nil
 	case strings.Contains(err.Error(), "COLUMN_TYPES error"):
 		return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames; with the wrong delimiter the names are not found either, then set delimiter): %w", err)
+	case strings.Contains(err.Error(), "Duplicate named argument"):
+		return fmt.Errorf("columns has a name twice, upper and lower case do not count (a file with the columns AC1 and ac1 has the names AC1 and ac1_1): %w", err)
 	case strings.Contains(err.Error(), "detect the CSV Header"):
 		return fmt.Errorf("the file has fewer columns than columnNames (when the rows are not split at the right character, set delimiter): %w", err)
 	default:

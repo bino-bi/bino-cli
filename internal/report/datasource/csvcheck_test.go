@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -155,5 +156,36 @@ func TestInspectCSVSkipRows(t *testing.T) {
 	rep := inspect(t, body, CSVOptions{Delimiter: ";", SkipRows: 2})
 	if len(rep.Issues) != 0 || rep.Delimiter != ";" || !rep.HasHeader {
 		t.Errorf("skipRows must apply to the sniffer, got %+v %v", rep, issueOptions(rep))
+	}
+}
+
+// The check and the probe show a column as the build reads it, with the name in
+// columns.
+func TestCSVColumnsCaseInCheckAndProbe(t *testing.T) {
+	const body = "F;AC1\nA;10\n"
+	columns := map[string]string{"ac1": "DOUBLE"}
+	want := []ProbeColumn{{Name: "F", Type: "VARCHAR"}, {Name: "ac1", Type: "DOUBLE"}}
+	rep := inspect(t, body, CSVOptions{Columns: columns})
+	if len(rep.Issues) != 0 || !reflect.DeepEqual(rep.Columns, want) {
+		t.Errorf("check: columns = %v, issues = %v, want %v", rep.Columns, issueOptions(rep), want)
+	}
+	rep = inspect(t, "AC1;ac1\n1;2\n", CSVOptions{Columns: columns})
+	if len(rep.Issues) != 1 || !strings.Contains(rep.Issues[0].Message, "ac1_1") {
+		t.Errorf("check: issues = %v, want the two columns", issueOptions(rep))
+	}
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "data.csv"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Probe(ctx, openProbeSession(ctx, t), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type": "csv", "path": "data.csv", "columns": {"ac1": "DOUBLE"}}`), BaseDir: dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Columns, want) {
+		t.Errorf("probe: columns = %v, want %v", res.Columns, want)
 	}
 }

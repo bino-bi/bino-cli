@@ -87,7 +87,9 @@ Any option that is set switches bino from `read_csv_auto` to `read_csv` with exp
 | `columns`          | object   | `types`             | Map of column name to DuckDB type. Columns that are not listed keep the detected type. |
 | `columnNames`      | string[] | `names`             | Column names in the order of the file. They replace the names of a header row.         |
 
-`columns` finds a column by its name, so the order in the map does not matter and the file can have more columns. A name that the file does not have is an error. `columns` does not rename a column. Use `columnNames` for that, or an alias in the DataSet query.
+`columns` finds a column by its name, so the order in the map does not matter and the file can have more columns. A name that the file does not have is an error. `columns` does not rename a column. Use `columnNames` for that, or an alias in the DataSet query. Only upper and lower case can differ: with `ac1: DOUBLE` and the header `AC1`, the column is `ac1`. When the header has both `AC1` and `ac1`, DuckDB names the second one `ac1_1`. Use these two names then.
+
+With a glob or a directory, `columns` reads each file by its own header row. The order of the columns and the case of the names can differ. Each file must have all columns in `columns`, otherwise it is an error. Other columns can be missing in a file and are then null in its rows. `columnNames` goes by position, so there all files need the same order.
 
 ### When to set header
 
