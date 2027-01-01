@@ -502,6 +502,9 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		if baseID != "" {
 			node.DependsOn = append(node.DependsOn, baseID)
 		}
+		if baseNode := b.nodes[baseID]; baseNode != nil {
+			baseNode.Filters = baseFilters(effectiveSpec, baseNode.Filters)
+		}
 		if baseNode := b.nodes[baseID]; baseNode != nil && len(sm.Panels.Items) > 0 {
 			baseSpec, _, err := b.resolveChildSpec(parentName, base)
 			if err != nil {
@@ -602,6 +605,7 @@ func (b *builder) buildComponentNode(kind string, raw json.RawMessage, file, lab
 		},
 		baseDigest: hashBytes(raw),
 		Columns:    columnRefs(kind, raw, datasets, anc),
+		Filters:    Filters(kind, raw),
 	}
 	if len(datasets) > 0 {
 		node.Attributes["dataset"] = strings.Join(datasets, ",")

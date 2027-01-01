@@ -38,6 +38,8 @@ type Node struct {
 	// Panels are, for the base of a SmallMultiple with panels.items, the columns
 	// that each panel reads. Columns then has those of the SmallMultiple's dataset.
 	Panels []Panel
+	// Filters are the filters that a component applies to the rows. Not hashed.
+	Filters []Filter
 
 	baseDigest []byte
 }
