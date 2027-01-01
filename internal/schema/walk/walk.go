@@ -259,7 +259,7 @@ func joinWays(a, b [][]string) [][]string {
 	if len(a)*len(b) > maxWays {
 		b = [][]string{sharedFields(b)}
 	}
-	out := make([][]string, 0, len(a)*len(b))
+	out := [][]string{}
 	for _, x := range a {
 		for _, y := range b {
 			way := appendUniqueStrings(slices.Clone(x), y)
