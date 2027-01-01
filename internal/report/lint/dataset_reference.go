@@ -13,6 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"bino.bi/bino/internal/pathutil"
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/mdscan"
 	"bino.bi/bino/internal/report/spec"
 )
 
@@ -28,6 +30,8 @@ type componentRef struct {
 	path      string // of the object in its document, "" for the document
 	// base is true for the base of a SmallMultiple, whose dataset is never used.
 	base bool
+	// markdown is true for a ":ref" in the Markdown of a DocumentArtefact.
+	markdown bool
 }
 
 // boundName is a dataset name in a component spec.
@@ -54,34 +58,58 @@ func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
 		Description: "A dataset name of a component ('dataset', 'sumDataset', 'totals.dataset' and the dataset of a panel) " +
 			"must be the name of a DataSet, or '$' and the name of a DataSource.",
 		Check: func(_ context.Context, docs []Document) []Finding {
-			r := newDatasetRefs(docs, pkg)
-			var findings []Finding
-			for i, doc := range docs {
-				if r.isPackage(doc) {
-					continue
-				}
-				for _, c := range r.components[i] {
-					findings = append(findings, r.check(doc, c)...)
-				}
-			}
+			r := newDatasetRefs(docs, docs, pkg)
+			findings := r.findings(docs, false)
 			locate(findings)
 			return findings
 		},
 	}
 }
 
+// UndefinedDatasets returns one finding for each of names that stands for no
+// data. names are those that a render binds, drawn the documents it draws and
+// docs all documents. Other than a run of the rule it also sees a component
+// that only this render draws as it is, and the value of a parameter. The
+// findings have the [lint] table applied.
+func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Finding {
+	refs := newDatasetRefs(docs, drawn, r.pkg)
+	for _, name := range names {
+		refs.bound[name] = true
+	}
+	places := append(refs.findings(drawn, false), refs.findings(drawn, true)...)
+	var findings []Finding
+	for _, name := range names {
+		if refs.defined(name) {
+			continue
+		}
+		if i := slices.IndexFunc(places, func(f Finding) bool { return f.Dataset == name }); i >= 0 {
+			findings = append(findings, places[i])
+			continue
+		}
+		what, hint := refs.describe(name)
+		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s is not defined, so %s%s", what, withoutData["dataset"], hint), Severity: "error", Dataset: name}
+		if i := slices.IndexFunc(drawn, func(d Document) bool { return d.File != "" }); i >= 0 {
+			f.File, f.DocIdx = drawn[i].File, drawn[i].Position
+		}
+		findings = append(findings, f)
+	}
+	locate(findings)
+	return r.Apply(findings)
+}
+
+// datasetRefs has the data that docs define and the components of some of them.
 type datasetRefs struct {
 	pkg        *pathutil.IncludeSet
 	sets       map[string]bool
 	sources    map[string]bool // DataSource and plugin documents
 	bound      map[string]bool // every name that a component binds
 	byName     map[string][]Document
-	components [][]componentRef // per document
+	components [][]componentRef // per checked document
 	// kept says for "Kind:name" which spec keys a ref to it does not replace.
 	kept map[string]map[string]bool
 }
 
-func newDatasetRefs(docs []Document, pkg *pathutil.IncludeSet) *datasetRefs {
+func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *datasetRefs {
 	r := &datasetRefs{
 		pkg: pkg, sets: map[string]bool{}, sources: map[string]bool{}, bound: map[string]bool{},
 		byName: map[string][]Document{}, kept: map[string]map[string]bool{},
@@ -94,7 +122,9 @@ func newDatasetRefs(docs []Document, pkg *pathutil.IncludeSet) *datasetRefs {
 		case doc.Kind == "DataSource" || isPluginKind(doc.Kind):
 			r.sources[doc.Name] = true
 		}
-		r.components = append(r.components, componentsOf(doc))
+	}
+	for _, doc := range checked {
+		r.components = append(r.components, append(componentsOf(doc), markdownRefs(doc)...))
 	}
 	for _, list := range r.components {
 		for _, c := range list {
@@ -116,6 +146,23 @@ func newDatasetRefs(docs []Document, pkg *pathutil.IncludeSet) *datasetRefs {
 		}
 	}
 	return r
+}
+
+// findings checks the components of docs, the documents that r was made for:
+// those of packages, or all others.
+func (r *datasetRefs) findings(docs []Document, packages bool) []Finding {
+	var findings []Finding
+	for i, doc := range docs {
+		if r.isPackage(doc) != packages {
+			continue
+		}
+		for _, c := range r.components[i] {
+			if !c.markdown {
+				findings = append(findings, r.check(doc, c)...)
+			}
+		}
+	}
+	return findings
 }
 
 func (r *datasetRefs) isPackage(doc Document) bool {
@@ -235,6 +282,40 @@ func DatasetNames(doc Document) []string {
 	for _, c := range componentsOf(doc) {
 		for _, b := range boundNames(c) {
 			out = append(out, b.name)
+		}
+	}
+	return out
+}
+
+// markdownRefs lists the components that the Markdown of a DocumentArtefact
+// names. Such a ref has no spec, so it replaces nothing. A source that cannot be
+// read is reported elsewhere.
+func markdownRefs(doc Document) []componentRef {
+	if doc.Kind != "DocumentArtefact" {
+		return nil
+	}
+	var root struct {
+		Spec struct {
+			Sources config.SourcesOrStrings `json:"sources"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(doc.Raw, &root) != nil {
+		return nil
+	}
+	var out []componentRef
+	for _, source := range root.Spec.Sources {
+		files, err := mdscan.ResolveSourceFiles(filepath.Dir(doc.File), []string{source})
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			content, err := os.ReadFile(file) //nolint:gosec // G304: a source that the project names
+			if err != nil {
+				continue
+			}
+			for _, ref := range mdscan.ScanRefs(content) {
+				out = append(out, componentRef{kind: ref.Kind, ref: ref.Name, markdown: true})
+			}
 		}
 	}
 	return out

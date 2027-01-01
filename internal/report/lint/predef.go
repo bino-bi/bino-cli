@@ -21,14 +21,17 @@ func NewProjectRunner(projectRoot string) *Runner {
 	// One parse serves both the [package] rules and the [lint] table.
 	cfg := projectConfigOrNil(projectRoot)
 	rules := append(DefaultRules(), predefRules(projectRoot, cfg)...)
+	var pkg *pathutil.IncludeSet
 	if cfg != nil && cfg.Package != nil {
+		pkg = cfg.Package.IncludeSet(projectRoot)
 		for i := range rules {
 			if rules[i].ID == RuleDatasetReference {
-				rules[i] = datasetReferenceUndefined(cfg.Package.IncludeSet(projectRoot))
+				rules[i] = datasetReferenceUndefined(pkg)
 			}
 		}
 	}
 	r := NewRunner(append(rules, registryTrustRules(projectRoot, cfg)...))
+	r.pkg = pkg
 	r.loadLintConfig(cfg)
 	return r
 }

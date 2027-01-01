@@ -91,6 +91,85 @@ func TestDatasetReferenceUndefined(t *testing.T) {
 	}
 }
 
+// A :ref in the Markdown of a DocumentArtefact draws the component as it is,
+// also when every page replaces its dataset.
+func TestDatasetReferenceUndefined_MarkdownRef(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"doc.md": "Hi\n\n:ref[Table:t]\n", "other.md": ":ref[Table:u]\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs := func(sources string) []Document {
+		artefact := refDoc("DocumentArtefact", "doc", `{"sources":`+sources+`}`)
+		artefact.File = filepath.Join(dir, "doc.yaml")
+		return []Document{
+			refDoc("DataSet", "sales", `{"query":"SELECT 1"}`), refDoc("Table", "t", `{"dataset":"nope"}`),
+			refPage(`{"kind":"Table","ref":"t","spec":{"dataset":"sales"}}`), artefact,
+		}
+	}
+	for sources, want := range map[string]int{
+		`["doc.md"]`:              1,
+		`["missing.md","doc.md"]`: 1,
+		`["o*.md"]`:               0,
+		`[7]`:                     0,
+	} {
+		f := datasetReferenceUndefined(nil).Check(context.Background(), docs(sources))
+		if len(f) != want || want == 1 && (f[0].File != "/p/t.yaml" || f[0].Path != "spec.dataset") {
+			t.Errorf("sources %s: findings = %+v, want %d", sources, f, want)
+		}
+	}
+}
+
+// TestRunner_UndefinedDatasets has the names that a render binds.
+func TestRunner_UndefinedDatasets(t *testing.T) {
+	sales := refDoc("DataSet", "sales", `{"query":"SELECT 1"}`)
+	csv := refDoc("DataSource", "csv", `{"type":"csv"}`)
+	table := refDoc("Table", "t", `{"dataset":"nope"}`)
+	kpi := refDoc("Table", "@acme/kpi", `{"dataset":"rows"}`)
+	kpi.File = "/p/.bino/registry/acme/kpi/kpi.yml"
+	synthetic := refPage(`{"kind":"Table","ref":"t"}`)
+	synthetic.File = ""
+	docs := []Document{sales, csv, table, kpi}
+
+	tests := []struct {
+		name  string
+		drawn []Document
+		names []string
+		want  []string // "file path: message"
+	}{
+		{"defined", []Document{refPage(`{"kind":"Table","spec":{"dataset":["sales","$csv","${DS}"]}}`)}, []string{"sales", "$csv", "${DS}", "inherited-closest", "_inline_dataset_1"}, nil},
+		{"on the page", []Document{refPage(`{"kind":"Table","spec":{"dataset":"typo"}},{"kind":"Table","spec":{"dataset":"other"}}`)}, []string{"typo"},
+			[]string{`/p/page.yaml spec.children.0.spec.dataset: DataSet "typo" is not defined, so the component shows no data`}},
+		{"a component alone", []Document{table}, []string{"nope"}, []string{`/p/t.yaml spec.dataset: DataSet "nope" is not defined`}},
+		{"a screenshot of a component", []Document{synthetic, table}, []string{"nope"}, []string{`/p/t.yaml spec.dataset: DataSet "nope" is not defined`}},
+		{"the page replaces it", []Document{refPage(`{"kind":"Table","ref":"t","spec":{"dataset":"nope"}}`), table}, []string{"nope"}, []string{`/p/page.yaml spec.children.0.spec.dataset: DataSet "nope"`}},
+		{"from a package", []Document{refPage(`{"kind":"Table","ref":"@acme/kpi"}`), kpi}, []string{"rows"}, []string{`/p/page.yaml spec.children.0.ref: Table "@acme/kpi" reads DataSet "rows", which is not defined; set spec.dataset here`}},
+		{"from a package without a ref", []Document{kpi}, []string{"rows"}, []string{`/p/.bino/registry/acme/kpi/kpi.yml spec.dataset: DataSet "rows" is not defined`}},
+		{"a source that only another page binds", []Document{refPage(`{"kind":"Table","spec":{"dataset":"csv"}}`)}, []string{"csv"}, []string{`did you mean "$csv"?`}},
+		{"a name that no component writes", []Document{synthetic, refPage(`{"kind":"Table","spec":{}}`)}, []string{"typo"}, []string{`/p/page.yaml : DataSet "typo" is not defined, so the component shows no data`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings := NewDefaultRunner().UndefinedDatasets(docs, tt.drawn, tt.names)
+			if len(findings) != len(tt.want) {
+				t.Fatalf("findings = %+v, want %d", findings, len(tt.want))
+			}
+			for i, f := range findings {
+				if got := f.File + " " + f.Path + ": " + f.Message; !strings.Contains(got, tt.want[i]) || f.Severity != "error" {
+					t.Errorf("finding %d = %q %q, want %q", i, got, f.Severity, tt.want[i])
+				}
+			}
+		})
+	}
+
+	r := NewDefaultRunner()
+	r.disabled = map[string]struct{}{RuleDatasetReference: {}}
+	if f := r.UndefinedDatasets(docs, []Document{table}, []string{"nope"}); len(f) != 0 {
+		t.Errorf("with the rule off: %+v", f)
+	}
+}
+
 // The consumer of a package gives its components their data.
 func TestDatasetReferenceUndefined_Packages(t *testing.T) {
 	table := refDoc("Table", "@acme/kpi", `{"dataset":"sales"}`)

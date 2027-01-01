@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/spec"
 )
@@ -74,9 +75,10 @@ type Rule struct {
 // NewRunner behaves exactly as it always has.
 type Runner struct {
 	rules    []Rule
-	disabled map[string]struct{} // rule IDs from [lint] disable
-	severity map[string]string   // rule ID -> "error"|"warning"|"info" from [lint] severity
-	warnings []string            // problems found in the [lint] table itself
+	disabled map[string]struct{}  // rule IDs from [lint] disable
+	severity map[string]string    // rule ID -> "error"|"warning"|"info" from [lint] severity
+	warnings []string             // problems found in the [lint] table itself
+	pkg      *pathutil.IncludeSet // the files of the package that the project is, nil without one
 }
 
 // NewRunner creates a Runner with the given rules.
