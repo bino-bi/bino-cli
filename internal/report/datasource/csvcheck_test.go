@@ -106,6 +106,26 @@ func TestInspectCSVDelimiter(t *testing.T) {
 	}
 }
 
+// The rows have a comma in the text, so DuckDB takes it for the delimiter.
+func TestInspectCSVDelimiterFromColumns(t *testing.T) {
+	body := "Adresse;Tag\nHauptstr. 1, 10115 Berlin, Deutschland;31.01.2026\nNebenstr. 2, 20095 Hamburg, Deutschland;28.02.2026\n"
+	columns := map[string]string{"Adresse": "VARCHAR", "Tag": "DATE"}
+	for _, delimiter := range []string{"", ";"} {
+		rep := inspect(t, body, CSVOptions{Delimiter: delimiter, Columns: columns, DateFormat: "%d.%m.%Y"})
+		if len(rep.Issues) != 0 || rep.Delimiter != ";" || len(rep.Columns) != 2 {
+			t.Errorf("delimiter %q: issues = %v, report %+v", delimiter, issueOptions(rep), rep)
+		}
+	}
+	rep := inspect(t, body, CSVOptions{Delimiter: "|", Columns: columns})
+	if got := issueOptions(rep); len(got) != 1 || !strings.HasPrefix(got[0], "delimiter:") {
+		t.Errorf("wrong delimiter: issues = %v", got)
+	}
+	rep = inspect(t, body, CSVOptions{Columns: map[string]string{"Umsatz": "DOUBLE"}})
+	if got := issueOptions(rep); len(got) != 1 || !strings.Contains(got[0], "set delimiter") {
+		t.Errorf("unknown name: issues = %v", got)
+	}
+}
+
 func TestInspectCSVDateFormat(t *testing.T) {
 	rep := inspect(t, "id,date\n1,2024-01-03\n2,2024-02-03\n", CSVOptions{DateFormat: "%d.%m.%Y"})
 	if len(rep.Issues) != 1 || rep.Issues[0].Option != "dateFormat" || !strings.Contains(rep.Issues[0].Message, "2024-01-03") {

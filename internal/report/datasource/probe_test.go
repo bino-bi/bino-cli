@@ -71,6 +71,25 @@ func TestProbeCSV(t *testing.T) {
 	}
 }
 
+func TestProbeCSVDelimiterFromColumns(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	body := "Adresse;Umsatz\nHauptstr. 1, 10115 Berlin, Deutschland;10\nNebenstr. 2, 20095 Hamburg, Deutschland;20\n"
+	if err := os.WriteFile(filepath.Join(dir, "data.csv"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Probe(ctx, openProbeSession(ctx, t), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type":"csv","path":"data.csv","columns":{"Adresse":"VARCHAR","Umsatz":"DOUBLE"}}`),
+		BaseDir:  dir,
+	})
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if len(res.Columns) != 2 || len(res.SampleRows) != 2 || res.DetectedCSV == nil || res.DetectedCSV.Delimiter != ";" {
+		t.Errorf("result = %+v, detected %+v, want two columns, two rows and the delimiter ;", res, res.DetectedCSV)
+	}
+}
+
 func TestProbeParquet(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

@@ -129,7 +129,7 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 
 	if spec.Type == sourceTypeCSV {
 		if path, ok := localFilePath(spec); ok {
-			result.DetectedCSV = sniffCSV(ctx, db, path)
+			result.DetectedCSV = sniffCSV(ctx, db, path, csvDelimiter(ctx, db, spec))
 		}
 	}
 
@@ -193,10 +193,15 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 }
 
 // sniffCSV runs DuckDB's sniff_csv to surface auto-detected CSV options.
+// delimiter is the one that is known from the declared columns, or "".
 // Best-effort: returns nil if sniffing fails.
-func sniffCSV(ctx context.Context, db *sql.DB, path string) *DetectedCSV {
-	query := fmt.Sprintf("SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv('%s')", escapeSQLString(path)) //nolint:gosec // G201: path is SQL-string-escaped
-	row := db.QueryRowContext(ctx, query)                                                                     // codeql[go/sql-injection] path is SQL-escaped; sniffs a local developer-selected file
+func sniffCSV(ctx context.Context, db *sql.DB, path, delimiter string) *DetectedCSV {
+	known := ""
+	if delimiter != "" {
+		known = fmt.Sprintf(", delim = '%s'", escapeSQLString(delimiter))
+	}
+	query := fmt.Sprintf("SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv('%s'%s)", escapeSQLString(path), known) //nolint:gosec // G201: path and delimiter are SQL-string-escaped
+	row := db.QueryRowContext(ctx, query)                                                                              // codeql[go/sql-injection] path is SQL-escaped; sniffs a local developer-selected file
 	var (
 		delim    sql.NullString
 		header   sql.NullBool

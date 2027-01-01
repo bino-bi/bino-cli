@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 )
@@ -136,5 +139,81 @@ func TestCSVColumns(t *testing.T) {
 				t.Errorf("rows = %s\nwant   %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestCSVDelimiterFromColumns reads files without a declared delimiter where the
+// rows fit more than one. The names say which one it is.
+func TestCSVDelimiterFromColumns(t *testing.T) {
+	const (
+		rows       = "Hauptstr. 1, 10115 Berlin, Deutschland;10\nNebenstr. 2, 20095 Hamburg, Deutschland;20\n"
+		addresses  = "Adresse;Umsatz\n" + rows
+		types      = `"columns": {"Adresse": "VARCHAR", "Umsatz": "DOUBLE"}`
+		names      = `"columnNames": ["Adresse", "Umsatz"], `
+		want       = `[{"Adresse":"Hauptstr. 1, 10115 Berlin, Deutschland","Umsatz":10},{"Adresse":"Nebenstr. 2, 20095 Hamburg, Deutschland","Umsatz":20}]`
+		amounts    = "Plan;Ist\n1,5;2,5\n3,5;4,5\n"
+		amountType = `"columns": {"Plan": "DOUBLE", "Ist": "DOUBLE"}, "decimalSeparator": ","`
+		wantAmount = `[{"Ist":2.5,"Plan":1.5},{"Ist":4.5,"Plan":3.5}]`
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "data.csv", time.Time{}, strings.NewReader(addresses))
+	}))
+	defer server.Close()
+
+	tests := []struct {
+		name, csv, path, spec string
+		want                  string
+	}{
+		{"text with commas", addresses, "", types, want},
+		{"text with commas, tab", strings.ReplaceAll(addresses, ";", "\t"), "", types, want},
+		{"text with commas, pipe", strings.ReplaceAll(addresses, ";", "|"), "", types, want},
+		{"only the text column declared", addresses, "", `"columns": {"Adresse": "VARCHAR"}`, want},
+		{"rows to skip", "Report, 2026, all\nx, y, z\n" + addresses, "", types + `, "skipRows": 2`, want},
+		{"glob", addresses, "*.csv", types, want},
+		{"URL", "", server.URL + "/data.csv", types, want},
+		{"one column", "Adresse\nNebenstr. 2\nHauptstr. 1, 10115 Berlin, Deutschland\n", "", `"columns": {"Adresse": "VARCHAR"}`,
+			`[{"Adresse":"Nebenstr. 2"},{"Adresse":"Hauptstr. 1, 10115 Berlin, Deutschland"}]`},
+		{"decimal commas", amounts, "", amountType, wantAmount},
+		{"decimal commas in quotes", "Plan,Ist\n\"1,5\",\"2,5\"\n\"3,5\",\"4,5\"\n", "", amountType, wantAmount},
+		{"no header row", rows, "", names + types + `, "header": false`, want},
+		{"new names for the header row", "a;b\n" + rows, "", names + types + `, "header": true`, want},
+		{"no header row, decimal comma", "A;1,5\nB;2,5\n", "", `"columnNames": ["store", "ac1"], "columns": {"ac1": "DOUBLE"}, "decimalSeparator": ",", "header": false`,
+			`[{"ac1":1.5,"store":"A"},{"ac1":2.5,"store":"B"}]`},
+		{"no header row, more columns than names", "A, x;1;;\nB, y;2;;\n", "", names + types + `, "header": false`,
+			`[{"Adresse":"A, x","Umsatz":1,"column2":null,"column3":null},{"Adresse":"B, y","Umsatz":2,"column2":null,"column3":null}]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if strings.HasPrefix(tt.path, "http") {
+				if err := openTestSession(t, nil).InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+					t.Skip("httpfs extension unavailable:", err)
+				}
+			}
+			path := tt.path
+			if path == "" {
+				path = "data.csv"
+			}
+			got, err := readSource(t, `{"type": "csv", "path": "`+path+`", `+tt.spec+`}`, map[string]string{"data.csv": tt.csv})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("rows = %s\nwant   %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCSVDelimiterInError checks that the message for an unknown name has the
+// delimiter as a reason, and that a file that is not there gives its own error.
+func TestCSVDelimiterInError(t *testing.T) {
+	files := map[string]string{"data.csv": "Adresse~Umsatz\nHauptstr. 1, 10115 Berlin~10\nNebenstr. 2, 20095 Hamburg~20\n"}
+	_, err := readSource(t, `{"type": "csv", "path": "data.csv", "columns": {"Umsatz": "DOUBLE"}}`, files)
+	if err == nil || !strings.Contains(err.Error(), "set delimiter") {
+		t.Errorf("error = %v, want the delimiter in it", err)
+	}
+	_, err = readSource(t, `{"type": "csv", "path": "http://127.0.0.1:1/data.csv", "columns": {"Umsatz": "DOUBLE"}}`, nil)
+	if err == nil || strings.Contains(err.Error(), "columns names a column") {
+		t.Errorf("error = %v, want the one of the connection", err)
 	}
 }

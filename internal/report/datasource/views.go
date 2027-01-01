@@ -624,6 +624,9 @@ func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (strin
 	case sourceTypeExcel:
 		return buildExcelSourceSQL(ctx, db, spec)
 	case sourceTypeCSV:
+		if spec.Delimiter == "" {
+			spec.Delimiter = csvDelimiter(ctx, db, spec)
+		}
 		return buildCSVSourceSQL(spec)
 	case sourceTypeParquet:
 		return buildFileSourceSQL(spec, "read_parquet", "")
@@ -716,6 +719,61 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 	return buildFileSourceSQL(spec, "read_csv", params)
 }
 
+// csvDelimiter returns the delimiter with which the file has the declared
+// columns. DuckDB goes by the rows alone, and takes the comma in a text or a
+// number for the delimiter. It returns "" when DuckDB finds the columns on its
+// own, when no delimiter fits and when spec has no types.
+func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) string {
+	if len(spec.Columns) == 0 {
+		return ""
+	}
+	candidates := []string{"", ";", ",", "\t", "|"}
+	if strings.Contains(spec.DecimalSeparator+spec.Thousands, ",") {
+		candidates = []string{";", "\t", "|", "", ","}
+	}
+	if spec.Delimiter != "" {
+		candidates = []string{spec.Delimiter}
+	}
+	for _, delimiter := range candidates {
+		spec.Delimiter = delimiter
+		fits, err := csvFits(ctx, db, spec)
+		if fits {
+			return delimiter
+		}
+		if err != nil && (strings.HasPrefix(err.Error(), "IO Error") || strings.HasPrefix(err.Error(), "HTTP Error")) {
+			return "" // there is no file to read, and a URL is slow to fail
+		}
+	}
+	return ""
+}
+
+// csvFits reports whether the file has the declared columns with the options of
+// spec. DuckDB refuses a type for a name that is not in the header row. Names
+// from columnNames fit any file, so there the number of columns and the types of
+// the first rows decide.
+func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (bool, error) {
+	source, err := buildCSVSourceSQL(spec)
+	if err != nil {
+		return false, err
+	}
+	limit := 0
+	if len(spec.ColumnNames) > 0 {
+		limit = csvSampleRows
+	}
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("%s LIMIT %d", source, limit))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	names, err := rows.Columns()
+	if err != nil {
+		return false, err
+	}
+	for rows.Next() { //nolint:revive // only the error counts
+	}
+	return rows.Err() == nil && (len(spec.ColumnNames) == 0 || len(names) == len(spec.ColumnNames)), rows.Err()
+}
+
 // checkCSVColumns refuses types without names for a file declared to have no
 // header row: spec.columns is a map, so it does not know the order. Types with
 // names need a declared header: DuckDB takes the first row of a file with only
@@ -739,7 +797,7 @@ func explainCSVError(err error) error {
 	if err == nil || !strings.Contains(err.Error(), "COLUMN_TYPES error") {
 		return err
 	}
-	return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames): %w", err)
+	return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames; with the wrong delimiter the names are not found either, then set delimiter): %w", err)
 }
 
 // buildCSVParams builds the DuckDB parameter string from CSV reader options on the spec.

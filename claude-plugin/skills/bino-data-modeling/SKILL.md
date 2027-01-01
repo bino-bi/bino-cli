@@ -21,6 +21,7 @@ Check the columns and sample rows of `introspect_source` before you model anythi
   `columnNames` in the order of the file; add `columns` for the types. `columnNames` and `columns`
   together always need `header`: `false` for no header row, `true` to replace the names in it. Without
   `header`, the first row of a file with only text is taken for a header and is missing in the data.
+  Set `delimiter` when columns run together or a text is cut at a comma; `columns` alone often finds it.
 - **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
   `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
   both. Blank rows are left out. A note or a total below the table is read as a row, so a total would

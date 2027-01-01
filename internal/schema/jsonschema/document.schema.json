@@ -668,7 +668,7 @@
         "delimiter": {
           "type": "string",
           "maxLength": 4,
-          "description": "Field delimiter character for CSV files (for example ';' or '|'). Defaults to auto-detection when not set. CSV only."
+          "description": "Field delimiter character for CSV files (for example ';' or '|'). When not set, it is detected from the rows, and with columns also from the declared names. CSV only."
         },
         "header": {
           "type": "boolean",
