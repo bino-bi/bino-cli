@@ -33,8 +33,12 @@ func LogErrorJSON(logger *logx.JSONLogger, err error) {
 		return
 	}
 	fields := map[string]any{"kind": kind}
-	if file, pos := errorSource(err); file != "" {
-		addLocation(err, fields, file, documentStartLine(err, file, pos), 0)
+	if src := errorPlace(err); src.File != "" {
+		line, column := src.Line, src.Column
+		if line <= 0 {
+			line, column = documentStartLine(err, src.File, src.Position), 0
+		}
+		addLocation(err, fields, src.File, line, column)
 	}
 	if h := errorHint(err); h != "" {
 		fields["hint"] = h
@@ -60,27 +64,33 @@ func addLocation(err error, fields map[string]any, file string, line, column int
 	}
 }
 
-// errorSource returns the innermost manifest document named in err's chain:
-// a failing dataset is a better place to point at than its artefact.
+// errorSource returns the file and position of errorPlace.
 func errorSource(err error) (file string, position int) {
+	place := errorPlace(err)
+	return place.File, place.Position
+}
+
+// errorPlace returns the innermost manifest document named in err's chain:
+// a failing dataset is a better place to point at than its artefact.
+func errorPlace(err error) (place config.SourceError) {
 	for err != nil {
 		switch e := err.(type) { //nolint:errorlint // walks the chain one level at a time to find the innermost match
 		case *config.SourceError:
-			file, position = e.File, e.Position
+			place = config.SourceError{File: e.File, Position: e.Position, Line: e.Line, Column: e.Column}
 		case *config.DocumentError:
-			file, position = e.File, e.Position
+			place = config.SourceError{File: e.File, Position: e.Position}
 		}
 		if multi, ok := err.(interface{ Unwrap() []error }); ok {
 			for _, child := range multi.Unwrap() {
-				if f, p := errorSource(child); f != "" {
-					return f, p
+				if p := errorPlace(child); p.File != "" {
+					return p
 				}
 			}
-			return file, position
+			return place
 		}
 		err = errors.Unwrap(err)
 	}
-	return file, position
+	return place
 }
 
 // documentStartLine is the 1-based line of the first content line of the

@@ -132,8 +132,11 @@ Tweak manifest scan and query limits via environment variables:
   - BNR_MAX_QUERY_ROWS (default 100000 per dataset query)
   - BNR_MAX_QUERY_DURATION_MS (default 60000 per dataset query)
 
-A failed dataset query fails the build. Pass --warn-on-query-errors to downgrade
-query errors to warnings and render the report with the remaining data.
+A failed dataset query fails the build, and so does a DataSource that cannot be
+read when a drawn component binds it. Pass --warn-on-query-errors to downgrade
+both to warnings and render the report with the remaining data. A drawn component
+that names a dataset that does not exist fails the build too (lint rule
+dataset-reference-undefined, see [lint] in bino.toml).
 
 Set SOURCE_DATE_EPOCH (unix seconds) to normalize PDF timestamps and document
 IDs for byte-reproducible builds.
@@ -434,6 +437,8 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				KindProvider:             env.PluginRegistry,
 				DatasetShape:             !noFactSheet,
 			}
+			dataFinds := &dataFindings{runner: manifests.LintRunner}
+			builder.DataChecks = dataFinds.dataChecks(manifestRoot, lintFindings, env.PluginRegistry)
 
 			var projectPath func(string) string
 			if overlay != nil {
@@ -489,6 +494,9 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				}
 				buildWarnings = append(buildWarnings, shotWarnings...)
 			}
+
+			buildWarnings = append(buildWarnings, dataFinds.report(out, logger, env.ProjectRoot, overlay, lintFindings)...)
+			lintFindings = append(lintFindings, dataFinds.list...)
 
 			// The fact sheet is written before the post-build hook, so the
 			// hook can read it.
@@ -624,7 +632,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 
 	// Data delivery mode
 	cmd.Flags().BoolVar(&warnOnQueryErrors, "warn-on-query-errors", false,
-		"Downgrade dataset query errors to warnings instead of failing the build")
+		"Downgrade dataset query errors and unreadable DataSources to warnings instead of failing the build")
 
 	cmd.Flags().StringVar(&dataMode, "data-mode", "url",
 		"Dataset/datasource delivery: 'url' fetches data via HTTP from the bino server (default), 'inline' embeds gzip+base64 in the HTML")
@@ -1576,6 +1584,7 @@ type buildManifestData struct {
 	SigningProfiles     map[string]config.SigningProfile
 	Graph               *reportgraph.Graph
 	LintFindings        []lint.Finding
+	LintRunner          *lint.Runner // nil with --no-lint
 }
 
 // loadBuildManifests loads YAML documents, validates them, collects and filters
@@ -1612,9 +1621,10 @@ func loadBuildManifests(ctx context.Context, out *Output, logger logx.Logger, pr
 
 	// Run lint rules unless disabled
 	var lintFindings []lint.Finding
+	var runner *lint.Runner
 	if !noLint {
 		lintDocs := lint.DocumentsFromConfig(documents)
-		runner := lint.NewProjectRunner(projectRoot)
+		runner = lint.NewProjectRunner(projectRoot)
 		lintFindings = runner.Run(ctx, lintDocs)
 
 		// Run plugin linters.
@@ -1630,7 +1640,7 @@ func loadBuildManifests(ctx context.Context, out *Output, logger logx.Logger, pr
 		}
 	}
 	if screenshotOnly {
-		return &buildManifestData{Documents: documents, LintFindings: lintFindings}, nil
+		return &buildManifestData{Documents: documents, LintFindings: lintFindings, LintRunner: runner}, nil
 	}
 
 	artifacts, err := config.CollectArtefacts(documents)
@@ -1699,6 +1709,7 @@ func loadBuildManifests(ctx context.Context, out *Output, logger logx.Logger, pr
 		SigningProfiles:     signingProfiles,
 		Graph:               graph,
 		LintFindings:        lintFindings,
+		LintRunner:          runner,
 	}, nil
 }
 
