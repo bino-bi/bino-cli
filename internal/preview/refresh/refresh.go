@@ -285,6 +285,7 @@ func logFindings(logger logx.Logger, runner *lint.Runner, watchDir string, findi
 // (failure or simply unaffected).
 func Run(ctx context.Context, reason string, changed []string, server *httpserver.Server, explorerSession *explorer.Session, cfg *Config, state *State) ([]string, error) { //nolint:gocognit,funlen // grandfathered complexity - refactor before extending
 	ctx = datasource.WithGatewayScope(ctx) // one gateway answer per query for this refresh
+	ctx = dataset.WithPeriodLog(ctx)
 	logger := cfg.Logger
 	watchDir := cfg.Workdir
 	report := cfg.Reporter
