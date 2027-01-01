@@ -1735,8 +1735,9 @@ func TestValidate_OrderRejectsUnknown(t *testing.T) {
 }
 
 // TestValidate_DimensionKeySpelling: the index columns are named categoryIndex,
-// so every field that takes a dimension key takes the column name too, next to
-// the lowercase key. A dataset default (constants.spec) never refused it.
+// so the order, level and titleOrder fields below take the column name too, next
+// to the lowercase key. The level of the other charts takes only lowercase keys.
+// A dataset default (constants.spec) never refused the column name.
 func TestValidate_DimensionKeySpelling(t *testing.T) {
 	categories := []string{"category", "categoryindex", "categoryIndex", "rowgroup", "rowGroup", "rowgroupindex", "rowGroupIndex"}
 	all := append([]string{"subcategory", "subCategory", "subcategoryindex", "subCategoryIndex"}, categories...)
