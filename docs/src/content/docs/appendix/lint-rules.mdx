@@ -545,7 +545,7 @@ spec:
 
 ### dataset-reference-undefined
 
-A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. The message names the existing name that is nearest to it.
+A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. For `sumDataset` and `totals.dataset` only the totals are missing. The message names the existing name that is nearest to it.
 
 The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and the `dataset` of an entry in `panels.items` of a SmallMultiple. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource.
 
@@ -555,13 +555,17 @@ spec:
   dataset: slaes # DataSet "slaes" is not defined; did you mean "sales"?
 ```
 
-`bino build` fails with exit code 2 when it draws a component with this finding in an artefact or a `--screenshot`. A component that the build does not draw gives the finding only. `bino preview`, `bino serve` and the editor show the finding and go on. To let the build go on too, set the severity to `"warning"` in [`[lint]`](#disabling-and-re-grading-rules).
+`bino build` fails with exit code 2 when it draws a component with this finding in an artefact or a `--screenshot`, also with `--stateless`. A component that the build does not draw gives the finding only. `bino preview`, `bino serve` and the editor show the finding and go on: `bino serve` logs it once at the start, `bino preview` on load and after a change, also without `--lint`. To let the build go on too, set the severity to `"warning"` in [`[lint]`](#disabling-and-re-grading-rules).
 
 These names are not reported:
 
 - a name with a parameter (`${...}`) and an `inherited-...` value;
 - a name that only exists under other constraints, for example a DataSet for another artefact;
 - a name in a document of a registry package, or of the package that the project itself publishes. When a component of yours uses such a document by `ref` and sets no dataset, the finding is on that `ref`.
+
+The build looks at the name that a component really binds. So it also fails when a parameter has a name that does not exist as its value, and when the Markdown of a `DocumentArtefact` draws a component of a package that has no data. Lint does not know these.
+
+A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
 
 **Fix:** correct the name, or add the DataSet.
 
@@ -1368,7 +1372,7 @@ spec:
 
 **Fix:** add the slot column to the DataSet, or remove the scenario or variance.
 
-In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws, and it does not check a dataset without rows. It does not check the components of a `DocumentArtefact`.
+In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws and the components of a `DocumentArtefact`, and it does not check a dataset without rows.
 
 ### datasource-unreadable
 

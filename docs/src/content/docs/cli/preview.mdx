@@ -23,7 +23,7 @@ Common flags:
 - `--artefact` - preview only specified artefact names (can be repeated).
 - `--exclude-artefact` - skip specified artefact names (can be repeated).
 - `--log-sql` - log executed SQL queries.
-- `--lint` - run lint rules on each refresh (disabled by default).
+- `--lint` - run lint rules on each refresh (disabled by default). A dataset name that does not exist is logged without it too, see [`dataset-reference-undefined`](/appendix/lint-rules/#dataset-reference-undefined).
 - `--no-open` - do not open the preview in the system browser. Use it when an editor or an agent
   shows the preview itself.
 - `--embed-only` - render only what `/__embedding/{name}` asks for, and nothing on a refresh. The report routes are not served. For a host that shows single embeddings: a change then costs one render of the component on screen, not a render of the whole report.

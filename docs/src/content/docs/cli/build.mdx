@@ -405,7 +405,7 @@ Three mistakes let a component show "No data" or an empty column. `bino build` c
 
 The message has the file, line and column. A build that fails writes it to the terminal, and with `--log-format json` as a JSON line with `file`, `line` and `column`. A build that goes on lists it in the warnings of the build log, and in `lint` of the JSON build log.
 
-A component that is not drawn does not fail the build: one on a page of another artefact, one that constraints leave out, or a DataSource that nothing uses. With `--stateless` only the second check runs.
+A component that is not drawn does not fail the build: one on a page of another artefact, one that constraints leave out, or a DataSource that nothing uses. With `--stateless` the first two checks run, and both fail with exit code 2 and the error code `render_failed`. There is no `[lint]` table then.
 
 ## CI tips
 
