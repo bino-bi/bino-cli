@@ -53,7 +53,7 @@ func (f *signFunc) Executor() duckdbdriver.ScalarFuncExecutor {
 }
 
 // registerBuiltinUDFs installs bino's built-in scalar UDFs (op, iop) and the
-// bino_shift table macro into the session's shared in-memory database. The
+// bino_ macros of macro.go into the session's shared in-memory database. The
 // database/sql pool shares a single DuckDB instance (one Connector), so
 // registering on one pooled connection makes the functions available to every
 // query run through the session.
@@ -95,6 +95,16 @@ func (s *Session) registerBuiltinUDFs(ctx context.Context) error {
 	for _, name := range shiftMacroNames {
 		if _, err := conn.ExecContext(ctx, shiftMacroSQL(name)); err != nil {
 			return fmt.Errorf("register table macro %q: %w", name, err)
+		}
+	}
+	for _, m := range []struct{ name, sql string }{
+		{CumMacroName, cumMacroSQL(CumMacroName)},
+		{RollingMacroName, rollingMacroSQL(RollingMacroName)},
+		{NumMacroName, numMacroSQL()},
+		{MonthMacroName, monthMacroSQL()},
+	} {
+		if _, err := conn.ExecContext(ctx, m.sql); err != nil {
+			return fmt.Errorf("register macro %q: %w", m.name, err)
 		}
 	}
 	return nil
