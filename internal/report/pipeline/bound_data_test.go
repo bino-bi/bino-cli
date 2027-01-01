@@ -203,12 +203,15 @@ func (viewPlugin) RenderComponent(context.Context, render.PluginRenderRequest) (
 // TestBuild_PluginData has rows that a plugin collects. They are data like any
 // other.
 func TestBuild_PluginData(t *testing.T) {
-	for _, tt := range []struct{ name, kind, dataset, want string }{
-		{"built-in component", "Table", "$feed", ""},
-		{"plugin component", "AcmeChart", "$feed", ""},
-		{"DataSet in a plugin component", "AcmeChart", "sales", ""},
-		{"typo in a plugin component", "AcmeChart", "slaes", `DataSet "slaes" is not defined`},
-		{"broken plugin source", "AcmeChart", "$broken", `DataSource "broken" cannot be read`},
+	// A plugin can have a sumDataset and totals of its own.
+	const other = `, "sumDataset": "text", "totals": {"dataset": "text"}`
+	for _, tt := range []struct{ name, kind, dataset, more, want string }{
+		{"built-in component", "Table", "$feed", "", ""},
+		{"plugin component", "AcmeChart", "$feed", "", ""},
+		{"DataSet in a plugin component", "AcmeChart", "sales", other, ""},
+		{"typo in a plugin component", "AcmeChart", "slaes", other, `p.yaml:0:0: DataSet "slaes" is not defined; did you mean "sales"? (dataset-reference-undefined)`},
+		{"typo next to totals of another type", "AcmeChart", "slaes", `, "totals": true`, `DataSet "slaes" is not defined`},
+		{"broken plugin source", "AcmeChart", "$broken", "", `DataSource "broken" cannot be read`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -216,7 +219,7 @@ func TestBuild_PluginData(t *testing.T) {
 				boundDoc(t, dir, "View", "feed", `{"sql": "SELECT 'a' AS category, 1 AS ac1"}`),
 				boundDoc(t, dir, "View", "broken", `{"sql": "SELECT nope"}`),
 				boundDoc(t, dir, "DataSet", "sales", `{"query": "SELECT 1 AS ac1"}`),
-				boundDoc(t, dir, "LayoutPage", "p", `{"children": [{"kind": "`+tt.kind+`", "spec": {"dataset": "`+tt.dataset+`", "scenarios": ["ac1"]}}]}`),
+				boundDoc(t, dir, "LayoutPage", "p", `{"children": [{"kind": "`+tt.kind+`", "spec": {"dataset": "`+tt.dataset+`", "scenarios": ["ac1"]`+tt.more+`}}]}`),
 			}
 			b := &Builder{
 				Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()},

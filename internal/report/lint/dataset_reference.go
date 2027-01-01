@@ -554,6 +554,9 @@ func boundNames(c componentRef) []boundName {
 	for i, v := range list {
 		add("dataset", "dataset."+strconv.Itoa(i), v)
 	}
+	if isPluginKind(c.kind) {
+		return out // the other fields of a plugin have a meaning of their own
+	}
 	add("sumDataset", "sumDataset", c.spec["sumDataset"])
 	totals, _ := c.spec["totals"].(map[string]any)
 	add("totals", "totals.dataset", totals["dataset"])

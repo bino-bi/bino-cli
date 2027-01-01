@@ -312,7 +312,8 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 			Dataset string `json:"dataset"`
 		} `json:"totals"`
 	}
-	if err := json.Unmarshal(specRaw, &p); err != nil {
+	isPlugin := !schema.IsBuiltinKind(kind)
+	if err := json.Unmarshal(specRaw, &p); err != nil && !isPlugin {
 		return nil //nolint:nilerr // the kind's own parser reports a broken spec
 	}
 	var used []string
@@ -321,15 +322,19 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 	if rc.uses != nil && (kind != "SmallMultiple" || panelsReadDataset(specRaw)) {
 		read = rc.uses.Read
 	}
-	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			rc.dataRefs[name], read[name] = true, true
-			source, isSource := strings.CutPrefix(name, "$")
-			if isSource {
-				used = append(used, "DataSource:"+source)
-			}
-			used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
+	for i, name := range names {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
 		}
+		rc.dataRefs[name] = true
+		if !isPlugin || i < len(names)-2 { // the totals of a plugin have a meaning of their own
+			read[name] = true
+		}
+		source, isSource := strings.CutPrefix(name, "$")
+		if isSource {
+			used = append(used, "DataSource:"+source)
+		}
+		used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
 	}
 	// A field of a plugin kind can have another type here.
 	var look struct {

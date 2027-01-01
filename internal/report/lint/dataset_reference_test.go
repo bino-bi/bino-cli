@@ -79,6 +79,8 @@ func TestDatasetReferenceUndefined(t *testing.T) {
 			[]string{`spec.children.1.spec.dataset: DataSet "nope"`}},
 		{"plugin component by ref", []Document{refDoc("AcmeChart", "chart", `{"dataset":"nope"}`), refPage(`{"kind":"AcmeChart","ref":"chart"}`)},
 			[]string{`spec.dataset: DataSet "nope"`}},
+		{"only the dataset of a plugin component counts", []Document{refPage(`{"kind":"AcmeChart","spec":{"dataset":"nope","sumDataset":"text","totals":{"dataset":"text"}}}`)},
+			[]string{`spec.children.0.spec.dataset: DataSet "nope"`}},
 		{"plugin source is no component", []Document{plugin}, nil},
 		{"a field of another type in a plugin spec", []Document{refPage(`{"kind":"AcmeChart","spec":{"dataset":7,"totals":true,"panels":[1]}}`)}, nil},
 		{"a route has its own rule", []Document{refDoc("LiveReportArtefact", "live", `{"routes":{"/":{"queryParams":[{"name":"r","options":{"dataset":"nope"}}]}}}`)}, nil},
