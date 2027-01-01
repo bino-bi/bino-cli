@@ -78,6 +78,7 @@ Any option that is set switches bino from `read_csv_auto` to `read_csv` with exp
 
 | Field              | Type     | DuckDB parameter    | Description                                                                            |
 | ------------------ | -------- | ------------------- | -------------------------------------------------------------------------------------- |
+| `locale`           | string   | -                   | `de` for a file with German numbers and dates. See [German files](#german-files).      |
 | `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                               |
 | `header`           | boolean  | `header`            | Whether the first row has the names. [Detected](#when-to-set-header) if omitted.       |
 | `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                                           |
@@ -112,6 +113,30 @@ Without `delimiter`, DuckDB detects it from the rows. Commas in a text (`Hauptst
 Without `dateFormat`, DuckDB detects the format. `02/01/2026` can be two days, and when all dates of a file are like that, DuckDB takes the first number for the day. Set `dateFormat: "%m/%d/%Y"` when the month comes first.
 
 With a glob or a directory and `columns`, the format of the first file decides when the files do not agree which number is the day. So `02/01/2026` in the second file is the first of February when the first file has `01/31/2026`. When it is the other way round, the build stops with an error at `01/31/2026`. Files with formats that cannot be mixed up, like `31.01.2026` and `2026-02-01`, are each read with their own.
+
+### German files
+
+`locale: de` sets the four options that a CSV file from a German system needs:
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: umsatz
+spec:
+  type: csv
+  path: ./data/umsatz.csv
+  locale: de
+```
+
+It is the same as `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`. `de` is the only value. A field that you set yourself wins, and the others stay. An empty text counts as not set, so `thousands: ""` does not switch off this part.
+
+Look at the file before you use it:
+
+- **Numbers with a dot for the decimals.** DuckDB removes the thousands separator wherever it stands. So `12.5` in such a file becomes 125, without a message. Use `locale: de` only when all numbers have a comma for the decimals. To find the wrong ones, read the column as text with `columns: { amount: VARCHAR }` and convert it in the DataSet query with [`bino_num`](/reference/dataset/#bino_numtext---number-in-german-notation), which gives `NULL` for `12.5`.
+- **Years with two digits.** `31.12.25` is read as the year 25, without a message. Set `dateFormat: "%d.%m.%y"` for such a file.
+- **Dates like `2025-12-31`.** They do not fit the format. Without a type in `columns`, the column becomes a `TIMESTAMP`, and `bino lint --with-data` gives the warning [`csv-format`](/appendix/lint-rules/#csv-format). Set `dateFormat: "%Y-%m-%d"`.
 
 ### European number format
 
@@ -193,7 +218,7 @@ The first row with a value below the header sets the type of each column. An emp
 | `skipRows` | integer | Number of sheet rows to skip before the header row. Blank rows below them are skipped too. |
 | `header`   | boolean | Whether the first row defines column names. When omitted, DuckDB detects it.               |
 
-The CSV options `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns` and `columnNames` have no effect on an Excel file. The lint rule [`datasource-option-unused`](/appendix/lint-rules/#datasource-option-unused) reports them. Cast a column in the DataSet query to change its type.
+The CSV options `locale`, `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns` and `columnNames` have no effect on an Excel file. The lint rule [`datasource-option-unused`](/appendix/lint-rules/#datasource-option-unused) reports them. Cast a column in the DataSet query to change its type.
 
 With `header: false` DuckDB names the columns after the cells: `A1`, `B1`, or `A`, `B` when `range` or `skipRows` is set.
 
@@ -677,6 +702,7 @@ All document kinds share these metadata fields.
 | `spec.sample`              | integer, string, or object | no          | -                                                                     | Row sampling via DuckDB `USING SAMPLE`. An integer (≥ 1) samples rows, a string samples a percentage (`"10%"`), an object also picks the method.                                                     | `sample: 1000`                        |
 | `spec.sample.size`         | integer or string          | yes         | -                                                                     | Number of rows (integer ≥ 1) or percentage (`"10%"`) to sample. Required inside the object form.                                                                                                     | `size: 10000`                         |
 | `spec.sample.method`       | string                     | no          | DuckDB default (`system` for percentages, `reservoir` for row counts) | Sampling method. Values: `bernoulli`, `reservoir`, `system`.                                                                                                                                         | `method: reservoir`                   |
+| `spec.locale`              | string                     | no          | -                                                                     | `de` sets `delimiter`, `thousands`, `decimalSeparator` and `dateFormat` for a German CSV file. A field that is set wins. See [German files](#german-files).                                          | `locale: de`                          |
 | `spec.delimiter`           | string                     | no          | auto                                                                  | CSV field delimiter (max 4 chars). See [When to set delimiter](#when-to-set-delimiter).                                                                                                              | `delimiter: ";"`                      |
 | `spec.header`              | boolean                    | conditional | auto                                                                  | Whether the first row defines column names (`csv` and `excel`). `true` for a `csv` with `columns` alone. Required for a `csv` with `columns` and `columnNames`.                                      | `header: false`                       |
 | `spec.skipRows`            | integer                    | no          | `0`                                                                   | Number of lines (`csv`) or sheet rows (`excel`) to skip before the header row (minimum `0`).                                                                                                         | `skipRows: 2`                         |

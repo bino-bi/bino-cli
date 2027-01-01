@@ -28,8 +28,7 @@ spec:
 
 ### CSV reader options
 
-If your CSV uses a non-standard format (for example European number formatting or a
-different delimiter), add reader options to `spec`:
+For a file from a German system, with `;` between the columns, numbers like `1.234,56` and dates like `31.12.2025`, set `locale: de`:
 
 ```yaml
 ---
@@ -40,8 +39,25 @@ metadata:
 spec:
   type: csv
   path: ./data/sales.csv
-  delimiter: ";"
-  thousands: "."
+  locale: de
+```
+
+All numbers in the file must have a comma for the decimals: `12.5` would become 125. See [German files](/reference/datasource/#german-files).
+
+If your CSV uses another non-standard format (for example a different delimiter or other
+number separators), add the reader options one by one to `spec`:
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales_csv
+spec:
+  type: csv
+  path: ./data/sales.csv
+  delimiter: "|"
+  thousands: " "
   decimalSeparator: ","
 ```
 
@@ -96,6 +112,8 @@ spec:
   dependencies:
     - sales_csv
 ```
+
+For a year to date, a rolling sum, or months that are columns in the file, see [Common calculations](/recipes/common-calculations/).
 
 ## 4. Simple layout with table and chart
 
