@@ -498,6 +498,7 @@ func TestDefaultRulesIncludesAllRules(t *testing.T) {
 		"inline-naming-conflict",
 		// Derived previous-period rules
 		"dataset-derive-conflict",
+		"dataset-derive-without-period",
 		"reserved-name-prefix",
 		// Dataset dependency rules
 		"dataset-dependency-undeclared",

@@ -262,7 +262,11 @@ func logFindings(logger logx.Logger, runner *lint.Runner, watchDir string, findi
 		if known[line] {
 			continue
 		}
-		switch runner.SeverityOverride(f.RuleID) {
+		sev := runner.SeverityOverride(f.RuleID)
+		if sev == "" && lint.IsHint(f) {
+			sev = f.Severity
+		}
+		switch sev {
 		case "error":
 			logger.Errorf("%s", line)
 		case "info":

@@ -472,12 +472,12 @@ func countByLintSeverity(runner *lint.Runner, findings []lint.Finding) (errCount
 }
 
 // lintSeverity is the severity a finding counts with: the [lint] override,
-// else the own severity of a data check, else none (a warning).
+// else the own severity of a data check or a hint, else none (a warning).
 func lintSeverity(runner *lint.Runner, f lint.Finding) string {
 	if sev := runner.SeverityOverride(f.RuleID); sev != "" {
 		return sev
 	}
-	if lint.IsDataRule(f.RuleID) {
+	if lint.IsDataRule(f.RuleID) || lint.IsHint(f) {
 		return f.Severity
 	}
 	return ""
@@ -664,6 +664,7 @@ func writeJSON(path string, v any) error {
 // printLintFindings prints lint findings to the output.
 // This is a helper for use in build and preview commands.
 func printLintFindings(out *Output, findings []lint.Finding, baseDir string) {
+	findings = slices.DeleteFunc(slices.Clone(findings), lint.IsHint)
 	if len(findings) == 0 {
 		return
 	}

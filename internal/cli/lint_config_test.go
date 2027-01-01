@@ -456,3 +456,36 @@ func TestLoadBuildManifests_LintCannotHideLoadFailure(t *testing.T) {
 		t.Fatal("expected loadBuildManifests to reject a schema-invalid bundle")
 	}
 }
+
+// TestLintCommand_HintIsNoWarning: a hint is shown by lint, never fails it, and
+// does not turn up in a build. A severity of the project counts as for any rule.
+func TestLintCommand_HintIsNoWarning(t *testing.T) {
+	const dataSet = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: sales }
+spec:
+  query: SELECT 1
+  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: { name: t }
+spec: { dataset: sales, scenarios: [ac1] }
+`
+	files := map[string]string{"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage, "sales.yaml": dataSet}
+	dir := writeLintProject(t, "report-id = \"t\"\n", files)
+	out, err := runLintCommand(t, dir, "--fail-on-warnings")
+	if err != nil || !strings.Contains(out, "Found 1 info lint finding(s):") || !strings.Contains(out, "[info] [dataset-derive-without-period] sales.yaml:6:11") {
+		t.Errorf("error %v, output:\n%s", err, out)
+	}
+	var build bytes.Buffer
+	_, err = loadBuildManifests(context.Background(), NewOutput(OutputConfig{Stdout: &build, Stderr: &build, NoColor: true}), logx.Nop(), dir, nil, nil, false, true, false, nil, nil)
+	if err != nil || strings.Contains(build.String(), "Lint warnings") {
+		t.Errorf("error %v, build output:\n%s", err, build.String())
+	}
+
+	dir = writeLintProject(t, "report-id = \"t\"\n\n[lint.severity]\ndataset-derive-without-period = \"warning\"\n", files)
+	if out, err := runLintCommand(t, dir, "--fail-on-warnings"); err == nil || !strings.Contains(out, "Found 1 lint warning(s):") {
+		t.Errorf("error %v, output:\n%s", err, out)
+	}
+}

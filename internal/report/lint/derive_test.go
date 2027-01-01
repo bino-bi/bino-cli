@@ -2,6 +2,7 @@ package lint
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/pkg/duckdb"
@@ -93,5 +94,64 @@ func TestReservedNamePrefix_PluginMacros(t *testing.T) {
 	want := `DataSet name "stats_sales" starts with "stats_", which is reserved for the DuckDB macros of plugin "stats"; choose another name`
 	if findings[0].Message != want || findings[0].RuleID != "reserved-name-prefix" || findings[0].Path != "metadata.name" {
 		t.Errorf("unexpected finding %+v", findings[0])
+	}
+}
+
+func TestDatasetDeriveWithoutPeriod(t *testing.T) {
+	derive := map[string]any{"pp1": map[string]any{"from": "ac1", "shift": "1 year", "grain": "month"}}
+	dataSet := func(extra map[string]any) Document {
+		spec := map[string]any{"query": "SELECT 1", "derive": derive}
+		for k, v := range extra {
+			spec[k] = v
+		}
+		return Document{File: "ds.yaml", Position: 1, Kind: "DataSet", Name: "sales", Raw: rawDoc("DataSet", "sales", spec)}
+	}
+	doc := func(kind, name string, spec map[string]any) Document {
+		return Document{Kind: kind, Name: name, Raw: rawDoc(kind, name, spec)}
+	}
+	child := func(kind, ref string, spec map[string]any) Document {
+		c := map[string]any{"kind": kind, "spec": spec}
+		if ref != "" {
+			c["ref"] = ref
+		}
+		return doc("LayoutPage", "page", map[string]any{"children": []any{c}})
+	}
+	table := doc("Table", "t", map[string]any{"dataset": "sales"})
+	tests := []struct {
+		name string
+		docs []Document
+		hint bool
+	}{
+		{"nothing limits the date", []Document{dataSet(nil), table}, true},
+		{"no component reads it", []Document{dataSet(nil)}, false},
+		{"period", []Document{dataSet(map[string]any{"period": "ytd"}), table}, false},
+		{"periods", []Document{dataSet(map[string]any{"periods": map[string]any{"A": 2026}}), table}, false},
+		{"no derive", []Document{doc("DataSet", "sales", map[string]any{"query": "SELECT 1"}), table}, false},
+		{"filter on the date", []Document{dataSet(nil), doc("Table", "t", map[string]any{"dataset": "sales", "filter": "[Date] >= '2026-01-01'"})}, false},
+		{"filter of an inline component", []Document{dataSet(nil), child("ChartTime", "", map[string]any{"dataset": "sales", "filter": "YEAR(date) = 2026"})}, false},
+		{"filter at a ref", []Document{dataSet(nil), table, child("Table", "t", map[string]any{"filter": "date > '2026'"})}, false},
+		{"filter of a panel", []Document{dataSet(nil), doc("SmallMultiple", "s", map[string]any{"dataset": "sales", "filter": "date > '2026'",
+			"base": map[string]any{"kind": "ChartTime", "spec": map[string]any{}}, "panels": map[string]any{"by": "category"}})}, false},
+		{"filter on something else", []Document{dataSet(nil), doc("Table", "t", map[string]any{"dataset": "sales", "filter": "update = 1"})}, true},
+		{"filter of another dataset", []Document{dataSet(nil), table, doc("Table", "o", map[string]any{"dataset": "other", "filter": "date > '2026'"})}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			findings := datasetDeriveWithoutPeriod.Check(context.Background(), tt.docs)
+			if !tt.hint {
+				if len(findings) != 0 {
+					t.Errorf("findings %+v, want none", findings)
+				}
+				return
+			}
+			if len(findings) != 1 {
+				t.Fatalf("findings %+v, want one", findings)
+			}
+			f := findings[0]
+			if f.RuleID != "dataset-derive-without-period" || f.Severity != "info" || f.Path != "spec.derive" || f.File != "ds.yaml" || f.DocIdx != 1 ||
+				!strings.Contains(f.Message, "period: latest month") || !IsHint(f) {
+				t.Errorf("finding %+v", f)
+			}
+		})
 	}
 }
