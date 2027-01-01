@@ -635,7 +635,10 @@ func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (strin
 			return "", err
 		}
 		if spec.longLived {
-			glob.delimiter, glob.quoting = "", "" // another file can come with others
+			glob.quoting = "" // another file can come with others
+			if !glob.byName || len(spec.ColumnNames) == 0 {
+				glob.delimiter = ""
+			}
 		}
 		spec.Delimiter = cmp.Or(spec.Delimiter, delimiter, glob.delimiter)
 		spec.glob = glob
@@ -792,8 +795,8 @@ func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (csvGlob, error) 
 	}
 	if len(spec.ColumnNames) > 0 {
 		names, err := csvNames(ctx, db, source, csvSampleRows)
-		if err == nil && len(names) != len(spec.ColumnNames) {
-			err = fmt.Errorf("the file has %d columns, columnNames has %d", len(names), len(spec.ColumnNames))
+		if err == nil {
+			err = checkCSVNames(spec, len(names))
 		}
 		if err != nil {
 			return csvGlob{}, err
@@ -815,6 +818,14 @@ func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (csvGlob, error) 
 	}
 	_, err = csvFileFits(ctx, db, spec, found.String)
 	return csvGlob{}, err
+}
+
+// checkCSVNames refuses a file with another number of columns than columnNames.
+func checkCSVNames(spec sourceSpec, columns int) error {
+	if columns != len(spec.ColumnNames) {
+		return fmt.Errorf("the file has %d columns, columnNames has %d", columns, len(spec.ColumnNames))
+	}
+	return nil
 }
 
 // csvNames returns the column names of source after it has read limit rows.

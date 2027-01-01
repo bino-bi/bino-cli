@@ -153,7 +153,7 @@ func excelRangeBelow(ctx context.Context, db *sql.DB, file, sheet string, skip i
 			cells = fmt.Sprintf("A%d:%s%d", row, lastColumn, row)
 		}
 		query := fmt.Sprintf("SELECT * FROM %s LIMIT %d", excelCall(file, sheet, cells, "header = false", "all_varchar = true"), maxBlankRows) //nolint:gosec // G201: the strings are SQL-escaped
-		found, from, to, names, err := firstFilledRow(ctx, db, query)
+		found, from, to, _, err := firstFilledRow(ctx, db, query)
 		if err != nil {
 			return "", err
 		}
@@ -164,9 +164,6 @@ func excelRangeBelow(ctx context.Context, db *sql.DB, file, sheet string, skip i
 			row = skip + 1 + found
 		}
 		first, last = from, to
-		if to < len(names)-1 {
-			break
-		}
 	}
 	return fmt.Sprintf("%s%d:%s", excelColumn(first), row, excelColumn(last)), nil
 }

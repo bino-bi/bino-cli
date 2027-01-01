@@ -354,6 +354,50 @@ func TestCSVDelimiterFromColumns(t *testing.T) {
 	}
 }
 
+// TestCSVGlobNamesDelimiter checks files where DuckDB alone takes the comma in a
+// text of the second one for the delimiter. The names fit both ways.
+func TestCSVGlobNamesDelimiter(t *testing.T) {
+	const header = "Umsatz;Kunde\n"
+	names := `"columnNames": ["ac1", "category"], "columns": {"ac1": "DOUBLE", "category": "VARCHAR"}`
+	tests := []struct {
+		name, spec string
+		files      []string
+		want       string
+	}{
+		{"header row", names + `, "header": true`, []string{header + "10;Berlin\n20;Hamburg\n", header + "30;Hauptstr. 1, 10115 Berlin\n40;Mueller, Meier, Schulz\n", header + "50;Koeln\n"},
+			`[{"ac1":10,"category":"Berlin"},{"ac1":20,"category":"Hamburg"},{"ac1":30,"category":"Hauptstr. 1, 10115 Berlin"},{"ac1":40,"category":"Mueller, Meier, Schulz"},{"ac1":50,"category":"Koeln"}]`},
+		{"no header row", names + `, "header": false`, []string{"10;Berlin\n20;Hamburg\n", "30;Hauptstr. 1, 10115 Berlin\n"},
+			`[{"ac1":10,"category":"Berlin"},{"ac1":20,"category":"Hamburg"},{"ac1":30,"category":"Hauptstr. 1, 10115 Berlin"}]`},
+		{"no header row, only text", `"columnNames": ["a", "b"], "columns": {"a": "VARCHAR", "b": "VARCHAR"}, "header": false`, []string{"x;Berlin\ny;Hamburg\n", "z;Hauptstr. 1, 10115 Berlin\n"},
+			`[{"a":"x","b":"Berlin"},{"a":"y","b":"Hamburg"},{"a":"z","b":"Hauptstr. 1, 10115 Berlin"}]`},
+		{"really another delimiter", names + `, "header": true`, []string{header + "10;Berlin\n", "Umsatz,Kunde\n30,Hamburg\n"},
+			`[{"ac1":10,"category":"Berlin"},{"ac1":30,"category":"Hamburg"}]`},
+	}
+	for _, tt := range tests {
+		for _, longLived := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, long lived %t", tt.name, longLived), func(t *testing.T) {
+				dir := t.TempDir()
+				for i, body := range tt.files {
+					if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.csv", i)), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				session := openTestSession(t, nil)
+				docs := []config.Document{{File: filepath.Join(dir, "main.yaml"), Kind: "DataSource", Name: "src",
+					Raw: json.RawMessage(`{"spec": {"type": "csv", "path": "*.csv", ` + tt.spec + `}}`)}}
+				diags, err := RegisterViews(t.Context(), session, docs, &ViewsOptions{LongLived: longLived})
+				if err != nil || len(diags) > 0 {
+					t.Fatal(err, diags)
+				}
+				got, err := QueryView(t.Context(), session.DB(), nil, "src", 0)
+				if err != nil || string(got) != tt.want {
+					t.Errorf("rows = %s, %v\nwant   %s", got, err, tt.want)
+				}
+			})
+		}
+	}
+}
+
 // TestCSVDelimiterInError checks that the message for an unknown name has the
 // delimiter as a reason, and that a file that is not there gives its own error.
 func TestCSVDelimiterInError(t *testing.T) {

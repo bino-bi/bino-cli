@@ -59,6 +59,16 @@ func csvGlobFits(ctx context.Context, db *sql.DB, spec sourceSpec, files []strin
 		return csvGlob{}, err
 	}
 	first := found[0]
+	if len(spec.ColumnNames) > 0 && spec.Delimiter == "" &&
+		slices.ContainsFunc(found, func(d csvDialect) bool { return d.delimiter != first.delimiter }) {
+		// The names fit any two columns, also those left and right of a comma in a
+		// text. So the delimiter of the first file goes before the one of each file.
+		same := spec
+		same.Delimiter = first.delimiter
+		if glob, err := csvGlobFits(ctx, db, same, files); err == nil {
+			return glob, nil
+		}
+	}
 	glob := csvGlob{delimiter: first.delimiter}
 	var (
 		quote, escape    string
@@ -222,10 +232,10 @@ func sniffCSVFile(ctx context.Context, db *sql.DB, spec sourceSpec) (csvDialect,
 	if err != nil {
 		return csvDialect{}, err
 	}
-	if len(spec.ColumnNames) > 0 {
-		return d, nil
-	}
 	list, _ := names.([]any) //nolint:errcheck // always this type
+	if len(spec.ColumnNames) > 0 {
+		return d, checkCSVNames(spec, len(list))
+	}
 	return d, csvNameTwice(ctx, db, spec, list)
 }
 

@@ -42,7 +42,7 @@ func writeXLSX(t *testing.T, path string, names []string, sheets ...[][]any) {
 			}
 			fmt.Fprintf(&b, `<row r="%d">`, r+1)
 			for c, v := range row {
-				ref := fmt.Sprintf("%c%d", 'A'+c, r+1)
+				ref := fmt.Sprintf("%s%d", excelColumn(c), r+1)
 				switch v := v.(type) {
 				case nil:
 				case formatted:
@@ -182,6 +182,23 @@ func TestExcelSourceManyFiles(t *testing.T) {
 		if got != want {
 			t.Errorf("rows%s = %s\nwant   %s", sample, got, want)
 		}
+	}
+}
+
+// The search for the header looks at 256 columns first. An empty cell in the last
+// of them is not the end of the table.
+func TestExcelSourceManyColumns(t *testing.T) {
+	needExcel(t)
+	dir := t.TempDir()
+	head, row := make([]any, 300), make([]any, 300)
+	for i := range head {
+		head[i], row[i] = fmt.Sprintf("c%d", i), i
+	}
+	head[255] = nil
+	writeXLSX(t, filepath.Join(dir, "book.xlsx"), []string{"S"}, [][]any{{"Umsatz"}, head, row})
+	got, err := querySource(t.Context(), t, dir, `{"type": "excel", "path": "book.xlsx", "skipRows": 1, "header": true}`)
+	if err != nil || !strings.Contains(got, `"c299":299`) {
+		t.Errorf("%d bytes, %v, want the column c299", len(got), err)
 	}
 }
 
