@@ -41,23 +41,24 @@ func TestBuildDataSourceDocumentWizardFields(t *testing.T) {
 				t.Errorf("expected %q in output:\n%s", want, got)
 			}
 		}
-		// columns and columnNames are mutually exclusive in the schema.
 		if strings.Contains(got, "columnNames:") {
 			t.Errorf("columnNames must not appear when Columns is set:\n%s", got)
 		}
 	})
 
-	t.Run("Columns wins over CSVColumnNames", func(t *testing.T) {
+	t.Run("CSV without a header keeps names and types", func(t *testing.T) {
+		header := false
 		data := DataSourceManifestData{
 			Name:           "c",
 			Type:           DataSourceTypeCSV,
 			Path:           "data/c.csv",
-			Columns:        map[string]string{"a": "VARCHAR"},
-			CSVColumnNames: []string{"x", "y"},
+			CSVHeader:      &header,
+			Columns:        map[string]string{"name": "VARCHAR"},
+			CSVColumnNames: []string{"id", "name"},
 		}
 		got := validateDoc(t, buildDataSourceDocument(data))
-		if strings.Contains(got, "columnNames:") {
-			t.Errorf("Columns must take precedence over CSVColumnNames:\n%s", got)
+		if !strings.Contains(got, "columnNames:") || !strings.Contains(got, "name: VARCHAR") {
+			t.Errorf("expected both columnNames and columns:\n%s", got)
 		}
 	})
 
@@ -102,9 +103,8 @@ func TestTypedSelectDataSetValidates(t *testing.T) {
 	}
 }
 
-// TestApplyColumnTyping covers the branch logic directly: an explicit
-// column-type map and a bare column-name list are mutually exclusive in the
-// schema, and the typed map wins.
+// TestApplyColumnTyping checks that names and types are set on their own or
+// together: the names give the order, the types go by name.
 func TestApplyColumnTyping(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -123,12 +123,13 @@ func TestApplyColumnTyping(t *testing.T) {
 			wantColumnNames: []string{"a", "b"},
 		},
 		{
-			name: "columns map wins over column names",
+			name: "columns map and column names",
 			data: DataSourceManifestData{
-				Columns:        map[string]string{"a": "VARCHAR"},
+				Columns:        map[string]string{"x": "VARCHAR"},
 				CSVColumnNames: []string{"x", "y"},
 			},
-			wantColumns: map[string]string{"a": "VARCHAR"},
+			wantColumns:     map[string]string{"x": "VARCHAR"},
+			wantColumnNames: []string{"x", "y"},
 		},
 		{
 			name: "neither leaves both empty",

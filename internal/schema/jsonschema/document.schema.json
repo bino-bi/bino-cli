@@ -688,7 +688,7 @@
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Explicit column names. Mutually exclusive with 'columns'."
+          "description": "Names of the CSV columns in the order of the file. For a file without a header row, or to replace the names of the header row. Use 'columns' next to it for the types. CSV only."
         },
         "dateFormat": {
           "type": "string",
@@ -697,7 +697,7 @@
         "columns": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "Map of column name to DuckDB type (for example 'amount': 'DECIMAL(10,2)'). Mutually exclusive with 'columnNames'."
+          "description": "Map of CSV column name to DuckDB type (for example 'amount': 'DECIMAL(10,2)'). The names are those of the header row, or those of 'columnNames' when it is set. The order does not matter, columns that are not listed keep the detected type, and an unknown name is an error. With 'header: false' it needs 'columnNames'. CSV only."
         },
         "sample": {
           "$ref": "#/$defs/sampleConfig",
@@ -786,10 +786,11 @@
           }
         },
         {
-          "if": { "properties": { "type": { "const": "csv" } }, "required": ["type"] },
-          "then": {
-            "not": { "required": ["columns", "columnNames"] }
-          }
+          "if": {
+            "properties": { "type": { "const": "csv" }, "header": { "const": false } },
+            "required": ["type", "header", "columns"]
+          },
+          "then": { "required": ["columnNames"] }
         }
       ]
     },
@@ -1380,7 +1381,7 @@
           "type": "array",
           "items": { "type": "string" },
           "minItems": 1,
-          "description": "Explicit column names. Mutually exclusive with 'columns'."
+          "description": "Names of the CSV columns in the order of the file. For a file without a header row, or to replace the names of the header row. Use 'columns' next to it for the types. CSV only."
         },
         "dateFormat": {
           "type": "string",
@@ -1389,7 +1390,7 @@
         "columns": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "Map of column name to DuckDB type. Mutually exclusive with 'columnNames'."
+          "description": "Map of CSV column name to DuckDB type. The names are those of the header row, or those of 'columnNames' when it is set. With 'header: false' it needs 'columnNames'. CSV only."
         },
         "sample": {
           "$ref": "#/$defs/sampleConfig",
@@ -1431,10 +1432,11 @@
           "then": { "required": ["gateway", "query"] }
         },
         {
-          "if": { "properties": { "type": { "const": "csv" } }, "required": ["type"] },
-          "then": {
-            "not": { "required": ["columns", "columnNames"] }
-          }
+          "if": {
+            "properties": { "type": { "const": "csv" }, "header": { "const": false } },
+            "required": ["type", "header", "columns"]
+          },
+          "then": { "required": ["columnNames"] }
         }
       ]
     },

@@ -76,16 +76,18 @@ spec:
 When the default auto-detection does not produce the right result, add CSV reader options to `spec`.
 Any option that is set switches bino from `read_csv_auto` to `read_csv` with explicit parameters.
 
-| Field              | Type     | DuckDB parameter    | Description                                                               |
-| ------------------ | -------- | ------------------- | ------------------------------------------------------------------------- |
-| `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                  |
-| `header`           | boolean  | `header`            | Whether the first row defines column names. Default `true`.               |
-| `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                              |
-| `thousands`        | string   | `thousands`         | Thousands separator in numeric values (for example `"."`).                |
-| `decimalSeparator` | string   | `decimal_separator` | Decimal point character (for example `","`).                              |
-| `dateFormat`       | string   | `dateformat`        | Date format using DuckDB strftime specifiers (for example `"%d/%m/%Y"`).  |
-| `columns`          | object   | `columns`           | Map of column name to DuckDB type. Mutually exclusive with `columnNames`. |
-| `columnNames`      | string[] | `names`             | Explicit column names. Mutually exclusive with `columns`.                 |
+| Field              | Type     | DuckDB parameter    | Description                                                                            |
+| ------------------ | -------- | ------------------- | -------------------------------------------------------------------------------------- |
+| `delimiter`        | string   | `delim`             | Field delimiter character (for example `";"` or `"\|"`).                               |
+| `header`           | boolean  | `header`            | Whether the first row defines column names. When omitted, DuckDB detects it.           |
+| `skipRows`         | integer  | `skip`              | Number of lines to skip before reading data.                                           |
+| `thousands`        | string   | `thousands`         | Thousands separator in numeric values (for example `"."`).                             |
+| `decimalSeparator` | string   | `decimal_separator` | Decimal point character (for example `","`).                                           |
+| `dateFormat`       | string   | `dateformat`        | Date format using DuckDB strftime specifiers (for example `"%d/%m/%Y"`).               |
+| `columns`          | object   | `types`             | Map of column name to DuckDB type. Columns that are not listed keep the detected type. |
+| `columnNames`      | string[] | `names`             | Column names in the order of the file. They replace the names of a header row.         |
+
+`columns` finds a column by its name, so the order in the map does not matter and the file can have more columns. A name that the file does not have is an error. `columns` does not rename a column. Use `columnNames` for that, or an alias in the DataSet query.
 
 ### European number format
 
@@ -116,11 +118,14 @@ spec:
   type: csv
   path: ./data/sensors.csv
   header: false
+  columnNames: [ts, device_id, reading]
   columns:
     ts: "TIMESTAMP"
     device_id: "INTEGER"
     reading: "DECIMAL(8,3)"
 ```
+
+A file without a header row has no names to find. `columnNames` gives them in the order of the file, and `columns` then sets the types by these names. `header: false` with `columns` alone is an error.
 
 ### Custom column names
 
@@ -600,8 +605,8 @@ All document kinds share these metadata fields.
 | `spec.thousands`           | string                     | no          | -                                                                     | Thousands separator in numeric values (max 1 char).                                                                                                                                                  | `thousands: "."`                      |
 | `spec.decimalSeparator`    | string                     | no          | -                                                                     | Decimal point character (max 1 char).                                                                                                                                                                | `decimalSeparator: ","`               |
 | `spec.dateFormat`          | string                     | no          | -                                                                     | Date format using DuckDB strftime specifiers.                                                                                                                                                        | `dateFormat: "%d/%m/%Y"`              |
-| `spec.columnNames`         | string[]                   | no          | -                                                                     | Explicit column names, at least one. For `type: csv` mutually exclusive with `columns`.                                                                                                              | `columnNames: [date, region, amount]` |
-| `spec.columns`             | object                     | no          | -                                                                     | Column name to DuckDB type mapping. For `type: csv` mutually exclusive with `columnNames`.                                                                                                           | see below                             |
+| `spec.columnNames`         | string[]                   | no          | -                                                                     | CSV column names in the order of the file, at least one. They replace the names of a header row. Required with `header: false` when `columns` is set.                                                | `columnNames: [date, region, amount]` |
+| `spec.columns`             | object                     | no          | -                                                                     | CSV column name to DuckDB type mapping, found by name. Columns that are not listed keep the detected type.                                                                                           | see below                             |
 
 #### Inline content
 

@@ -232,13 +232,13 @@ type InlineDataSource struct {
 	// DecimalSeparator is the decimal point character in numeric values.
 	DecimalSeparator string `json:"decimalSeparator,omitempty"`
 
-	// ColumnNames provides explicit column names for CSV files.
+	// ColumnNames are the names of the CSV columns in the order of the file.
 	ColumnNames []string `json:"columnNames,omitempty"`
 
 	// DateFormat is a DuckDB strftime format string for parsing date values.
 	DateFormat string `json:"dateFormat,omitempty"`
 
-	// Columns specifies a map of column name to DuckDB type for CSV files.
+	// Columns maps a CSV column name to its DuckDB type.
 	Columns map[string]string `json:"columns,omitempty"`
 
 	// Ephemeral marks the datasource as non-cacheable.

@@ -120,6 +120,9 @@ func getSuggestion(err SchemaError) string {
 
 	// Missing required field
 	if strings.Contains(desc, "missing propert") {
+		if strings.Contains(desc, "'columnnames'") {
+			return "'columns' has only the types; without a header row 'columnNames' must list the names in the order of the file"
+		}
 		if strings.Contains(field, "kind") {
 			return "Add 'kind: <DocumentType>' to specify the document type"
 		}

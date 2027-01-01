@@ -54,6 +54,11 @@ func TestHint(t *testing.T) {
 			contains: "required by the schema",
 		},
 		{
+			name:     "column types without column names",
+			err:      SchemaError{Field: "spec", Description: "missing property 'columnNames'"},
+			contains: "in the order of the file",
+		},
+		{
 			name:     "non-null type mismatch",
 			err:      SchemaError{Field: "spec.limit", Description: "got string, want number"},
 			contains: "",

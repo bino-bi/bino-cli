@@ -65,7 +65,7 @@ func TestBuildCSVParams(t *testing.T) {
 				"amount": "DECIMAL(10,2)",
 				"name":   "VARCHAR",
 			}},
-			want: "columns = {'amount': 'DECIMAL(10,2)', 'name': 'VARCHAR'}",
+			want: "header = true, types = {'amount': 'DECIMAL(10,2)', 'name': 'VARCHAR'}",
 		},
 		{
 			name: "columnNames",
@@ -98,7 +98,7 @@ func TestBuildCSVParams(t *testing.T) {
 			spec: sourceSpec{Type: sourceTypeCSV, Columns: map[string]string{
 				"col'1": "VARCHAR",
 			}},
-			want: "columns = {'col''1': 'VARCHAR'}",
+			want: "header = true, types = {'col''1': 'VARCHAR'}",
 		},
 	}
 
@@ -277,7 +277,7 @@ func TestBuildCSVSourceSQL(t *testing.T) {
 				"thousands = '.'",
 				"decimal_separator = ','",
 				"dateformat = '%d/%m/%Y'",
-				"columns = {'id': 'INTEGER', 'name': 'VARCHAR'}",
+				"types = {'id': 'INTEGER', 'name': 'VARCHAR'}",
 				"names = ['x', 'y']",
 			},
 		},

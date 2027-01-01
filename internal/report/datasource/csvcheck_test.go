@@ -57,6 +57,31 @@ func TestInspectCSVNoHeader(t *testing.T) {
 	}
 }
 
+func TestInspectCSVColumnTypes(t *testing.T) {
+	no := false
+	tests := []struct {
+		name     string
+		body     string
+		declared CSVOptions
+		want     string // "" means no issue
+	}{
+		{"types in another order than the file", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"id": "BIGINT", "name": "VARCHAR"}}, ""},
+		{"name that the file does not have", "name,id\nAda,1\nNik,2\n", CSVOptions{Columns: map[string]string{"amount": "DOUBLE"}}, "amount"},
+		{"types without names or header", "Ada,1\nNik,2\n", CSVOptions{Header: &no, Columns: map[string]string{"id": "BIGINT"}}, "columnNames"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := strings.Join(issueOptions(inspect(t, tt.body, tt.declared)), "\n")
+			if tt.want == "" && got != "" {
+				t.Errorf("issues = %s, want none", got)
+			}
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("issues = %q, want %q in it", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestInspectCSVHeaderReadAsData(t *testing.T) {
 	f := false
 	rep := inspect(t, "id,amount\n1,42.5\n2,37.0\n", CSVOptions{Header: &f})

@@ -767,17 +767,10 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 	return doc
 }
 
-// applyColumnTyping sets either the explicit column-type map or the column-name
-// list on the spec. The two are mutually exclusive in the schema, so a non-empty
-// Columns map takes precedence over CSVColumnNames.
+// applyColumnTyping sets the column names and the column types on the spec.
 func applyColumnTyping(spec *schema.DataSourceSpec, data DataSourceManifestData) {
-	if len(data.Columns) > 0 {
-		spec.Columns = data.Columns
-		return
-	}
-	if len(data.CSVColumnNames) > 0 {
-		spec.ColumnNames = data.CSVColumnNames
-	}
+	spec.ColumnNames = data.CSVColumnNames
+	spec.Columns = data.Columns
 }
 
 // convertDataSourceType converts CLI DataSourceType to schema.DataSourceType.

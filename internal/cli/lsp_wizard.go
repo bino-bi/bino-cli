@@ -404,6 +404,7 @@ type scaffoldDataSource struct {
 	Thousands        string              `json:"thousands"`
 	DecimalSeparator string              `json:"decimalSeparator"`
 	DateFormat       string              `json:"dateFormat"`
+	ColumnNames      []string            `json:"columnNames"`
 	Columns          map[string]string   `json:"columns"`
 	Ephemeral        *bool               `json:"ephemeral"`
 	Connection       *scaffoldConnection `json:"connection"`
@@ -557,6 +558,7 @@ func dataSourceManifestFromPayload(ds scaffoldDataSource, manifestDir string) Da
 		CSVThousands:        ds.Thousands,
 		CSVDecimalSeparator: ds.DecimalSeparator,
 		CSVDateFormat:       ds.DateFormat,
+		CSVColumnNames:      ds.ColumnNames,
 		Columns:             ds.Columns,
 		Ephemeral:           ds.Ephemeral,
 		DBQuery:             ds.Query,

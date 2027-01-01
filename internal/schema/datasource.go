@@ -84,15 +84,14 @@ type DataSourceSpec struct {
 	// DecimalSeparator is the decimal point character in numeric values (e.g., ',' for European format).
 	DecimalSeparator string `yaml:"decimalSeparator,omitempty" json:"decimalSeparator,omitempty"`
 
-	// ColumnNames provides explicit column names for CSV files.
-	// Mutually exclusive with Columns.
+	// ColumnNames are the names of the CSV columns in the order of the file.
 	ColumnNames []string `yaml:"columnNames,omitempty" json:"columnNames,omitempty"`
 
 	// DateFormat is a DuckDB strftime format string for parsing date values (e.g., '%d/%m/%Y').
 	DateFormat string `yaml:"dateFormat,omitempty" json:"dateFormat,omitempty"`
 
-	// Columns specifies a map of column name to DuckDB type for CSV files (e.g., "amount": "DECIMAL(10,2)").
-	// Mutually exclusive with ColumnNames.
+	// Columns maps a CSV column name to its DuckDB type (e.g., "amount": "DECIMAL(10,2)").
+	// With Header false it needs ColumnNames.
 	Columns map[string]string `yaml:"columns,omitempty" json:"columns,omitempty"`
 
 	// Ephemeral marks the datasource as non-cacheable.

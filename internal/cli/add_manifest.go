@@ -406,8 +406,7 @@ type DataSourceManifestData struct {
 	CSVDateFormat       string
 	CSVColumnNames      []string
 
-	// Columns maps column name to DuckDB type, locking the schema.
-	// Mutually exclusive with CSVColumnNames.
+	// Columns maps column name to DuckDB type.
 	Columns map[string]string
 
 	// Ephemeral, when set, marks the datasource as non-cacheable.

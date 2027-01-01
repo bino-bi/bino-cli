@@ -610,7 +610,7 @@ func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v view
 	session.LogQueryExec(meta)
 
 	if execErr != nil {
-		return fmt.Errorf("execute CREATE VIEW: %w", execErr)
+		return fmt.Errorf("execute CREATE VIEW: %w", explainCSVError(execErr))
 	}
 
 	return nil
@@ -716,11 +716,32 @@ func buildFileSourceSQLWithParams(spec sourceSpec, readerFn string, extraParams 
 // buildCSVSourceSQL creates a query for CSV datasources, using read_csv with explicit
 // parameters when any CSV reader options are set, or read_csv_auto otherwise.
 func buildCSVSourceSQL(spec sourceSpec) (string, error) {
+	if err := checkCSVColumns(spec); err != nil {
+		return "", err
+	}
 	params := buildCSVParams(spec)
 	if params == "" {
 		return buildFileSourceSQLWithParams(spec, "read_csv_auto", "")
 	}
 	return buildFileSourceSQLWithParams(spec, "read_csv", params)
+}
+
+// checkCSVColumns refuses types without names for a file declared to have no
+// header row: spec.columns is a map, so it does not know the order.
+func checkCSVColumns(spec sourceSpec) error {
+	if len(spec.Columns) > 0 && len(spec.ColumnNames) == 0 && spec.Header != nil && !*spec.Header {
+		return errors.New("header: false with columns needs columnNames: columnNames has the names in the order of the file, columns has their types")
+	}
+	return nil
+}
+
+// explainCSVError says where the names in spec.columns come from when DuckDB
+// does not find one of them in the file.
+func explainCSVError(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "COLUMN_TYPES error") {
+		return err
+	}
+	return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames): %w", err)
 }
 
 // buildCSVParams builds the DuckDB parameter string from CSV reader options on the spec.
@@ -731,8 +752,13 @@ func buildCSVParams(spec sourceSpec) string {
 	if spec.Delimiter != "" {
 		parts = append(parts, fmt.Sprintf("delim = '%s'", escapeSQLString(spec.Delimiter)))
 	}
-	if spec.Header != nil {
+	switch {
+	case spec.Header != nil:
 		parts = append(parts, fmt.Sprintf("header = %t", *spec.Header))
+	case len(spec.Columns) > 0 && len(spec.ColumnNames) == 0:
+		// The names can only be from a header row. DuckDB takes one of numbers
+		// (2024;2025) for data when it has to guess.
+		parts = append(parts, "header = true")
 	}
 	if spec.SkipRows > 0 {
 		parts = append(parts, fmt.Sprintf("skip = %d", spec.SkipRows))
@@ -747,7 +773,9 @@ func buildCSVParams(spec sourceSpec) string {
 		parts = append(parts, fmt.Sprintf("dateformat = '%s'", escapeSQLString(spec.DateFormat)))
 	}
 	if len(spec.Columns) > 0 {
-		parts = append(parts, fmt.Sprintf("columns = %s", formatDuckDBStruct(spec.Columns)))
+		// types goes by name. The columns parameter goes by position, and the
+		// order of the manifest is gone here.
+		parts = append(parts, fmt.Sprintf("types = %s", formatDuckDBStruct(spec.Columns)))
 	}
 	if len(spec.ColumnNames) > 0 {
 		parts = append(parts, fmt.Sprintf("names = %s", formatDuckDBList(spec.ColumnNames)))

@@ -152,7 +152,7 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 	query := fmt.Sprintf("SELECT * FROM (%s) AS _probe LIMIT %d", base, limit+1) //nolint:gosec // G201: base comes from buildViewSourceSQL (internal, escaped), not user free-text
 	rows, err := db.QueryContext(ctx, query)                                     // codeql[go/sql-injection] source SELECT is built from an escaped, developer-supplied spec on a local ephemeral session
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("introspect source: %w", err)
+		return nil, nil, false, fmt.Errorf("introspect source: %w", explainCSVError(err))
 	}
 	defer rows.Close()
 
