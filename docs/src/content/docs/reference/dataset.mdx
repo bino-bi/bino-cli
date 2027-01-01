@@ -314,6 +314,8 @@ A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024
 
 Earlier versions wrote a `DATE` with its midnight. So a filter like `date = '2024-01-15T00:00:00Z'` on a `DATE` column must lose the time part: `date = '2024-01-15'`.
 
+`bino build` and `bino lint --with-data` give the warning [`filter-day-time`](/appendix/lint-rules/#filter-day-time) for a filter that compares such a column in the wrong way, also when the day comes from a parameter.
+
 The difference of two `DATE` values is a number of days, not an interval: `date_end - date_start` can be `30`. A `DATE` has no time zone, so `AT TIME ZONE` gives its midnight in that zone: `date AT TIME ZONE 'Europe/Berlin'` is `2024-01-14T23:00:00Z` for `2024-01-15`.
 
 A date without quotes in a manifest is the plain day too: `default: 2024-01-15` of a parameter, a value in `constants`, or a date in the rows of an `inline` DataSource, where the column becomes a `DATE`. When another row of this column has a time, the column is a timestamp and the day is its midnight. So `filter: "date = '${DAY}'"` finds the rows of that day. To compare with a `TIMESTAMP` at midnight, write the value with its time and in quotes: `"2024-01-15T00:00:00Z"`. A parameter of the type `date` drops this time, and one of the type `date_time` adds it to a plain day.

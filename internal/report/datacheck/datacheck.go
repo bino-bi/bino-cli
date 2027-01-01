@@ -268,15 +268,26 @@ type Component struct {
 	Containers []json.RawMessage
 }
 
-// ScenarioColumns returns the findings about the scenario slots that the pages in
-// docs and the components in more read, as warnings. A slot of a measure is a
-// dataset-column finding, the others are scenario-column. It runs no query:
-// columns has the columns of the loaded rows for each binding ("name" of a
-// DataSet, "$name" of a DataSource), and a binding that is not in it is not
-// checked. A child that constraintCtx leaves out is not checked.
-func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
-	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, slotsOnly: true, constraintCtx: constraintCtx}
-	for binding, cols := range columns {
+// Loaded has the loaded rows for each binding, "name" of a DataSet and "$name"
+// of a DataSource. A binding without them is not checked.
+type Loaded struct {
+	// Columns are the columns of the rows, for the scenario slots.
+	Columns map[string][]string
+	// Rows returns the rows as a JSON array, for the filters. May be nil.
+	Rows func(binding string) []byte
+	// forms has what the date columns in Rows look like, once they are read.
+	forms map[[2]string]dateForm
+}
+
+// CheckLoaded returns the findings about the scenario slots and the filters of
+// the pages in docs, of what the Markdown of a DocumentArtefact in docs draws,
+// and of the components in more, as warnings. A slot of a measure is a
+// dataset-column finding, the others are scenario-column, and those of a filter
+// are filter-day-time. It runs no query. A child that constraintCtx leaves out
+// is not checked.
+func CheckLoaded(ctx context.Context, docs []config.Document, data *Loaded, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
+	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, data: data, slotsOnly: true, constraintCtx: constraintCtx}
+	for binding, cols := range data.Columns {
 		if len(cols) == 0 {
 			continue // without rows the columns are not known
 		}
@@ -287,22 +298,35 @@ func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[st
 		c.columns[binding] = set
 	}
 	pages := map[string]bool{}
+	markdown := false
 	for _, d := range docs {
 		if d.Kind == "LayoutPage" {
 			pages[d.Name] = true
 		}
+		markdown = markdown || d.Kind == "DocumentArtefact"
 	}
-	if len(pages) > 0 {
-		c.only = func(n *graph.Node) bool {
-			return n.Attributes["parentKind"] == string(graph.NodeLayoutPage) && pages[n.Attributes["parent"]]
-		}
+	if len(pages) > 0 || markdown {
 		for _, g := range buildGraphs(ctx, docs, kindProvider) {
+			inMarkdown := map[string]bool{}
+			for _, n := range g.Nodes {
+				if n.Kind == graph.NodeMarkdownFile {
+					for _, id := range n.DependsOn {
+						inMarkdown[id] = true
+					}
+				}
+			}
+			c.only = func(n *graph.Node) bool {
+				return inMarkdown[n.ID] || n.Attributes["parentKind"] == string(graph.NodeLayoutPage) && pages[n.Attributes["parent"]]
+			}
 			c.checkComponentColumns(ctx, g)
 		}
 	}
 	for _, m := range more {
 		for _, r := range componentReads(graph.DeclaredReads(m.Kind, m.Spec, m.Datasets, m.Containers).Columns) {
 			c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locateRef(m, r) })
+		}
+		for _, f := range graph.Filters(m.Kind, m.Spec) {
+			c.checkFilter(f, func(r read) (*config.Document, string, string) { return c.locateRef(m, r) })
 		}
 	}
 	out := Dedupe(c.findings)
@@ -329,7 +353,9 @@ type checker struct {
 	unreadable map[string]bool
 	findings   []lint.Finding
 	unchecked  []string
-	// slotsOnly limits ScenarioColumns to the scenario slots, only and
+	// data is that of CheckLoaded, else nil.
+	data *Loaded
+	// slotsOnly limits CheckLoaded to the scenario slots, only and
 	// constraintCtx limit it to what is drawn.
 	slotsOnly     bool
 	only          func(*graph.Node) bool
@@ -502,7 +528,10 @@ func (c *checker) bindingColumns(ctx context.Context, binding string) (columnSet
 // other documents, and the layouts that still fail are left out: the
 // reference rules report them.
 func buildGraphs(ctx context.Context, docs []config.Document, kindProvider config.KindProvider) []*graph.Graph {
-	if g, err := graph.Build(ctx, docs, kindProvider); err == nil {
+	build := func(docs []config.Document) (*graph.Graph, error) {
+		return graph.BuildWithOptions(ctx, docs, graph.BuildOptions{Mode: spec.ModeBuild, KindProvider: kindProvider, SkipDataFiles: true})
+	}
+	if g, err := build(docs); err == nil {
 		return []*graph.Graph{g}
 	}
 	var base, roots []config.Document
@@ -514,7 +543,7 @@ func buildGraphs(ctx context.Context, docs []config.Document, kindProvider confi
 		}
 	}
 	var out []*graph.Graph
-	if g, err := graph.Build(ctx, base, kindProvider); err == nil {
+	if g, err := build(base); err == nil {
 		out = append(out, g)
 	}
 	for _, r := range roots {
@@ -525,7 +554,7 @@ func buildGraphs(ctx context.Context, docs []config.Document, kindProvider confi
 			}
 		}
 		for _, set := range [][]config.Document{withCards, append(slices.Clone(base), r)} {
-			if g, err := graph.Build(ctx, set, kindProvider); err == nil {
+			if g, err := build(set); err == nil {
 				out = append(out, g)
 				break
 			}

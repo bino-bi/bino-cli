@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -373,5 +374,51 @@ spec:
 	}
 	if !strings.Contains(out, `[dataset-sql] served.yaml:8:10 (spec.query): DataSet "served"`) {
 		t.Errorf("served was not checked:\n%s", out)
+	}
+}
+
+// The rows come from a DataSet and from a DataSource that no query reads.
+func TestLintWithDataFilterDays(t *testing.T) {
+	const project = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: months}
+spec: {query: "SELECT 'a' AS category, 1 AS categoryIndex, date_trunc('month', DATE '2026-01-31')%s AS date, 1 AS ac1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: {name: src}
+spec: {type: inline, content: [{category: a, categoryIndex: 1, date: 2026-01-31, ac1: 1}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: p, params: [{name: MONTH, type: date}]}
+spec:
+  pageLayout: split-horizontal
+  children:
+    - {kind: Table, spec: {dataset: months, scenarios: [ac1], filter: "date = '${MONTH}'"}}
+    - {kind: Table, spec: {dataset: $src, scenarios: [ac1], filter: "date >= '%s'"}}
+---
+apiVersion: bino.bi/v1alpha1
+kind: ReportArtefact
+metadata: {name: r}
+spec: {filename: r.pdf, title: R, layoutPages: [{page: p, params: {MONTH: 2026-01-01}}]}
+`
+	toml := "report-id = \"t\"\n"
+	dir := writeLintProject(t, toml, map[string]string{"main.yaml": fmt.Sprintf(project, "", "2026-01-31T00:00:00Z")})
+	out, err := runLintCommand(t, dir, "--with-data")
+	if err != nil {
+		t.Errorf("a warning must not fail the command: %v\n%s", err, out)
+	}
+	for _, want := range []string{"[filter-day-time] main.yaml:17:71 (spec.children.0.spec.filter): ", "[filter-day-time] main.yaml:18:69 (spec.children.1.spec.filter): "} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("want one %s:\n%s", want, out)
+		}
+	}
+	if out, err := runLintCommand(t, dir, "--with-data", "--fail-on-warnings"); err == nil {
+		t.Errorf("--fail-on-warnings does not fail:\n%s", out)
+	}
+	dir = writeLintProject(t, toml, map[string]string{"main.yaml": fmt.Sprintf(project, "::DATE", "2026-01-31")})
+	if out, err := runLintCommand(t, dir, "--with-data", "--fail-on-warnings"); err != nil {
+		t.Errorf("after the fix: %v\n%s", err, out)
 	}
 }

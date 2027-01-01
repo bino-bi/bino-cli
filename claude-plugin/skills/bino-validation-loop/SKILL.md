@@ -86,8 +86,10 @@ authoritative (never overridden into an auto-fix).
 `dataset-reference-undefined` goes to **author** when the name in the component is wrong, or to **data**
 when the DataSet was never made. A DataSource that cannot be read goes to **data**. `scenario-column`
 goes to **data** when the slot belongs in the query, else to **author**. Never fill a slot with invented
-numbers to get rid of it. After a build, read its warnings: a green build can still list
-`scenario-column`, and `dataset-reference-undefined` for a `ScreenshotArtefact` when a parameter in the
+numbers to get rid of it. `filter-day-time` goes to **data** when the rows have a time (cast the column
+with `::DATE` in the SQL), or to **author** when the rows have plain days (write the plain day in the
+filter). After a build, read its warnings: a green build can still list `scenario-column`,
+`filter-day-time`, and `dataset-reference-undefined` for a `ScreenshotArtefact` when a parameter in the
 dataset name has no value there.
 
 `annotation-point-missing` goes to whoever owns the annotation: compare `target.point` with `get_rows`. A

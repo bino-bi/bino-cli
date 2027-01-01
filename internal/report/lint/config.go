@@ -37,6 +37,7 @@ var nonRuleFindingIDs = []string{
 	RuleDatasetSQL,                                    // needs data: datacheck, called by cli/lint.go
 	RuleDatasetColumn,                                 // needs data: datacheck
 	RuleScenarioColumn,                                // needs data: datacheck
+	RuleFilterDayTime,                                 // needs data: datacheck
 	RuleCSVFormat,                                     // needs data: datacheck
 	RuleSourceUnreadable,                              // needs data: datacheck
 	RuleDataTimeout,                                   // needs data: datacheck
@@ -48,6 +49,7 @@ const (
 	RuleDatasetSQL       = "dataset-sql"
 	RuleDatasetColumn    = "dataset-column"
 	RuleScenarioColumn   = "scenario-column"
+	RuleFilterDayTime    = "filter-day-time"
 	RuleCSVFormat        = "csv-format"
 	RuleSourceUnreadable = "datasource-unreadable"
 	RuleDataTimeout      = "data-timeout"
@@ -60,7 +62,7 @@ const (
 // build must not leave lint green.
 func IsDataRule(id string) bool {
 	switch id {
-	case RuleDatasetSQL, RuleDatasetColumn, RuleScenarioColumn, RuleCSVFormat, RuleSourceUnreadable, RuleDataTimeout, RuleDataUnchecked:
+	case RuleDatasetSQL, RuleDatasetColumn, RuleScenarioColumn, RuleFilterDayTime, RuleCSVFormat, RuleSourceUnreadable, RuleDataTimeout, RuleDataUnchecked:
 		return true
 	}
 	return false

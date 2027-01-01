@@ -38,6 +38,8 @@ type Node struct {
 	// Panels are, for the base of a SmallMultiple with panels.items, the columns
 	// that each panel reads. Columns then has those of the SmallMultiple's dataset.
 	Panels []Panel
+	// Filters are the filters that a component applies to the rows. Not hashed.
+	Filters []Filter
 
 	baseDigest []byte
 }
@@ -223,6 +225,10 @@ type BuildOptions struct {
 	// KindProvider supplies plugin kinds. Plugin component kinds are accepted
 	// as layout children. May be nil.
 	KindProvider config.KindProvider
+
+	// SkipDataFiles leaves the files of the DataSources unread. Then the digests
+	// do not cover them.
+	SkipDataFiles bool
 }
 
 // Build constructs a Graph from validated manifest documents.

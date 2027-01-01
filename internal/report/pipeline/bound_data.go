@@ -29,8 +29,9 @@ type DataChecks struct {
 	// then the names are not checked.
 	Lint *lint.Runner
 	// OnFinding receives what does not fail the build: a scenario column that
-	// the rows do not have, and a name or a DataSource error that is a warning.
-	// May be nil, then the columns are not checked.
+	// the rows do not have, a filter that compares a day with a time, and a name
+	// or a DataSource error that is a warning. May be nil, then the rows are not
+	// checked.
 	OnFinding func(lint.Finding)
 	// KindProvider supplies plugin kinds for the column check. May be nil.
 	KindProvider config.KindProvider
@@ -60,41 +61,45 @@ type drawnData struct {
 	diags   []datasource.Diagnostic
 }
 
-// checkScenarios reports the scenario columns that the components of the pages
-// in docs, and those in more, read and the loaded rows do not have. Rows that
-// are missing say nothing about the columns.
-func (c DataChecks) checkScenarios(ctx context.Context, d drawnData, docs []config.Document, constraintCtx *spec.ConstraintContext, more []datacheck.Component) {
+// checkRows reports the scenario columns that the components of the pages in
+// docs, and those in more, read and the loaded rows do not have, and the filters
+// that do not fit the dates in the rows. Rows that are missing say nothing about
+// the columns.
+func (c DataChecks) checkRows(ctx context.Context, d drawnData, docs []config.Document, constraintCtx *spec.ConstraintContext, more []datacheck.Component) {
 	if c.OnFinding == nil {
 		return
 	}
-	columns := map[string][]string{}
+	columns, rows := map[string][]string{}, map[string][]byte{}
 	// A component can name both with and without the "$".
 	bound := func(name string) bool { return d.bound[name] || d.bound["$"+name] }
 	for _, r := range d.results {
 		if bound(r.Name) {
-			columns[r.Name] = rowColumns(r.Data, true)
+			columns[r.Name], rows[r.Name] = rowColumns(r.Data, true), r.Data
 		}
 	}
 	for _, r := range d.sources {
 		if bound(r.Name) {
-			columns["$"+r.Name] = rowColumns(r.Data, false)
+			columns["$"+r.Name], rows["$"+r.Name] = rowColumns(r.Data, false), r.Data
 		}
 	}
 	for _, r := range d.results {
 		if columns["$"+r.Name] != nil { // which of the two the engine shows is not known
 			delete(columns, r.Name)
 			delete(columns, "$"+r.Name)
+			delete(rows, r.Name)
+			delete(rows, "$"+r.Name)
 		}
 	}
-	for _, f := range datacheck.ScenarioColumns(ctx, docs, columns, constraintCtx, c.KindProvider, more) {
+	data := &datacheck.Loaded{Columns: columns, Rows: func(binding string) []byte { return rows[binding] }}
+	for _, f := range datacheck.CheckLoaded(ctx, docs, data, constraintCtx, c.KindProvider, more) {
 		c.OnFinding(f)
 	}
 }
 
-// checkPages is checkScenarios for the drawn pages of a report.
+// checkPages is checkRows for the drawn pages of a report.
 func (c DataChecks) checkPages(ctx context.Context, d drawnData, facts *render.Facts, constraintCtx *spec.ConstraintContext) {
 	docs := slices.DeleteFunc(slices.Clone(d.docs), func(doc config.Document) bool {
-		return doc.Kind == "LayoutPage" && !slices.ContainsFunc(d.drawn, func(o config.Document) bool { return o.Kind == doc.Kind && o.Name == doc.Name })
+		return doc.Kind == "DocumentArtefact" || doc.Kind == "LayoutPage" && !slices.ContainsFunc(d.drawn, func(o config.Document) bool { return o.Kind == doc.Kind && o.Name == doc.Name })
 	})
 	var treeRefs []datacheck.Component
 	if facts != nil {
@@ -104,10 +109,10 @@ func (c DataChecks) checkPages(ctx context.Context, d drawnData, facts *render.F
 			}
 		}
 	}
-	c.checkScenarios(ctx, d, docs, constraintCtx, treeRefs)
+	c.checkRows(ctx, d, docs, constraintCtx, treeRefs)
 }
 
-// checkDocument makes both checks for a DocumentArtefact. Its Markdown draws the
+// checkDocument makes the checks for a DocumentArtefact. Its Markdown draws the
 // component documents in d.drawn as they are.
 func (c DataChecks) checkDocument(ctx context.Context, root string, d drawnData, artefact config.Document, tolerant bool) error {
 	components := d.drawn
@@ -136,7 +141,7 @@ func (c DataChecks) checkDocument(ctx context.Context, root string, d drawnData,
 	if err := c.checkBound(root, d, tolerant); err != nil {
 		return err
 	}
-	c.checkScenarios(ctx, d, components, nil, drawn)
+	c.checkRows(ctx, d, components, nil, drawn)
 	return nil
 }
 

@@ -416,7 +416,7 @@ spec:
 			columns := map[string][]string{"sales": {"category", "ac1"}, "plan": {"category", "ac1", "pl1"}}
 			for check, findings := range map[string][]lint.Finding{
 				"lint":  byRule(run(t, docs).Findings, lint.RuleScenarioColumn),
-				"build": ScenarioColumns(context.Background(), docs, columns, nil, nil, nil),
+				"build": CheckLoaded(context.Background(), docs, &Loaded{Columns: columns}, nil, nil, nil),
 			} {
 				got := make([]string, 0, len(findings))
 				for _, f := range findings {
