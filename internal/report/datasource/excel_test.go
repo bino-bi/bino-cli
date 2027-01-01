@@ -107,6 +107,7 @@ func TestExcelSource(t *testing.T) {
 		{"skipRows with the table away from column A", [][]any{{"Umsatz"}, append([]any{nil}, head...), append([]any{nil}, a...), append([]any{nil}, b...)}, `, "skipRows": 1`, rowsAB, ""},
 		{"skipRows without a header", [][]any{{"Umsatz"}, a, b}, `, "skipRows": 1, "header": false`, `[{"A":"A","B":10,"C":20},{"A":"B","B":11,"C":21}]`, ""},
 		{"skipRows past the end", [][]any{head, a}, `, "skipRows": 9`, "", "skipRows: no row with a value after row 9"},
+		{"skipRows far above the table", append(make([][]any, 1200), head, a), `, "skipRows": 1`, "", "in the next 1000 rows of"},
 		{"title with range", [][]any{{"Umsatz"}, nil, {"EUR"}, head, a, b, {"Summe", 21, 41}}, `, "range": "A4:C6"`, rowsAB, ""},
 		{"range with an open end", [][]any{{"Umsatz"}, nil, {"EUR"}, head, a, nil, b}, `, "range": "A4:C"`, rowsAB, ""},
 		{"range and skipRows", [][]any{head, a}, `, "range": "A1:C2", "skipRows": 1`, "", "range and skipRows"},

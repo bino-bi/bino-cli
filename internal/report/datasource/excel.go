@@ -67,7 +67,7 @@ func excelRangeBelow(ctx context.Context, db *sql.DB, file, sheet string, skip i
 			return "", fmt.Errorf("skipRows: %w", err)
 		}
 		if found < 0 {
-			return "", fmt.Errorf("skipRows: no row with a value after row %d of %s", skip, file)
+			return "", fmt.Errorf("skipRows: no row with a value after row %d in the next %d rows of %s; set skipRows to the number of rows above the header", skip, maxBlank, file)
 		}
 		if row == 0 {
 			row = skip + 1 + found
