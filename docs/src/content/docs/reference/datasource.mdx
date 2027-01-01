@@ -107,6 +107,12 @@ With `columns` the setting does not come from detection:
 
 Without `delimiter`, DuckDB detects it from the rows. Commas in a text (`Hauptstr. 1, 10115 Berlin`) or in a number (`1,5`) can lead it to the wrong one. With `columns`, Bino then takes the first of `;`, `,`, tab and `|` that gives the declared columns. With `columnNames` too, the file must also have as many columns as names. Set `delimiter` when the file uses another character, or when you do not declare `columns`.
 
+### When to set dateFormat
+
+Without `dateFormat`, DuckDB detects the format. `02/01/2026` can be two days, and when all dates of a file are like that, DuckDB takes the first number for the day. Set `dateFormat: "%m/%d/%Y"` when the month comes first.
+
+With a glob or a directory and `columns`, the format of the first file decides when the files do not agree which number is the day. So `02/01/2026` in the second file is the first of February when the first file has `01/31/2026`. When it is the other way round, the build stops with an error at `01/31/2026`. Files with formats that cannot be mixed up, like `31.01.2026` and `2026-02-01`, are each read with their own.
+
 ### European number format
 
 ```yaml
