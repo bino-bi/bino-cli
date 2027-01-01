@@ -401,6 +401,7 @@ type DataSourceManifestData struct {
 	Range string
 
 	// CSV-specific options
+	CSVLocale           string
 	CSVDelimiter        string
 	CSVHeader           *bool
 	CSVSkipRows         int
