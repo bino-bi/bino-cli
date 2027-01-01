@@ -77,7 +77,8 @@ bino matches rows of the same identity (every column except `date` and the scena
 earlier and fills the slot; rows without a prior period get NULL. Record it in the DATA PLAN's
 `datasets[].derived` as "derived, not supplied" with its `shift` and `grain`. If the source already
 carries the column, keep it in the query and declare the same shape under `assert:` so the build
-checks it. The caption follows the shift: a year shift is captioned `PY`, anything else `PP`.
+checks it. The caption follows the shift: a year shift keeps `PY` for `pp1` and `PY2` for
+`pp2`, anything else is captioned `PP`.
 
 One trap: the index twins (`categoryIndex`, `rowGroupIndex`, …) are part of the identity, so compute
 them from a stable attribute, never as a per-period rank. An identity that exists only in the prior

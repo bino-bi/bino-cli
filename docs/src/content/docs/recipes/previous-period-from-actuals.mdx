@@ -177,7 +177,7 @@ spec:
 
 ## Checks you will see
 
-- If the query window starts in 2023 and you ask for `pp2` only, the build warns that `pp2` is null on every row: the window has no prior year.
+- If the data starts in 2024 and you ask for `pp2` only, the build warns that `pp2` is null on every row: the window has no prior year.
 - If two rows share `category`, `categoryIndex` and a month, the build fails with `duplicate rows for identity …` regardless of `--data-validation`. Aggregate to the grain in the query.
 - If you later add a `pp1` column to the `SELECT` but leave `derive.pp1` in place, the build fails: use `assert` for a supplied slot.
 - A region that stops reporting keeps a row for the month after its last one, with an empty actual and its previous period filled, so the drop is visible; see [How a row is matched](/reference/dataset/#how-a-row-is-matched).
