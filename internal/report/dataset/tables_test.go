@@ -141,6 +141,12 @@ func TestReadTables(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name:   "period macro",
+			spec:   query(`SELECT * FROM bino_period('sales_csv', 'ytd') JOIN bino_period(period := '2026', src := 'plan_csv') USING ("date")`),
+			want:   []string{"plan_csv", "sales_csv"},
+			wantOK: true,
+		},
+		{
 			name:   "running total macro over a cte",
 			spec:   query(`WITH a AS (SELECT * FROM sales_csv) SELECT * FROM bino_cum('a', 'ac1', 'year', 'month')`),
 			want:   []string{"sales_csv"},

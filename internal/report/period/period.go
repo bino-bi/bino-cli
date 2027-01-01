@@ -15,12 +15,12 @@ import (
 
 const (
 	// FixedPattern matches a year, a quarter or a month.
-	FixedPattern = `[1-9][0-9]{3}(-[Qq][1-4]|-(0[1-9]|1[0-2]))?`
+	FixedPattern = `[1-9]\d{3}(-[Qq][1-4]|-(0[1-9]|1[012]))?`
 	// TextPattern matches every period that is one text. The SQL function
 	// bino_period reads the same texts.
-	TextPattern = FixedPattern + `|latest (month|quarter|year)|latest [1-9][0-9]{0,3} (month|quarter|year)s?|ytd( ` + monthPattern + `)?`
+	TextPattern = FixedPattern + `|latest (month|quarter|year)|latest [1-9]\d{0,3} (month|quarter|year)s?|ytd( ` + monthPattern + `)?`
 
-	monthPattern = `[1-9][0-9]{3}-(0[1-9]|1[0-2])`
+	monthPattern = `[1-9]\d{3}-(0[1-9]|1[012])`
 )
 
 // Forms shows how a period can be written.
@@ -30,8 +30,8 @@ var (
 	fixedRE = regexp.MustCompile(`^(` + FixedPattern + `)$`)
 	textRE  = regexp.MustCompile(`^(` + TextPattern + `)$`)
 	monthRE = regexp.MustCompile(`^(` + monthPattern + `)$`)
-	yearRE  = regexp.MustCompile(`^[1-9][0-9]{3}$`)
-	dayRE   = regexp.MustCompile(`^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}`)
+	yearRE  = regexp.MustCompile(`^[1-9]\d{3}$`)
+	dayRE   = regexp.MustCompile(`^\d{4}-\d{1,2}-\d{1,2}`)
 )
 
 // Period is one period without a gap. Its texts have been read by Parse, so
@@ -58,6 +58,44 @@ func (p Period) String() string {
 // Relative reports whether the data decides which days the period has.
 func (p Period) Relative() bool {
 	return p.From == "ytd" || strings.HasPrefix(p.From, "latest ")
+}
+
+// Unit returns month, quarter or year for a latest period, else an empty text.
+func (p Period) Unit() string {
+	if !strings.HasPrefix(p.From, "latest ") {
+		return ""
+	}
+	return strings.TrimSuffix(p.From[strings.LastIndex(p.From, " ")+1:], "s")
+}
+
+// Resolve returns the days of a relative period as a text, such as 2026-11 or
+// 2026-01 to 2026-11. last is the day of the last actual.
+func (p Period) Resolve(last time.Time) string {
+	first, unit := time.Date(last.Year(), time.January, 1, 0, 0, 0, 0, time.UTC), p.Unit()
+	if unit != "" {
+		var n int
+		if _, err := fmt.Sscanf(p.From, "latest %d ", &n); err != nil {
+			n = 1 // no number
+		}
+		months := map[string]int{"month": 1, "quarter": 3, "year": 12}[unit] * (n - 1)
+		first = time.Date(last.Year(), last.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -months, 0)
+	}
+	from, to := in(first, unit), in(last, unit)
+	if from == to {
+		return to
+	}
+	return from + " to " + to
+}
+
+// in returns the year, the quarter or the month that a day is in.
+func in(day time.Time, unit string) string {
+	switch unit {
+	case "year":
+		return day.Format("2006")
+	case "quarter":
+		return fmt.Sprintf("%d-Q%d", day.Year(), (int(day.Month())+2)/3)
+	}
+	return day.Format("2006-01")
 }
 
 // Parse reads the value of a period. It is a text, a year as a number, a map

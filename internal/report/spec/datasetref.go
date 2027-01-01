@@ -159,6 +159,14 @@ type InlineDataSet struct {
 	// the CLI checks against another slot shifted back in time.
 	Assert map[string]ShiftDeclaration `json:"assert,omitempty"`
 
+	// Period keeps the rows of one reporting period. See the period package for
+	// its forms.
+	Period any `json:"period,omitempty"`
+
+	// Periods maps a name to a period. Each name gives one copy of the rows of
+	// its period, with the name in the column setname.
+	Periods map[string]any `json:"periods,omitempty"`
+
 	// Constants declares values that are the same on every row. Every key
 	// becomes a `_`-prefixed column; nested keys join with `_`.
 	Constants map[string]any `json:"constants,omitempty"`

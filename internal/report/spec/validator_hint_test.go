@@ -66,6 +66,26 @@ func TestHint(t *testing.T) {
 			contains: "quotes",
 		},
 		{
+			name:     "day as a period",
+			err:      SchemaError{Field: "spec.period", Description: "'2026-09-01' does not match pattern '^...$'"},
+			contains: "not a day. Write 2026, 2026-Q3, 2026-09, latest month",
+		},
+		{
+			name:     "period in a list of an inline dataset",
+			err:      SchemaError{Field: "spec.children.0.spec.dataset.1.period.0", Description: "got boolean, want string"},
+			contains: "Write 2026, 2026-Q3",
+		},
+		{
+			name:     "periods without a name",
+			err:      SchemaError{Field: "spec.periods", Description: "got string, want object"},
+			contains: "Month: latest month",
+		},
+		{
+			name:     "constant with the name period",
+			err:      SchemaError{Field: "spec.constants.period", Description: "got number, want string"},
+			contains: "quotes",
+		},
+		{
 			name:     "additional property",
 			err:      SchemaError{Field: "spec.bogus", Description: "additional properties 'bogus' not allowed"},
 			contains: "check for typos",
@@ -135,5 +155,13 @@ func TestInlineDataSourceKeepsRange(t *testing.T) {
 	}
 	if string(out) != in {
 		t.Errorf("spec = %s, want %s", out, in)
+	}
+}
+
+// The hint hangs on the message of the schema library.
+func TestHint_PeriodAndPeriods(t *testing.T) {
+	err := ValidateDocument([]byte(`{"apiVersion":"bino.bi/v1alpha1","kind":"DataSet","metadata":{"name":"a"},"spec":{"query":"x","period":2026,"periods":{"A":2026}}}`))
+	if err == nil || !strings.Contains(err.Error(), "Use 'period' or 'periods', not both") {
+		t.Errorf("got %v", err)
 	}
 }

@@ -108,7 +108,7 @@ func (r *tableRefs) addTableFunction(n map[string]any) {
 	fn, _ := n["function"].(map[string]any)
 	name, _ := fn["function_name"].(string)
 	switch strings.ToLower(name) {
-	case duckdb.ShiftMacroName, duckdb.CumMacroName, duckdb.RollingMacroName, "query_table":
+	case duckdb.ShiftMacroName, duckdb.CumMacroName, duckdb.RollingMacroName, duckdb.PeriodMacroName, "query_table":
 	default:
 		return
 	}

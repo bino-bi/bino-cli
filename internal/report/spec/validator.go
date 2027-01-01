@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"bino.bi/bino/internal/report/period"
 	"bino.bi/bino/internal/schema"
 )
 
@@ -98,10 +99,25 @@ func formatSchemaError(err SchemaError) string {
 // path (daemon → LSP/MCP) can carry it as a field.
 func Hint(err SchemaError) string { return getSuggestion(err) }
 
+// periodField matches the path of the period or the periods of a DataSet, and of
+// a value inside.
+var periodField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.period(s?)(\..+)?$`)
+
 // getSuggestion returns a helpful hint for common schema errors.
 func getSuggestion(err SchemaError) string {
 	desc := strings.ToLower(err.Description)
 	field := strings.ToLower(err.Field)
+
+	// Before the hints for a type: "2026-Q3 in quotes" does not help with a day.
+	if m := periodField.FindStringSubmatch(err.Field); m != nil {
+		switch {
+		case m[1] == "s" && strings.Contains(desc, "false schema"):
+			return "Use 'period' or 'periods', not both"
+		case m[1] == "s" && m[2] == "":
+			return "Write a name and a period per line, for example 'Month: latest month'"
+		}
+		return "A period is a year, a quarter or a month, not a day. Write " + period.Forms
+	}
 
 	// A key typed with no value yet ("kind: " → null; see friendlyDescription).
 	if strings.Contains(desc, "no value provided") {

@@ -116,6 +116,11 @@ type dataSetSpec struct {
 	Derive map[string]reportspec.ShiftDeclaration `json:"derive"`
 	Assert map[string]reportspec.ShiftDeclaration `json:"assert"`
 
+	// Period and Periods keep the rows of one or several reporting periods, after
+	// derive. The period package reads their values.
+	Period  any            `json:"period"`
+	Periods map[string]any `json:"periods"`
+
 	// Constants are the values written as `_`-prefixed columns onto every row.
 	Constants map[string]any `json:"constants"`
 }
@@ -291,6 +296,7 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 				}
 			}
 			warnings = append(warnings, allNullDerivedSlots(result.doc.Name, result.data, result.spec.Derive)...)
+			warnings = append(warnings, reportPeriod(ctx, result.doc.Name, result.data, result.spec)...)
 			defaults, defaultWarnings := FoldDefaults(result.doc.Name, result.data)
 			warnings = append(warnings, defaultWarnings...)
 			results = append(results, Result{Name: result.doc.Name, Data: result.data, Defaults: defaults, Cached: true, Duration: result.duration})
@@ -397,9 +403,9 @@ func computeDigest(data []byte) string {
 }
 
 // calledMacros returns the Bino macros that the dataset uses, sorted: bino_shift
-// with derive or assert, and every macro whose name is in the query text. It
-// does not parse the query. A name in a comment counts too, which only costs
-// one more run after a macro change.
+// with derive or assert, bino_period with period or periods, and every macro
+// whose name is in the query text. It does not parse the query. A name in a
+// comment counts too, which only costs one more run after a macro change.
 func calledMacros(doc config.Document, spec dataSetSpec) []string {
 	var text strings.Builder
 	for _, q := range []reportspec.QueryField{spec.Query, spec.Prql} {
@@ -410,7 +416,8 @@ func calledMacros(doc config.Document, spec dataSetSpec) []string {
 	}
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(macroRevisions)) {
-		if strings.Contains(text.String(), name) || name == duckdb.ShiftMacroName && spec.declares() {
+		if strings.Contains(text.String(), name) || name == duckdb.ShiftMacroName && spec.declares() ||
+			name == duckdb.PeriodMacroName && (spec.Period != nil || spec.Periods != nil) {
 			names = append(names, name)
 		}
 	}
@@ -636,6 +643,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 		}
 
 		warnings = append(warnings, allNullDerivedSlots(job.doc.Name, data, job.spec.Derive)...)
+		warnings = append(warnings, reportPeriod(ctx, job.doc.Name, data, job.spec)...)
 		defaults, defaultWarnings := FoldDefaults(job.doc.Name, data)
 		warnings = append(warnings, defaultWarnings...)
 

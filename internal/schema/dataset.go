@@ -58,6 +58,15 @@ type DataSetSpec struct {
 	// the CLI checks against another slot shifted back in time.
 	Assert map[string]ShiftDeclaration `yaml:"assert,omitempty" json:"assert,omitempty"`
 
+	// Period keeps the rows of one reporting period: a year as a number, a text
+	// such as 2026-Q3 or "latest month", a map with ytd or with from and to, or a
+	// list of these.
+	Period any `yaml:"period,omitempty" json:"period,omitempty"`
+
+	// Periods maps a name to a period. Each name gives one copy of the rows of
+	// its period, with the name in the column setname.
+	Periods map[string]any `yaml:"periods,omitempty" json:"periods,omitempty"`
+
 	// Constants declares values that are the same on every row. Every key
 	// becomes a `_`-prefixed column; nested keys join with `_`.
 	Constants map[string]any `yaml:"constants,omitempty" json:"constants,omitempty"`

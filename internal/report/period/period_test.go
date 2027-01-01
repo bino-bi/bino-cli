@@ -35,7 +35,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%s: %v", value, err)
 			continue
 		}
-		var texts []string
+		texts := make([]string, 0, len(got))
 		for _, p := range got {
 			texts = append(texts, p.String())
 		}

@@ -60,7 +60,7 @@ func TestPeriodMacro_Errors(t *testing.T) {
 	wantQueryError(ctx, t, s, "SELECT * FROM bino_period('t', '2031')", "bino_period: 2031 has no rows", "from 2025-01-31 to 2027-03-31")
 	wantQueryError(ctx, t, s, "SELECT count(*) FROM bino_period('empty', '2026')", "bino_period: 2026 has no rows", "no row with a date")
 	for _, src := range []string{"nodate", "nodate_empty"} {
-		wantQueryError(ctx, t, s, "SELECT * FROM bino_period('"+src+"', '2026')", "bino_period: the rows have no column date")
+		wantQueryError(ctx, t, s, "SELECT * FROM bino_period('"+src+"', '2026')", "bino_period: '"+src+"' has no column date")
 	}
 	// A fixed period does not need actuals.
 	wantLines(ctx, t, s, "SELECT count(*) FROM bino_period('noac1', '2026')", "12")

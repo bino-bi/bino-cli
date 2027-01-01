@@ -57,7 +57,9 @@ func TestDocumentRoundTrip(t *testing.T) {
 						"unit": "kEUR",
 						"spec": map[string]any{"table": map[string]any{"barColumns": "ac1,pl1"}},
 					},
-					Assert: map[string]ShiftDeclaration{"pp3": {From: "pl1", Shift: "1 year", Grain: "month"}},
+					Assert:  map[string]ShiftDeclaration{"pp3": {From: "pl1", Shift: "1 year", Grain: "month"}},
+					Period:  []any{2026, "latest month", map[string]any{"ytd": "2026-09"}},
+					Periods: map[string]any{"Year": 2026, "Month": "latest month"},
 				},
 			},
 		},
@@ -517,6 +519,9 @@ func TestDocumentRoundTrip(t *testing.T) {
 				}
 				if !reflect.DeepEqual(got.Assert, want.Assert) {
 					t.Errorf("Assert mismatch: got %+v, want %+v", got.Assert, want.Assert)
+				}
+				if !reflect.DeepEqual(got.Period, want.Period) || !reflect.DeepEqual(got.Periods, want.Periods) {
+					t.Errorf("Period mismatch: got %+v and %+v, want %+v and %+v", got.Period, got.Periods, want.Period, want.Periods)
 				}
 				if !reflect.DeepEqual(got.Constants, want.Constants) {
 					t.Errorf("Constants mismatch: got %+v, want %+v", got.Constants, want.Constants)
