@@ -1797,7 +1797,7 @@ apiVersion: bino.bi/v1alpha1
 kind: DataSet
 metadata: { name: rows }
 spec:
-  query: SELECT "date", DATE '2026-01-31' AS category, 1 AS "categoryIndex", ac1 FROM days
+  query: SELECT "date", typeof("date") AS _type, DATE '2026-01-31' AS category, 1 AS "categoryIndex", ac1 FROM days
   dependencies: [days]
   constants: { asOf: 2026-01-31 }
 ---
@@ -1839,6 +1839,9 @@ spec:
 		if rows[0][column] != "2026-01-31" {
 			t.Errorf("%s = %v, want 2026-01-31", column, rows[0][column])
 		}
+	}
+	if rows[0]["_type"] != "DATE" {
+		t.Errorf("the type of the inline column is %v, want DATE", rows[0]["_type"])
 	}
 	for _, doc := range docs {
 		if strings.Contains(string(doc.Raw), "T00:00:00Z") {

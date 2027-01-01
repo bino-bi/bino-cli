@@ -68,7 +68,8 @@ spec:
 
 // TestExpandDocParams_Dates checks the text that a date has in a filter, a query
 // or a title. The rows have 2026-01-31 in a DATE column and 2026-01-31T00:00:00Z
-// in a TIMESTAMP column.
+// in a TIMESTAMP column. So a plain day does not equal a TIMESTAMP: that needs the
+// text with the time in quotes, or the type date_time.
 func TestExpandDocParams_Dates(t *testing.T) {
 	const day, midnight = "2026-01-31", "2026-01-31T00:00:00Z"
 	tests := []struct {
