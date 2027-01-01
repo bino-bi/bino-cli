@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -93,6 +94,34 @@ spec:
 	}
 	if !seen {
 		t.Error("row for 2020-02 missing")
+	}
+}
+
+func TestExecuteRowsPreview_Periods(t *testing.T) {
+	docs := writeRowsPreviewProject(t, `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_csv
+  derive:
+    pp2: { from: ac1, shift: 1 year, grain: month }
+  periods: { Month: latest month, YTD: ytd }
+`, nil)
+	cols, rows, _, err := executeRowsPreview(context.Background(), findDoc(t, docs, "sales"), docs, 10)
+	if err != nil {
+		t.Fatalf("executeRowsPreview: %v", err)
+	}
+	if !slices.Contains(cols, "setname") {
+		t.Errorf("columns = %v, want setname", cols)
+	}
+	sum := map[any]int64{}
+	for _, r := range rows {
+		sum[r["setname"]] += r["pp2"].(int64)
+	}
+	if len(rows) != 3 || sum["Month"] != 20 || sum["YTD"] != 30 {
+		t.Errorf("rows = %v, want February once as Month and January and February as YTD", rows)
 	}
 }
 
