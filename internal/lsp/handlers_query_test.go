@@ -253,6 +253,30 @@ func TestHover_DatasetSample(t *testing.T) {
 	}
 }
 
+// Hover agrees with go to definition when a DataSet has the name of a DataSource.
+func TestQueryHover_DataSourceNamedLikeTheDataSet(t *testing.T) {
+	samples := map[string]DatasetSample{
+		"sales":  {Kind: "DataSet", Columns: []string{"from_set"}},
+		"$sales": {Kind: "DataSource", Columns: []string{"from_source"}},
+	}
+	for name, be := range map[string]*queryBackend{"sample": {samples: samples}, "columns only": {}} {
+		t.Run(name, func(t *testing.T) {
+			s := newQueryServer(be)
+			be.index = []IndexDoc{{Kind: "DataSet", Name: "sales"}, {Kind: "DataSource", Name: "sales"}}
+			be.columns = map[string][]string{"sales": {"from_set"}, "$sales": {"from_source"}}
+			u := openDoc(t, s, "kind: DataSet\nmetadata:\n  name: sales\nspec:\n  query: SELECT * FROM sales\n")
+			h, _ := s.Hover(context.Background(), hoverParams(u, 4, 26))
+			if h == nil {
+				t.Fatal("expected a hover")
+			}
+			md := h.Contents.(*protocol.MarkupContent).Value
+			if !strings.HasPrefix(md, "**sales**") || !strings.Contains(md, "source") || strings.Contains(md, "set") {
+				t.Errorf("want the DataSource, got:\n%s", md)
+			}
+		})
+	}
+}
+
 func TestColumnCache_InvalidatedOnProjectChange(t *testing.T) {
 	be := &queryBackend{}
 	s := newQueryServer(be)

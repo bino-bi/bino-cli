@@ -260,7 +260,8 @@ func (s *Server) queryDefinition(ctx context.Context, doc *Document, pc reportsp
 	return nil, nil
 }
 
-// queryHover shows the data of a table named after FROM/JOIN.
+// queryHover shows the data of a table named after FROM/JOIN. The DataSource
+// wins over a DataSet of that name, as in queryDefinition.
 func (s *Server) queryHover(ctx context.Context, doc *Document, pc reportspec.PositionContext, line, col int) string {
 	name, ok := queryTableAt(doc, pc, line, col)
 	if !ok {
@@ -268,23 +269,27 @@ func (s *Server) queryHover(ctx context.Context, doc *Document, pc reportspec.Po
 	}
 	known := false
 	for _, d := range s.getIndex(ctx) {
-		if d.Name == name && (d.Kind == "DataSet" || d.Kind == "DataSource") {
-			known = true
-			break
+		if d.Name != name {
+			continue
 		}
+		if d.Kind == "DataSource" {
+			return s.datasetHover(ctx, name, "$"+name)
+		}
+		known = known || d.Kind == "DataSet"
 	}
 	if !known {
 		return ""
 	}
-	return s.datasetHover(ctx, name)
+	return s.datasetHover(ctx, name, name)
 }
 
-// datasetHover renders a dataset's columns with types and its first rows,
-// falling back to the bare column list when no sample arrives in time.
-func (s *Server) datasetHover(ctx context.Context, ref string) string {
+// datasetHover renders the columns with types and the first rows of name under
+// the title ref, falling back to the bare column list when no sample arrives in
+// time. The backend reads "$x" as the DataSource x and prefers the DataSet for
+// a bare name.
+func (s *Server) datasetHover(ctx context.Context, ref, name string) string {
 	hctx, cancel := context.WithTimeout(ctx, hoverDataBudget)
 	defer cancel()
-	name := strings.TrimPrefix(ref, "$")
 	if smp, ok := s.data.sample(hctx, s.backend, name); ok {
 		return sampleMarkdown(ref, smp)
 	}
