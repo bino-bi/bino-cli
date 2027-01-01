@@ -168,8 +168,9 @@ func TestExcelSourceManyFiles(t *testing.T) {
 	head := []any{"Filiale", "Ist"}
 	writeXLSX(t, filepath.Join(dir, "a.xlsx"), []string{"T", "S"}, [][]any{{"x"}}, [][]any{{"Umsatz"}, head, {"A", 20}, nil, {"B", 21}})
 	writeXLSX(t, filepath.Join(dir, "b.xlsx"), []string{"T", "S"}, [][]any{{"x"}}, [][]any{{"Umsatz"}, nil, head, {"C", 22}})
+	writeXLSX(t, filepath.Join(dir, "c.xlsx"), []string{"T", "S"}, [][]any{{"x"}}, [][]any{{"Umsatz"}, head, {formatted{}, formatted{}}, {"D", 23}})
 
-	const want = `[{"Filiale":"A","Ist":20},{"Filiale":"B","Ist":21},{"Filiale":"C","Ist":22}]`
+	const want = `[{"Filiale":"A","Ist":20},{"Filiale":"B","Ist":21},{"Filiale":"C","Ist":22},{"Filiale":"D","Ist":23}]`
 	for _, sample := range []string{``, `, "sample": {"size": "100%", "method": "bernoulli"}`} {
 		got, err := querySource(context.Background(), t, dir, `{"type": "excel", "path": "*.xlsx", "sheet": "S", "skipRows": 1`+sample+`}`)
 		if err != nil {
