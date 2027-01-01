@@ -41,6 +41,22 @@ A dataset can also declare what a previous-period slot means instead of supplyin
 
 See the [DataSet reference](/reference/dataset/) for examples.
 
+## Variances
+
+Tables and charts compute a variance from the scenario values: `dac1_pl1_pos` is `ac1` minus `pl1`.
+
+- A variance is base minus delta of the values in its own row, also in sum rows. Variances are never added up.
+- A row where one side has no value at all has no variance.
+- Empty is not 0. Write 0 in the data when you mean "no sales".
+
+| `region`    | Month    | `ac1` | `pp1` | `dac1_pp1` |
+| :---------- | :------- | ----: | ----: | ---------: |
+| West        | January  |    60 |    50 |         10 |
+| West        | February |       |    50 |            |
+| West, total |          |    60 |   100 |        -40 |
+
+Tables follow this rule from template engine **v0.50.3** on, see [How a variance is computed](/reference/table/#how-a-variance-is-computed).
+
 ## Secrets and external storage
 
 External storage and APIs (S3, GCS, HTTP, R2, Azure, HuggingFace) are configured via `ConnectionSecret` manifests.

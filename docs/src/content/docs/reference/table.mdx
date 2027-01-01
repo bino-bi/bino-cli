@@ -77,6 +77,19 @@ repeated here (see [Inherited props](#inherited-props)).
 - `selectedStyle` - optional name of a [`ComponentStyle`](/reference/component-style/) to apply; merged over the `_system` and `_default` styles.
 - `ruleset` - optional name of a [`RuleSet`](/reference/ruleset/) to apply, or `inherited-closest` / `inherited-page` to inherit the surrounding layout's rule set; merged over the `_system` and `_default` rule sets.
 
+## How a variance is computed
+
+A variance is base minus delta of the values in its own row: `dac1_pp1` is `ac1` minus `pp1`, and `drac1_pp1` is this difference divided by the absolute value of `pp1`. This holds for every row, also for sum rows, the REST row and the total. Variances are never added up.
+
+- A dataset row with only one of the two values counts too. With 60 against 50 in January and no actual value against 50 in February, the table shows 60, 100 and the variance -40.
+- Actual and plan may come from separate dataset rows.
+- A row where one side has no value at all has no variance. The cell shows `-`.
+- Empty is not 0. Write 0 in the data when you mean "no sales".
+
+`partof` rows are different: they show the change of the share.
+
+This needs template engine **v0.50.3** or newer. Older engines added up the differences of the dataset rows and left out every dataset row with only one of the two values.
+
 ## Variance sentiment
 
 The last part of a variance token says which direction is good. It picks the colour of the variance: green for good, red for bad.
@@ -140,7 +153,7 @@ spec:
   orderDirection: asc
 ```
 
-A variance key or a key with `@` sorts the rows inside their row groups. The groups keep their `rowGroupIndex` order. Rows are sorted by the value printed in the cell, so in an `opt` table a row sorts by its signed value. Rows without a value, and relative variances with a zero reference, go last in both directions. `limit` picks the top rows and the REST row by the same value. The sorted variance does not have to be a shown column; the sort arrow appears only when it is. `@` without `interval: setname`, or with a setname that is not in the data, gives a warning and does not sort.
+A variance key or a key with `@` sorts the rows inside their row groups. The groups keep their `rowGroupIndex` order. Rows are sorted by the value printed in the cell, so in an `opt` table a row sorts by its signed value. For variances in data with gaps this needs template engine **v0.50.3** or newer, see [How a variance is computed](#how-a-variance-is-computed). Rows without a value, and relative variances with a zero reference, go last in both directions. `limit` picks the top rows and the REST row by the same value. The sorted variance does not have to be a shown column; the sort arrow appears only when it is. `@` without `interval: setname`, or with a setname that is not in the data, gives a warning and does not sort.
 
 Variance keys and `@` need template engine **v1.0.0-next.35** or newer. Older engines sort by `category` instead, without an error. So with an older engine `bino build` and `bino lint` stop with [`table-order-engine-version`](/appendix/lint-rules/#table-order-engine-version), and `bino preview` shows that error. A project without these keys keeps working on its engine.
 

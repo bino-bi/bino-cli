@@ -78,6 +78,10 @@ Components expect a DataSet with these column names (this section says what they
 - **Variance tokens** in component specs follow `d<B>_<A>_[pos|neg|neu|op|opinv]` for absolute and `dr<B>_<A>_…`
   for relative differences, e.g. `dac1_pl1_pos`, `drac1_pp1_neg`.
 
+A variance is always base minus delta of the values in its own row, also in sum rows, and variances are
+never added up (Tables from template engine v0.50.3 on). A row where one side has no value at all has no
+variance, and empty is not 0: write 0 in the data when you mean "no sales".
+
 Docs: https://cli.bino.bi/reference/dataset/#standard-dataset-schema
 
 ## Layout children: ref or inline, and params
