@@ -608,7 +608,7 @@ See the [ChartStructure inherited props](/reference/chart-structure/#inherited-p
 | `spec.totals.unitScaling` | number | yes (within `totals`) | - | Data units per em of column height for the total columns. Greater than 0. | `unitScaling: 280` |
 | `spec.totals.by` | string | no | `all` | What a total covers. `all`: one column right of the last period. `year`, `quarter`, `month`, `week`: one column behind the periods of each of them. | `by: quarter` |
 | `spec.totals.aggregation` | string | no | `sum` | How the periods become one value. Values: `sum`, `average`, `last`. | `aggregation: average` |
-| `spec.totals.dataset` | string | no | - | Name of a `DataSet` with one row per total. The chart takes the values from it. | `dataset: year_totals` |
+| `spec.totals.dataset` | string | no | - | Name of a `DataSet`, or `$` and the name of a `DataSource`, with one row per total. The chart takes the values from it. The `filter` of the chart does not apply to it. | `dataset: year_totals` |
 | `spec.totals.label` | string | no | `""` | Text under the column of `by: all`. | `label: "2025"` |
 | `spec.totals.width` | number | no | `1` | Width of a column in widths of a period column. | `width: 1.6` |
 | `spec.scenarioSwitch`    | boolean                  | no                   | `false`                      | Draw a scenario that only has values where the first scenario has none in its place. See [Scenario switch](#scenario-switch). Needs engine v1.0.0-next.46. |

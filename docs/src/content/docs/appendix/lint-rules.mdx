@@ -573,6 +573,8 @@ The build looks at the name that a component really binds. So it also fails in c
 
 A `ScreenshotArtefact` sets no page parameter, also not to its default. So there a wrong name that needs a parameter without a value is only a build warning.
 
+The name in a placeholder of a `Text` (`${data.<name>[0].<column>}`) is not checked, not in the build either. The text is empty there, and `--layout-state` lists it as [`WARN_value_path`](/reference/text/).
+
 A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
 
 **Fix:** correct the name, or add the DataSet.

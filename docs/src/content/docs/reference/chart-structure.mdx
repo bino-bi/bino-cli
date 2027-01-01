@@ -246,7 +246,7 @@ An [`Annotation`](/reference/annotation/) points at the total row with `row: tot
 The total row can show one more scenario that the rows do not show, for example a plan next to the previous year. There are two ways to name it:
 
 - `sumScenarios: [pl1]` - the dataset of the chart has the scenario per row, and the chart adds it up. Use this when the values exist in the data. The scenario must not be in `scenarios` ([`total-only-scenario`](/appendix/lint-rules/#total-only-scenario)).
-- `sumDataset: state_totals` - a `DataSet` with the scenario columns of the total row, in one row. Use this when a value exists as a total only, or when the total is not the sum of the rows. The chart then adds up no total: every value of the total row comes from that dataset. A scenario column that the chart does not draw is shown at the total only. With both fields the list limits these scenarios.
+- `sumDataset: state_totals` - a `DataSet`, or `$` and the name of a `DataSource`, with the scenario columns of the total row, in one row. The `filter` of the chart does not apply to it. Use this when a value exists as a total only, or when the total is not the sum of the rows. The chart then adds up no total: every value of the total row comes from that dataset. A scenario column that the chart does not draw is shown at the total only. With both fields the list limits these scenarios.
 
 ```yaml
 scenarios: [ac1, pp1]
