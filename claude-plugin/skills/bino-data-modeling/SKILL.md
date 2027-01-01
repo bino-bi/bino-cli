@@ -26,7 +26,8 @@ Check the columns and sample rows of `introspect_source` before you model anythi
 - **German CSV** (`;`, `1.234,56`, `31.12.2025`): set `locale: de` (from Bino v0.141.0 on). It stands for
   `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`, and a field
   you set yourself wins. Look at the sample rows first: `12.5` would become 125, and `31.12.25` the year
-  25 without `dateFormat: "%d.%m.%y"`.
+  25 without `dateFormat: "%d.%m.%y"`. A minus behind the number (`75,00-`), brackets or any other text
+  keep the whole column as text: convert it with `bino_num` in the DataSet.
 - **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
   `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
   both. Blank rows are left out. A note or a total below the table is read as a row, so a total would
@@ -129,6 +130,11 @@ months. The numbers are then wrong without a message. Bino has SQL functions for
   `'12 months'`. It is empty until the window is full.
 - `bino_num(text)`: number from a German text such as `'1.234,56-'`, and `bino_month(text)`: 1 to 12 from
   a month name such as `'Mrz'` or `'Oct'`. What they cannot read is NULL. Look for NULL in the rows of the DataSet.
+  `bino_num` does not change a number: a CSV column with only `1.200` and `1.150` is already 1.2 and 1.15
+  without `locale: de` or `columns: { amount: VARCHAR }`.
+
+`bino_cum` and `bino_rolling` work only in the query of a DataSet. `query_data` refuses them, so write the
+DataSet and read it with `get_rows`. Do not go back to a window function.
 
 `src` is the name of a DataSource or of a CTE, in quotes. Bring the CTE to one row per identity and period
 first, with the column `date` and a scenario slot:
