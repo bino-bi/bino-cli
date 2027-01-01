@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1684,6 +1685,99 @@ func captureLogs() (context.Context, *bytes.Buffer) {
 	return logx.WithLogger(context.Background(), log), buf
 }
 
+// The page compares a date in a component filter as text, so a DATE must be
+// the plain day, from the query, from the cache and after derive.
+func TestExecute_DatesMatchAFilter(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "datasets.yaml", `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: plain
+spec:
+  query: |
+    SELECT * FROM (VALUES
+      (DATE '2025-12-31', 1), (DATE '2026-01-31', 2), (DATE '2026-02-28', 3), (NULL, 4)
+    ) AS t("date", ac1)
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: derived
+spec:
+  query: |
+    SELECT 'A' AS category, 1 AS "categoryIndex", * FROM (VALUES
+      (DATE '2025-12-31', 1), (DATE '2026-01-31', 2), (DATE '2026-02-28', 3)
+    ) AS t("date", ac1)
+  derive:
+    pp1: { from: ac1, shift: 1 month, grain: month }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: times
+spec:
+  query: |
+    SELECT * FROM (VALUES
+      (TIMESTAMP '2026-01-31 00:00:00', 1), (TIMESTAMP '2026-01-31 08:30:00', 2), (TIMESTAMP '2026-02-28 12:00:00', 3)
+    ) AS t("date", ac1)
+`)
+	docs, err := config.LoadDir(ctx, workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	days := map[string]struct {
+		keep func(date string) bool
+		want []float64
+	}{
+		"date = '2026-01-31'":                  {func(d string) bool { return d == "2026-01-31" }, []float64{2}},
+		"date <= '2026-01-31'":                 {func(d string) bool { return d <= "2026-01-31" }, []float64{1, 2}},
+		"date < '2026-01-31'":                  {func(d string) bool { return d < "2026-01-31" }, []float64{1}},
+		"date IN ('2025-12-31', '2026-02-28')": {func(d string) bool { return d == "2025-12-31" || d == "2026-02-28" }, []float64{1, 3}},
+	}
+	for _, from := range []string{"query", "cache"} {
+		results, _, err := Execute(ctx, workdir, docs, nil)
+		if err != nil {
+			t.Fatalf("%s: execute: %v", from, err)
+		}
+		rows := map[string][]map[string]any{}
+		for _, r := range results {
+			var out []map[string]any
+			if err := json.Unmarshal(r.Data, &out); err != nil {
+				t.Fatal(err)
+			}
+			rows[r.Name] = out
+		}
+		filter := func(name string, keep func(string) bool) []float64 {
+			var out []float64
+			for _, row := range rows[name] {
+				if d, ok := row["date"].(string); ok && keep(d) {
+					out = append(out, row["ac1"].(float64)) //nolint:errcheck // a number in every row
+				}
+			}
+			slices.Sort(out)
+			return out
+		}
+		for _, name := range []string{"plain", "derived"} {
+			for where, f := range days {
+				if got := filter(name, f.keep); !slices.Equal(got, f.want) {
+					t.Errorf("%s from the %s: %s keeps %v, want %v", name, from, where, got, f.want)
+				}
+			}
+		}
+		// A TIMESTAMP keeps its time, so a filter names the time too.
+		if got := filter("times", func(d string) bool { return d >= "2026-01-31T08:30:00Z" }); !slices.Equal(got, []float64{2, 3}) {
+			t.Errorf("times from the %s: date >= '2026-01-31T08:30:00Z' keeps %v, want [2 3]", from, got)
+		}
+		if got := rows["times"][0]["date"]; got != "2026-01-31T00:00:00Z" {
+			t.Errorf("times from the %s: a TIMESTAMP at midnight is %v", from, got)
+		}
+	}
+}
+
 func TestExecute_InfiniteDatesAndTimestamps(t *testing.T) {
 	t.Parallel()
 
@@ -1717,7 +1811,7 @@ spec:
 	want := `[` +
 		`{"d":"infinity","id":1,"ts":"infinity","tstz":"infinity"},` +
 		`{"d":"-infinity","id":2,"ts":"-infinity","tstz":"-infinity"},` +
-		`{"d":"2024-01-15T00:00:00Z","id":3,"ts":"2024-01-15T08:30:00Z","tstz":"2024-01-15T08:30:00Z"},` +
+		`{"d":"2024-01-15","id":3,"ts":"2024-01-15T08:30:00Z","tstz":"2024-01-15T08:30:00Z"},` +
 		`{"d":null,"id":4,"ts":null,"tstz":null}]`
 	if got := string(results[0].Data); got != want {
 		t.Errorf("data =\n%s\nwant\n%s", got, want)

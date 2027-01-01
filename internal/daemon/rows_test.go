@@ -113,6 +113,9 @@ func TestRowsAndColumns_DerivedDataset(t *testing.T) {
 			if row["pp2"] != 20.0 {
 				t.Errorf("pp2 for 2020-02 = %v, want 20", row["pp2"])
 			}
+			if row["date"] != "2020-02-29" {
+				t.Errorf("date = %v, want 2020-02-29, the text a component gets", row["date"])
+			}
 		}
 	}
 	if !seen {

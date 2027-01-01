@@ -975,6 +975,10 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 	if err != nil {
 		return nil, fmt.Errorf("get columns: %w", err)
 	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, fmt.Errorf("get column types: %w", err)
+	}
 
 	var result []map[string]any
 	for rows.Next() {
@@ -991,7 +995,7 @@ func QueryView(ctx context.Context, db *sql.DB, session *duckdb.Session, name st
 		}
 		row := make(map[string]any, len(columns))
 		for idx, col := range columns {
-			row[col] = normalizeValue(scanTargets[idx])
+			row[col] = normalizeValue(scanTargets[idx], types[idx].DatabaseTypeName())
 		}
 		result = append(result, row)
 	}

@@ -482,6 +482,10 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("get columns: %w", err)
 	}
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("get column types: %w", err)
+	}
 
 	// Scan rows
 	var results []map[string]any
@@ -505,7 +509,7 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 
 		row := make(map[string]any, len(columns))
 		for i, col := range columns {
-			row[col] = normalizeValue(values[i])
+			row[col] = normalizeValue(values[i], types[i].DatabaseTypeName())
 		}
 		results = append(results, row)
 	}
@@ -522,7 +526,7 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 }
 
 // normalizeValue converts database values to JSON-serializable types.
-func normalizeValue(v any) any {
+func normalizeValue(v any, typ string) any {
 	if v == nil {
 		return nil
 	}
@@ -537,7 +541,7 @@ func normalizeValue(v any) any {
 		// Otherwise return as string
 		return string(val)
 	default:
-		return duckdb.NormalizeValue(val)
+		return duckdb.NormalizeColumnValue(val, typ)
 	}
 }
 

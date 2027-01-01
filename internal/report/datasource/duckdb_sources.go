@@ -56,14 +56,14 @@ func formatMySQLConnKV(key, value string) string {
 	return key + `="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
-func normalizeValue(v any) any {
+func normalizeValue(v any, typ string) any {
 	switch val := v.(type) {
 	case nil:
 		return nil
 	case []byte:
 		return string(val)
 	default:
-		return duckdb.NormalizeValue(val)
+		return duckdb.NormalizeColumnValue(val, typ)
 	}
 }
 

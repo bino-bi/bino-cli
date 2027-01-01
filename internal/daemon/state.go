@@ -532,7 +532,7 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		}
 		row := make(map[string]any, len(cols))
 		for i, col := range cols {
-			row[col] = normalizeValue(values[i])
+			row[col] = normalizeValue(values[i], colTypes[i].DatabaseTypeName())
 		}
 		results = append(results, row)
 	}
@@ -560,7 +560,7 @@ func (s *State) BuildGraph(ctx context.Context) (*graph.Graph, error) {
 }
 
 // normalizeValue converts database values to JSON-serializable types.
-func normalizeValue(v any) any {
+func normalizeValue(v any, typ string) any {
 	if v == nil {
 		return nil
 	}
@@ -572,6 +572,6 @@ func normalizeValue(v any) any {
 		}
 		return string(val)
 	default:
-		return duckdb.NormalizeValue(val)
+		return duckdb.NormalizeColumnValue(val, typ)
 	}
 }

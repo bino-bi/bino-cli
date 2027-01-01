@@ -295,6 +295,23 @@ These fields determine how data is hierarchically organized and sorted.
 | `setname`   | `string` | Dataset identifier. Used by some charts to distinguish multiple query results. A Table with `interval: setname` shows one column block per `setname`.    |
 | `setnameIndex` | `number` | Optional sort order of the `setname` groups of a Table with `interval: setname`. Lower values come first. Needs `setname` and template engine v1.0.0-next.39 or newer. See [Order of the setname groups](/reference/table/#order-of-the-setname-groups).|
 
+### Dates in the rows
+
+A component gets the rows as JSON, so a date is a text there:
+
+| DuckDB type | Text                   |
+| ----------- | ---------------------- |
+| `DATE`      | `2024-01-15`           |
+| `TIMESTAMP` | `2024-01-15T08:30:00Z` |
+
+The `filter` of a component compares this text. With a `DATE` column write the plain day, also with `<`, `<=` and `IN`:
+
+```yaml
+filter: "date <= '2024-01-15'"
+```
+
+A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024-01-15`. Cast such a column in the query: `ts::DATE AS date`.
+
 ### Custom `_` columns
 
 Any column whose name starts with `_` passes through untouched: data validation ignores it, the engine does not read it, and it reaches the rendered rows as an extra column. The one consumer today is the Table's [`attributes`](/reference/table/#computed-attribute-columns) expressions, e.g. `set(_leiter)`. Use this namespace for anything the report needs per row that is not part of the standard schema, either in the query (`'kEUR' AS _unit`) or as a [constant column](#constant-columns).

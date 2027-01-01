@@ -483,7 +483,7 @@ On a column with numbers or dates, cast the column to text for this pattern, for
 SELECT DISTINCT day::VARCHAR AS day FROM sales
 ```
 
-Without this cast the value of an option can be another text than the one of the query, `2024-01-03T00:00:00Z` for a date or `2` for the decimal number `2.00`, and the query finds no rows.
+Without this cast the value of an option can be another text than the one of the query, `2024-01-03T08:30:00Z` for a timestamp or `2` for the decimal number `2.00`, and the query finds no rows.
 
 Without `optional: true` an empty value counts as not sent, so the default applies.
 

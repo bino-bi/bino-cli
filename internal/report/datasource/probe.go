@@ -182,7 +182,7 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 		}
 		row := make(map[string]any, len(cols))
 		for i, c := range cols {
-			row[c.Name] = normalizeValue(values[i])
+			row[c.Name] = normalizeValue(values[i], c.Type)
 		}
 		sample = append(sample, row)
 	}

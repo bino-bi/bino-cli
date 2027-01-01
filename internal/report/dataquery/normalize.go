@@ -18,13 +18,10 @@ import (
 // a DATE becomes "2006-01-02" and a TIME "15:04:05.999999".
 func normalizeTyped(v any, typ string) any {
 	if t, ok := v.(time.Time); ok {
-		if s, inf := duckdb.NormalizeValue(t).(string); inf {
+		if s, done := duckdb.NormalizeColumnValue(t, typ).(string); done {
 			return s
 		}
-		switch {
-		case typ == "DATE":
-			return t.Format(time.DateOnly)
-		case strings.HasPrefix(typ, "TIME") && !strings.HasPrefix(typ, "TIMESTAMP"):
+		if strings.HasPrefix(typ, "TIME") && !strings.HasPrefix(typ, "TIMESTAMP") {
 			return t.Format("15:04:05.999999")
 		}
 	}

@@ -127,3 +127,45 @@ func TestNormalizeValueKeepsFiniteMapAndUnion(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeColumnValue(t *testing.T) {
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	for expr, want := range map[string]string{
+		"'2024-01-15'::DATE":               `"2024-01-15"`,
+		"'12024-01-15'::DATE":              `"12024-01-15"`, // encoding/json refuses this year
+		"'infinity'::DATE":                 `"infinity"`,
+		"NULL::DATE":                       `null`,
+		"'2024-01-15 00:00:00'::TIMESTAMP": `"2024-01-15T00:00:00Z"`,
+		"['2024-01-15'::DATE]":             `["2024-01-15T00:00:00Z"]`,
+		"1.5":                              `1.5`,
+	} {
+		rows, err := db.QueryContext(t.Context(), "SELECT "+expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		types, err := rows.ColumnTypes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		if !rows.Next() {
+			t.Fatalf("%s: no row: %v", expr, rows.Err())
+		}
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+		got, err := json.Marshal(NormalizeColumnValue(v, types[0].DatabaseTypeName()))
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		if string(got) != want {
+			t.Errorf("%s: got %s, want %s", expr, got, want)
+		}
+	}
+}
