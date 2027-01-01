@@ -55,6 +55,12 @@ spec:
 	page := func(name, body string) string {
 		return "apiVersion: bino.bi/v1alpha1\nkind: LayoutPage\nmetadata:\n  name: " + name + body + "\n---\n"
 	}
+	const tableParam = `apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: {name: per_panel, params: [{name: S, default: pl1}]}
+spec: {dataset: sales, scenarios: ["${S}", pl3], variances: ["dac1_${S}_pos"]}
+---
+`
 	child := func(c string) string { return "\nspec:\n  children:\n    - " + c }
 	tests := []struct {
 		name, pages, art string
@@ -82,6 +88,8 @@ spec:
 		{"the tree node replaces the dataset", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {dataset: derived}}]}}")), "", []string{`27: scenarios reads column "pp7", which DataSet "derived" does not have`}},
 		{"not drawn", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1]}}")) + page("q", child("{kind: Table, spec: {dataset: sales, scenarios: [pl1]}}")), ", layoutPages: [p]", nil},
 		{"preview only", page("p", child(`{kind: Table, metadata: {constraints: ["mode==preview"]}, spec: {dataset: sales, scenarios: [pl1]}}`)), "", nil},
+		{"the parameter of the panels", tableParam + page("p", child("{kind: SmallMultiple, spec: {dataset: sales, unitScaling: 1, scale: 1, base: {kind: Table, ref: per_panel}, panels: {by: category, param: S}}}")), "", []string{`39: scenarios reads column "pl3", which DataSet "sales" does not have`}},
+		{"the parameter of panels with items", tableParam + page("p", child("{kind: SmallMultiple, spec: {dataset: sales, unitScaling: 1, scale: 1, base: {kind: Table, ref: per_panel}, panels: {param: S, items: [{label: ac1}]}}}")), "", []string{`39: scenarios reads column "pl3", which DataSet "sales" does not have`}},
 		{"with parameters", page("p", "\n  params: [{name: S}]"+child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, \"${S}\"]}}")), ", layoutPages: [{page: p, params: {S: pl1}}, {page: p, params: {S: fc1}}]",
 			[]string{`43: scenarios reads column "pl1", which DataSet "sales" does not have`}},
 	}

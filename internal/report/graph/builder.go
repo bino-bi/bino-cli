@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -462,6 +463,7 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		Base    gridChildSpec   `json:"base"`
 		Panels  struct {
 			By    string `json:"by"`
+			Param string `json:"param"`
 			Items []struct {
 				Dataset string          `json:"dataset"`
 				Spec    json.RawMessage `json:"spec"`
@@ -486,7 +488,12 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 				return "", fmt.Errorf("small multiple base: %w", err)
 			}
 		}
-		base := layoutChild{Kind: sm.Base.Kind, Ref: sm.Base.Ref, Params: sm.Base.Params, Spec: baseSpec}
+		params := map[string]string{}
+		maps.Copy(params, sm.Base.Params)
+		if sm.Panels.Param != "" {
+			params[sm.Panels.Param] = "${panel.label}" // no panel uses the default, see the render
+		}
+		base := layoutChild{Kind: sm.Base.Kind, Ref: sm.Base.Ref, Params: params, Spec: baseSpec}
 		childPath := append(append([]int(nil), indexPath...), 0)
 		baseID, err := b.buildLayoutChild(parentName, file, base, childPath, anc)
 		if err != nil {
