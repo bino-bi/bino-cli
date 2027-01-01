@@ -29,7 +29,8 @@ func LibraryVersion() string {
 const PRQLExtension = "prql"
 
 // ErrPRQLUnavailable is returned by LoadPRQL when the prql extension cannot be
-// installed. The DuckDB community has not published it for DuckDB 2.0 yet.
+// installed. It is not published for every platform, for example not for macOS
+// on Intel.
 var ErrPRQLUnavailable = errors.New("PRQL is currently not available")
 
 // DefaultExtensions returns the built-in set of DuckDB extensions required by the CLI.

@@ -179,7 +179,7 @@ Datasets are referenced from layouts via their `metadata.name` using the `datase
 When you specify `spec.prql`, bino automatically loads the [PRQL extension](https://duckdb.org/community_extensions/extensions/prql) and sends your PRQL query directly to the query engine for compilation and execution.
 
 :::caution[PRQL works only in bino build at the moment]
-In DuckDB 2.0 the prql extension does not work next to the postgres extension. The query then fails with the error "PRQL statement source text not found". `bino preview` and `bino serve` always load the postgres extension, so a DataSet with `spec.prql` fails there. `bino build` loads it only for a `postgres_query` DataSource or a `postgres` ConnectionSecret, so a project with one of them cannot use PRQL either. For macOS on Intel the prql extension is not published at all, there the error is "PRQL is currently not available". Write the query in SQL (`spec.query`) in these cases.
+In DuckDB 2.0 the prql extension does not work next to the postgres extension. The query then fails with the error "PRQL statement source text not found". `bino preview` and `bino serve` always load the postgres extension, so a DataSet with `spec.prql` fails there, in every project. Only rows that an earlier `bino build` has put into the dataset cache still show in `bino preview`, until the query or the data changes. `bino build` and `bino lint --with-data` load the postgres extension only for a `postgres_query` DataSource or a `postgres` ConnectionSecret, so a project with one of them cannot use PRQL there either. For macOS on Intel the prql extension is not published at all, there the error is "PRQL is currently not available". Write the query in SQL (`spec.query`) in these cases.
 :::
 
 ### Simple PRQL example

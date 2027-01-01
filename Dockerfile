@@ -79,8 +79,8 @@ COPY --from=builder /out/bino /usr/local/bin/bino
 #
 # Loading webdavfs prints one "[WebDAV Extension] ..." line from C++ that --quiet
 # cannot suppress; it is expected in the build log and is not an error.
-# The prql extension is not published for DuckDB 2.0 yet. Setup skips it with a
-# warning, so the image has no PRQL until a later CLI release bakes it.
+# The prql extension is baked too. When it cannot be downloaded, setup skips it
+# with a warning and the image has no PRQL.
 #
 # The chgrp/chmod share this layer on purpose: group 0 gets the owner's rights so
 # an arbitrary UID can still read the caches, and a separate RUN would duplicate
