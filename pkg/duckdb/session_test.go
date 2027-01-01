@@ -566,15 +566,19 @@ func TestLoadPRQL_FailureIsClear(t *testing.T) {
 	if !strings.Contains(err.Error(), "Use a SQL query instead") {
 		t.Errorf("LoadPRQL() error = %q, want a hint to use SQL", err)
 	}
+	// Any install failure ends here, so the text must not name one reason.
+	if strings.Contains(err.Error(), "not published") || !strings.Contains(err.Error(), "cause: duckdb session is not initialized") {
+		t.Errorf("LoadPRQL() error = %q, want the cause and no guess about it", err)
+	}
 }
 
-// On DuckDB 2.0 the prql extension is not published, so this hits the real
-// install error (a 404, or a network error when offline).
-func TestLoadPRQL_NotPublished(t *testing.T) {
+// Where the prql extension cannot be installed, this hits the real error: a 404
+// on a platform it is not published for, or a network error when offline.
+func TestLoadPRQL_InstallFails(t *testing.T) {
 	ctx, s := openTestSession(t)
 	err := s.LoadPRQL(ctx)
 	if err == nil {
-		t.Skip("prql is available for this DuckDB version again")
+		t.Skip("the prql extension can be installed here")
 	}
 	if !errors.Is(err, ErrPRQLUnavailable) || !strings.Contains(err.Error(), "DuckDB v") {
 		t.Errorf("LoadPRQL() error = %q, want ErrPRQLUnavailable naming the DuckDB version", err)

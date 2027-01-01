@@ -535,7 +535,7 @@ func (s *Session) LoadPRQL(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
-	err = fmt.Errorf("%w: the prql extension is not published for DuckDB %s yet. Use a SQL query instead (cause: %w)",
+	err = fmt.Errorf("%w: the prql extension could not be installed for DuckDB %s. Use a SQL query instead (cause: %w)",
 		ErrPRQLUnavailable, LibraryVersion(), err)
 	if s != nil && ctx.Err() == nil {
 		s.mu.Lock()
