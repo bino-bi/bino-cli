@@ -197,12 +197,11 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 // delimiter is the one that is known from the declared columns, or "".
 // Best-effort: returns nil if sniffing fails.
 func sniffCSV(ctx context.Context, db *sql.DB, path, delimiter string) *DetectedCSV {
-	known := ""
+	query, args := "SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv(?)", []any{path}
 	if delimiter != "" {
-		known = fmt.Sprintf(", delim = '%s'", escapeSQLString(delimiter))
+		query, args = "SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv(?, delim = ?)", []any{path, delimiter}
 	}
-	query := fmt.Sprintf("SELECT Delimiter, HasHeader, SkipRows FROM sniff_csv('%s'%s)", escapeSQLString(path), known) //nolint:gosec // G201: path and delimiter are SQL-string-escaped
-	row := db.QueryRowContext(ctx, query)                                                                              // codeql[go/sql-injection] path is SQL-escaped; sniffs a local developer-selected file
+	row := db.QueryRowContext(ctx, query, args...)
 	var (
 		delim    sql.NullString
 		header   sql.NullBool
