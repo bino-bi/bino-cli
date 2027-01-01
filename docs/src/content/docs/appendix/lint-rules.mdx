@@ -7,7 +7,7 @@ This appendix lists all lint rules that `bino lint` and `bino build` apply to yo
 Lint rules check the **content** of your documents (semantic/business rules), while schema validation checks the **structure**.
 
 The **Severity** column below is the severity a rule reports: it picks the colour of the squiggle in the editor.
-No lint finding blocks a build, and none of them changes the exit code of `bino lint` on its own - only a severity you set yourself in `bino.toml` does that, and `bino lint` prints that one in front of the finding; see [Disabling and re-grading rules](#disabling-and-re-grading-rules).
+Only one finding fails a build: [`dataset-reference-undefined`](#dataset-reference-undefined), when the build draws the component. No finding changes the exit code of `bino lint` on its own - only a severity you set yourself in `bino.toml` does that, and `bino lint` prints that one in front of the finding; see [Disabling and re-grading rules](#disabling-and-re-grading-rules).
 
 The last five rules only run on a **predef project** - a project whose `bino.toml` carries a `[package]` table (see [Predef packages](/concepts/project-configuration/#predef-packages)). A project without that table never sees them.
 
@@ -31,6 +31,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `missing-required-reference`      | Missing Required Reference                  | Error    | Required child references (`ref`) must point to existing documents.                                                         |
 | `page-layout-slots-used`          | Page Layout Slots Used                      | Warning  | LayoutPage children count must match the expected slots for its `pageLayout`.                                               |
 | `card-layout-slots-used`          | Card Layout Slots Used                      | Warning  | LayoutCard children count must match the expected slots for its `cardLayout`.                                               |
+| `dataset-reference-undefined`     | Dataset Reference Undefined                 | Error    | A dataset name of a component must be a DataSet, or `$` and a DataSource. Fails `bino build` when the component is drawn.  |
 | `asset-reference-undefined`       | Asset Reference Undefined                   | Warning  | Image references must name a declared Asset document or a reachable URL.                                                    |
 | `asset-source-missing`            | Asset Source Missing                        | Warning  | An Asset's `spec.source.localPath` must point at an existing file.                                                          |
 | `asset-prefix-deprecated`         | Asset Prefix Deprecated                     | Info     | The `asset:` prefix in image fields is deprecated; write the plain asset name.                                              |
@@ -77,7 +78,8 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `small-multiple-override-unmatched` | Small Multiple Override Unmatched | Warning | A `panels.overrides` value of a SmallMultiple must be a value of the `by` column. Needs the data: `--execute-queries`, build and preview. |
 | `dataset-sql` | DataSet SQL | Error | A DataSet query must run in DuckDB. Needs `--with-data`. |
 | `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. |
-| `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. |
+| `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
+| `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds as `$name` must be readable. Needs `--with-data`. |
 | `csv-format` | CSV Format | Warning | A local CSV file must match the declared header, delimiter and `dateFormat`. Needs `--with-data`. |
 | `data-timeout` | Data Timeout | Info | The `--with-data` checks stopped at `--data-timeout`; the message names what was not checked. |
 | `data-unchecked` | Data Unchecked | Info | A DataSet or DataSource that no ReportArtefact, ScreenshotArtefact or live route selects is not checked by `--with-data`. |
@@ -540,6 +542,28 @@ spec:
 ```
 
 **Fix:** Add a second child or change `cardLayout: full`.
+
+### dataset-reference-undefined
+
+A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. The message names the existing name that is nearest to it.
+
+The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and the `dataset` of an entry in `panels.items` of a SmallMultiple. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource.
+
+```yaml
+kind: Table
+spec:
+  dataset: slaes # DataSet "slaes" is not defined; did you mean "sales"?
+```
+
+`bino build` fails with exit code 2 when it draws a component with this finding in an artefact or a `--screenshot`. A component that the build does not draw gives the finding only. `bino preview`, `bino serve` and the editor show the finding and go on. To let the build go on too, set the severity to `"warning"` in [`[lint]`](#disabling-and-re-grading-rules).
+
+These names are not reported:
+
+- a name with a parameter (`${...}`) and an `inherited-...` value;
+- a name that only exists under other constraints, for example a DataSet for another artefact;
+- a name in a document of a registry package, or of the package that the project itself publishes. When a component of yours uses such a document by `ref` and sets no dataset, the finding is on that `ref`.
+
+**Fix:** correct the name, or add the DataSet.
 
 ### asset-reference-undefined
 
@@ -1344,6 +1368,25 @@ spec:
 
 **Fix:** add the slot column to the DataSet, or remove the scenario or variance.
 
+In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws, and it does not check a dataset without rows. It does not check the components of a `DocumentArtefact`.
+
+### datasource-unreadable
+
+A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
+
+```yaml
+kind: DataSource
+metadata:
+  name: sales_csv
+spec:
+  type: csv
+  path: data/slaes.csv # no such file
+```
+
+`bino build` fails on it like on a failed dataset query, when it draws a component that binds the DataSource. `--warn-on-query-errors` makes it a build warning.
+
+**Fix:** correct the `path`, or the connection of the DataSource.
+
 ### csv-format
 
 The file of a local `csv` DataSource does not match its declared options. `bino lint --with-data` sniffs the file with DuckDB and reports:
@@ -1729,7 +1772,9 @@ new severity and the editor squiggles it in the matching colour.
 Only a severity you set in `bino.toml` affects an exit code: a rule you raise to
 `"error"` fails `bino lint` on its own, a rule you lower to `"info"` no longer
 counts for `--fail-on-warnings`. The Severity column above changes no exit code
-by itself, and no lint finding fails `bino build` - `[lint]` changes neither.
+by itself. `bino build` fails on one finding only,
+[`dataset-reference-undefined`](#dataset-reference-undefined) with the severity
+`error`: disable it or lower its severity, and the build goes on.
 
 Besides the rule IDs above you can name four more IDs, which findings carry
 although no rule of that name declares them:
