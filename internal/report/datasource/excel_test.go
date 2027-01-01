@@ -14,6 +14,9 @@ import (
 // formatted is a cell that has a style and no value.
 type formatted struct{}
 
+// day is a cell with a date, as the day number of Excel.
+type day int
+
 // writeXLSX writes a workbook with one sheet per entry, in the order of names.
 // A nil row is not in the file, a nil cell neither.
 func writeXLSX(t *testing.T, path string, names []string, sheets ...[][]any) {
@@ -41,6 +44,14 @@ func writeXLSX(t *testing.T, path string, names []string, sheets ...[][]any) {
 				case nil:
 				case formatted:
 					fmt.Fprintf(&b, `<c r="%s" s="0"/>`, ref)
+				case day:
+					fmt.Fprintf(&b, `<c r="%s" s="1"><v>%d</v></c>`, ref, v)
+				case bool:
+					n := 0
+					if v {
+						n = 1
+					}
+					fmt.Fprintf(&b, `<c r="%s" t="b"><v>%d</v></c>`, ref, n)
 				case string:
 					fmt.Fprintf(&b, `<c r="%s" t="inlineStr"><is><t>%s</t></is></c>`, ref, v)
 				default:
@@ -51,10 +62,11 @@ func writeXLSX(t *testing.T, path string, names []string, sheets ...[][]any) {
 		}
 		files[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)] = head + `<worksheet xmlns="` + main + `"><sheetData>` + b.String() + `</sheetData></worksheet>`
 	}
-	files["[Content_Types].xml"] = head + `<Types xmlns="` + pkg + `content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="` + ct + `sheet.main+xml"/>` + overrides.String() + `</Types>`
+	files["[Content_Types].xml"] = head + `<Types xmlns="` + pkg + `content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="` + ct + `sheet.main+xml"/>` + `<Override PartName="/xl/styles.xml" ContentType="` + ct + `styles+xml"/>` + overrides.String() + `</Types>`
 	files["_rels/.rels"] = head + `<Relationships xmlns="` + pkg + `relationships"><Relationship Id="rId1" Type="` + rel + `/officeDocument" Target="xl/workbook.xml"/></Relationships>`
 	files["xl/workbook.xml"] = head + `<workbook xmlns="` + main + `" xmlns:r="` + rel + `"><sheets>` + entries.String() + `</sheets></workbook>`
-	files["xl/_rels/workbook.xml.rels"] = head + `<Relationships xmlns="` + pkg + `relationships">` + rels.String() + `</Relationships>`
+	files["xl/styles.xml"] = head + `<styleSheet xmlns="` + main + `"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>`
+	files["xl/_rels/workbook.xml.rels"] = head + `<Relationships xmlns="` + pkg + `relationships"><Relationship Id="styles" Type="` + rel + `/styles" Target="styles.xml"/>` + rels.String() + `</Relationships>`
 
 	f, err := os.Create(path)
 	if err != nil {
@@ -111,6 +123,21 @@ func TestExcelSource(t *testing.T) {
 		{"title with range", [][]any{{"Umsatz"}, nil, {"EUR"}, head, a, b, {"Summe", 21, 41}}, `, "range": "A4:C6"`, rowsAB, ""},
 		{"range with an open end", [][]any{{"Umsatz"}, nil, {"EUR"}, head, a, nil, b}, `, "range": "A4:C"`, rowsAB, ""},
 		{"range and skipRows", [][]any{head, a}, `, "range": "A1:C2", "skipRows": 1`, "", "range and skipRows"},
+		// read_xlsx takes the types from the row below the header, and an empty
+		// cell there is a number.
+		{"blank row below the header", [][]any{head, empty, empty, a, b}, ``, rowsAB, ""},
+		{"blank row below a header: true", [][]any{head, empty, a, b}, `, "header": true`, rowsAB, ""},
+		{"blank row below a header of numbers", [][]any{{"Filiale", 2025}, empty, {"A", 1}}, `, "header": true`, `[{"2025":1,"Filiale":"A"}]`, ""},
+		{"blank row below the header and skipRows", [][]any{{"Umsatz"}, nil, head, empty, nil, a, b}, `, "skipRows": 1`, rowsAB, ""},
+		{"blank row below the header of a range", [][]any{{"Umsatz"}, nil, {"EUR"}, head, empty, a, b, {"Summe", 21, 41}}, `, "range": "A4:C7"`, rowsAB, ""},
+		{"blank row below the header of an open range", [][]any{{"Umsatz"}, append([]any{nil}, head...), {nil, formatted{}, formatted{}}, append([]any{nil}, a...)}, `, "range": "B2:D"`, `[{"Filiale":"A","Ist":20,"Plan":10}]`, ""},
+		{"blank rows above and below the header of a range", [][]any{nil, head, empty, a, b}, `, "range": "A1:C"`, rowsAB, ""},
+		{"blank row at the start of a range without a header", [][]any{empty, a, b}, `, "range": "A1:C", "header": false`, `[{"A":"A","B":10,"C":20},{"A":"B","B":11,"C":21}]`, ""},
+		{"blank row below the header, table away from column A", [][]any{append([]any{formatted{}}, head...), {formatted{}, formatted{}}, append([]any{nil}, a...)}, ``, `[{"Filiale":"A","Ist":20,"Plan":10}]`, ""},
+		{"blank row below a header with a gap", [][]any{{"Filiale", formatted{}, "Ist"}, empty, a}, ``, `[{"C1":10,"Filiale":"A","Ist":20}]`, ""},
+		{"blank row below the first row without a header", [][]any{a, empty, b}, `, "header": false`, `[{"A1":"A","B1":10,"C1":20},{"A1":"B","B1":11,"C1":21}]`, ""},
+		{"types below the header", [][]any{{"d", "ok", "n", "t"}, {day(46053), true, 1.5, "x"}}, ``, `[{"d":"2026-01-31","n":1.5,"ok":true,"t":"x"}]`, ""},
+		{"types below the header and a blank row", [][]any{{"d", "ok", "n", "t"}, {formatted{}, formatted{}}, {day(46053), true, 1.5, "x"}}, ``, `[{"d":"2026-01-31","n":1.5,"ok":true,"t":"x"}]`, ""},
 		{"header false", [][]any{{"x", "y"}, {"z", "w"}}, `, "header": false`, `[{"A1":"x","B1":"y"},{"A1":"z","B1":"w"}]`, ""},
 	}
 	for _, tt := range tests {

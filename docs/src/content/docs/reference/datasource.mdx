@@ -170,6 +170,8 @@ spec:
 
 Bino reads the first sheet, or the one in `sheet`, to its last row. A row without any value is left out. A row with one empty cell or more stays, and the empty cells are null. Without `range`, the first row sets the columns: from its first to its last filled cell.
 
+The first row with a value below the header sets the type of each column. An empty cell in that row counts as a number, so a text further down in the same column stops the build.
+
 ### Excel reader options
 
 | Field      | Type    | Description                                                                                |

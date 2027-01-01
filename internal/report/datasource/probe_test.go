@@ -138,14 +138,19 @@ func TestSheetNames(t *testing.T) {
 }
 
 func TestExcelSheetParamSQL(t *testing.T) {
-	// URL paths bypass the file-existence check, so this verifies the sheet
-	// parameter wiring without a real workbook.
-	spec := sourceSpec{Type: sourceTypeExcel, Path: "https://example.com/book.xlsx", Sheet: "Q2"}
-	got, err := buildViewSourceSQL(context.Background(), nil, spec)
+	needExcel(t)
+	path := filepath.Join(t.TempDir(), "book.xlsx")
+	writeXLSX(t, path, []string{"Q1", "Q2"}, [][]any{{"x"}}, [][]any{{"Filiale", "Ist"}, {"A", 20}})
+	session := openTestSession(t, nil)
+	if err := session.InstallAndLoadExtensions(context.Background(), []string{"excel"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := sourceSpec{Type: sourceTypeExcel, Path: path, Sheet: "Q2"}
+	got, err := buildViewSourceSQL(context.Background(), session.DB(), spec)
 	if err != nil {
 		t.Fatalf("buildViewSourceSQL: %v", err)
 	}
-	want := "SELECT * FROM (SELECT * FROM read_xlsx('https://example.com/book.xlsx', stop_at_empty = false, sheet = 'Q2') WHERE concat_ws('|', '', *COLUMNS(*)) <> '')"
+	want := "SELECT * FROM (SELECT * FROM read_xlsx('" + path + "', stop_at_empty = false, sheet = 'Q2') WHERE concat_ws('|', '', *COLUMNS(*)) <> '')"
 	if got != want {
 		t.Errorf("got:  %s\nwant: %s", got, want)
 	}
