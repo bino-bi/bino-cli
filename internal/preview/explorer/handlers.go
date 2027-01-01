@@ -186,7 +186,7 @@ func handleQuery(session *Session) http.HandlerFunc {
 				}
 				normalized := make([]any, len(vals))
 				for i, v := range vals {
-					normalized[i] = normalizeValue(v)
+					normalized[i] = normalizeValue(v, colTypes[i].DatabaseTypeName())
 				}
 				resp.Rows = append(resp.Rows, normalized)
 			}
@@ -257,7 +257,7 @@ func handleSummarize(session *Session) http.HandlerFunc {
 		start := time.Now()
 
 		err := session.WithDB(func(db *sql.DB) error {
-			cols, rows, err := datasummary.Summarize(ctx, db, summarizeSQL, normalizeValue)
+			cols, rows, err := datasummary.Summarize(ctx, db, summarizeSQL, func(v any) any { return normalizeValue(v, "") })
 			if cols != nil {
 				resp.Columns = make([]columnInfo, len(cols))
 				for i, c := range cols {
@@ -331,6 +331,10 @@ func handleExport(session *Session) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			colTypes, err := rows.ColumnTypes()
+			if err != nil {
+				return err
+			}
 
 			// Headers must be set before the first write; errors after this
 			// point can only abort the stream.
@@ -353,7 +357,7 @@ func handleExport(session *Session) http.HandlerFunc {
 					return err
 				}
 				for i, v := range vals {
-					if norm := normalizeValue(v); norm != nil {
+					if norm := normalizeValue(v, colTypes[i].DatabaseTypeName()); norm != nil {
 						record[i] = fmt.Sprintf("%v", norm)
 					} else {
 						record[i] = ""
@@ -421,8 +425,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck // writing the response body to a client that may be gone
 }
 
-// normalizeValue converts sql.DB scan results into JSON-friendly values.
-func normalizeValue(v any) any {
+// normalizeValue converts a sql.DB scan result of a column of DuckDB type typ
+// into a JSON-friendly value.
+func normalizeValue(v any, typ string) any {
 	if v == nil {
 		return nil
 	}
@@ -430,12 +435,12 @@ func normalizeValue(v any) any {
 	case []byte:
 		return string(val)
 	case time.Time:
-		if s, ok := duckdb.NormalizeValue(val).(string); ok {
+		if s, ok := duckdb.NormalizeColumnValue(val, typ).(string); ok {
 			return s
 		}
 		return val.Format(time.RFC3339)
 	default:
-		return duckdb.NormalizeValue(val)
+		return duckdb.NormalizeColumnValue(val, typ)
 	}
 }
 
