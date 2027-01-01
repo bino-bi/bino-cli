@@ -99,10 +99,10 @@ func scanQuery(text string, prql bool) queryScan {
 }
 
 // queryPrefix returns the query text from the start of the cursor's
-// query/prql block up to the cursor (1-based line, rune col), and the name of
-// the DataSet that owns the block. When the outline cannot map the block (a
-// quoted scalar with escapes) it falls back to the cursor line.
-func queryPrefix(doc *Document, line, col int, field string) (prefix, owner string) {
+// query/prql block up to the cursor (1-based line, rune col). When the outline
+// cannot map the block (a quoted scalar with escapes) it falls back to the
+// cursor line.
+func queryPrefix(doc *Document, line, col int, field string) string {
 	for _, d := range reportspec.Outline(doc.Text) {
 		if line < d.Range.StartLine || line > d.Range.EndLine {
 			continue
@@ -128,12 +128,12 @@ func queryPrefix(doc *Document, line, col int, field string) (prefix, owner stri
 					sb.WriteByte('\n')
 				}
 			}
-			return sb.String(), d.Name
+			return sb.String()
 		}
 		break
 	}
 	text, _ := doc.lineText(line)
-	return text[:runeByteOffset(text, col)], ""
+	return text[:runeByteOffset(text, col)]
 }
 
 // runeByteOffset is the byte offset of 1-based rune column col in s, clamped.
@@ -149,8 +149,7 @@ func runeByteOffset(s string, col int) int {
 // queryTableAt returns the table name under the cursor when it follows FROM
 // or JOIN: the scanned identifier extended to the end of the word.
 func queryTableAt(doc *Document, pc reportspec.PositionContext, line, col int) (string, bool) {
-	prefix, _ := queryPrefix(doc, line, col, pc.FieldName)
-	sc := scanQuery(prefix, pc.FieldName == "prql")
+	sc := scanQuery(queryPrefix(doc, line, col, pc.FieldName), pc.FieldName == "prql")
 	if !sc.afterTable() {
 		return "", false
 	}
@@ -175,19 +174,18 @@ func queryTableAt(doc *Document, pc reportspec.PositionContext, line, col int) (
 	return name, name != ""
 }
 
-// completeQuery serves a cursor inside a DataSet query/prql block: DataSet and
-// DataSource names after FROM/JOIN, else the bound datasets' columns plus (for
-// SQL) DuckDB keywords and functions.
+// completeQuery serves a cursor inside a DataSet query/prql block: DataSource
+// names after FROM/JOIN, else the bound datasets' columns plus (for SQL) DuckDB
+// keywords and functions.
 func (s *Server) completeQuery(ctx context.Context, doc *Document, pc reportspec.PositionContext, line, col int) ([]protocol.CompletionItem, bool) {
 	prql := pc.FieldName == "prql"
-	prefix, owner := queryPrefix(doc, line, col, pc.FieldName)
-	sc := scanQuery(prefix, prql)
+	sc := scanQuery(queryPrefix(doc, line, col, pc.FieldName), prql)
 	if sc.inLiteral {
 		return nil, false
 	}
 	if sc.afterTable() {
 		idx := s.getIndex(ctx)
-		return completeTableNames(idx, owner, sc.quoted, prql), idx == nil
+		return completeTableNames(idx, sc.quoted, prql), idx == nil
 	}
 	cols := s.unionColumns(ctx, pc.BoundDatasets)
 	items := completeColumns(cols)
@@ -200,28 +198,25 @@ func (s *Server) completeQuery(ctx context.Context, doc *Document, pc reportspec
 
 var plainIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// completeTableNames offers the project's DataSets and DataSources, except the
-// DataSet being edited. Names that are not plain identifiers are inserted
-// quoted ("x" in SQL, `x` in PRQL) unless the cursor already is inside quotes.
-func completeTableNames(index []IndexDoc, owner string, quoted, prql bool) []protocol.CompletionItem {
+// completeTableNames offers the project's DataSources. A DataSet is no table in
+// the query of another DataSet, the build fails on it. Names that are not plain
+// identifiers are inserted quoted ("x" in SQL, `x` in PRQL) unless the cursor
+// already is inside quotes.
+func completeTableNames(index []IndexDoc, quoted, prql bool) []protocol.CompletionItem {
 	q := `"`
 	if prql {
 		q = "`"
 	}
-	seen := map[string]bool{owner: true}
+	seen := map[string]bool{}
 	items := make([]protocol.CompletionItem, 0, len(index))
 	for _, d := range index {
-		if (d.Kind != "DataSet" && d.Kind != "DataSource") || seen[d.Name] {
+		if d.Kind != "DataSource" || seen[d.Name] {
 			continue
 		}
 		seen[d.Name] = true
-		kind := protocol.CompletionItemKindStruct
-		if d.Kind == "DataSet" {
-			kind = protocol.CompletionItemKindClass
-		}
 		item := protocol.CompletionItem{
 			Label:    d.Name,
-			Kind:     kind,
+			Kind:     protocol.CompletionItemKindStruct,
 			Detail:   protocol.NewOptional(d.Kind),
 			SortText: protocol.NewOptional("0" + d.Name),
 		}
@@ -249,15 +244,15 @@ var sqlWordItems = sync.OnceValue(func() []protocol.CompletionItem {
 	return items
 })
 
-// queryDefinition jumps from a table name after FROM/JOIN to its DataSet or
-// DataSource (the DataSet wins, as in the query engine).
+// queryDefinition jumps from a table name after FROM/JOIN to its DataSource. The
+// name of a DataSet is no table there, but the jump still shows what it is.
 func (s *Server) queryDefinition(ctx context.Context, doc *Document, pc reportspec.PositionContext, line, col int) (protocol.DefinitionResult, error) {
 	name, ok := queryTableAt(doc, pc, line, col)
 	if !ok {
 		return nil, nil
 	}
 	ni := s.getNameIndex(ctx)
-	for _, kind := range []string{"DataSet", "DataSource"} {
+	for _, kind := range []string{"DataSource", "DataSet"} {
 		if def, found := ni.Definition(kind, name); found {
 			return protocol.LocationSlice{s.locationOf(def.File, def.NameRange)}, nil
 		}

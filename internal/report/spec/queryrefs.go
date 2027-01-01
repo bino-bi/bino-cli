@@ -42,7 +42,7 @@ func (idx *NameIndex) recordInlineDatasetQueries(file string, val *yaml.Node) {
 
 // QueryRefs returns every use of name as a table in DataSet queries: inline
 // query/prql scalars and the files their `$file:` form points to. SQL reads a
-// DataSource or DataSet by its bare name, so a rename must rewrite these too.
+// DataSource by its bare name, so a rename must rewrite these too.
 // readFile loads a `$file:` target (open buffer or disk); a file shared by
 // several DataSets is scanned once, and a file that cannot be read is skipped
 // and returned in skipped. It fails when a use sits in a scalar whose source
