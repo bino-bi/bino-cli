@@ -4332,16 +4332,16 @@
         },
         "level": {
           "type": "string",
-          "enum": ["auto", "rowgroup", "rowgroupindex", "category", "categoryindex", "subcategory", "subcategoryindex"],
-          "description": "Determines the level on which the chart is aggregated. Index variants preserve the original dataset order. When set to 'auto', the level is detected from the dataset silently; when left blank, it is detected with a warning."
+          "enum": ["auto", "rowgroup", "rowgroupindex", "category", "categoryindex", "subcategory", "subcategoryindex", "rowGroup", "rowGroupIndex", "categoryIndex", "subCategory", "subCategoryIndex"],
+          "description": "Determines the level on which the chart is aggregated. Index variants preserve the original dataset order. The column spelling works too, e.g. categoryIndex. When set to 'auto', the level is detected from the dataset silently; when left blank, it is detected with a warning."
         },
         "order": {
           "type": "string",
           "anyOf": [
-            { "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4", "inherited-closest", "inherited-page"] },
+            { "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4", "inherited-closest", "inherited-page", "rowGroup", "rowGroupIndex", "categoryIndex"] },
             { "pattern": "^dr?(ac|fc|pp|pl)[1-4]_(ac|fc|pp|pl)[1-4](_(pos|neg|neu|opinv|op))?$" }
           ],
-          "description": "Primary scenario on which the order direction is applied. If order is set to a scenario, it must also exist in the scenario list. When set to 'auto', the sort key is detected silently; when left blank, it is detected with a warning. Set to 'inherited-closest' to inherit from the nearest ancestor LayoutCard or LayoutPage, or 'inherited-page' to inherit from the LayoutPage only."
+          "description": "Primary scenario on which the order direction is applied. If order is set to a scenario, it must also exist in the scenario list. A dimension key can also be written like its column, e.g. categoryIndex. When set to 'auto', the sort key is detected silently; when left blank, it is detected with a warning. Set to 'inherited-closest' to inherit from the nearest ancestor LayoutCard or LayoutPage, or 'inherited-page' to inherit from the LayoutPage only."
         },
         "orderDirection": {
           "type": "string",
@@ -4575,13 +4575,13 @@
         },
         "level": {
           "type": "string",
-          "enum": ["auto", "rowgroup", "rowgroupindex", "category", "categoryindex", "subcategory", "subcategoryindex"],
+          "enum": ["auto", "rowgroup", "rowgroupindex", "category", "categoryindex", "subcategory", "subcategoryindex", "rowGroup", "rowGroupIndex", "categoryIndex", "subCategory", "subCategoryIndex"],
           "deprecated": true,
           "description": "Deprecated: has no effect. A time chart always shows one value per period, in date order."
         },
         "order": {
           "type": "string",
-          "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4", "inherited-closest", "inherited-page"],
+          "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4", "inherited-closest", "inherited-page", "rowGroup", "rowGroupIndex", "categoryIndex"],
           "deprecated": true,
           "description": "Deprecated: has no effect. A time chart always shows one value per period, in date order."
         },
@@ -5341,8 +5341,8 @@
         },
         "order": {
           "type": "string",
-          "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "subcategory", "subcategoryindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4"],
-          "description": "Sort key of the KPI rows. Omitted or 'auto' uses the dataset's suggested order."
+          "enum": ["auto", "category", "categoryindex", "rowgroup", "rowgroupindex", "subcategory", "subcategoryindex", "ac1", "ac2", "ac3", "ac4", "fc1", "fc2", "fc3", "fc4", "pp1", "pp2", "pp3", "pp4", "pl1", "pl2", "pl3", "pl4", "rowGroup", "rowGroupIndex", "categoryIndex", "subCategory", "subCategoryIndex"],
+          "description": "Sort key of the KPI rows. A dimension key can also be written like its column, e.g. categoryIndex. Omitted or 'auto' uses the dataset's suggested order."
         },
         "orderDirection": {
           "type": "string",
