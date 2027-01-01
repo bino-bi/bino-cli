@@ -42,7 +42,7 @@ spec:
   locale: de
 ```
 
-All numbers in the file must have a comma for the decimals: `12.5` would become 125. See [German files](/reference/datasource/#german-files).
+All numbers in the file must have a comma for the decimals: `12.5` would become 125. One cell like `75,00-`, with the minus behind the number, keeps its whole column as text. See [German files](/reference/datasource/#german-files).
 
 If your CSV uses another non-standard format (for example a different delimiter or other
 number separators), add the reader options one by one to `spec`:

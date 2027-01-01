@@ -130,11 +130,12 @@ spec:
   locale: de
 ```
 
-It is the same as `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`. `de` is the only value. A field that you set yourself wins, and the others stay. An empty text counts as not set, so `thousands: ""` does not switch off this part.
+It is the same as `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`. `de` is the only value. A field that you set yourself wins. The others stay, with one exception, because the two separators cannot be the same character: with `decimalSeparator: "."` the locale sets no `thousands`, and with `thousands: ","` it sets no `decimalSeparator`. Set the other one yourself if the file has it. An empty text counts as not set, so `thousands: ""` does not switch off this part.
 
 Look at the file before you use it:
 
 - **Numbers with a dot for the decimals.** DuckDB removes the thousands separator wherever it stands. So `12.5` in such a file becomes 125, without a message. Use `locale: de` only when all numbers have a comma for the decimals. To find the wrong ones, read the column as text with `columns: { amount: VARCHAR }` and convert it in the DataSet query with [`bino_num`](/reference/dataset/#bino_numtext---number-in-german-notation), which gives `NULL` for `12.5`.
+- **A minus behind the number, brackets, or other text.** One cell like `75,00-`, `(75,00)`, `- 75,00`, `6 EUR` or `offen` keeps the whole column as text. With a number type for it in `columns`, the cell is an error. Convert such a column in the DataSet query with [`bino_num`](/reference/dataset/#bino_numtext---number-in-german-notation). It reads the minus and the brackets, and gives `NULL` for the other texts.
 - **Years with two digits.** `31.12.25` is read as the year 25, without a message. Set `dateFormat: "%d.%m.%y"` for such a file.
 - **Dates like `2025-12-31`.** They do not fit the format. Without a type in `columns`, the column becomes a `TIMESTAMP`, and `bino lint --with-data` gives the warning [`csv-format`](/appendix/lint-rules/#csv-format). Set `dateFormat: "%Y-%m-%d"`.
 
