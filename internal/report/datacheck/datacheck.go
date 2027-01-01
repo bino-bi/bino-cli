@@ -404,7 +404,8 @@ func (c *checker) sqlFinding(doc config.Document, err error) lint.Finding {
 }
 
 // checkBoundSources reports the DataSources that cannot be read and that a
-// component binds as "$name". One that a dataset-sql finding names is left out.
+// component binds as "$name", or as "name" when no DataSet has that name. One
+// that a dataset-sql finding names is left out.
 func (c *checker) checkBoundSources() {
 	if len(c.viewErrs) == 0 {
 		return
@@ -416,7 +417,7 @@ func (c *checker) checkBoundSources() {
 		}
 	}
 	for _, name := range sortedKeys(c.viewErrs) {
-		if c.usedViewErrs[name] || !bound["$"+name] {
+		if c.usedViewErrs[name] || !bound["$"+name] && (!bound[name] || c.src.doc("DataSet", name) != nil) {
 			continue
 		}
 		if doc := c.src.doc("DataSource", name); doc != nil {

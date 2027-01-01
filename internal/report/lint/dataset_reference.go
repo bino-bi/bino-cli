@@ -73,6 +73,7 @@ func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
 // binds. The findings have the [lint] table applied.
 func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Finding {
 	refs := newDatasetRefs(docs, drawn, r.pkg)
+	refs.rendered = true
 	for _, name := range names {
 		refs.bound[name] = true
 	}
@@ -116,14 +117,18 @@ type datasetRefs struct {
 	bound      map[string]bool // every name that a component binds
 	byName     map[string][]Document
 	components [][]componentRef // per checked document
-	// kept says for "Kind:name" which spec keys a ref to it does not replace.
+	// kept says for "Kind:name" which spec keys a ref in a layout does not replace.
 	kept map[string]map[string]bool
+	// inMarkdown has the "Kind:name" that a ":ref" in Markdown draws as it is.
+	inMarkdown map[string]bool
+	// rendered is true after a render, which knows the sources without rows.
+	rendered bool
 }
 
 func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *datasetRefs {
 	r := &datasetRefs{
 		pkg: pkg, sets: map[string]bool{}, sources: map[string]bool{}, bound: map[string]bool{},
-		byName: map[string][]Document{}, kept: map[string]map[string]bool{},
+		byName: map[string][]Document{}, kept: map[string]map[string]bool{}, inMarkdown: map[string]bool{},
 	}
 	for _, doc := range docs {
 		r.byName[doc.Kind+":"+doc.Name] = append(r.byName[doc.Kind+":"+doc.Name], doc)
@@ -146,6 +151,10 @@ func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *dataset
 				continue
 			}
 			target := c.kind + ":" + c.ref
+			if c.markdown {
+				r.inMarkdown[target] = true
+				continue
+			}
 			if r.kept[target] == nil {
 				r.kept[target] = map[string]bool{}
 			}
@@ -182,7 +191,8 @@ func (r *datasetRefs) isPackage(doc Document) bool {
 
 // check returns the findings of one component of doc. A component document
 // counts when nothing refers to it, or when a ref keeps the value. A plugin
-// document counts only with a ref: without one it may be a source.
+// document counts only with a ref: without one it may be a source. The build of
+// a DocumentArtefact also loads a source that a component names without "$".
 func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 	var findings []Finding
 	report := func(path, name, message string) {
@@ -190,10 +200,17 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 			RuleID: RuleDatasetReference, Message: message, File: doc.File, DocIdx: doc.Position, Path: path, Severity: "error", Dataset: name,
 		})
 	}
-	kept, hasRef := r.kept[doc.Kind+":"+doc.Name]
+	target := doc.Kind + ":" + doc.Name
+	kept, hasRef := r.kept[target]
 	for _, b := range boundNames(c) {
-		if c.path == "" && (hasRef && !kept[b.key] || !hasRef && isPluginKind(c.kind)) {
-			continue
+		if c.path == "" && !kept[b.key] {
+			if r.inMarkdown[target] {
+				if !r.rendered && r.sources[b.name] && !isPluginKind(c.kind) {
+					continue
+				}
+			} else if hasRef || isPluginKind(c.kind) {
+				continue
+			}
 		}
 		if !r.defined(b.name) {
 			what, hint := r.describe(b.name, r.takesNoSource(c, b.key))

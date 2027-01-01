@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,6 +132,48 @@ func TestDatasetReferenceUndefined_MarkdownRef(t *testing.T) {
 		if len(f) != want || want == 1 && (f[0].File != "/p/t.yaml" || f[0].Path != "spec.dataset") {
 			t.Errorf("sources %s: findings = %+v, want %d", sources, f, want)
 		}
+	}
+}
+
+// The build of a DocumentArtefact loads a source that a component names without
+// "$". The render of a page does not.
+func TestDatasetReferenceUndefined_MarkdownSource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte(":ref[ChartStructure:c]\n\n:ref[AcmeChart:a]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	artefact := refDoc("DocumentArtefact", "doc", `{"sources":["doc.md"]}`)
+	artefact.File = filepath.Join(dir, "doc.yaml")
+	base := []Document{refDoc("DataSet", "sales", `{}`), refDoc("DataSource", "csv", `{}`), refDoc("DataSource", "sums", `{}`)}
+	chart := refDoc("ChartStructure", "c", `{"dataset":"csv","sumDataset":"sums"}`)
+	child := func(overrides string) Document {
+		return refPage(`{"kind":"ChartStructure","ref":"c","spec":` + overrides + `}`)
+	}
+	for _, tt := range []struct {
+		name string
+		docs []Document
+		want []string // path of each finding
+	}{
+		{"only in Markdown", []Document{chart, artefact}, nil},
+		{"a page replaces the names", []Document{chart, artefact, child(`{"dataset":"sales","sumDataset":"sales"}`)}, nil},
+		{"a page keeps one", []Document{chart, artefact, child(`{"dataset":"sales"}`)}, []string{"spec.sumDataset"}},
+		{"a page keeps both", []Document{chart, artefact, child(`{}`)}, []string{"spec.dataset", "spec.sumDataset"}},
+		{"nothing draws it", []Document{chart}, []string{"spec.dataset", "spec.sumDataset"}},
+		{"a typo", []Document{refDoc("ChartStructure", "c", `{"dataset":"cvs"}`), artefact}, []string{"spec.dataset"}},
+		{"the sources of a plugin component are not loaded", []Document{refDoc("AcmeChart", "a", `{"dataset":"csv"}`), artefact}, []string{"spec.dataset"}},
+	} {
+		docs := append(slices.Clone(base), tt.docs...)
+		var got []string
+		for _, f := range datasetReferenceUndefined(nil).Check(context.Background(), docs) {
+			got = append(got, f.Path)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: findings at %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	// A render that has no rows for the name still says where it is.
+	if f := NewDefaultRunner().UndefinedDatasets(append(base, chart, artefact), []Document{chart, artefact}, []string{"csv"}); len(f) != 1 || f[0].Path != "spec.dataset" {
+		t.Errorf("after a render = %+v", f)
 	}
 }
 
