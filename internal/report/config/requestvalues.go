@@ -305,8 +305,19 @@ func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
 		return nil, err
 	}
 	markScalars(&node, false)
+	spec.PlainDays(&node)
 	err = node.Decode(&tree)
 	return tree, err
+}
+
+// decodeScalars decodes text as decodeMarked does.
+func decodeScalars(text string, out any) error {
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(text), &node); err != nil {
+		return err
+	}
+	spec.PlainDays(&node)
+	return node.Decode(out)
 }
 
 // markReferences replaces each ${NAME} and ${NAME:default} of names by its marker,
@@ -1166,6 +1177,7 @@ func (f *filler) scalar(s string, at place, path string) any {
 		// The value is one scalar, whatever YAML would read in it.
 		var value any
 		node := yaml.Node{Kind: yaml.ScalarNode, Value: text}
+		spec.PlainDays(&node)
 		if err := node.Decode(&value); err != nil {
 			return text
 		}
@@ -1176,12 +1188,12 @@ func (f *filler) scalar(s string, at place, path string) any {
 		return value
 	case isFlow:
 		var entries []any
-		if yaml.Unmarshal([]byte("["+text+"]"), &entries) == nil {
+		if decodeScalars("["+text+"]", &entries) == nil {
 			return flowEntries(entries)
 		}
 	default:
 		var value any
-		if yaml.Unmarshal([]byte(text), &value) == nil {
+		if decodeScalars(text, &value) == nil {
 			return value
 		}
 	}

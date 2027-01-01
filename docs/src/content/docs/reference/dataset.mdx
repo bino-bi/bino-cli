@@ -312,6 +312,8 @@ filter: "date <= '2024-01-15'"
 
 A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024-01-15`. Cast such a column in the query: `ts::DATE AS date`.
 
+A date without quotes in a manifest is the plain day too: `default: 2024-01-15` of a parameter, a value in `constants`, or a date in the rows of an `inline` DataSource, where the column becomes a `DATE`. So `filter: "date = '${DAY}'"` finds the rows of that day. To compare with a `TIMESTAMP` at midnight, write the value with its time and in quotes: `"2024-01-15T00:00:00Z"`. A parameter of the type `date` drops this time, and one of the type `date_time` adds it to a plain day.
+
 ### Custom `_` columns
 
 Any column whose name starts with `_` passes through untouched: data validation ignores it, the engine does not read it, and it reaches the rendered rows as an extra column. The one consumer today is the Table's [`attributes`](/reference/table/#computed-attribute-columns) expressions, e.g. `set(_leiter)`. Use this namespace for anything the report needs per row that is not part of the standard schema, either in the query (`'kEUR' AS _unit`) or as a [constant column](#constant-columns).

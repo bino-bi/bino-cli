@@ -1,6 +1,11 @@
 package config
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+
+	"bino.bi/bino/internal/report/spec"
+)
 
 // ParamCapableKinds is the set of document kinds that may declare parameters
 // via metadata.params. LayoutPage params are supplied by layoutPages refs in
@@ -64,26 +69,42 @@ func effectiveParamValues(declared []LayoutPageParamSpec, refParams map[string]s
 	for _, def := range declared {
 		// Priority: explicit params > defaults > env
 		if v, ok := expandedParams[def.Name]; ok {
+			v = normalizeDateParam(def.Type, v)
 			effectiveParams[def.Name] = v
 			// For select params, also set the _LABEL variant
 			if def.Type == "select" && def.Options != nil {
 				effectiveParams[def.Name+"_LABEL"] = label(def.Options.Items, v)
 			}
 		} else if def.Default != nil {
-			effectiveParams[def.Name] = *def.Default
+			effectiveParams[def.Name] = normalizeDateParam(def.Type, *def.Default)
 			// For select params with default, also set the label
 			if def.Type == "select" && def.Options != nil {
 				effectiveParams[def.Name+"_LABEL"] = label(def.Options.Items, *def.Default)
 			}
 		} else if envVal, found := envLookup(def.Name); found {
 			// Param comes from environment variable - still look up its label
-			effectiveParams[def.Name] = envVal
+			effectiveParams[def.Name] = normalizeDateParam(def.Type, envVal)
 			if def.Type == "select" && def.Options != nil {
 				effectiveParams[def.Name+"_LABEL"] = label(def.Options.Items, envVal)
 			}
 		}
 	}
 	return effectiveParams
+}
+
+// normalizeDateParam returns the value of a param as its type has it: a date
+// without a time, and a date_time with one. Other types keep their text, because
+// a text with a time can be meant for a TIMESTAMP column.
+func normalizeDateParam(paramType, value string) string {
+	switch paramType {
+	case "date":
+		return spec.NormalizeDateString(value)
+	case "date_time":
+		if _, err := time.Parse(time.DateOnly, value); err == nil {
+			return value + "T00:00:00Z"
+		}
+	}
+	return value
 }
 
 // lookupSelectLabel finds the label for a given value in a list of select option items.

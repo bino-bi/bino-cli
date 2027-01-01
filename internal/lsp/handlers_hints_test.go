@@ -87,8 +87,11 @@ metadata:
     - name: REGION
       default: US
     - name: YEAR
+    - name: DAY
+      default: 2026-01-31
 spec:
   value: "${REGION} ${YEAR}"
+  title: "${DAY}"
 ---
 apiVersion: bino.bi/v1alpha1
 kind: Text
@@ -106,11 +109,14 @@ spec:
 		labels[h.Position.Line] = append(labels[h.Position.Line], string(h.Label.(protocol.String)))
 	}
 	// The param default beats the environment; YEAR has no default.
-	if got := labels[9]; len(got) != 1 || got[0] != "= US" {
+	if got := labels[11]; len(got) != 1 || got[0] != "= US" {
 		t.Errorf("param doc hints = %v, want [= US]", got)
 	}
+	if got := labels[12]; len(got) != 1 || got[0] != "= 2026-01-31" {
+		t.Errorf("date hints = %v, want [= 2026-01-31]", got)
+	}
 	// The second document declares no params, so the environment applies.
-	if got := labels[16]; len(got) != 1 || got[0] != "from environment" {
+	if got := labels[19]; len(got) != 1 || got[0] != "from environment" {
 		t.Errorf("second doc hints = %v, want [from environment]", got)
 	}
 }

@@ -66,6 +66,7 @@ _impact_, not sign - a cost decrease is `pos`. If the favorable sign is genuinel
 2. Write typed SQL that outputs the scenario-coded measure columns + the grain dimension(s).
    Cast a day column to `DATE`: a component gets it as `2026-01-31`, so its `filter` can say
    `date <= '2026-01-31'`. A `TIMESTAMP` keeps its time (`2026-01-31T00:00:00Z`) and does not match.
+   An unquoted date in a manifest (param default, constant, inline row) is the plain day as well.
 3. `validate_draft(yaml)` before writing the manifest; fix every diagnostic.
 4. After the data manifests exist, run the **single** `validate_project(execute_queries:true)` pass
    for the run (this executes the SQL - see the safety rules in `bino-orchestration`). Read its

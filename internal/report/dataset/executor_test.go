@@ -1778,6 +1778,75 @@ spec:
 	}
 }
 
+// A date without quotes in a manifest is the same text as a DATE in the rows.
+func TestExecute_DatesOfTheManifestMatchTheRows(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "main.yaml", `
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: { name: days }
+spec:
+  type: inline
+  content:
+    - { date: 2026-01-31, ac1: 1 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: rows }
+spec:
+  query: SELECT "date", DATE '2026-01-31' AS category, 1 AS "categoryIndex", ac1 FROM days
+  dependencies: [days]
+  constants: { asOf: 2026-01-31 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: page
+  params:
+    - { name: DAY, default: 2026-01-31 }
+spec:
+  children:
+    - kind: SmallMultiple
+      metadata: { name: small }
+      spec:
+        dataset: rows
+        base: { kind: ChartStructure, spec: { dataset: rows } }
+        panels: { by: category, overrides: [{ value: 2026-01-31, background: blue }] }
+---
+apiVersion: bino.bi/v1alpha1
+kind: Annotation
+metadata: { name: note }
+spec:
+  text: x
+  target: { kind: ChartStructure, name: c, point: { category: 2026-01-31 } }
+`)
+	docs, err := config.LoadDir(ctx, workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	results, _, err := Execute(ctx, workdir, docs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(results[0].Data, &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %s, %v", results[0].Data, err)
+	}
+	for _, column := range []string{"date", "category", "_asOf"} {
+		if rows[0][column] != "2026-01-31" {
+			t.Errorf("%s = %v, want 2026-01-31", column, rows[0][column])
+		}
+	}
+	for _, doc := range docs {
+		if strings.Contains(string(doc.Raw), "T00:00:00Z") {
+			t.Errorf("%s %s has a date that no row has: %s", doc.Kind, doc.Name, doc.Raw)
+		}
+	}
+}
+
 func TestExecute_InfiniteDatesAndTimestamps(t *testing.T) {
 	t.Parallel()
 

@@ -236,6 +236,8 @@ func TestCollectLiveArtefactsDefault(t *testing.T) {
 		// Midnight is a time, not a leftover of the YAML parser.
 		{"date_time without quotes", "date_time", `2024-12-31T00:00:00Z`, "2024-12-31T00:00:00Z"},
 
+		{"date_time without a time", "date_time", `2024-12-31`, "2024-12-31T00:00:00Z"},
+
 		{"date with a space", "date", `"2024-12-31 "`, "2024-12-31"},
 		{"date as a time with a space", "date", `"2024-12-31T00:00:00Z "`, "2024-12-31"},
 		{"date_time with a space", "date_time", `" 2024-12-31T08:00"`, "2024-12-31T08:00"},
@@ -246,7 +248,11 @@ func TestCollectLiveArtefactsDefault(t *testing.T) {
 		{"select from a DataSet", "select", `"EU\n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU"},
 		{"select from a DataSet with spaces", "select", `"EU  \n"` + "\n          options: {dataset: regions, valueColumn: id}", "EU  "},
 		{"date with a DataSet, which only a select uses", "date", `2024-12-31` + "\n          options: {dataset: regions, valueColumn: id}", "2024-12-31"},
+		{"select from a DATE column", "select", `2024-12-31` + "\n          options: {dataset: days, valueColumn: day}", "2024-12-31"},
+		{"select from a TIMESTAMP column", "select", `"2024-12-31T00:00:00Z"` + "\n          options: {dataset: times, valueColumn: ts}", "2024-12-31T00:00:00Z"},
 		{"string", "string", `" x "`, " x "},
+		{"string that is a date", "string", `2024-12-31`, "2024-12-31"},
+		{"no type that is a date", "", `2024-12-31`, "2024-12-31"},
 		{"no type", "", `" x "`, " x "},
 	}
 	t.Setenv("LIVE_YEAR", "2024")
@@ -303,6 +309,7 @@ func TestCollectLiveArtefactsMultiple(t *testing.T) {
 		{"one text", "multiple: true, default: Germany", nil, []string{"Germany"}, false},
 		{"empty text", `multiple: true, default: ""`, nil, []string{""}, false},
 		{"line break and environment", `multiple: true, default: ["Germany\n", "${LIVE_LAND}"]`, nil, []string{"Germany", "Italy"}, false},
+		{"dates", "multiple: true, default: [2026-01-31, 2026-02-28]", nil, []string{"2026-01-31", "2026-02-28"}, false},
 		{"no default", "multiple: true", nil, nil, true},
 		{"optional", "multiple: true, optional: true", nil, nil, false},
 		{"without multiple", "default: Germany", ptrString("Germany"), nil, false},

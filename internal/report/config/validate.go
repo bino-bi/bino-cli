@@ -508,7 +508,7 @@ func validateParamValue(subject, paramName, value string, def LayoutPageParamSpe
 	if containsVarReference(value) {
 		return nil
 	}
-	return CheckParamValue(subject, paramName, value, def)
+	return CheckParamValue(subject, paramName, normalizeDateParam(def.Type, value), def)
 }
 
 // dateTimeLayouts are the accepted date_time forms: what a datetime-local input sends, and RFC 3339.
