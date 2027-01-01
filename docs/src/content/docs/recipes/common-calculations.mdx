@@ -278,7 +278,7 @@ Result:
 
 "offen" is not a number, so the value is empty. `INCLUDE NULLS` keeps the row for the empty cell of West. Without it, West has no row for February, and a Table that shows only February then has no West. The short form `UNPIVOT budget_sheet ON ...` always leaves out empty cells.
 
-When the sheet is a CSV file, read the months as text with `columns: { Jan: VARCHAR, Feb: VARCHAR, Mrz: VARCHAR }` on the DataSource. Without these types, each column gets its own: a month with only `1.200` and `1.150` is read as 1.2 and 1.15, without a message, and `UNPIVOT` refuses to mix numbers and text. [`locale: de`](/reference/datasource/#german-files) reads `1.200` as 1200, but only in a column where every cell is a plain number. One `75,00-` or `offen` keeps the whole column as text.
+When the sheet is a CSV file, read the months as text with `columns: { Jan: VARCHAR, Feb: VARCHAR, Mrz: VARCHAR }` on the DataSource. Without these types, each column gets its own: a month with only `1.200` and `1.150` is read as 1.2 and 1.15, without a message, and `UNPIVOT` refuses to mix numbers and text. [`locale: de`](/reference/datasource/#german-files) reads `1.200` as 1200, but only in a column where every cell is a plain number. One `75,00-` or `offen` keeps the whole column as text, or is an error in a long file.
 
 ## Closing balance
 

@@ -524,7 +524,7 @@ FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
 
 A column that is a number already is not changed. This can hide a wrong number: without other options, a CSV column with only `1.200` and `1.150` is read as 1.2 and 1.15. Set [`locale: de`](/reference/datasource/#german-files) on the DataSource, or read the column as text with `columns: { amount: VARCHAR }` before you call `bino_num`.
 
-With `locale: de`, a CSV column needs no `bino_num` when every cell is a plain number with the minus in front. A minus behind the number, brackets, or any other text keeps the whole column as text, and such a column still needs `bino_num` in the DataSet.
+With `locale: de`, a CSV column needs no `bino_num` when every cell is a plain number with the minus in front. A minus behind the number, brackets, or any other text keeps the whole column as text, or is an error when it stands after the first 20480 rows. Read such a column as text with `columns: { amount: VARCHAR }` and use `bino_num` in the DataSet.
 
 ### `bino_month(text)` - number of a month name
 

@@ -27,7 +27,8 @@ Check the columns and sample rows of `introspect_source` before you model anythi
   `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`, and a field
   you set yourself wins. Look at the sample rows first: `12.5` would become 125, and `31.12.25` the year
   25 without `dateFormat: "%d.%m.%y"`. A minus behind the number (`75,00-`), brackets or any other text
-  keep the whole column as text: convert it with `bino_num` in the DataSet.
+  keep the whole column as text, and are an error after row 20480: declare the column with
+  `columns: { amount: VARCHAR }` and convert it with `bino_num` in the DataSet.
 - **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
   `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
   both. Blank rows are left out. A note or a total below the table is read as a row, so a total would
