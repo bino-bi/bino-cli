@@ -33,7 +33,7 @@ func boundDoc(t *testing.T, dir, kind, name, spec string) config.Document {
 // TestBuild_UndefinedDataset draws components with names that nothing defines.
 // What the build does not draw does not count.
 func TestBuild_UndefinedDataset(t *testing.T) {
-	const notDefined = ` is not defined, so the component shows no data (dataset-reference-undefined)`
+	const notDefined = ` is not defined (dataset-reference-undefined)`
 	table := func(name string) string {
 		return `{"children": [{"kind": "Table", "spec": {"dataset": "` + name + `"}}]}`
 	}
@@ -63,12 +63,12 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			d := usesDoc("LayoutPage", "p", table("${DS}"))
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
 			return d
-		}()}, `{}`, `main.yaml:0:0: DataSet "${DS}" has no value for the parameter "DS", so the component shows no data (dataset-reference-undefined)`},
+		}()}, `{}`, `main.yaml:0:0: DataSet "${DS}" has no value for the parameter "DS" (dataset-reference-undefined)`},
 		{"component parameter without a value", []config.Document{func() config.Document {
 			d := usesDoc("Table", "t", `{"dataset": "${DS}"}`)
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
 			return d
-		}(), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t"}]}`)}, `{}`, `DataSet "${DS}" has no value for the parameter "DS", so the component shows no data (dataset-reference-undefined)`},
+		}(), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t"}]}`)}, `{}`, `DataSet "${DS}" has no value for the parameter "DS" (dataset-reference-undefined)`},
 		{"parameter with an empty value", []config.Document{func() config.Document {
 			d := usesDoc("LayoutPage", "p", table("${DS}"))
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
@@ -78,7 +78,7 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 		{"a panel reads the shared dataset", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("typo", "{}", `{"items": [{"label": "a", "dataset": "sales"}, {"label": "b"}]}`))}, `{}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
 		{"no panel without rows", []config.Document{usesDoc("DataSet", "none", `{"query": "SELECT 'a' AS category WHERE false"}`),
 			usesDoc("LayoutPage", "p", smallMultiple("none", `{"sumDataset": "sum_${panel.label}"}`, `{"by": "category"}`))}, `{}`, ""},
-		{"wrong total of a panel", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("sales", "{}", `{"items": [{"label": "a", "spec": {"sumDataset": "typo"}}]}`))}, `{}`, `DataSet "typo" is not defined, so the total row has no values (dataset-reference-undefined)`},
+		{"wrong total of a panel", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("sales", "{}", `{"items": [{"label": "a", "spec": {"sumDataset": "typo"}}]}`))}, `{}`, `DataSet "typo" is not defined (dataset-reference-undefined)`},
 		{"only for another artefact", []config.Document{func() config.Document {
 			d := usesDoc("DataSet", "draft", `{"query": "SELECT 1 AS ac1"}`)
 			c, err := spec.ParseConstraint("mode==preview")
@@ -88,8 +88,8 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			d.Constraints = []*spec.Constraint{c}
 			return d
 		}(), usesDoc("LayoutPage", "p", table("draft"))}, `{}`, ""},
-		{"total of a structure chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartStructure", "spec": {"dataset": "sales", "sumDataset": "typo"}}]}`)}, `{}`, `DataSet "typo" is not defined, so the total row has no values (dataset-reference-undefined)`},
-		{"totals of a time chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartTime", "spec": {"dataset": "sales", "totals": {"dataset": "typo"}}}]}`)}, `{}`, `DataSet "typo" is not defined, so the totals have no values (dataset-reference-undefined)`},
+		{"total of a structure chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartStructure", "spec": {"dataset": "sales", "sumDataset": "typo"}}]}`)}, `{}`, `DataSet "typo" is not defined (dataset-reference-undefined)`},
+		{"totals of a time chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartTime", "spec": {"dataset": "sales", "totals": {"dataset": "typo"}}}]}`)}, `{}`, `DataSet "typo" is not defined (dataset-reference-undefined)`},
 		{"from a package", []config.Document{func() config.Document {
 			d := usesDoc("Table", "@acme/kpi", `{"dataset": "typo"}`)
 			d.File = "/p/.bino/registry/acme/kpi.yaml"
@@ -241,7 +241,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 		{"undefined", "typo", "sales", `DataSet "typo" is not defined`},
 		{"broken source", "$csv", "sales", `DataSource "csv"`},
 		{"broken source without its sign", "csv", "sales", `DataSource "csv" cannot be read`},
-		{"parameter", "${DS}", "sales", `DataSet "${DS}" has no value for the parameter "DS", so the component shows no data; a :ref in Markdown sets no parameter, also not to its default`},
+		{"parameter", "${DS}", "sales", `DataSet "${DS}" has no value for the parameter "DS"; a :ref in Markdown sets no parameter, also not to its default`},
 		{"not in the Markdown", "sales", "typo", ""},
 		{"broken source not in the Markdown", "sales", "$csv", ""},
 	} {
@@ -276,13 +276,13 @@ func TestBuildDocument_BoundData(t *testing.T) {
 func TestBuildDocument_Components(t *testing.T) {
 	const bound = `"dataset": "sales", "scenarios": ["ac1"]`
 	for _, tt := range []struct{ name, kind, spec, markdown, want string }{
-		{"every page replaces the dataset", "Table", `{"dataset": "typo"}`, ":ref[Table:c]", `DataSet "typo" is not defined, so the component shows no data (dataset-reference-undefined)`},
+		{"every page replaces the dataset", "Table", `{"dataset": "typo"}`, ":ref[Table:c]", `DataSet "typo" is not defined (dataset-reference-undefined)`},
 		{"not drawn", "Table", `{"dataset": "typo"}`, "No component", ""},
 		{"in a code block", "Table", `{"dataset": "typo"}`, "```\n:ref[Table:c]\n```", ""},
-		{"wrong total", "ChartStructure", `{` + bound + `, "sumDataset": "typo"}`, ":ref[ChartStructure:c]", `DataSet "typo" is not defined, so the total row has no values`},
+		{"wrong total", "ChartStructure", `{` + bound + `, "sumDataset": "typo"}`, ":ref[ChartStructure:c]", `DataSet "typo" is not defined`},
 		{"total", "ChartStructure", `{` + bound + `, "sumDataset": "sums"}`, ":ref[ChartStructure:c]", ""},
 		{"broken source of a total", "ChartStructure", `{` + bound + `, "sumDataset": "$csv"}`, ":ref[ChartStructure:c]", `DataSource "csv" cannot be read`},
-		{"wrong totals", "ChartTime", `{` + bound + `, "totals": {"dataset": "typo"}}`, ":ref[ChartTime:c]", `DataSet "typo" is not defined, so the totals have no values`},
+		{"wrong totals", "ChartTime", `{` + bound + `, "totals": {"dataset": "typo"}}`, ":ref[ChartTime:c]", `DataSet "typo" is not defined`},
 		{"totals", "ChartTime", `{` + bound + `, "totals": {"dataset": "sums"}}`, ":ref[ChartTime:c]", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

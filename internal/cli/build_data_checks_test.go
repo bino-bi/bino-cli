@@ -123,7 +123,7 @@ func TestWarnUndefinedDatasets(t *testing.T) {
 		name, table, text string
 		want              []string
 	}{
-		{"typo", "", checkedTypo, []string{`warn: main.yaml:11:37: DataSet "slaes" is not defined, so the component shows no data; did you mean "sales"? (dataset-reference-undefined)`}},
+		{"typo", "", checkedTypo, []string{`warn: main.yaml:11:37: DataSet "slaes" is not defined; did you mean "sales"? (dataset-reference-undefined)`}},
 		{"defined", "", strings.Replace(checkedTypo, "slaes", "sales", 1), nil},
 		{"disabled", "[lint]\ndisable = [\"dataset-reference-undefined\"]\n", checkedTypo, nil},
 	} {

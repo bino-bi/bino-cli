@@ -30,9 +30,9 @@ func TestStatelessBuilder_UndefinedDataset(t *testing.T) {
 		return dir, docs
 	}
 	for name, tt := range map[string]struct{ text, want string }{
-		"undefined":   {checkedTypo, `report.yaml:11:37: DataSet "slaes" is not defined, so the component shows no data; did you mean "sales"? (dataset-reference-undefined)`},
+		"undefined":   {checkedTypo, `report.yaml:11:37: DataSet "slaes" is not defined; did you mean "sales"? (dataset-reference-undefined)`},
 		"unreadable":  {strings.Replace(checkedTypo, "slaes", "$gone", 1) + "---\napiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: {name: gone}\nspec: {type: csv, path: gone.csv}\n", `DataSource "gone" cannot be read`},
-		"total":       {strings.Replace(checkedTypo, "{kind: Table, spec: {dataset: slaes,", "{kind: ChartStructure, spec: {dataset: sales, sumDataset: slaes,", 1), "so the total row has no values"},
+		"total":       {strings.Replace(checkedTypo, "{kind: Table, spec: {dataset: slaes,", "{kind: ChartStructure, spec: {dataset: sales, sumDataset: slaes,", 1), `report.yaml:11:65: DataSet "slaes" is not defined`},
 		"a parameter": {strings.NewReplacer("slaes", `"${DS}"`, "metadata: {name: p}", "metadata: {name: p, params: [{name: DS, default: slaes}]}").Replace(checkedTypo), `DataSet "slaes" is not defined`},
 	} {
 		t.Run(name, func(t *testing.T) {

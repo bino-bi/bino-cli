@@ -233,7 +233,7 @@ func (c DataChecks) checkBound(root string, d drawnData, tolerant bool) error {
 			// The log line has the reason. It can hold resolved secrets, and the
 			// fact sheet must not.
 			f.Severity = "warning"
-			f.Message = fmt.Sprintf("DataSource %q cannot be read, so the components that bind it show no data", diag.Datasource)
+			f.Message = fmt.Sprintf("DataSource %q cannot be read", diag.Datasource)
 			c.OnFinding(f)
 		}
 	}

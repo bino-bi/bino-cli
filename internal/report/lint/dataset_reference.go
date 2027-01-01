@@ -38,23 +38,17 @@ type componentRef struct {
 }
 
 // boundName is a dataset name in a component spec. key is the spec key that a
-// ref replaces, use the key in withoutData.
+// ref replaces. setsOnly is true for the dataset of a panel, which cannot be a
+// DataSource.
 type boundName struct {
-	key, use, path, name string
-}
-
-// withoutData says per use what the page lacks without the dataset.
-var withoutData = map[string]string{
-	"dataset":    "the component shows no data",
-	"sumDataset": "the total row has no values",
-	"totals":     "the totals have no values",
-	"panels":     "the panel shows no data",
+	key, path, name string
+	setsOnly        bool
 }
 
 // datasetReferenceUndefined reports a dataset name that stands for no DataSet
-// and no DataSource. The component would say "No data". Constraints do not
-// count: a DataSet that exists for another artefact only is not a typo. The
-// documents of a package are left out, whoever uses it binds the data there.
+// and no DataSource. Constraints do not count: a DataSet that exists for another
+// artefact only is not a typo. The documents of a package are left out, whoever
+// uses it binds the data there.
 func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
 	return Rule{
 		ID:   RuleDatasetReference,
@@ -104,7 +98,7 @@ func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Fin
 		}
 		// No spec has the name, so the render would not load a source for it.
 		what, why, hint := refs.describe(name, true)
-		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s %s, so %s%s", what, why, withoutData["dataset"], hint), Severity: "error", Dataset: name}
+		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s %s%s", what, why, hint), Severity: "error", Dataset: name}
 		if i := slices.IndexFunc(drawn, func(d Document) bool { return d.File != "" }); i >= 0 {
 			f.File, f.DocIdx = drawn[i].File, drawn[i].Position
 		}
@@ -230,13 +224,13 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 		if r.defined(b.name) || r.hasValue(doc, b.name) {
 			continue
 		}
-		what, why, hint := r.describe(b.name, r.takesNoSource(c, b.use))
+		what, why, hint := r.describe(b.name, r.takesNoSource(c, b))
 		if param := parameterIn(b.name); param != "" && r.inMarkdown[target] {
 			hint = "; a :ref in Markdown sets no parameter, also not to its default"
 		} else if param != "" && doc.Kind == "LayoutPage" && hasDefault(doc, param) {
 			hint = "; a ScreenshotArtefact sets no page parameter, also not to its default"
 		}
-		report(b.path, b.name, fmt.Sprintf("%s %s, so %s%s", what, why, withoutData[b.use], hint))
+		report(b.path, b.name, fmt.Sprintf("%s %s%s", what, why, hint))
 	}
 	if c.ref == "" {
 		return findings
@@ -329,9 +323,9 @@ func (r *datasetRefs) defined(name string) bool {
 
 // takesNoSource reports whether the field of c takes a DataSet only: the dataset
 // of a panel, and that of a SmallMultiple with panels.by.
-func (r *datasetRefs) takesNoSource(c componentRef, use string) bool {
-	if use != "dataset" || c.kind != "SmallMultiple" {
-		return use == "panels"
+func (r *datasetRefs) takesNoSource(c componentRef, b boundName) bool {
+	if b.key != "dataset" || c.kind != "SmallMultiple" {
+		return b.setsOnly
 	}
 	return slices.ContainsFunc(r.withTargets(c), func(s map[string]any) bool {
 		panels, _ := s["panels"].(map[string]any)
@@ -547,33 +541,33 @@ var layoutKinds = map[string]bool{
 // boundNames returns the dataset names in the spec of a component.
 func boundNames(c componentRef) []boundName {
 	var out []boundName
-	add := func(key, use, path string, v any) {
+	add := func(key, path string, v any) {
 		s, _ := v.(string)
 		for _, name := range strings.Split(s, ",") { // the engine splits it too
 			if name = strings.TrimSpace(name); name != "" {
-				out = append(out, boundName{key, use, joinLintPath(c.path, "spec."+path), name})
+				out = append(out, boundName{key: key, path: joinLintPath(c.path, "spec."+path), name: name, setsOnly: key == "panels" && !strings.Contains(path, ".spec.")})
 			}
 		}
 	}
-	add("dataset", "dataset", "dataset", c.spec["dataset"])
+	add("dataset", "dataset", c.spec["dataset"])
 	list, _ := c.spec["dataset"].([]any)
 	for i, v := range list {
-		add("dataset", "dataset", "dataset."+strconv.Itoa(i), v)
+		add("dataset", "dataset."+strconv.Itoa(i), v)
 	}
-	add("sumDataset", "sumDataset", "sumDataset", c.spec["sumDataset"])
+	add("sumDataset", "sumDataset", c.spec["sumDataset"])
 	totals, _ := c.spec["totals"].(map[string]any)
-	add("totals", "totals", "totals.dataset", totals["dataset"])
+	add("totals", "totals.dataset", totals["dataset"])
 	if c.kind == "SmallMultiple" {
 		panels, _ := c.spec["panels"].(map[string]any)
 		items, _ := panels["items"].([]any)
 		for i, item := range items {
 			panel, _ := item.(map[string]any)
 			path := "panels.items." + strconv.Itoa(i)
-			add("panels", "panels", path+".dataset", panel["dataset"])
+			add("panels", path+".dataset", panel["dataset"])
 			itemSpec, _ := panel["spec"].(map[string]any)
-			add("panels", "sumDataset", path+".spec.sumDataset", itemSpec["sumDataset"])
+			add("panels", path+".spec.sumDataset", itemSpec["sumDataset"])
 			totals, _ := itemSpec["totals"].(map[string]any)
-			add("panels", "totals", path+".spec.totals.dataset", totals["dataset"])
+			add("panels", path+".spec.totals.dataset", totals["dataset"])
 		}
 	}
 	return out
