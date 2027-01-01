@@ -37,11 +37,17 @@ func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		node := g.Nodes[id]
-		for _, r := range componentReads(node.Columns) {
-			if ctx.Err() != nil {
-				return
+		panels := node.Panels
+		if len(panels) == 0 {
+			panels = []graph.Panel{{Item: -1, Columns: node.Columns}}
+		}
+		for _, p := range panels {
+			for _, r := range componentReads(p.Columns) {
+				if ctx.Err() != nil {
+					return
+				}
+				c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locate(node, r, p.Item) })
 			}
-			c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locate(node, r) })
 		}
 	}
 }
@@ -141,9 +147,10 @@ type place struct {
 // locate finds the YAML path of the field a read comes from. It walks the
 // layout the way the graph builder does: node names are "<root>#<i>.<j>"
 // for layout children, and a ref child's fields are either its own spec
-// overrides or the referenced document's spec. token is the scenario or
-// variance token that names the column, when one does.
-func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, token string) {
+// overrides or the referenced document's spec. item is the graph.Panel.Item of
+// the read. token is the scenario or variance token that names the column, when
+// one does.
+func (c *checker) locate(node *graph.Node, r read, item int) (doc *config.Document, path, token string) {
 	kind := node.Attributes["componentKind"]
 	var places []place
 	var fallback place
@@ -163,7 +170,7 @@ func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, 
 		var ok bool
 		for _, rootKind := range []string{"LayoutPage", "LayoutCard"} {
 			for _, d := range c.src.byKey[rootKind+":"+parent] {
-				if places, fallback, ok = c.walkLayout(d, key); ok {
+				if places, fallback, ok = c.walkLayout(d, key, item); ok {
 					break
 				}
 			}
@@ -246,8 +253,9 @@ func (c *checker) locateRef(m Component, r read) (doc *config.Document, path, to
 }
 
 // walkLayout follows an index path ("0.1") from a layout document to a
-// child and returns the places its fields can be in, and the child itself.
-func (c *checker) walkLayout(root *config.Document, key string) (places []place, at place, ok bool) {
+// child and returns the places its fields can be in, and the child itself. For
+// the base of a SmallMultiple, the spec of the panel item is one of them.
+func (c *checker) walkLayout(root *config.Document, key string, item int) (places []place, at place, ok bool) {
 	sp, ok := c.src.json(root)["spec"].(map[string]any)
 	if !ok {
 		return nil, place{}, false
@@ -285,6 +293,15 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 		}
 
 		if i == len(parts)-1 {
+			if curKind == "SmallMultiple" && item >= 0 {
+				panels, _ := cur.spec["panels"].(map[string]any)
+				if items, _ := panels["items"].([]any); item < len(items) {
+					panel, _ := items[item].(map[string]any)
+					if sp, ok := panel["spec"].(map[string]any); ok {
+						places = append(places, place{cur.doc, fmt.Sprintf("%s.panels.items.%d.spec", cur.path, item), sp})
+					}
+				}
+			}
 			if own != nil {
 				places = append(places, place{cur.doc, childPath + ".spec", own})
 			}

@@ -367,3 +367,62 @@ spec:
 		})
 	}
 }
+
+// A panel of a SmallMultiple reads its own dataset and can replace fields of
+// the base.
+func TestScenarioColumnPanels(t *testing.T) {
+	const head = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: sales}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: plan}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1, 2 AS pl1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: p}
+spec:
+  children:
+    - {kind: Table, spec: {dataset: sales, scenarios: [ac1]}}
+    - kind: SmallMultiple
+      spec:
+        unitScaling: 1
+        scale: 1
+`
+	const both = "        base: {kind: Table, spec: {scenarios: [ac1, pl1]}}\n"
+	const one = "        base: {kind: Table, spec: {scenarios: [ac1]}}\n"
+	missing := func(set string) string {
+		return `scenarios reads column "pl1", which DataSet "` + set + `" does not have`
+	}
+	for _, tt := range []struct {
+		name, spec string
+		want       []string // path: message
+	}{
+		{"every panel has its own", both + "        dataset: sales\n        panels: {items: [{label: a, dataset: plan}]}\n", nil},
+		{"one has the dataset of all", both + "        dataset: sales\n        panels: {items: [{label: a, dataset: plan}, {label: b}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"by panels have it", both + "        dataset: sales\n        panels: {by: category, items: [{label: a, dataset: plan}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"its own lacks the column", both + "        dataset: plan\n        panels: {items: [{label: a}, {label: b, dataset: sales}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"the panel reads less", both + "        dataset: plan\n        panels: {items: [{label: a, dataset: sales, spec: {scenarios: [ac1]}}]}\n", nil},
+		{"the panel reads more", one + "        dataset: plan\n        panels: {items: [{label: a}, {label: b, dataset: sales, spec: {scenarios: [ac1, pl1]}}]}\n", []string{"spec.children.1.spec.panels.items.1.spec.scenarios.1: " + missing("sales")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			docs := loadProject(t, map[string]string{"main.yaml": head + tt.spec})
+			columns := map[string][]string{"sales": {"category", "ac1"}, "plan": {"category", "ac1", "pl1"}}
+			for check, findings := range map[string][]lint.Finding{
+				"lint":  byRule(run(t, docs).Findings, lint.RuleScenarioColumn),
+				"build": ScenarioColumns(context.Background(), docs, columns, nil, nil, nil),
+			} {
+				var got []string
+				for _, f := range findings {
+					got = append(got, f.Path+": "+f.Message)
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("%s: findings = %q, want %q", check, got, tt.want)
+				}
+			}
+		})
+	}
+}

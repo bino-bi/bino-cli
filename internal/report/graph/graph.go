@@ -35,8 +35,18 @@ type Node struct {
 	// Columns are the dataset columns a component reads, grouped by dataset
 	// and then by role. Not hashed.
 	Columns []ColumnRef
+	// Panels are, for the base of a SmallMultiple with panels.items, the columns
+	// that each panel reads. Columns then has those of the SmallMultiple's dataset.
+	Panels []Panel
 
 	baseDigest []byte
+}
+
+// Panel has the columns that the panels.items entry Item reads, or with Item -1
+// those that the panels of panels.by read.
+type Panel struct {
+	Item    int
+	Columns []ColumnRef
 }
 
 // Graph is the dependency graph produced from a manifest bundle.

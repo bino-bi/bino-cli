@@ -452,8 +452,10 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		Dataset json.RawMessage `json:"dataset"`
 		Base    gridChildSpec   `json:"base"`
 		Panels  struct {
+			By    string `json:"by"`
 			Items []struct {
-				Dataset string `json:"dataset"`
+				Dataset string          `json:"dataset"`
+				Spec    json.RawMessage `json:"spec"`
 			} `json:"items"`
 		} `json:"panels"`
 	}
@@ -483,6 +485,32 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		}
 		if baseID != "" {
 			node.DependsOn = append(node.DependsOn, baseID)
+		}
+		if baseNode := b.nodes[baseID]; baseNode != nil && len(sm.Panels.Items) > 0 {
+			baseSpec, _, err := b.resolveChildSpec(parentName, base)
+			if err != nil {
+				return "", err
+			}
+			shared, err := extractDatasets(effectiveSpec)
+			if err != nil {
+				return "", err
+			}
+			if sm.Panels.By != "" {
+				baseNode.Panels = append(baseNode.Panels, Panel{Item: -1, Columns: baseNode.Columns})
+			}
+			for i, item := range sm.Panels.Items {
+				panelSpec := baseSpec
+				if len(item.Spec) > 0 {
+					if panelSpec, err = componentref.MergeSpec(baseSpec, item.Spec); err != nil {
+						return "", fmt.Errorf("small multiple panel %d: %w", i, err)
+					}
+				}
+				datasets := shared
+				if item.Dataset != "" {
+					datasets = []string{item.Dataset}
+				}
+				baseNode.Panels = append(baseNode.Panels, Panel{Item: i, Columns: columnRefs(base.Kind, panelSpec, datasets, anc)})
+			}
 		}
 	}
 	node.DependsOn = uniqueStrings(node.DependsOn)
