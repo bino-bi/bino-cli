@@ -1,6 +1,9 @@
 package duckdb
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ShiftMacroName is the name of the session table macro that shifts a scenario
 // slot back in time.
@@ -95,4 +98,231 @@ LEFT JOIN prior _bino_p
  AND _bino_p._bino_period = (_bino_a._bino_period - shift::INTERVAL)::DATE
  AND (_bino_p._bino_period + shift::INTERVAL)::DATE = _bino_a._bino_period`,
 		name, IdentityHelperColumn, IdentityColumnPattern)
+}
+
+const (
+	// CumMacroName is the name of the session table macro for running totals.
+	CumMacroName = "bino_cum"
+	// RollingMacroName is the name of the session table macro for rolling sums.
+	RollingMacroName = "bino_rolling"
+	// NumMacroName is the name of the macro that reads a number in German
+	// notation.
+	NumMacroName = "bino_num"
+	// MonthMacroName is the name of the macro that reads a month name.
+	MonthMacroName = "bino_month"
+)
+
+// MacroRevisions has the revision of every macro that a query can call. Bump
+// one when the results of the macro change: a DataSet that calls it includes
+// the revision in its cache digest.
+var MacroRevisions = map[string]int{
+	ShiftMacroName:   ShiftMacroRevision,
+	CumMacroName:     1,
+	RollingMacroName: 1,
+	NumMacroName:     1,
+	MonthMacroName:   1,
+}
+
+// runningMacroCTEs are the common table expressions that bino_cum and
+// bino_rolling share. fn is the public name for the error messages. _bino_cur
+// has the rows of src and the added ones, with four more columns:
+//
+//	_bino_one  a constant, as in bino_shift. It is NULL here, so it also
+//	           stands in for a slot that src does not have.
+//	_bino_k    the identity: every column except date and the slots. The
+//	           columns are matched in any case, so "Date" is no dimension.
+//	_bino_p    the period of the row
+//	_bino_v    the value of the slot
+//
+// An identity gets a row, with the smallest date of the period and every slot
+// NULL, in each period of the data that it has no row in, from its first period
+// to _bino_last. _bino_first and _bino_last are the first and the last period
+// with a value in the slot, over all identities.
+//
+// _bino_cols counts the columns that COLUMNS finds: 1 when src does not have
+// the slot, also when src has no rows. _bino_error is the message for the
+// arguments that both macros have. DuckDB looks at the grain of date_trunc
+// before any row, so an unknown one is replaced there and reported later.
+func runningMacroCTEs(fn string) string {
+	return fmt.Sprintf(`
+WITH _bino_base AS (
+  SELECT *, NULL AS %[2]s FROM query_table(src)
+), _bino_keyed AS (
+  SELECT *,
+         row(*COLUMNS(lambda c: NOT regexp_matches(c, '%[3]s', 'i'))) AS _bino_k,
+         date_trunc(CASE WHEN grain IN (%[4]s) THEN grain ELSE 'day' END, "date"::DATE)::DATE AS _bino_p,
+         coalesce(*COLUMNS(lambda c: c IN (source, '%[2]s'))) AS _bino_v
+  FROM _bino_base
+), _bino_periods AS (
+  SELECT _bino_p, min("date") AS _bino_d FROM _bino_keyed GROUP BY 1
+), _bino_lim AS (
+  SELECT min(_bino_p) AS _bino_first, max(_bino_p) AS _bino_last FROM _bino_keyed WHERE _bino_v IS NOT NULL
+), _bino_ident AS (
+  SELECT COLUMNS(lambda c: NOT regexp_matches(c, '%[3]s', 'i')) FROM _bino_keyed
+  QUALIFY row_number() OVER (PARTITION BY _bino_k ORDER BY _bino_p) = 1
+), _bino_cur AS (
+  SELECT * FROM _bino_keyed
+  UNION ALL BY NAME
+  SELECT _bino_i.* EXCLUDE (_bino_p, _bino_v), _bino_per._bino_d AS "date", _bino_per._bino_p
+  FROM _bino_ident _bino_i
+  JOIN _bino_periods _bino_per ON _bino_per._bino_p > _bino_i._bino_p
+  JOIN _bino_lim ON _bino_per._bino_p <= _bino_last
+  WHERE NOT EXISTS (
+    SELECT 1 FROM _bino_keyed _bino_has
+    WHERE _bino_has._bino_k = _bino_i._bino_k AND _bino_has._bino_p = _bino_per._bino_p
+  )
+), _bino_cols AS (
+  SELECT len([*COLUMNS(lambda c: c IN (source, '%[2]s'))]) AS _bino_n
+  FROM (SELECT 1) LEFT JOIN _bino_base ON true LIMIT 1
+), _bino_common AS (
+  SELECT CASE
+    WHEN NOT coalesce(source IN (%[5]s), false) THEN '%[1]s: source ' || %[6]s || ' must be one of %[7]s'
+    WHEN _bino_n < 2 THEN '%[1]s: ''' || src || ''' has no column ' || source
+    WHEN NOT coalesce(grain IN (%[4]s), false) THEN '%[1]s: grain ' || %[8]s || ' must be one of %[9]s'
+  END AS _bino_error
+  FROM _bino_cols
+)`, fn, IdentityHelperColumn, IdentityColumnPattern,
+		sqlTexts(macroGrains), sqlTexts(scenarioSlots), quotedArg("source"), strings.Join(scenarioSlots, ", "),
+		quotedArg("grain"), strings.Join(macroGrains, ", "))
+}
+
+var (
+	macroGrains   = []string{"day", "week", "month", "quarter", "year"}
+	scenarioSlots = []string{"ac1", "ac2", "ac3", "ac4", "pp1", "pp2", "pp3", "pp4", "fc1", "fc2", "fc3", "fc4", "pl1", "pl2", "pl3", "pl4"}
+)
+
+// sqlTexts writes names as a list of SQL texts. The names are the constants of
+// this file.
+func sqlTexts(names []string) string { return "'" + strings.Join(names, "', '") + "'" }
+
+// quotedArg is the SQL for the value of a macro argument in an error message.
+func quotedArg(arg string) string { return "coalesce('''' || " + arg + " || '''', 'NULL')" }
+
+// cumMacroSQL is the definition of bino_cum(src, source, reset, grain).
+//
+//	src    VARCHAR  name of a view, table or CTE (read via query_table)
+//	source VARCHAR  the slot to add up, e.g. 'ac1'
+//	reset  VARCHAR  where the total starts again: year | quarter | month | none
+//	grain  VARCHAR  day | week | month | quarter | year
+//
+// It returns every row and column of src, the rows that runningMacroCTEs adds,
+// and one column, cum: the total of source over the rows of the same identity
+// since the restart, up to and with the period of the row. cum is NULL after
+// the last period with a value in the slot, and before the first value since
+// the restart. Several rows of one identity in one period all have the total of
+// the whole period. The restart goes by the date of the row, so a week that
+// starts in December and has its date in January counts for January, and a reset
+// shorter than the grain also restarts inside a period.
+func cumMacroSQL(name string) string {
+	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, source, reset, grain) AS TABLE%[2]s, _bino_args AS (
+  SELECT CASE
+    WHEN _bino_error IS NOT NULL THEN error(_bino_error)
+    WHEN NOT coalesce(reset IN ('year', 'quarter', 'month', 'none'), false)
+      THEN error('%[3]s: reset ' || %[4]s || ' must be one of year, quarter, month, none')
+    ELSE true
+  END AS _bino_ok
+  FROM _bino_common
+)
+SELECT _bino_c.* EXCLUDE (%[5]s, _bino_k, _bino_p, _bino_v),
+       CASE WHEN _bino_p <= _bino_last THEN
+         sum(_bino_v::DECIMAL(38,6)) OVER (
+           PARTITION BY _bino_k, CASE WHEN reset IN ('year', 'quarter', 'month')
+             THEN date_trunc(CASE WHEN reset IN ('year', 'quarter', 'month') THEN reset ELSE 'year' END, "date"::DATE) END
+           ORDER BY _bino_p)::DOUBLE
+       END AS cum
+FROM _bino_cur _bino_c, _bino_lim, _bino_args
+WHERE _bino_ok`, name, runningMacroCTEs(CumMacroName), CumMacroName, quotedArg("reset"), IdentityHelperColumn)
+}
+
+// rollingMacroSQL is the definition of bino_rolling(src, source, span, grain).
+// src, source, grain and the added rows are those of bino_cum.
+//
+//	span  VARCHAR  length of the window, e.g. '12 months' or '1 year'. It is a
+//	               whole number of periods of the grain, because a window that
+//	               ends inside a period reads one period too much or too little.
+//
+// The extra column is rolled: the sum of source over the rows of the same
+// identity in the window that ends with the period of the row. rolled is NULL
+// until the window is full, that is until it starts at or after the first
+// period with a value in the slot, and after the last period with one.
+func rollingMacroSQL(name string) string {
+	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, source, span, grain) AS TABLE%[2]s, _bino_args AS (
+  SELECT CASE
+    WHEN _bino_error IS NOT NULL THEN error(_bino_error)
+    WHEN NOT coalesce(regexp_full_match(span, '[1-9][0-9]{0,3} (day|week|month|quarter|year)s?'), false)
+      THEN error('%[3]s: span ' || %[4]s || ' must be a number from 1 to 9999 and one of %[5]s, for example ''12 months''')
+    WHEN NOT CASE grain
+        WHEN 'day' THEN true
+        WHEN 'week' THEN regexp_matches(span, 'day|week') AND date_part('day', span::INTERVAL) %% 7 = 0
+        WHEN 'month' THEN regexp_matches(span, 'month|quarter|year')
+        WHEN 'quarter' THEN regexp_matches(span, 'month|quarter|year') AND date_part('month', span::INTERVAL) %% 3 = 0
+        ELSE regexp_matches(span, 'month|quarter|year') AND date_part('month', span::INTERVAL) = 0
+      END
+      THEN error('%[3]s: span ''' || span || ''' does not fit grain ''' || grain || ''', use ' || CASE grain
+        WHEN 'week' THEN 'weeks, or days in steps of 7'
+        WHEN 'month' THEN 'months, quarters or years'
+        WHEN 'quarter' THEN 'quarters, years, or months in steps of 3'
+        ELSE 'years, quarters in steps of 4, or months in steps of 12' END)
+    ELSE span::INTERVAL - ('1 ' || grain)::INTERVAL
+  END AS _bino_back
+  FROM _bino_common
+)
+SELECT _bino_c.* EXCLUDE (%[6]s, _bino_k, _bino_p, _bino_v),
+       CASE WHEN _bino_p <= _bino_last AND (_bino_p - _bino_back)::DATE >= _bino_first THEN
+         sum(_bino_v::DECIMAL(38,6)) OVER (
+           PARTITION BY _bino_k ORDER BY _bino_p RANGE BETWEEN _bino_back PRECEDING AND CURRENT ROW)::DOUBLE
+       END AS rolled
+FROM _bino_cur _bino_c, _bino_lim, _bino_args
+WHERE _bino_back IS NOT NULL`, name, runningMacroCTEs(RollingMacroName), RollingMacroName, quotedArg("span"),
+		strings.Join(macroGrains, ", "), IdentityHelperColumn)
+}
+
+// numMacroSQL is the definition of bino_num(t): a text in German notation as a
+// DOUBLE, such as '1.234,56', '1.234,56-' or '(1.234,56)'. Every other text is
+// NULL, also '12.5' and '0.123', where the dot cannot be a thousands separator,
+// a text with two signs, and one with a line break. A value that is a number already stays as it is:
+// as a text, 1.234 would read as 1234.
+//
+// The minus is left out of a zero, because -0.0 is a DOUBLE of its own.
+func numMacroSQL() string {
+	const digits = `([1-9]\d{0,2}(\.\d{3})+|\d+)(,\d+)?`
+	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(t) AS (CASE
+  WHEN regexp_matches(typeof(t), '^(DECIMAL|DOUBLE|FLOAT|[A-Z]*INT)') THEN TRY_CAST(t::VARCHAR AS DOUBLE)
+  WHEN regexp_full_match(trim(t::VARCHAR), '[-+]? *%[2]s|%[2]s *-|\( *%[2]s *\)')
+    THEN CASE WHEN regexp_matches(t::VARCHAR, '[-(].*[1-9]|[1-9].*-') THEN -1 ELSE 1 END
+      * TRY_CAST(replace(regexp_replace(t::VARCHAR, '[^0-9,]', '', 'g'), ',', '.') AS DOUBLE)
+END)`, NumMacroName, digits)
+}
+
+// monthMacroNames are the German and English names and short forms of the
+// months, in lower case.
+var monthMacroNames = [12][]string{
+	{"jan", "januar", "january", "jän", "jänner"},
+	{"feb", "februar", "february"},
+	{"mar", "mär", "mrz", "mae", "märz", "maerz", "march"},
+	{"apr", "april"},
+	{"mai", "may"},
+	{"jun", "juni", "june"},
+	{"jul", "juli", "july"},
+	{"aug", "august"},
+	{"sep", "sept", "september"},
+	{"okt", "oct", "oktober", "october"},
+	{"nov", "november"},
+	{"dez", "dec", "dezember", "december"},
+}
+
+// monthMacroSQL is the definition of bino_month(t): the number of the month
+// that a text names, in German or English, in any case. A dot after the name and
+// a year of two or four digits behind it are allowed, as in 'Mrz. 26'. Every
+// other text is NULL.
+func monthMacroSQL() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `CREATE OR REPLACE MACRO %s(t) AS (CASE regexp_extract(lower(trim(t::VARCHAR)), '^([a-zä]+)\.?([ -](\d{2}|\d{4}))?$', 1)`, MonthMacroName)
+	for i, names := range monthMacroNames {
+		for _, name := range names {
+			fmt.Fprintf(&b, " WHEN '%s' THEN %d", name, i+1)
+		}
+	}
+	b.WriteString(" END)")
+	return b.String()
 }

@@ -18,6 +18,7 @@ var dataSourceOptionTypes = map[string][]string{
 	"decimalSeparator": {"csv"},
 	"delimiter":        {"csv"},
 	"header":           {"csv", "excel"},
+	"locale":           {"csv"},
 	"range":            {"excel"},
 	"sheet":            {"excel"},
 	"skipRows":         {"csv", "excel"},

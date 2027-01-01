@@ -467,9 +467,8 @@ spec:
 	}
 
 	// Bumping the macro revision changes it again, but leaves "plain" alone.
-	old := shiftMacroRevision
-	shiftMacroRevision = old + 1
-	defer func() { shiftMacroRevision = old }()
+	macroRevisions[duckdb.ShiftMacroName]++
+	defer func() { macroRevisions[duckdb.ShiftMacroName]-- }()
 	third := run()
 	if len(third) != 4 {
 		t.Fatalf("expected a new cache file after bumping the revision, got %v", third)

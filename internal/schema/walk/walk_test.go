@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -406,5 +407,168 @@ func TestTypesOf(t *testing.T) {
 	}
 	if got := typesOf(nil); got != nil {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// choiceSchema has the ways a schema offers a choice of required fields.
+const choiceSchema = `{
+  "$defs": {
+    "token": {"type": "string", "pattern": "^ac1$"},
+    "choice": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {"id": {}, "query": {}, "source": {}, "columns": {}, "note": {}},
+      "anyOf": [
+        {"required": ["query", "id"]},
+        {"required": ["source", "columns"]}
+      ]
+    },
+    "choiceBase": {"type": "object", "properties": {"by": {}, "items": {}}}
+  },
+  "properties": {
+    "choice": {"$ref": "#/$defs/choice"},
+    "refOrInline": {"oneOf": [
+      {"$ref": "#/$defs/token"},
+      {"enum": ["auto"]},
+      {"$ref": "#/$defs/choice"},
+      {"type": "array", "items": {"$ref": "#/$defs/choice"}}
+    ]},
+    "split": {"allOf": [{"$ref": "#/$defs/choiceBase"}], "anyOf": [{"required": ["by"]}, {"required": ["items"]}]},
+    "common": {"properties": {"a": {}, "b": {}, "c": {}}, "oneOf": [
+      {"required": ["a", "b"]},
+      {"required": ["b", "c"]}
+    ]},
+    "optional": {"properties": {"a": {}, "b": {}}, "anyOf": [{"required": ["a"]}, {"properties": {"b": {}}}]},
+    "nested": {"properties": {"a": {}, "b": {}, "c": {}, "d": {}}, "oneOf": [
+      {"required": ["a"], "anyOf": [{"required": ["b"]}, {"required": ["c"]}]},
+      {"required": ["d"]}
+    ]},
+    "contained": {"properties": {"a": {}, "b": {}, "c": {}}, "anyOf": [
+      {"required": ["a", "b"]},
+      {"required": ["b", "a"]},
+      {"required": ["a", "b", "c"]},
+      {"required": ["c"]}
+    ]},
+    "sum": {"properties": {"a": {}, "b": {}, "c": {}}, "required": ["a"], "allOf": [{"required": ["b"]}, {"required": ["c"]}]}
+  }
+}`
+
+func requiredNames(n Node) []string {
+	var out []string
+	for _, p := range n.Props() {
+		if p.Required {
+			out = append(out, p.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestRequiredAcrossBranches(t *testing.T) {
+	m := Parse(json.RawMessage(choiceSchema))
+	for _, c := range []struct {
+		field    string
+		required []string
+		oneOf    [][]string
+	}{
+		{"choice", []string{"id"}, [][]string{{"query"}, {"source", "columns"}}},
+		// A text or a list has no fields, so these branches do not count.
+		{"refOrInline", []string{"id"}, [][]string{{"query"}, {"source", "columns"}}},
+		{"split", nil, [][]string{{"by"}, {"items"}}},
+		{"common", []string{"b"}, [][]string{{"a"}, {"c"}}},
+		{"optional", nil, nil},
+		{"nested", nil, [][]string{{"a", "b"}, {"a", "c"}, {"d"}}},
+		{"contained", nil, [][]string{{"a", "b"}, {"c"}}},
+		{"sum", []string{"a", "b", "c"}, nil},
+	} {
+		n := m.ResolveAt([]string{c.field}, nil)
+		if got := requiredNames(n); !slices.Equal(got, c.required) {
+			t.Errorf("%s: required = %v, want %v", c.field, got, c.required)
+		}
+		if got := n.OneOf(); !slices.EqualFunc(got, c.oneOf, slices.Equal) {
+			t.Errorf("%s: one of = %v, want %v", c.field, got, c.oneOf)
+		}
+	}
+}
+
+// A child position is described by more than one schema node with the same
+// choice. The choice must not be multiplied with itself.
+func TestOneOfThroughSeveralNodes(t *testing.T) {
+	m := Parse(schema.DocumentSchemaBytes())
+	for _, c := range []struct {
+		path  string
+		kinds map[string]string
+		want  [][]string
+	}{
+		{
+			"spec.children.0.spec.children.0.spec.panels",
+			map[string]string{"": "LayoutPage", "spec.children.0": "LayoutCard", "spec.children.0.spec.children.0": "SmallMultiple"},
+			[][]string{{"by"}, {"items"}},
+		},
+		{
+			"spec.children.0.spec.dataset",
+			map[string]string{"": "Grid", "spec.children.0": "Table"},
+			[][]string{{"query"}, {"prql"}, {"source"}},
+		},
+	} {
+		if got := m.ResolveAt(strings.Split(c.path, "."), c.kinds).OneOf(); !slices.EqualFunc(got, c.want, slices.Equal) {
+			t.Errorf("%s: one of = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+// A plugin schema can have many independent choices. Their combinations must
+// not grow without a limit.
+func TestOneOfIsBounded(t *testing.T) {
+	props, parts := make([]string, 0, 40), make([]string, 0, 40)
+	for i := range 40 {
+		a, b := "a"+strconv.Itoa(i), "b"+strconv.Itoa(i)
+		props = append(props, `"`+a+`":{},"`+b+`":{}`)
+		parts = append(parts, `{"anyOf":[{"required":["`+a+`"]},{"required":["`+b+`"]}]}`)
+	}
+	m := Parse(json.RawMessage(`{"required":["id"],"properties":{"id":{},` + strings.Join(props, ",") + `},"allOf":[` + strings.Join(parts, ",") + `]}`))
+	n := m.ResolveAt(nil, nil)
+	if got := requiredNames(n); !slices.Equal(got, []string{"id"}) {
+		t.Errorf("required = %v, want [id]", got)
+	}
+	if got := len(n.OneOf()); got == 0 || got > maxWays {
+		t.Errorf("%d ways, want 1 to %d", got, maxWays)
+	}
+}
+
+func TestScaffoldWritesOneBranch(t *testing.T) {
+	kindSchema := func(branches string) *Model {
+		return Parse(json.RawMessage(`{"properties":{"kind":{"enum":["Q"]}},
+			"allOf":[{"if":{"properties":{"kind":{"const":"Q"}}},"then":{"properties":{"spec":{
+				"required":["name"],
+				"properties":{"name":{},"query":{},"source":{},"mapping":{}},
+				"anyOf":` + branches + `}}}}]}`))
+	}
+	for _, c := range []struct{ branches, plain, snippet string }{
+		{
+			`[{"required":["query"]},{"required":["source","mapping"]}]`,
+			"spec:\n  name: \n  query: ",
+			"spec:\n  name: ${2}\n  query: ${3}",
+		},
+		{
+			`[{"required":["source","mapping"]},{"required":["query"]}]`,
+			"spec:\n  mapping: \n  name: \n  source: ",
+			"spec:\n  mapping: ${2}\n  name: ${3}\n  source: ${4}",
+		},
+	} {
+		m := kindSchema(c.branches)
+		if got := ScaffoldBody(m, "Q", "v1", false); !strings.HasSuffix(got, c.plain) {
+			t.Errorf("plain scaffold:\n%s\nwant the end:\n%s", got, c.plain)
+		}
+		if got := ScaffoldBody(m, "Q", "v1", true); !strings.HasSuffix(got, c.snippet) {
+			t.Errorf("snippet scaffold:\n%s\nwant the end:\n%s", got, c.snippet)
+		}
+	}
+}
+
+func TestKindDocMarkdownNamesTheChoice(t *testing.T) {
+	doc := KindDocMarkdown(Parse(schema.DocumentSchemaBytes()), "DataSet")
+	if !strings.HasSuffix(doc, "One of: `query` | `prql` | `source`") || strings.Contains(doc, "Required:") {
+		t.Errorf("DataSet doc must name the choice and no required field:\n%s", doc)
 	}
 }

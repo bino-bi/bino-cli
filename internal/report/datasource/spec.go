@@ -2,6 +2,7 @@ package datasource
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -142,6 +143,10 @@ type sourceSpec struct {
 	// Where the gateway is comes from the environment or bino.toml.
 	Gateway string `json:"gateway"`
 
+	// Locale fills the CSV reader options of a country that are not set (see
+	// applyLocale).
+	Locale string `json:"locale,omitempty"`
+
 	// CSV reader options. Excel sources use Header and SkipRows too.
 	Delimiter        string            `json:"delimiter,omitempty"`
 	Header           *bool             `json:"header,omitempty"`
@@ -207,7 +212,32 @@ func parseSpec(raw json.RawMessage) (sourceSpec, error) {
 	if payload.Spec.Type == "" {
 		return sourceSpec{}, fmt.Errorf("spec.type is required")
 	}
+	if err := payload.Spec.applyLocale(); err != nil {
+		return sourceSpec{}, err
+	}
 	return payload.Spec, nil
+}
+
+// applyLocale sets the CSV reader options of the locale. An option of the
+// manifest stays.
+func (s *sourceSpec) applyLocale() error {
+	if s.Type != sourceTypeCSV || s.Locale == "" {
+		return nil
+	}
+	if s.Locale != "de" {
+		return fmt.Errorf("locale %q is not supported, use \"de\"", s.Locale)
+	}
+	s.Delimiter = cmp.Or(s.Delimiter, ";")
+	s.DateFormat = cmp.Or(s.DateFormat, "%d.%m.%Y")
+	// DuckDB refuses the same character for both separators, so the locale gives
+	// none that the manifest uses for the other one.
+	if s.DecimalSeparator != "." {
+		s.Thousands = cmp.Or(s.Thousands, ".")
+	}
+	if s.Thousands != "," {
+		s.DecimalSeparator = cmp.Or(s.DecimalSeparator, ",")
+	}
+	return nil
 }
 
 func (s sourceSpec) inlinePayload() (json.RawMessage, error) {

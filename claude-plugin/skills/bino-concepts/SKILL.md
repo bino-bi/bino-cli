@@ -84,6 +84,16 @@ variance, and empty is not 0: write 0 in the data when you mean "no sales".
 
 Docs: https://cli.bino.bi/reference/dataset/#standard-dataset-schema
 
+## SQL functions of Bino
+
+A query can call these without an import: `bino_cum` (running total, for example year to date),
+`bino_rolling` (rolling sum, for example 12 months), `bino_shift` (value of an earlier period, prefer
+`derive`), `bino_num` (number from a German text), `bino_month` (number of a month name), `op` and `iop`
+(sign). Do not write a running or rolling sum with a window function by hand: it counts rows, not
+periods, and is wrong when a row is missing. `bino_cum`, `bino_rolling`, `bino_num` and `bino_month` are
+from Bino v0.141.0 on. `bino-data-modeling` says how to call them.
+Docs: https://cli.bino.bi/reference/dataset/#built-in-sql-functions
+
 ## Layout children: ref or inline, and params
 
 A child of `LayoutPage` / `LayoutCard` / `Grid` is either **`kind` + `ref`** - a standalone document

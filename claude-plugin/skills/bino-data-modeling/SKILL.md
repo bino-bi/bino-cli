@@ -2,7 +2,8 @@
 name: bino-data-modeling
 description:
   Map raw source columns onto IBCS scenario slots (ac/pp/fc/pl), derive variances (d_/dr_),
-  choose the grain, and write disciplined typed DataSet SQL for a bino report. Use when the bino-data
+  choose the grain, and write disciplined typed DataSet SQL for a bino report, also year to date and
+  rolling sums. Use when the bino-data
   autopilot phase models a source into datasets, or when co-authoring a DataSet. Owns the honest
   "the data can't satisfy this" - populate unmet[] rather than fabricate a column.
 ---
@@ -22,11 +23,17 @@ Check the columns and sample rows of `introspect_source` before you model anythi
   together always need `header`: `false` for no header row, `true` to replace the names in it. Without
   `header`, the first row of a file with only text is taken for a header and is missing in the data.
   Set `delimiter` when columns run together or a text is cut at a comma; `columns` alone often finds it.
+- **German CSV** (`;`, `1.234,56`, `31.12.2025`): set `locale: de` (from Bino v0.141.0 on). It stands for
+  `delimiter: ";"`, `thousands: "."`, `decimalSeparator: ","` and `dateFormat: "%d.%m.%Y"`, and a field
+  you set yourself wins. Look at the sample rows first: `12.5` would become 125, and `31.12.25` the year
+  25 without `dateFormat: "%d.%m.%y"`. A minus behind the number (`75,00-`), brackets or any other text
+  keep the whole column as text, and are an error after row 20480: declare the column with
+  `columns: { amount: VARCHAR }` and convert it with `bino_num` in the DataSet.
 - **Excel**: the options are `sheet`, `range`, `skipRows` and `header`. A title above the table needs
   `skipRows: n`, or a `range` that starts at the header row (`A4:D7`, `A4:D` with an open end). Never
   both. Blank rows are left out. A note or a total below the table is read as a row, so a total would
   count twice: end the `range` above it.
-- The CSV options (`delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`,
+- The CSV options (`locale`, `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`,
   `columnNames`) do nothing on other types. Cast in the DataSet SQL instead.
 
 ## Map raw columns → scenarios
@@ -111,6 +118,47 @@ Filter the years in the component, not in the DataSet: the rows of the first yea
 because the second year needs them. Give every Table and chart on it a
 `filter: "date >= '2024-01-01'"`. Without it a Table adds the actuals of both years and compares them
 with one prior year.
+
+## SQL functions for year to date, rolling sums and German texts
+
+**Do not write a running or rolling sum with a window function by hand.** `SUM(...) OVER (... ORDER BY
+date)` misses an identity without a row in a period, and `ROWS BETWEEN 11 PRECEDING` counts rows, not
+months. The numbers are then wrong without a message. Bino has SQL functions for it (from v0.141.0 on):
+
+- `bino_cum(src, source, reset, grain)`: running total in the column `cum`. `reset` is `'year'` (year to
+  date), `'quarter'`, `'month'` or `'none'`.
+- `bino_rolling(src, source, span, grain)`: rolling sum in the column `rolled`, for example over
+  `'12 months'`. It is empty until the window is full.
+- `bino_num(text)`: number from a German text such as `'1.234,56-'`, and `bino_month(text)`: 1 to 12 from
+  a month name such as `'Mrz'` or `'Oct'`. What they cannot read is NULL. Look for NULL in the rows of the DataSet.
+  `bino_num` does not change a number: a CSV column with only `1.200` and `1.150` is already 1.2 and 1.15
+  without `locale: de` or `columns: { amount: VARCHAR }`.
+
+`bino_cum` and `bino_rolling` work only in the query of a DataSet. `query_data` refuses them, so write the
+DataSet and read it with `get_rows`. Do not go back to a window function.
+
+`src` is the name of a DataSource or of a CTE, in quotes. Bring the CTE to one row per identity and period
+first, with the column `date` and a scenario slot:
+
+```sql
+WITH monthly AS (
+  SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1
+  FROM sales GROUP BY ALL
+)
+SELECT * EXCLUDE (cum) REPLACE (cum AS ac1)
+FROM bino_cum('monthly', 'ac1', 'year', 'month')
+```
+
+- Every column except `date` and the slots is part of the identity. Leave out what you do not need, and give
+  a result the name of a slot before the next function reads it.
+- A region without a row in a month gets one, when any other row of `src` has that month. So filter to one
+  region after the function and not in the CTE. Do not fill a missing month with 0.
+- For the same value one year earlier add `derive: { pp1: { from: ac1, shift: 1 year, grain: month } }`.
+- Never add up a year-to-date or rolling value over months: filter a Table to one month, and use
+  `dateInterval: month` in a ChartTime.
+
+Examples for these and for own order, pivots, closing balances, currency rates, ratios, shares and a
+calendar without gaps: https://cli.bino.bi/recipes/common-calculations/
 
 ## Honest failure - unmet[] over fabrication
 

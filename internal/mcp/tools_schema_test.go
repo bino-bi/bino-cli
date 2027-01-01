@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -173,6 +175,93 @@ func TestOutlineKindLayoutChildren(t *testing.T) {
 	callToolJSON(t, cs, "outline_kind", map[string]any{"kind": "ScreenshotArtefact"}, &shot)
 	if shot.ChildKinds != nil {
 		t.Errorf("ScreenshotArtefact: refs[] is not a child slot, got childKinds %v", shot.ChildKinds)
+	}
+}
+
+// oneOfSets returns the choices of an outline, keyed by the path of the object.
+func oneOfSets(out outlineKindOutput) map[string]string {
+	sets := map[string]string{}
+	for _, c := range out.OneOf {
+		sets[c.Path] = fmt.Sprint(c.Sets)
+	}
+	return sets
+}
+
+// A field that only some anyOf or oneOf branches ask for is a choice, not a
+// required field.
+func TestOutlineKindOneOf(t *testing.T) {
+	cs := newTestClient(t)
+	for _, c := range []struct {
+		kind     string
+		required []string
+		oneOf    map[string]string
+		// nested fields that only some branches, or every branch, asks for
+		optional, mandatory []string
+	}{
+		{
+			"DataSet",
+			[]string{},
+			map[string]string{"": "[[query] [prql] [source]]", "source": "[[inline] [content]]", "dependencies[]": "[[inline] [content]]"},
+			[]string{"query", "prql", "source"},
+			[]string{"query.$file", "source.type"},
+		},
+		{
+			"Asset",
+			[]string{"mediaType", "source", "type"},
+			map[string]string{"source": "[[inlineBase64] [localPath] [remoteURL]]"},
+			[]string{"source.inlineBase64", "source.localPath", "source.remoteURL"},
+			nil,
+		},
+		{
+			"SmallMultiple",
+			[]string{"base", "dataset", "panels"},
+			map[string]string{"dataset": "[[query] [prql] [source]]", "dataset.source": "[[inline] [content]]", "panels": "[[by] [items]]"},
+			[]string{"dataset.query", "dataset.prql", "dataset.source", "panels.by", "panels.items"},
+			[]string{"dataset.source.type"},
+		},
+		{
+			"ChartScatter",
+			[]string{"dataset", "x", "y"},
+			map[string]string{"dataset": "[[query] [prql] [source]]", "dataset.source": "[[inline] [content]]"},
+			nil,
+			// x is a text or an object, and the object needs its measure.
+			[]string{"x.measure", "y.measure"},
+		},
+	} {
+		var out outlineKindOutput
+		callToolJSON(t, cs, "outline_kind", map[string]any{"kind": c.kind}, &out)
+		if !slices.Equal(out.Required, c.required) {
+			t.Errorf("%s: required = %v, want %v", c.kind, out.Required, c.required)
+		}
+		if got := oneOfSets(out); !maps.Equal(got, c.oneOf) {
+			t.Errorf("%s: oneOf = %v, want %v", c.kind, got, c.oneOf)
+		}
+		required := map[string]bool{}
+		for _, f := range out.Fields {
+			required[f.Path] = f.Required
+		}
+		for _, p := range c.optional {
+			if r, ok := required[p]; !ok || r {
+				t.Errorf("%s: %s: required %v, present %v, want an optional field", c.kind, p, r, ok)
+			}
+		}
+		for _, p := range c.mandatory {
+			if !required[p] {
+				t.Errorf("%s: %s must be required", c.kind, p)
+			}
+		}
+	}
+}
+
+func TestScaffoldKindDataSetWritesOneQuery(t *testing.T) {
+	cs := newTestClient(t)
+	var out scaffoldKindOutput
+	callToolJSON(t, cs, "scaffold_kind", map[string]any{"kind": "DataSet"}, &out)
+	if !strings.HasSuffix(out.YAML, "\nspec:\n  query: ") {
+		t.Errorf("DataSet scaffold must write query only:\n%s", out.YAML)
+	}
+	if got := fmt.Sprint(out.Required, out.OneOf); got != "[] [[query] [prql] [source]]" {
+		t.Errorf("required and oneOf = %s", got)
 	}
 }
 

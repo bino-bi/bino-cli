@@ -78,6 +78,11 @@ func TestDatasetDependencyUndeclared(t *testing.T) {
 			want: []string{"actuals_csv"},
 		},
 		{
+			name: "running total macro",
+			spec: map[string]any{"query": "SELECT * FROM bino_cum('actuals_csv', 'ac1', 'year', 'month')"},
+			want: []string{"actuals_csv"},
+		},
+		{
 			name: "declared read",
 			spec: map[string]any{"query": "SELECT * FROM sales_csv", "dependencies": []string{"sales_csv"}},
 		},
@@ -166,6 +171,10 @@ func TestDatasetDependencyUnused(t *testing.T) {
 		{
 			name: "shift macro",
 			spec: map[string]any{"query": "SELECT * FROM bino_shift('actuals_csv', 'ac1', '1 year', 'month')", "dependencies": []string{"actuals_csv"}},
+		},
+		{
+			name: "rolling sum macro",
+			spec: map[string]any{"query": "SELECT * FROM bino_rolling('actuals_csv', 'ac1', '12 months', 'month')", "dependencies": []string{"actuals_csv"}},
 		},
 		{
 			name: "cte named like the source it reads",

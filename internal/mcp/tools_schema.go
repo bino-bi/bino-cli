@@ -23,9 +23,10 @@ type outlineKindInput struct {
 // outlineField is one spec field of a kind, addressed by a dotted path where
 // [] marks array items (attributes[].label).
 type outlineField struct {
-	Path     string   `json:"path"`
-	Type     string   `json:"type"`
-	Required bool     `json:"required"`
+	Path string `json:"path"`
+	Type string `json:"type"`
+	// Required is left out when false, most fields are optional.
+	Required bool     `json:"required,omitempty"`
 	Enum     []string `json:"enum,omitempty"`
 	// EnumOpen: the field also takes a pattern, so Enum lists only keywords.
 	EnumOpen    bool   `json:"enumOpen,omitempty"`
@@ -33,12 +34,20 @@ type outlineField struct {
 	Description string `json:"description,omitempty"`
 }
 
+// outlineChoice says that the object at Path (empty for the spec itself) needs
+// the fields of one of Sets. Those fields are not flagged required.
+type outlineChoice struct {
+	Path string     `json:"path"`
+	Sets [][]string `json:"sets"`
+}
+
 type outlineKindOutput struct {
-	Kind        string         `json:"kind"`
-	Found       bool           `json:"found"`
-	Description string         `json:"description,omitempty"`
-	Required    []string       `json:"required"`
-	Fields      []outlineField `json:"fields"`
+	Kind        string          `json:"kind"`
+	Found       bool            `json:"found"`
+	Description string          `json:"description,omitempty"`
+	Required    []string        `json:"required"`
+	OneOf       []outlineChoice `json:"oneOf,omitempty"`
+	Fields      []outlineField  `json:"fields"`
 	// ChildKinds lists the kinds a layout kind's children slot admits; the
 	// slot's own keys appear in Fields but its per-kind specs are not expanded.
 	ChildKinds []string `json:"childKinds,omitempty"`
@@ -53,7 +62,10 @@ type scaffoldKindOutput struct {
 	Found       bool     `json:"found"`
 	Description string   `json:"description,omitempty"`
 	Required    []string `json:"required"`
-	YAML        string   `json:"yaml,omitempty"`
+	// OneOf: besides Required, the spec needs the fields of one of these sets.
+	// YAML has the first one.
+	OneOf [][]string `json:"oneOf,omitempty"`
+	YAML  string     `json:"yaml,omitempty"`
 }
 
 func (h *handlers) registerSchemaTools(srv *mcpsdk.Server) {
@@ -61,7 +73,7 @@ func (h *handlers) registerSchemaTools(srv *mcpsdk.Server) {
 		Name:        "outline_kind",
 		Title:       "Outline a kind",
 		Annotations: readOnlyTool("Outline a kind"),
-		Description: "Compact outline of a manifest kind's spec: one entry per field with its dotted path ([] marks array items, three levels deep), type, required flag, enum, default and full description. Layout kinds report the allowed child kinds as childKinds instead of expanding the children slot. Start here before writing a manifest; use describe_kind only for a shape the outline leaves ambiguous. Note: required on a nested field is true when any schema alternative requires it.",
+		Description: "Compact outline of a manifest kind's spec: one entry per field with its dotted path ([] marks array items, three levels deep), type, required (only when true), enum, default and full description. Layout kinds report the allowed child kinds as childKinds instead of expanding the children slot. Start here before writing a manifest; use describe_kind only for a shape the outline leaves ambiguous. oneOf lists the choices: the object at path (empty for the spec itself) needs the fields of one of the sets, and they are not flagged required. Note: fields that are needed only for some values of another field, like path for a csv DataSource, are also flagged required or listed in oneOf.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in outlineKindInput) (*mcpsdk.CallToolResult, outlineKindOutput, error) {
 		m, err := h.schemaModel(ctx)
 		if err != nil {
@@ -74,7 +86,7 @@ func (h *handlers) registerSchemaTools(srv *mcpsdk.Server) {
 		Name:        "scaffold_kind",
 		Title:       "Scaffold a kind document",
 		Annotations: readOnlyTool("Scaffold a kind document"),
-		Description: "Starter YAML document for a manifest kind: apiVersion, kind, metadata.name and every required spec field, pre-filled with its default or first enum value. Fill in the placeholders, then validate_draft.",
+		Description: "Starter YAML document for a manifest kind: apiVersion, kind, metadata.name and every required spec field, pre-filled with its default or first enum value. Where the spec needs one of several sets of fields, the YAML has the first set and oneOf lists them all. A DataSource gets the fields of every type: keep only those of its type (csv, excel, parquet: path; inline: inline or content; a database: connection and query; gateway: gateway and query). Fill in the placeholders, then validate_draft.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in scaffoldKindInput) (*mcpsdk.CallToolResult, scaffoldKindOutput, error) {
 		m, err := h.schemaModel(ctx)
 		if err != nil {
@@ -114,6 +126,7 @@ func scaffoldKind(m *walk.Model, kind string) scaffoldKindOutput {
 	if out.Required == nil {
 		out.Required = []string{}
 	}
+	out.OneOf = m.ResolveAt(specPath(nil), map[string]string{"": kind}).OneOf()
 	out.YAML = walk.ScaffoldBody(m, kind, walk.ScaffoldAPIVersion(m), false)
 	return out
 }
@@ -133,6 +146,7 @@ func outlineKind(m *walk.Model, kind string) outlineKindOutput {
 	o.walk(nil, "")
 	slices.SortFunc(o.fields, func(a, b outlineField) int { return strings.Compare(a.Path, b.Path) })
 	out.Fields = append(out.Fields, o.fields...)
+	out.OneOf = o.oneOf
 	out.ChildKinds = o.childKinds
 	return out
 }
@@ -145,6 +159,7 @@ type outliner struct {
 	m          *walk.Model
 	kinds      map[string]string
 	fields     []outlineField
+	oneOf      []outlineChoice
 	childKinds []string
 }
 
@@ -153,7 +168,11 @@ type outliner struct {
 // items until outlineMaxDepth. A children slot - array items that carry a kind
 // enum and a spec - is emitted one level deep and recorded in childKinds.
 func (o *outliner) walk(segs []string, prefix string) {
-	props := o.m.ResolveAt(specPath(segs), o.kinds).Props()
+	node := o.m.ResolveAt(specPath(segs), o.kinds)
+	if sets := node.OneOf(); len(sets) > 0 {
+		o.oneOf = append(o.oneOf, outlineChoice{Path: strings.TrimSuffix(prefix, "."), Sets: sets})
+	}
+	props := node.Props()
 	sortProps(props)
 	depth := len(segs) + 1
 	for _, p := range props {

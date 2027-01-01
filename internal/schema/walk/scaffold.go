@@ -2,25 +2,31 @@ package walk
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// KindDocMarkdown renders a kind's description plus its required spec fields.
+// KindDocMarkdown renders a kind's description plus its required spec fields
+// and the choice between sets of fields, if the spec has one.
 func KindDocMarkdown(m *Model, kind string) string {
 	desc, req := m.KindDoc(kind)
-	if desc == "" && len(req) == 0 {
-		return ""
+	var parts []string
+	if desc != "" {
+		parts = append(parts, desc)
 	}
-	out := desc
 	if len(req) > 0 {
-		if out != "" {
-			out += "\n\n"
-		}
-		out += "Required: `" + strings.Join(req, "`, `") + "`"
+		parts = append(parts, "Required: `"+strings.Join(req, "`, `")+"`")
 	}
-	return out
+	if sets := m.ResolveAt([]string{"spec"}, map[string]string{"": kind}).OneOf(); len(sets) > 0 {
+		choices := make([]string, len(sets))
+		for i, set := range sets {
+			choices[i] = "`" + strings.Join(set, "`, `") + "`"
+		}
+		parts = append(parts, "One of: "+strings.Join(choices, " | "))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // ScaffoldAPIVersion reads the schema's apiVersion const/enum, with the
@@ -34,9 +40,9 @@ func ScaffoldAPIVersion(m *Model) string {
 }
 
 // ScaffoldBody renders a kind's full-document template. Tabstops cover
-// metadata.name and every required spec field; defaults are pre-filled and
-// enums become snippet choices. With snippets false a plain-text body is
-// rendered instead.
+// metadata.name, every required spec field and the first set of fields where
+// the spec has a choice; defaults are pre-filled and enums become snippet
+// choices. With snippets false a plain-text body is rendered instead.
 func ScaffoldBody(m *Model, kind, apiVersion string, snippets bool) string {
 	var b strings.Builder
 	b.WriteString("apiVersion: " + apiVersion + "\n")
@@ -48,9 +54,14 @@ func ScaffoldBody(m *Model, kind, apiVersion string, snippets bool) string {
 		b.WriteString("  name: name\n")
 	}
 	b.WriteString("spec:")
+	node := m.ResolveAt([]string{"spec"}, map[string]string{"": kind})
+	var chosen []string
+	if sets := node.OneOf(); len(sets) > 0 {
+		chosen = sets[0]
+	}
 	var required []PropInfo
-	for _, p := range m.ResolveAt([]string{"spec"}, map[string]string{"": kind}).Props() {
-		if p.Required {
+	for _, p := range node.Props() {
+		if p.Required || slices.Contains(chosen, p.Name) {
 			required = append(required, p)
 		}
 	}

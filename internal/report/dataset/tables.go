@@ -24,9 +24,9 @@ import (
 // it returns no names at all for a query with a JOIN ... USING clause.
 //
 // A qualified name counts only in the default catalog and schema, where the
-// DataSource views live. bino_shift and query_table calls with a literal first
-// argument count as reads of that table. Names are sorted and case-insensitively
-// unique.
+// DataSource views live. Calls of query_table and of Bino's table macros
+// (bino_shift, bino_cum, bino_rolling) with a literal table name count as reads
+// of that table. Names are sorted and case-insensitively unique.
 func ReadTables(ctx context.Context, conn *sql.Conn, doc config.Document) ([]string, bool) {
 	spec, err := parseDataSetSpec(doc.Raw)
 	if err != nil || spec.Source != "" || !spec.Prql.IsEmpty() {
@@ -107,17 +107,22 @@ func (r *tableRefs) addBaseTable(n map[string]any) {
 func (r *tableRefs) addTableFunction(n map[string]any) {
 	fn, _ := n["function"].(map[string]any)
 	name, _ := fn["function_name"].(string)
-	if !strings.EqualFold(name, duckdb.ShiftMacroName) && !strings.EqualFold(name, "query_table") {
+	switch strings.ToLower(name) {
+	case duckdb.ShiftMacroName, duckdb.CumMacroName, duckdb.RollingMacroName, "query_table":
+	default:
 		return
 	}
+	// The table is the first argument, or the one with the name src in any place.
 	args, _ := fn["arguments"].([]any)
-	if len(args) == 0 {
+	i := slices.IndexFunc(args, func(a any) bool {
+		arg, _ := a.(map[string]any)
+		name, _ := arg["name"].(string)
+		return name == "" || strings.EqualFold(name, "src")
+	})
+	if i < 0 {
 		return
 	}
-	arg, _ := args[0].(map[string]any)
-	if name, _ := arg["name"].(string); name != "" {
-		return
-	}
+	arg, _ := args[i].(map[string]any)
 	expr, _ := arg["expression"].(map[string]any)
 	literal, _ := expr["literal"].(map[string]any)
 	if table, ok := literal["text"].(string); ok && expr["type"] == "VALUE_CONSTANT" && literal["kind"] == "STRING" {

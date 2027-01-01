@@ -26,10 +26,15 @@ The schema is the source of truth and it evolves.
 - `list_kinds` → every available kind and its capability category (`data` / `layout` / `embeddable`
   / `artefact` / `config`). Plugins can add kinds, so always check.
 - `outline_kind(kind)` → the **first read for any kind**: one entry per spec field with its path,
-  type, required flag, enum, default and description. For a layout kind it lists the allowed child
-  kinds as `childKinds` instead of expanding them.
+  type, required flag, enum, default and description. `oneOf` lists the choices: write the fields of
+  one of its sets, not of all. But fields that only some values of `type` need are also flagged:
+  a `csv`, `excel` or `parquet` DataSource needs only `path`, `inline` needs `inline` or `content`, a
+  database `connection` and `query`, `gateway` needs `gateway` and `query`. For a layout kind it lists the
+  allowed child kinds as `childKinds` instead of expanding them.
 - `scaffold_kind(kind)` → **starts every new document**: the minimal YAML with `apiVersion`, `kind`,
-  `metadata.name` and every required spec field pre-filled. Fill the placeholders; do not ship it as is.
+  `metadata.name` and every required spec field pre-filled, plus the first set of a `oneOf`.
+  A DataSource gets the fields of every `type`: delete the ones that its `type` does not need.
+  Fill the placeholders; do not ship it as is.
 - `describe_kind(kind)` (or the `bino://schema/{kind}` resource) → the full spec JSON Schema with
   `$defs`. Large. Use it **only** when the outline leaves a shape ambiguous.
 - `describe_project()` / `bino://documents` → every document already in the project.

@@ -182,6 +182,8 @@ func (s *sources) csvFinding(doc config.Document, option, msg string) lint.Findi
 	if sp, ok := s.json(d)["spec"].(map[string]any); ok && option != "" {
 		if _, has := sp[option]; has {
 			path = "spec." + option
+		} else if _, has := sp["locale"]; has && (option == "delimiter" || option == "dateFormat") {
+			path = "spec.locale" // the value is from there
 		}
 	}
 	return s.finding(d, lint.RuleCSVFormat, "warning", path, fmt.Sprintf("DataSource %q: %s", doc.Name, msg))

@@ -34,6 +34,9 @@ inline in your prompt.
 3. **Map** raw columns → scenario slots (`ac/pp/fc/pl`) + the variances the brief's primary message
    needs (`d_`/`dr_`, the brief's favorable direction). A `pp` slot without a source column is
    declared with `derive:` when the source has rows for the prior period (see `bino-data-modeling`).
+   A year to date is `bino_cum`, a rolling sum is `bino_rolling`, German numbers and month names as text
+   are `bino_num` and `bino_month`. Do not write a running or rolling sum with a window function by hand.
+   A German CSV file gets `locale: de`.
 4. **Author** the data manifests: `get_columns` to confirm names → draft typed `DataSet` SQL →
    `validate_draft` → write (`scaffold_source` for the source + starter dataset; `create_manifest` /
    `write_manifest` / `edit_manifest` thereafter). If `confirmed_writes` is set, return your proposed

@@ -46,6 +46,15 @@ func TestBuildDataSourceDocumentWizardFields(t *testing.T) {
 		}
 	})
 
+	t.Run("CSV with a locale keeps a comma as delimiter", func(t *testing.T) {
+		got := validateDoc(t, buildDataSourceDocument(DataSourceManifestData{
+			Name: "c", Type: DataSourceTypeCSV, Path: "data/c.csv", CSVLocale: "de", CSVDelimiter: ",",
+		}))
+		if !strings.Contains(got, "locale: de") || !strings.Contains(got, `delimiter: ','`) {
+			t.Errorf("expected locale and delimiter:\n%s", got)
+		}
+	})
+
 	t.Run("CSV without a header keeps names and types", func(t *testing.T) {
 		header := false
 		data := DataSourceManifestData{

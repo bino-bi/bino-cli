@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 const diffDataSetYAML = `apiVersion: bino.bi/v1alpha1
@@ -186,5 +188,54 @@ func TestExecute_TruncatedCacheFileIsMiss(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".tmp-") {
 			t.Fatalf("temp file left behind: %s", e.Name())
 		}
+	}
+}
+
+// A query that calls a Bino macro must run again when the macro changes. Every
+// other key stays, also when only another macro changes.
+func TestComputeDigestWithDeps_MacroRevision(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "cum.sql", "SELECT * FROM bino_cum('t', 'ac1', 'year', 'month')")
+	writeTestFile(t, dir, "rolling.prql", `from s"SELECT * FROM bino_rolling('t', 'ac1', '1 year', 'month')"`)
+	writeTestFile(t, dir, "plain.sql", "SELECT 1 AS ac1")
+
+	derive := map[string]any{"pp1": map[string]any{"from": "ac1", "shift": "1 year", "grain": "month"}}
+	tests := []struct {
+		name  string
+		spec  map[string]any
+		calls []string
+	}{
+		{"shift", map[string]any{"query": "SELECT * FROM bino_shift('t', 'ac1', '1 year', 'month')"}, []string{duckdb.ShiftMacroName}},
+		{"cum in capitals", map[string]any{"query": "SELECT * FROM BINO_CUM ('t', 'ac1', 'year', 'month')"}, []string{duckdb.CumMacroName}},
+		{"cum in a file", map[string]any{"query": map[string]any{"$file": "cum.sql"}}, []string{duckdb.CumMacroName}},
+		{"rolling in a prql file", map[string]any{"prql": map[string]any{"$file": "rolling.prql"}}, []string{duckdb.RollingMacroName}},
+		{"two macros", map[string]any{"query": "SELECT bino_num(a) AS ac1, bino_month(b) AS m FROM t"}, []string{duckdb.NumMacroName, duckdb.MonthMacroName}},
+		{"derive", map[string]any{"query": "SELECT 1 AS ac1", "derive": derive}, []string{duckdb.ShiftMacroName}},
+		{"derive over cum", map[string]any{"query": map[string]any{"$file": "cum.sql"}, "derive": derive}, []string{duckdb.ShiftMacroName, duckdb.CumMacroName}},
+		{"plain", map[string]any{"query": "SELECT 1 AS ac1"}, nil},
+		{"plain file", map[string]any{"query": map[string]any{"$file": "plain.sql"}}, nil},
+		{"source", map[string]any{"source": "t"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{"spec": tt.spec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := config.Document{Kind: "DataSet", Name: "ds", File: filepath.Join(dir, "ds.yaml"), Raw: raw}
+			spec, err := parseDataSetSpec(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, _ := computeDigestWithDeps(doc, spec, nil)
+			for name := range duckdb.MacroRevisions {
+				macroRevisions[name]++
+				after, _ := computeDigestWithDeps(doc, spec, nil)
+				macroRevisions[name]--
+				if changed, want := after != before, slices.Contains(tt.calls, name); changed != want {
+					t.Errorf("new revision of %s: key changed = %v, want %v", name, changed, want)
+				}
+			}
+		})
 	}
 }

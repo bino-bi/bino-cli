@@ -735,7 +735,8 @@ func buildDataSourceDocument(data DataSourceManifestData) *schema.Document {
 
 	case DataSourceTypeCSV:
 		spec.Path = data.Path
-		if data.CSVDelimiter != "" && data.CSVDelimiter != "," {
+		spec.Locale = data.CSVLocale
+		if data.CSVDelimiter != "" && (data.CSVDelimiter != "," || data.CSVLocale != "") {
 			spec.Delimiter = data.CSVDelimiter
 		}
 		// Names and types together need the header setting, also when it is true.

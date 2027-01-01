@@ -1,0 +1,517 @@
+---
+title: "Recipe: Common calculations"
+description: Year to date, rolling 12 months, own order, pivots, closing balances, currency rates, ratios, shares and a calendar without gaps, each as a DataSet that you can copy.
+sidebar:
+  order: 7
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+Most reports need one of these calculations. Each example is a complete DataSet with a few rows of data and its result, so you can copy it and put in your own columns. A `category` needs a `categoryIndex` for its order. The result tables leave it out, and [Your own order](#your-own-order) explains it.
+
+For a comparison with an earlier period, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills `pp1` to `pp4` with the value of the last month or the last year, see [Previous period from actuals](/recipes/previous-period-from-actuals/). It does not do the calculations on this page, but it can add the comparison to some of them:
+
+| Calculation                                             | In the query        | What `derive` adds without SQL     |
+| :------------------------------------------------------ | :------------------ | :--------------------------------- |
+| [Year to date](#year-to-date)                           | `bino_cum`          | the year to date of last year      |
+| [Rolling 12 months](#rolling-12-months)                 | `bino_rolling`      | the same window one year earlier   |
+| [Your own order](#your-own-order)                       | `list_position`     | -                                  |
+| [Rows to scenario columns](#rows-to-scenario-columns)   | `FILTER`            | a previous period that is missing  |
+| [Months as columns](#months-as-columns)                 | `UNPIVOT`           | a previous period of the new rows  |
+| [Closing balance](#closing-balance)                     | `arg_max`           | the closing balance before         |
+| [Currency rate by date](#currency-rate-by-date)         | `ASOF JOIN`         | -                                  |
+| [Ratio](#ratio)                                         | `nullif`            | the ratio of an earlier period     |
+| [Share of total](#share-of-total)                       | `sum(...) OVER ()`  | the share of an earlier period     |
+| [Calendar without gaps](#calendar-without-gaps)         | `generate_series`   | -                                  |
+
+## Year to date
+
+`derive` has no running total. `bino_cum` in the query makes it, and `derive` then adds the year to date of last year as `pp1`.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales
+spec:
+  type: inline
+  inline:
+    content:
+      - { region: North, date: 2025-01-31, revenue: 100 }
+      - { region: North, date: 2025-02-28, revenue: 110 }
+      - { region: North, date: 2026-01-31, revenue: 120 }
+      - { region: North, date: 2026-02-28, revenue: 130 }
+      - { region: South, date: 2025-01-31, revenue: 50 }
+      - { region: South, date: 2025-02-28, revenue: 60 }
+      - { region: South, date: 2026-01-31, revenue: 30 } # no row for February
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_ytd
+spec:
+  query: |
+    WITH monthly AS (
+      SELECT
+        region AS category,
+        list_position(['North', 'South'], region) AS categoryIndex,
+        date,
+        sum(revenue) AS ac1
+      FROM sales
+      GROUP BY ALL
+    )
+    SELECT * EXCLUDE (cum) REPLACE (cum AS ac1)
+    FROM bino_cum('monthly', 'ac1', 'year', 'month')
+  dependencies:
+    - sales
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+```
+
+Result:
+
+| category | date         | ac1 | pp1 |
+| :------- | :----------- | --: | --: |
+| North    | `2025-01-31` | 100 |     |
+| North    | `2025-02-28` | 210 |     |
+| North    | `2026-01-31` | 120 | 100 |
+| North    | `2026-02-28` | 250 | 210 |
+| South    | `2025-01-31` |  50 |     |
+| South    | `2025-02-28` | 110 |     |
+| South    | `2026-01-31` |  30 |  50 |
+| South    | `2026-02-28` |  30 | 110 |
+
+South has no row for February 2026. `bino_cum` adds one, because its year to date is still 30. With `sum(...) OVER (... ORDER BY date)`, this row is missing, and the total of all regions is 30 too low.
+
+<Aside type="caution">
+  A year-to-date value already has the months before it. Never add it up over
+  months. A Table adds all rows of a category, so give it one month, for example
+  `filter: "date = '2026-02-28'"`. In a ChartTime, use `dateInterval: month`, and
+  not `quarter` or `year`, which add up the months.
+</Aside>
+
+`reset` is the third argument: `'quarter'` gives quarter to date, and `'none'` never starts again. Columns other than `date` and the scenario slots say which rows belong together, so select only the columns that you need. See [`bino_cum`](/reference/dataset/#bino_cumsrc-source-reset-grain---running-total).
+
+## Rolling 12 months
+
+`derive` has no rolling sum. `bino_rolling` in the query makes it, and a `derive` like the one above can add the same window one year earlier.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: orders
+spec:
+  type: inline
+  inline:
+    content:
+      - { product: Bikes, date: 2025-01-31, amount: 10 }
+      - { product: Bikes, date: 2025-02-28, amount: 20 }
+      - { product: Bikes, date: 2025-03-31, amount: 30 }
+      - { product: Bikes, date: 2025-04-30, amount: 40 }
+      - { product: Bikes, date: 2025-05-31, amount: 50 }
+      - { product: Bikes, date: 2025-06-30, amount: 60 }
+      - { product: Bikes, date: 2025-07-31, amount: 70 }
+      - { product: Bikes, date: 2025-08-31, amount: 80 }
+      - { product: Bikes, date: 2025-09-30, amount: 90 }
+      - { product: Bikes, date: 2025-10-31, amount: 100 }
+      - { product: Bikes, date: 2025-11-30, amount: 110 }
+      - { product: Bikes, date: 2025-12-31, amount: 120 }
+      - { product: Bikes, date: 2026-01-31, amount: 15 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: orders_rolling
+spec:
+  query: |
+    WITH monthly AS (
+      SELECT
+        product AS category,
+        1 AS categoryIndex,
+        date,
+        sum(amount) AS ac1
+      FROM orders
+      GROUP BY ALL
+    )
+    SELECT * EXCLUDE (rolled) REPLACE (rolled AS ac1)
+    FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
+  dependencies:
+    - orders
+```
+
+Result:
+
+| category | date         | ac1 |
+| :------- | :----------- | --: |
+| Bikes    | `2025-01-31` |     |
+| ...      |              |     |
+| Bikes    | `2025-11-30` |     |
+| Bikes    | `2025-12-31` | 780 |
+| Bikes    | `2026-01-31` | 785 |
+
+The first 11 months stay empty because there are no 12 months to add up. Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that counts 12 rows, and a product without a row in one month then gets 13 months. As with the year to date, do not add up these values over months.
+
+## Your own order
+
+This needs SQL, `derive` does not help here. `list_position` gives the place of a value in a list. Use it for the index column next to `category`, `rowGroup` or `subCategory`. The example reads the `sales` of [Year to date](#year-to-date).
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_by_region
+spec:
+  query: |
+    SELECT
+      region AS category,
+      coalesce(list_position(['South', 'North'], region), 99) AS categoryIndex,
+      sum(revenue) AS ac1
+    FROM sales
+    WHERE date = '2026-01-31'
+    GROUP BY ALL
+  dependencies:
+    - sales
+```
+
+Result:
+
+| category | `categoryIndex` | ac1 |
+| :------- | --------------: | --: |
+| South    |               1 |  30 |
+| North    |               2 | 120 |
+
+A region that is not in the list gets no position. `coalesce(..., 99)` puts it at the end.
+
+## Rows to scenario columns
+
+This needs SQL. `derive` can add a previous period to the result when the DataSet has a `date`. Many exports have one row per scenario. `FILTER` puts each of them in its own column.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: ledger
+spec:
+  type: inline
+  inline:
+    content:
+      - { account: Revenue, scenario: Actual, amount: 500 }
+      - { account: Revenue, scenario: Budget, amount: 450 }
+      - { account: Rent, scenario: Actual, amount: 80 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: ledger_scenarios
+spec:
+  query: |
+    SELECT
+      account AS category,
+      list_position(['Revenue', 'Rent'], account) AS categoryIndex,
+      sum(amount) FILTER (WHERE scenario = 'Actual') AS ac1,
+      sum(amount) FILTER (WHERE scenario = 'Budget') AS pl1
+    FROM ledger
+    GROUP BY ALL
+  dependencies:
+    - ledger
+```
+
+Result:
+
+| category | ac1 | pl1 |
+| :------- | --: | --: |
+| Revenue  | 500 | 450 |
+| Rent     |  80 |     |
+
+Rent has no budget, so `pl1` is empty and there is no variance. `CASE WHEN ... ELSE 0 END` would make a budget of 0 out of it.
+
+## Months as columns
+
+This needs SQL. `derive` can add a previous period to the rows that come out. A planning sheet often has one column per month, with German month names and numbers. `UNPIVOT` makes one row per month, `bino_month` reads the name, and `bino_num` the number.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: budget_sheet
+spec:
+  type: inline
+  inline:
+    content:
+      - { region: North, Jan: "1.200,50", Feb: "1.150,00", Mrz: "1.300,00" }
+      - { region: South, Jan: "800,00", Feb: "75,00-", Mrz: "offen" }
+      - { region: West, Jan: "90,00", Feb: null, Mrz: "95,50" }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: budget_monthly
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South', 'West'], region) AS categoryIndex,
+      last_day(make_date(2026, bino_month(month), 1)) AS date,
+      bino_num(amount) AS pl1
+    FROM budget_sheet
+    UNPIVOT INCLUDE NULLS (
+      amount FOR month IN (COLUMNS(* EXCLUDE (region)))
+    )
+  dependencies:
+    - budget_sheet
+```
+
+Result:
+
+| category | date         |    pl1 |
+| :------- | :----------- | -----: |
+| North    | `2026-01-31` | 1200.5 |
+| North    | `2026-02-28` |   1150 |
+| North    | `2026-03-31` |   1300 |
+| South    | `2026-01-31` |    800 |
+| South    | `2026-02-28` |    -75 |
+| South    | `2026-03-31` |        |
+| West     | `2026-01-31` |     90 |
+| West     | `2026-02-28` |        |
+| West     | `2026-03-31` |   95.5 |
+
+"offen" is not a number, so the value is empty. `INCLUDE NULLS` keeps the row for the empty cell of West. Without it, West has no row for February, and a Table that shows only February then has no West. The short form `UNPIVOT budget_sheet ON ...` always leaves out empty cells.
+
+When the sheet is a CSV file, read the months as text with `columns: { Jan: VARCHAR, Feb: VARCHAR, Mrz: VARCHAR }` on the DataSource. Without these types, each column gets its own: a month with only `1.200` and `1.150` is read as 1.2 and 1.15, without a message, and `UNPIVOT` refuses to mix numbers and text. [`locale: de`](/reference/datasource/#german-files) reads `1.200` as 1200, but only in a column where every cell is a plain number. One `75,00-` or `offen` keeps the whole column as text, or is an error in a long file.
+
+## Closing balance
+
+This needs SQL. `derive` can add the balance of the month before with `shift: 1 month`. A stock, a headcount, or a bank balance is not added up over the days: the value of a month is the one of its last day. `arg_max(stock, day)` takes the `stock` of the row with the latest `day`.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: stock_daily
+spec:
+  type: inline
+  inline:
+    content:
+      - { warehouse: Hamburg, day: 2026-01-10, stock: 40 }
+      - { warehouse: Hamburg, day: 2026-01-30, stock: 55 }
+      - { warehouse: Hamburg, day: 2026-02-12, stock: 48 }
+      - { warehouse: Munich, day: 2026-01-20, stock: 12 }
+      - { warehouse: Munich, day: 2026-02-27, stock: 0 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: stock_closing
+spec:
+  query: |
+    SELECT
+      warehouse AS category,
+      list_position(['Hamburg', 'Munich'], warehouse) AS categoryIndex,
+      last_day(day) AS date,
+      arg_max(stock, day) AS ac1
+    FROM stock_daily
+    GROUP BY ALL
+  dependencies:
+    - stock_daily
+```
+
+Result:
+
+| category | date         | ac1 |
+| :------- | :----------- | --: |
+| Hamburg  | `2026-01-31` |  55 |
+| Hamburg  | `2026-02-28` |  48 |
+| Munich   | `2026-01-31` |  12 |
+| Munich   | `2026-02-28` |   0 |
+
+Rows with an empty `stock` do not count, so a month closes with its last known value. You can add up balances over warehouses, but not over months. For the total columns of a ChartTime, set [`aggregation: last`](/reference/chart-time/#totals).
+
+## Currency rate by date
+
+This needs SQL, `derive` does not help here. A rate list has one row per change, not one per day. `ASOF JOIN` finds the last rate that is valid on the date of the invoice.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: invoices
+spec:
+  type: inline
+  inline:
+    content:
+      - { customer: Miller, date: 2026-01-15, currency: USD, amount: 200 }
+      - { customer: Smith, date: 2026-02-10, currency: USD, amount: 200 }
+      - { customer: Weber, date: 2026-02-11, currency: EUR, amount: 70 }
+      - { customer: Jones, date: 2026-02-12, currency: GBP, amount: 100 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: rates
+spec:
+  type: inline
+  inline:
+    content:
+      - { currency: USD, valid_from: 2026-01-01, rate: 0.95 } # EUR for 1 USD
+      - { currency: USD, valid_from: 2026-02-01, rate: 0.9 }
+      - { currency: EUR, valid_from: 2026-01-01, rate: 1 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: invoices_eur
+spec:
+  query: |
+    SELECT
+      i.customer AS category,
+      row_number() OVER (ORDER BY i.date) AS categoryIndex,
+      i.date AS date,
+      i.amount * r.rate AS ac1
+    FROM invoices i
+    ASOF LEFT JOIN rates r
+      ON i.currency = r.currency AND i.date >= r.valid_from
+  dependencies:
+    - invoices
+    - rates
+```
+
+Result:
+
+| category | date         | ac1 |
+| :------- | :----------- | --: |
+| Miller   | `2026-01-15` | 190 |
+| Smith    | `2026-02-10` | 180 |
+| Weber    | `2026-02-11` |  70 |
+| Jones    | `2026-02-12` |     |
+
+There is no rate for GBP, so Jones is empty. Without `LEFT`, the row is missing in the result, and nobody sees it. `sum` skips empty values, so look for invoices without a rate before you add them up.
+
+## Ratio
+
+This needs SQL. `derive` can add the ratio of an earlier period when the DataSet has a `date`. Divide the sums and write `nullif(..., 0)` around the divisor: a ratio to 0 is then empty.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: projects
+spec:
+  type: inline
+  inline:
+    content:
+      - { project: Alpha, revenue: 200, profit: 20 }
+      - { project: Alpha, revenue: 600, profit: 180 }
+      - { project: Beta, revenue: 0, profit: -15 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: project_margin
+spec:
+  query: |
+    SELECT
+      project AS category,
+      list_position(['Alpha', 'Beta'], project) AS categoryIndex,
+      100 * sum(profit) / nullif(sum(revenue), 0) AS ac1
+    FROM projects
+    GROUP BY ALL
+  dependencies:
+    - projects
+```
+
+Result:
+
+| category | ac1 |
+| :------- | --: |
+| Alpha    |  25 |
+| Beta     |     |
+
+The average of the two margins of Alpha (10% and 30%) would be 20%, which is wrong. For the same reason, a sum of ratios is wrong: use `type: list` in a Table, which has no total row, or let the Table compute the ratio of two sum rows with [`ratios`](/reference/table/#ratio-rows).
+
+## Share of total
+
+This needs SQL. `derive` can add the share of an earlier period when the DataSet has a `date`. `sum(...) OVER ()` adds up all rows of the result, here the sums of the regions. The example reads the `sales` of [Year to date](#year-to-date).
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_share
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South'], region) AS categoryIndex,
+      100 * sum(revenue) / nullif(sum(sum(revenue)) OVER (), 0) AS ac1
+    FROM sales
+    WHERE date = '2026-01-31'
+    GROUP BY ALL
+  dependencies:
+    - sales
+```
+
+Result:
+
+| category | ac1 |
+| :------- | --: |
+| North    |  80 |
+| South    |  20 |
+
+For a share per month, add `date` to the `SELECT` and write `OVER (PARTITION BY date)` and `GROUP BY region, date`. The total comes from the query, so a `filter` on the component does not change it: with South filtered out, North still shows 80.
+
+## Calendar without gaps
+
+`derive`, `bino_cum` and `bino_rolling` add a row for a region that has none in a month, but only when another row of the data has this month. When a month is missing in all rows, build the calendar with `generate_series` and join the data to it.
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: tickets
+spec:
+  type: inline
+  inline:
+    content:
+      - { team: Support, date: 2026-01-31, hours: 12 }
+      - { team: Support, date: 2026-03-31, hours: 9 }
+      - { team: Sales, date: 2026-01-31, hours: 4 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: tickets_monthly
+spec:
+  query: |
+    WITH months AS (
+      SELECT last_day(unnest(generate_series(
+        date_trunc('month', min(date)), max(date), INTERVAL 1 MONTH
+      ))::DATE) AS date
+      FROM tickets
+    ), teams AS (
+      SELECT DISTINCT team FROM tickets
+    )
+    SELECT
+      team AS category,
+      list_position(['Support', 'Sales'], team) AS categoryIndex,
+      date,
+      sum(hours) AS ac1
+    FROM teams CROSS JOIN months
+    LEFT JOIN tickets USING (team, date)
+    GROUP BY ALL
+  dependencies:
+    - tickets
+```
+
+Result:
+
+| category | date         | ac1 |
+| :------- | :----------- | --: |
+| Support  | `2026-01-31` |  12 |
+| Support  | `2026-02-28` |     |
+| Support  | `2026-03-31` |   9 |
+| Sales    | `2026-01-31` |   4 |
+| Sales    | `2026-02-28` |     |
+| Sales    | `2026-03-31` |     |
+
+The join compares whole dates, so the data must have month ends, too. Otherwise, write `last_day(date)` in a first step. The new months are empty and not 0. Write `coalesce(sum(hours), 0)` only when no row really means zero. You can use the result as a CTE for `bino_cum` or `bino_rolling`.

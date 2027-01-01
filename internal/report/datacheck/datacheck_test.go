@@ -211,6 +211,45 @@ spec:
 	}
 }
 
+// A problem with a value of the locale points at the locale, and the field that
+// is set by hand counts.
+func TestCSVFormatLocale(t *testing.T) {
+	src := `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: raw
+spec:
+  type: csv
+  path: raw.csv
+  locale: de
+`
+	tests := []struct {
+		name, src, csv, want, line string
+	}{
+		{"fits", src, "id;ac1;date\n1;1.234,56;31.12.2025\n", "", ""},
+		{"other delimiter", src, "id,date\n1,31.12.2025\n2,01.12.2025\n", "delimited by", "locale:"},
+		{"other dates", src, "id;date\n1;2025-12-31\n", "does not parse", "locale:"},
+		{"own delimiter", src + "  delimiter: \"|\"\n", "id;date\n1;31.12.2025\n2;01.12.2025\n", "delimited by", "delimiter:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := byRule(run(t, loadProject(t, map[string]string{"raw.yaml": tt.src, "raw.csv": tt.csv})).Findings, lint.RuleCSVFormat)
+			if tt.want == "" {
+				if len(got) != 0 {
+					t.Errorf("findings = %+v", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Message, tt.want) {
+				t.Fatalf("findings = %+v, want %q", got, tt.want)
+			}
+			if want := lineOf(t, tt.src, tt.line); got[0].Line != want {
+				t.Errorf("line %d, want %d", got[0].Line, want)
+			}
+		})
+	}
+}
+
 func TestRunStopsAtDeadline(t *testing.T) {
 	docs := loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": salesSet})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)

@@ -119,6 +119,22 @@ func TestRunLSPScaffoldCreatesValidManifests(t *testing.T) {
 	}
 }
 
+func TestRunLSPScaffoldCSVLocale(t *testing.T) {
+	dir, csv := newWizardProject(t)
+	var buf bytes.Buffer
+	if err := runLSPScaffold(context.Background(), dir, []byte(fmt.Sprintf(`{"dataSource": {"name":"src","type":"csv","path":%q,"locale":"de"}}`, csv)), &buf); err != nil {
+		t.Fatalf("scaffold: %v", err)
+	}
+	var res lspScaffoldResult
+	if err := json.Unmarshal(buf.Bytes(), &res); err != nil || !res.OK || len(res.Files) != 1 {
+		t.Fatalf("scaffold failed: %s, error = %v", buf.String(), err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, res.Files[0].Path))
+	if err != nil || !bytes.Contains(got, []byte("locale: de")) {
+		t.Errorf("locale is missing, error = %v:\n%s", err, got)
+	}
+}
+
 func TestRunLSPScaffoldHeaderlessCSV(t *testing.T) {
 	dir, csv := newWizardProject(t)
 	payload := fmt.Sprintf(`{

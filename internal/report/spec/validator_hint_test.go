@@ -108,6 +108,21 @@ func TestHintDataSourceOptions(t *testing.T) {
 	}
 }
 
+func TestInlineDataSourceKeepsLocale(t *testing.T) {
+	const in = `{"type":"csv","path":"a.csv","locale":"de","decimalSeparator":"."}`
+	var ds InlineDataSource
+	if err := json.Unmarshal([]byte(in), &ds); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != in {
+		t.Errorf("spec = %s, want %s", out, in)
+	}
+}
+
 func TestInlineDataSourceKeepsRange(t *testing.T) {
 	const in = `{"type":"excel","path":"a.xlsx","sheet":"S","range":"A4:D7"}`
 	var ds InlineDataSource
