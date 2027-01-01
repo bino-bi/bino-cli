@@ -138,6 +138,57 @@ func TestBuildScreenshot_UndefinedDataset(t *testing.T) {
 	}
 }
 
+// A ScreenshotArtefact gives a page parameter no value, so a name with one is a
+// warning. The component can be next to the captured one.
+func TestBuildScreenshot_ParameterWithoutValue(t *testing.T) {
+	param := func(kind, name, spec string) config.Document {
+		d := usesDoc(kind, name, spec)
+		d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+		return d
+	}
+	value := "sales"
+	page := func(next string) config.Document {
+		d := param("LayoutPage", "p", `{"children": [{"kind": "Table", "metadata": {"name": "shot"}, "spec": {"dataset": "sales"}}, `+next+`]}`)
+		d.Params[0].Default = &value
+		return d
+	}
+	for _, tt := range []struct {
+		name, next string
+		fails      bool
+		want       string
+	}{
+		{"page parameter", `{"kind": "Table", "spec": {"dataset": "${DS}"}}`, false, `DataSet "${DS}" has no value for the parameter "DS"; a ScreenshotArtefact sets no page parameter`},
+		{"part of a name", `{"kind": "Table", "spec": {"dataset": "sales_${DS}"}}`, false, `DataSet "sales_${DS}" has no value`},
+		{"total", `{"kind": "ChartStructure", "spec": {"dataset": "sales", "sumDataset": "sum_${DS}"}}`, false, `DataSet "sum_${DS}" has no value`},
+		{"parameter of a component", `{"kind": "Table", "ref": "t"}`, false, `DataSet "${DS}" has no value`},
+		{"part of a name in a component", `{"kind": "Table", "ref": "u"}`, false, `DataSet "sales_" is not defined`},
+		{"page parameter for a component", `{"kind": "Table", "ref": "u", "params": {"DS": "${DS}"}}`, false, `DataSet "sales_" is not defined`},
+		{"typo", `{"kind": "Table", "spec": {"dataset": "typo"}}`, true, `DataSet "typo" is not defined`},
+		{"typo in a value", `{"kind": "Table", "ref": "t", "params": {"DS": "typo"}}`, true, `DataSet "typo" is not defined`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			docs := []config.Document{
+				usesDoc("DataSet", "sales", `{"query": "SELECT 1 AS ac1"}`),
+				param("Table", "t", `{"dataset": "${DS}"}`), param("Table", "u", `{"dataset": "sales_${DS}"}`), page(tt.next),
+			}
+			shot := config.ScreenshotArtefact{Document: usesDoc("ScreenshotArtefact", "s", `{}`)}
+			shot.Spec.Refs = []config.ScreenshotRef{{Kind: "Table", Name: "shot"}}
+			var got []lint.Finding
+			b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner(), OnFinding: func(f lint.Finding) { got = append(got, f) }}}
+			_, err := b.RenderScreenshotHTML(context.Background(), docs, shot)
+			if tt.fails {
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("error = %v, want %q", err, tt.want)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[0].Severity != "warning" || !strings.Contains(got[0].Message, tt.want) {
+				t.Errorf("findings = %+v, error = %v, want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // TestBuild_BrokenSource has a csv DataSource whose file is missing.
 func TestBuild_BrokenSource(t *testing.T) {
 	table := func(name string) string {

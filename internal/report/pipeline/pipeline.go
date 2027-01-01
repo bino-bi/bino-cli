@@ -519,6 +519,9 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 		if drawn.allDocs == nil {
 			drawn.allDocs = docs
 		}
+		if c := opts.ConstraintContext; c != nil && c.ArtefactKind == "screenshot" {
+			drawn.given = render.FindUses(ctx, withMarkedParams(docs), datasetResults, opts.Format, c, opts.AllDocs).Read
+		}
 		if err := opts.DataChecks.checkBound(opts.Workdir, drawn, opts.ContinueOnQueryError); err != nil {
 			return RenderResult{Diagnostics: renderDiags}, err
 		}

@@ -51,7 +51,10 @@ type drawnData struct {
 	// leave out. drawn are the documents with the drawn components.
 	docs, allDocs, drawn []config.Document
 	// bound has the dataset names that the components read, as they write them.
-	bound   map[string]bool
+	bound map[string]bool
+	// given has, for a ScreenshotArtefact, the names of bound that do not need a
+	// parameter without a value. Another wrong name is a warning there.
+	given   map[string]bool
 	results []dataset.Result
 	sources []datasource.Result
 	diags   []datasource.Diagnostic
@@ -160,6 +163,28 @@ func rowColumns(data []byte, uniform bool) []string {
 	return slices.Collect(maps.Keys(keys))
 }
 
+// withMarkedParams returns docs with the value "?" for every parameter that a
+// ScreenshotArtefact leaves without one: those of a page, also with a default,
+// and those of a component without a default.
+func withMarkedParams(docs []config.Document) []config.Document {
+	mark := "?"
+	out := slices.Clone(docs)
+	for i, doc := range out {
+		marks := map[string]string{}
+		out[i].Params = slices.Clone(doc.Params)
+		for j, p := range doc.Params {
+			marks[p.Name] = mark
+			if _, inEnv := config.EnvLookup()(p.Name); p.Default == nil && !inEnv {
+				out[i].Params[j].Default = &mark
+			}
+		}
+		if doc.Kind == "LayoutPage" {
+			out[i].Raw, _ = config.ExpandDocParams(doc.Raw, doc.Params, marks)
+		}
+	}
+	return out
+}
+
 // withUnsetParams returns drawn with "${NAME}" in the pages where a parameter has
 // no value. The render draws an empty text there. all has the pages as written.
 func withUnsetParams(drawn, all []config.Document) []config.Document {
@@ -206,6 +231,9 @@ func (c DataChecks) checkBound(root string, d drawnData, tolerant bool) error {
 			drawn = withUnsetParams(drawn, d.allDocs)
 		}
 		for _, f := range c.Lint.UndefinedDatasets(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(drawn), empty) {
+			if f.Severity == "error" && d.given != nil && !d.given[f.Dataset] {
+				f.Severity = "warning"
+			}
 			if f.Severity == "error" {
 				f.Message += " (" + f.RuleID + ")"
 				errs = append(errs, FindingError(root, f))
