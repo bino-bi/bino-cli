@@ -45,6 +45,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `dataset-dependency-undeclared`   | DataSet Dependency Undeclared               | Warning  | A DataSource that a DataSet query reads must be listed in `spec.dependencies`.                                              |
 | `dataset-dependency-unused`       | DataSet Dependency Unused                   | Info     | A DataSource listed in `spec.dependencies` should be read by the DataSet query.                                             |
 | `dataset-constants-spec`          | DataSet Constants Spec                      | Warning  | `constants.spec.<kind>.<field>` must name a known kind token and a field of that kind's spec.                               |
+| `datasource-option-unused` | DataSource Option Unused | Warning | A reader option of a DataSource must work with its `type`, for example `delimiter` only with `csv`. |
 | `annotation-target-missing` | Annotation Target Missing | Error | The `target` or `to` of an Annotation must be a component with a slot on a rendered page. |
 | `annotation-arrow-pages` | Annotation Arrow Pages | Error | Both ends of an arrow must be on the same page. |
 | `annotation-list-unknown` | Annotation List Unknown | Error | An AnnotationList must only name annotations that exist after constraint filtering. |
@@ -963,6 +964,38 @@ spec:
         barColumns: ac1,pl1
 ```
 
+### datasource-option-unused
+
+The reader options of a DataSource work only with some types. On another type the option does nothing:
+
+| Option                                                                                    | Types          |
+| ----------------------------------------------------------------------------------------- | -------------- |
+| `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`, `columnNames`      | `csv`          |
+| `header`, `skipRows`                                                                      | `csv`, `excel` |
+| `sheet`, `range`                                                                          | `excel`        |
+
+An inline DataSource of a DataSet is checked too.
+
+**Example problem:**
+
+```yaml
+kind: DataSource
+metadata:
+  name: budget
+spec:
+  type: excel
+  path: ./data/budget.xlsx
+  decimalSeparator: "," # an Excel cell has no decimal separator
+  columns: # only for csv
+    amount: "DECIMAL(10,2)"
+```
+
+**Fix:** remove the option, and do what it should do in the DataSet query:
+
+```sql
+SELECT CAST(amount AS DECIMAL(10,2)) AS ac1 FROM budget
+```
+
 ### annotation-target-missing
 
 The `target` or `to` of an [`Annotation`](/reference/annotation/) resolves to no rendered component: no page has a child of that kind whose `ref` or inline `metadata.name` is that name, in any `ReportArtefact` that includes the annotation.
@@ -1418,6 +1451,7 @@ The file of a local `csv` DataSource does not match its declared options. `bino 
 - the first row is a header that is read as data: every column is `VARCHAR`, but the values below the first row are numbers or dates.
 - a header value also occurs as data in its column: the first row may be data, not a header.
 - the file uses another delimiter than `delimiter`.
+- `columns` names a column that the file does not have, or it is set with `header: false` and without `columnNames`.
 - a date column has values that `dateFormat` does not parse. The message shows such a value and the format DuckDB detects.
 
 The finding is on the option it concerns, or on `path`. URLs, globs and directories are not checked.
