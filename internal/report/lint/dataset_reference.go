@@ -96,7 +96,8 @@ func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Fin
 		if len(findings) > found {
 			continue
 		}
-		what, hint := refs.describe(name)
+		// No spec has the name, so the render would not load a source for it.
+		what, hint := refs.describe(name, true)
 		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s is not defined, so %s%s", what, withoutData["dataset"], hint), Severity: "error", Dataset: name}
 		if i := slices.IndexFunc(drawn, func(d Document) bool { return d.File != "" }); i >= 0 {
 			f.File, f.DocIdx = drawn[i].File, drawn[i].Position
@@ -195,7 +196,7 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 			continue
 		}
 		if !r.defined(b.name) {
-			what, hint := r.describe(b.name)
+			what, hint := r.describe(b.name, r.takesNoSource(c, b.key))
 			report(b.path, b.name, fmt.Sprintf("%s is not defined, so %s%s", what, withoutData[b.key], hint))
 		}
 	}
@@ -214,7 +215,7 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 				if _, own := c.spec[b.key]; own || c.base && b.key == "dataset" || r.defined(b.name) {
 					continue
 				}
-				what, _ := r.describe(b.name)
+				what, _ := r.describe(b.name, false)
 				report(joinLintPath(c.path, "ref"), b.name, fmt.Sprintf("%s %q reads %s, which is not defined; set spec.%s here", c.kind, c.ref, what, b.key))
 			}
 		}
@@ -233,8 +234,27 @@ func (r *datasetRefs) defined(name string) bool {
 	return r.sets[base] || r.sources[base] && (isSource || r.bound["$"+base])
 }
 
+// takesNoSource reports whether the field of c takes a DataSet only: the dataset
+// of a panel, and that of a SmallMultiple with panels.by.
+func (r *datasetRefs) takesNoSource(c componentRef, key string) bool {
+	if key != "dataset" || c.kind != "SmallMultiple" {
+		return key == "panels"
+	}
+	specs := []map[string]any{c.spec}
+	for _, target := range r.byName[c.kind+":"+c.ref] {
+		if all := componentsOf(target); len(all) > 0 {
+			specs = append(specs, all[0].spec)
+		}
+	}
+	return slices.ContainsFunc(specs, func(s map[string]any) bool {
+		panels, _ := s["panels"].(map[string]any)
+		return panels["by"] != nil
+	})
+}
+
 // describe names the reference and the existing name that is nearest to it.
-func (r *datasetRefs) describe(name string) (what, hint string) {
+// With setsOnly that is never a DataSource.
+func (r *datasetRefs) describe(name string, setsOnly bool) (what, hint string) {
 	base, isSource := strings.CutPrefix(name, "$")
 	what = fmt.Sprintf("DataSet %q", name)
 	if isSource {
@@ -244,8 +264,10 @@ func (r *datasetRefs) describe(name string) (what, hint string) {
 	for n := range r.sets {
 		known = append(known, n)
 	}
-	for n := range r.sources {
-		known = append(known, "$"+n)
+	if !setsOnly {
+		for n := range r.sources {
+			known = append(known, "$"+n)
+		}
 	}
 	slices.Sort(known)
 	best, bestDistance := "", max(2, len(base)/3)+1

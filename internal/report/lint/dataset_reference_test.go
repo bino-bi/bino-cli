@@ -45,6 +45,19 @@ func TestDatasetReferenceUndefined(t *testing.T) {
 			[]string{`DataSet "csv" is not defined, so the component shows no data; did you mean "$csv"?`}},
 		{"a source another component binds is there for all", []Document{refPage(`{"kind":"Table","spec":{"dataset":"csv"}},{"kind":"Table","spec":{"dataset":"$csv"}}`)}, nil},
 		{"the dollar sign also finds a DataSet", []Document{refPage(`{"kind":"Table","spec":{"dataset":"$sales"}}`)}, nil},
+		{"a panel takes no source", []Document{refPage(`{"kind":"SmallMultiple","spec":{"dataset":"sales","base":{"kind":"Table"},"panels":{"items":[{"label":"a","dataset":"csv"}]}}}`)},
+			[]string{`DataSet "csv" is not defined, so the panel shows no data$`}},
+		{"the nearest DataSet instead of the source", []Document{refDoc("DataSet", "csw1", `{}`), refPage(`{"kind":"SmallMultiple","spec":{"dataset":"sales","base":{"kind":"Table"},"panels":{"items":[{"label":"a","dataset":"csv"}]}}}`)},
+			[]string{`; did you mean "csw1"?$`}},
+		{"panels.by takes no source", []Document{refPage(`{"kind":"SmallMultiple","spec":{"dataset":"csv","base":{"kind":"Table"},"panels":{"by":"category"}}}`)},
+			[]string{`spec.children.0.spec.dataset: DataSet "csv" is not defined, so the component shows no data$`}},
+		{"panels.by of the document takes no source", []Document{
+			refDoc("SmallMultiple", "sm", `{"dataset":"sales","base":{"kind":"Table"},"panels":{"by":"category"}}`), refPage(`{"kind":"SmallMultiple","ref":"sm","spec":{"dataset":"csv"}}`),
+		}, []string{`spec.children.0.spec.dataset: DataSet "csv" is not defined, so the component shows no data$`}},
+		{"panels.items takes a source", []Document{refPage(`{"kind":"SmallMultiple","spec":{"dataset":"csv","base":{"kind":"Table"},"panels":{"items":[{"label":"a"}]}}}`)},
+			[]string{`; did you mean "$csv"?$`}},
+		{"a total takes a source", []Document{refPage(`{"kind":"ChartStructure","spec":{"dataset":"sales","sumDataset":"csv"}},{"kind":"ChartTime","spec":{"dataset":"sales","totals":{"dataset":"csv"}}}`)},
+			[]string{`; did you mean "$csv"?$`, `; did you mean "$csv"?$`}},
 		{"one of a list", []Document{refPage(`{"kind":"Text","spec":{"dataset":["sales","nope"]}}`)}, []string{`spec.children.0.spec.dataset.1: DataSet "nope"`}},
 		{"parameter and inherited value", []Document{refPage(`{"kind":"Table","spec":{"dataset":"${DS}"}},{"kind":"Table","spec":{"dataset":"sales_${REGION}"}},{"kind":"Table","spec":{"dataset":"inherited-closest"}}`)}, nil},
 		{"other constraint variant", []Document{onlyPreview, refPage(`{"kind":"Table","spec":{"dataset":"draft"}}`)}, nil},
@@ -80,7 +93,7 @@ func TestDatasetReferenceUndefined(t *testing.T) {
 				t.Fatalf("findings = %+v, want %d", findings, len(tt.want))
 			}
 			for i, f := range findings {
-				if got := f.Path + ": " + f.Message; !strings.Contains(got, tt.want[i]) {
+				if got := f.Path + ": " + f.Message + "$"; !strings.Contains(got, tt.want[i]) {
 					t.Errorf("finding %d = %q, want %q", i, got, tt.want[i])
 				}
 				if f.Severity != "error" || f.RuleID != "dataset-reference-undefined" {
