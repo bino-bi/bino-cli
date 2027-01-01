@@ -322,6 +322,15 @@ func TestLintFilters_Drawn(t *testing.T) {
 	live := func(route string) config.Document {
 		return usesDoc("LiveReportArtefact", "l", `{"title": "L", "routes": {"/": `+route+`}}`)
 	}
+	constrained := func(kind, name, raw string) config.Document {
+		doc := usesDoc(kind, name, raw)
+		constraint, err := spec.ParseMixedConstraints([]any{"artefactKind==screenshot"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Constraints = constraint
+		return doc
+	}
 	for _, tt := range []struct {
 		name string
 		docs []config.Document
@@ -336,6 +345,10 @@ func TestLintFilters_Drawn(t *testing.T) {
 		{"a route with a wrong value", []config.Document{page("other", ""), report, live(`{"layoutPages": [{"page": "other", "params": {"D": "2026-02-28"}}]}`)}, 1},
 		{"a route with a value of the request", []config.Document{page("other", ""), report, live(`{"layoutPages": [{"page": "other", "params": {"D": "${DAY}"}}], "queryParams": [{"name": "DAY", "default": "2026-01-31"}]}`)}, 0},
 		{"no artefact", []config.Document{page("other", ""), report}, 1},
+		{"no artefact, a child for a label", []config.Document{page("other", `"labels.a==b"`), report}, 0},
+		{"a screenshot with constraints", []config.Document{page("in", ""), report, constrained("ScreenshotArtefact", "s", `{"filename": "s.png", "refs": []}`)}, 1},
+		{"a document with constraints", []config.Document{page("in", ""), report, constrained("DocumentArtefact", "d", `{"filename": "d.pdf", "sources": []}`)}, 1},
+		{"no artefact, and constraints", []config.Document{page("other", ""), report, constrained("DataSet", "x", `{"query": "SELECT 1 AS ac1"}`)}, 0},
 	} {
 		docs := append([]config.Document{times}, tt.docs...)
 		results, _, err := dataset.Execute(context.Background(), t.TempDir(), docs, nil)

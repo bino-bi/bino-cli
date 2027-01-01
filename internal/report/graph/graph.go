@@ -225,6 +225,10 @@ type BuildOptions struct {
 	// KindProvider supplies plugin kinds. Plugin component kinds are accepted
 	// as layout children. May be nil.
 	KindProvider config.KindProvider
+
+	// SkipDataFiles leaves the files of the DataSources unread. Then the digests
+	// do not cover them.
+	SkipDataFiles bool
 }
 
 // Build constructs a Graph from validated manifest documents.

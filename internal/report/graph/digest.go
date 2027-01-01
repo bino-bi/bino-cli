@@ -27,7 +27,7 @@ func (b *builder) hashDataSource(doc config.Document, spec dataSourceSpec) (sum 
 	baseDir := filepath.Dir(doc.File)
 	switch spec.Type {
 	case "excel", "csv", "parquet":
-		if spec.Path != "" {
+		if spec.Path != "" && !b.opts.SkipDataFiles {
 			patternDigests, err := filehash.ResolveAndHashFiles(baseDir, spec.Path, spec.Type)
 			// The graph covers every DataSource, also those that constraints
 			// exclude from every artefact, so a file that only exists in

@@ -1466,7 +1466,11 @@ Not checked are:
 - a filter with `${panel.label}`, or with the parameter in `panels.param` of a SmallMultiple;
 - an expression, such as `SUBSTRING(date, 1, 10) = '2026-01-31'`, a column or a day in brackets of its own, and `LIKE`;
 - the form of the time, for example one without `Z`;
-- with `bino lint --with-data`, a Tree node with a `ref`, and a parameter of a ScreenshotArtefact or of a request to `bino serve`.
+- with `bino lint --with-data`:
+  - a Tree node with a `ref`;
+  - a parameter of a ScreenshotArtefact or of a request to `bino serve`;
+  - a component that a ScreenshotArtefact names in `refs` and that is on no page;
+  - when a document has [constraints](/concepts/constraints-and-scoped-names/): a page that no report and no route selects, the Markdown of a DocumentArtefact, and the `layoutPages` of a route when the constraints leave out a document there.
 
 ### datasource-unreadable
 

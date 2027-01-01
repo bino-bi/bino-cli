@@ -528,7 +528,10 @@ func (c *checker) bindingColumns(ctx context.Context, binding string) (columnSet
 // other documents, and the layouts that still fail are left out: the
 // reference rules report them.
 func buildGraphs(ctx context.Context, docs []config.Document, kindProvider config.KindProvider) []*graph.Graph {
-	if g, err := graph.Build(ctx, docs, kindProvider); err == nil {
+	build := func(docs []config.Document) (*graph.Graph, error) {
+		return graph.BuildWithOptions(ctx, docs, graph.BuildOptions{Mode: spec.ModeBuild, KindProvider: kindProvider, SkipDataFiles: true})
+	}
+	if g, err := build(docs); err == nil {
 		return []*graph.Graph{g}
 	}
 	var base, roots []config.Document
@@ -540,7 +543,7 @@ func buildGraphs(ctx context.Context, docs []config.Document, kindProvider confi
 		}
 	}
 	var out []*graph.Graph
-	if g, err := graph.Build(ctx, base, kindProvider); err == nil {
+	if g, err := build(base); err == nil {
 		out = append(out, g)
 	}
 	for _, r := range roots {
@@ -551,7 +554,7 @@ func buildGraphs(ctx context.Context, docs []config.Document, kindProvider confi
 			}
 		}
 		for _, set := range [][]config.Document{withCards, append(slices.Clone(base), r)} {
-			if g, err := graph.Build(ctx, set, kindProvider); err == nil {
+			if g, err := build(set); err == nil {
 				out = append(out, g)
 				break
 			}

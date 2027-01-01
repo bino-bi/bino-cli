@@ -59,7 +59,8 @@ type lintView struct {
 // lintViews returns docs with the LayoutPages as each ReportArtefact draws them
 // in a build or on a route, and as the layoutPages of a route select them. The
 // last view has the pages that none of them selects, with their defaults, and
-// what the Markdown of the DocumentArtefacts draws.
+// what the Markdown of the DocumentArtefacts draws. Constraints can give these
+// other documents than docs, so then there is no such view.
 func lintViews(docs []config.Document) []lintView {
 	artefacts, err := config.CollectArtefacts(docs)
 	if err != nil {
@@ -70,9 +71,9 @@ func lintViews(docs []config.Document) []lintView {
 		return nil
 	}
 	isPage := func(d config.Document) bool { return d.Kind == "LayoutPage" }
-	parts := slices.DeleteFunc(slices.Clone(docs), func(d config.Document) bool {
-		return isPage(d) || strings.HasSuffix(d.Kind, "Artefact")
-	})
+	// Constraints on an artefact do not count, as in datacheck.Variants.
+	content := slices.DeleteFunc(slices.Clone(docs), func(d config.Document) bool { return strings.HasSuffix(d.Kind, "Artefact") })
+	parts := slices.DeleteFunc(slices.Clone(content), isPage)
 	var views []lintView
 	var selected []config.LayoutPagesOrRefs
 	add := func(constraintCtx *spec.ConstraintContext, err error, refs config.LayoutPagesOrRefs) {
@@ -81,8 +82,8 @@ func lintViews(docs []config.Document) []lintView {
 			return
 		}
 		// A context that leaves out a document has another set of documents.
-		kept, err := filterDocsByConstraintsWithContext(docs, constraintCtx)
-		if err != nil || len(kept) != len(docs) {
+		kept, err := filterDocsByConstraintsWithContext(content, constraintCtx)
+		if err != nil || len(kept) != len(content) {
 			return
 		}
 		pages, err := selectLayoutPagesByRefs(slices.DeleteFunc(kept, func(d config.Document) bool { return !isPage(d) }), refs)
@@ -110,7 +111,12 @@ func lintViews(docs []config.Document) []lintView {
 			}
 		}
 	}
-	rest := lintView{docs: parts}
+	if slices.ContainsFunc(content, func(d config.Document) bool { return len(d.Constraints) > 0 }) {
+		return views
+	}
+	// Only a ScreenshotArtefact can draw such a page. What its labels decide is
+	// not known here, so these children are left out.
+	rest := lintView{parts, &spec.ConstraintContext{Mode: spec.ModeBuild, ArtefactKind: "screenshot"}}
 	for _, doc := range docs {
 		switch {
 		case doc.Kind == "DocumentArtefact":
