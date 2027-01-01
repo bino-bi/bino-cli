@@ -469,7 +469,7 @@ Prefer `derive` on the DataSet unless you need the shifted value inside a larger
 
 ```sql
 WITH monthly AS (
-  SELECT region AS category, date, sum(revenue) AS ac1
+  SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1
   FROM sales
   GROUP BY ALL
 )
@@ -483,6 +483,7 @@ These rules are the same for `bino_cum` and `bino_rolling`:
 - **Missing rows.** An identity without a row in a period gets one, from its first period to the last period with a value in `source`. All its slots are empty, only `cum` or `rolled` has a value. Only periods that some row of the data has are added. For a month that is missing everywhere, [build a calendar](/recipes/common-calculations/#calendar-without-gaps) first.
 - **After the last value.** When `source` has no more values for any identity, for example in the months after the last actual, the result is empty and not the last total.
 - **Several rows in one period.** Each of them has the total for the whole period. Aggregate to the grain first, otherwise a component adds up the same total twice.
+- **Decimals.** Values are added with 6 decimals, so twelve times 1/3 is 3.999996, and 0.0000004 counts as 0.
 - **Nesting.** `src` can be a CTE that was made with the same function. It cannot be a view that was made with it: DuckDB 2.0 then fails with "infinite recursion detected".
 - **Do not add up the result.** A year to date or a rolling value already has the earlier periods in it. Show one period in a Table, for example with `filter: "date = '2026-02-28'"`.
 
@@ -509,7 +510,7 @@ FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
 
 ### `bino_num(text)` - number in German notation
 
-`bino_num` reads a text with a number in German notation: a comma for the decimals, dots between the thousands, and the minus in front or behind. Everything that is not clearly such a number is `NULL`, never a guess.
+`bino_num` reads a text with a number in German notation: a comma for the decimals, dots between the thousands, and the minus in front or behind. Brackets also mean a minus. Everything that is not clearly such a number is `NULL`, never a guess.
 
 | Input                        | Result     |
 | :--------------------------- | :--------- |
@@ -519,7 +520,11 @@ FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
 | `'12.5'`                     | `NULL`     |
 | `'1,5 EUR'`, `'5 %'`, `''`   | `NULL`     |
 
-`'12.5'` is not German notation, and reading it as 125 would be wrong. A column that is a number already is not changed. To read a whole CSV file in this notation, set [`locale: de`](/reference/datasource/#german-files) on the DataSource instead.
+`'12.5'` is not German notation, and reading it as 125 would be wrong. A text with a line break in it is `NULL`, too.
+
+A column that is a number already is not changed. This can hide a wrong number: without other options, a CSV column with only `1.200` and `1.150` is read as 1.2 and 1.15. Set [`locale: de`](/reference/datasource/#german-files) on the DataSource, or read the column as text with `columns: { amount: VARCHAR }` before you call `bino_num`.
+
+With `locale: de`, a CSV column needs no `bino_num` when every cell is a plain number with the minus in front. A minus behind the number, brackets, or any other text keeps the whole column as text, and such a column still needs `bino_num` in the DataSet.
 
 ### `bino_month(text)` - number of a month name
 
