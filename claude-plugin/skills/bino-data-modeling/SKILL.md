@@ -65,7 +65,7 @@ prior-year column and do not hand-write a self-join; declare the slot on the Dat
 
 ```yaml
 spec:
-  query: SELECT region, regionIndex, ac1, date FROM sales # no pp column here
+  query: SELECT region AS category, regionIndex AS categoryIndex, ac1, date FROM sales # no pp column here
   dependencies:
     - sales
   derive:
@@ -83,6 +83,11 @@ One trap: the index twins (`categoryIndex`, `rowGroupIndex`, …) are part of th
 them from a stable attribute, never as a per-period rank. An identity that exists only in the prior
 period is kept: `derive` adds its row with an empty actual and the slot filled, so the drop stays
 visible.
+
+Filter the years in the component, not in the DataSet: the rows of the first year stay in the DataSet,
+because the second year needs them. Give every Table and chart on it a
+`filter: "date >= '2024-01-01'"`. Without it a Table adds the actuals of both years and compares them
+with one prior year.
 
 ## Honest failure - unmet[] over fabrication
 
