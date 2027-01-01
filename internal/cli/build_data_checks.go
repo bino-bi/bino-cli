@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -72,4 +73,13 @@ func findingWarnings(root string, findings []lint.Finding) []string {
 		out = append(out, fmt.Sprintf("%s:%d:%d: %s (%s)", pathutil.RelPath(root, f.File), f.Line, f.Column, f.Message, f.RuleID))
 	}
 	return out
+}
+
+// warnUndefinedDatasets logs the dataset names that nothing defines. serve goes
+// on without them.
+func warnUndefinedDatasets(ctx context.Context, logger logx.Logger, root string, docs []config.Document) {
+	findings := lint.NewProjectRunner(root).RunRule(ctx, lint.RuleDatasetReference, lint.DocumentsFromConfig(docs))
+	for _, w := range findingWarnings(root, findings) {
+		logger.Warnf("%s", w)
+	}
 }

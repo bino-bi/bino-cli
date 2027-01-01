@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/pipeline"
@@ -111,5 +113,32 @@ func TestDataChecks_Findings(t *testing.T) {
 	got := findingWarnings(dir, d.list)
 	if len(got) != 1 || got[0] != "a.yaml:3:5: m (datasource-unreadable)" {
 		t.Errorf("warnings = %q", got)
+	}
+}
+
+// serve names an undefined dataset once at the start, unless the project turns
+// the rule off.
+func TestWarnUndefinedDatasets(t *testing.T) {
+	for _, tt := range []struct {
+		name, table, text string
+		want              []string
+	}{
+		{"typo", "", checkedTypo, []string{`warn: main.yaml:11:37: DataSet "slaes" is not defined, so the component shows no data; did you mean "sales"? (dataset-reference-undefined)`}},
+		{"defined", "", strings.Replace(checkedTypo, "slaes", "sales", 1), nil},
+		{"disabled", "[lint]\ndisable = [\"dataset-reference-undefined\"]\n", checkedTypo, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"bino.toml": "report-id = \"t\"\n" + tt.table, "main.yaml": tt.text})
+			docs, err := config.LoadDir(t.Context(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			warnUndefinedDatasets(t.Context(), recordingLogger{Logger: logx.Nop(), lines: &got}, dir, docs)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("log = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

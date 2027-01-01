@@ -105,6 +105,16 @@ func (r *Runner) Run(ctx context.Context, docs []Document) []Finding {
 	return all
 }
 
+// RunRule runs one rule and applies the [lint] table to its findings.
+func (r *Runner) RunRule(ctx context.Context, id string, docs []Document) []Finding {
+	for _, rule := range r.rules {
+		if rule.ID == id {
+			return r.Apply(rule.Check(ctx, docs))
+		}
+	}
+	return nil
+}
+
 // Rules returns the list of rules configured in this runner.
 func (r *Runner) Rules() []Rule {
 	return r.rules

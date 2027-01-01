@@ -147,6 +147,7 @@ Environment knobs:
 			if err != nil {
 				return ConfigError(err)
 			}
+			warnUndefinedDatasets(ctx, logger, env.ProjectRoot, docs)
 
 			// Collect live artifacts and find the requested one
 			liveArtefacts, err := config.CollectLiveArtefacts(docs)
