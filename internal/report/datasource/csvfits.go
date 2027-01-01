@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // csvDialect is how DuckDB splits the rows of a file. quoting has the reader
@@ -20,8 +19,7 @@ type csvDialect struct{ delimiter, quoting string }
 type csvFileKey struct{ path, options string }
 
 type csvFile struct {
-	size    int64
-	modTime time.Time
+	info    os.FileInfo
 	dialect csvDialect
 }
 
@@ -91,7 +89,7 @@ func csvFileFits(ctx context.Context, db *sql.DB, spec sourceSpec, file string) 
 	csvFiles.Lock()
 	known, ok := csvFiles.fit[key]
 	csvFiles.Unlock()
-	if ok && known.size == info.Size() && known.modTime.Equal(info.ModTime()) {
+	if ok && os.SameFile(known.info, info) && known.info.Size() == info.Size() && known.info.ModTime().Equal(info.ModTime()) {
 		return known.dialect, nil
 	}
 	dialect, err := sniffCSVFile(ctx, db, spec)
@@ -103,7 +101,7 @@ func csvFileFits(ctx context.Context, db *sql.DB, spec sourceSpec, file string) 
 	if len(csvFiles.fit) >= maxCSVFiles {
 		clear(csvFiles.fit)
 	}
-	csvFiles.fit[key] = csvFile{info.Size(), info.ModTime(), dialect}
+	csvFiles.fit[key] = csvFile{info, dialect}
 	return dialect, nil
 }
 

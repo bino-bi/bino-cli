@@ -43,6 +43,12 @@ func TestCSVCheckMemory(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "d.csv"},
+		{"other file, same name, size and time", func(t *testing.T, dir string, write func(string, string, time.Duration)) {
+			write("new", bad, 0)
+			if err := os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, "b.csv")); err != nil {
+				t.Fatal(err)
+			}
+		}, "b.csv"},
 		{"same size and time", func(_ *testing.T, _ string, write func(string, string, time.Duration)) {
 			write("b.csv", bad, 0) // nothing says that it has changed
 		}, ""},
