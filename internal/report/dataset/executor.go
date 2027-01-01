@@ -615,6 +615,9 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 				warnings = append(warnings, Warning{DataSet: job.doc.Name, Message: fmt.Sprintf("execute: %v", err)})
 				continue
 			}
+			if duckdb.IsEmptyPeriod(err) {
+				err = job.doc.EmptyPeriod(err)
+			}
 			// A DataSource whose view failed (a missing file, say) only
 			// surfaces here as a missing table; name the real cause too.
 			for _, diag := range viewDiags {
