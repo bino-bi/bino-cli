@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"strings"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
@@ -42,6 +43,18 @@ func FindUses(ctx context.Context, docs []config.Document, results []dataset.Res
 		}
 	}
 	return *rc.uses
+}
+
+// boundDatasources is collectReferencedDatasources with the names that only a
+// render knows: the value of a parameter, and a card in a Tree node.
+func boundDatasources(ctx context.Context, docs []config.Document, results []dataset.Result, renderFormat string, constraintCtx *spec.ConstraintContext, allDocs []config.Document) map[string]bool {
+	refs := collectReferencedDatasources(docs, allDocs)
+	for name := range FindUses(ctx, docs, results, renderFormat, constraintCtx, allDocs).Data {
+		if source, isSource := strings.CutPrefix(name, "$"); isSource {
+			refs[source] = true
+		}
+	}
+	return refs
 }
 
 // BindsDataSet reports whether a component binds the DataSet name. The engine

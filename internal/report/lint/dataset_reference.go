@@ -96,7 +96,7 @@ func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Fin
 		if len(findings) > found || name == "" {
 			continue
 		}
-		// No spec has the name, so the render would not load a source for it.
+		// No spec has the name, so it is not known if its field takes a source.
 		what, why, hint := refs.describe(name, true)
 		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s %s%s", what, why, hint), Severity: "error", Dataset: name}
 		if i := slices.IndexFunc(drawn, func(d Document) bool { return d.File != "" }); i >= 0 {

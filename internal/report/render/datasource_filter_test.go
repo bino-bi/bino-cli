@@ -298,3 +298,51 @@ func TestGenerateHTML_TotalsFromDatasource(t *testing.T) {
 		t.Error("a source that nothing binds is in the page")
 	}
 }
+
+const inlineSource = `{"type": "inline", "content": [{"category": "a", "ac1": 1}]}`
+
+// The rows of a DataSource are in the page when only the value of a parameter or
+// a card in a Tree node names it.
+func TestGenerateHTML_SourcesThatOnlyTheRenderKnows(t *testing.T) {
+	value := "$src"
+	withParam := func(kind, spec string, def *string) config.Document {
+		d := specDoc(kind, "c", spec)
+		d.Params = []config.LayoutPageParamSpec{{Name: "DS", Default: def}}
+		return d
+	}
+	const table, card = `{"dataset": "${DS}", "scenarios": ["ac1"]}`, `{"children": [{"kind": "Table", "spec": {"dataset": "${DS}"}}]}`
+	for name, docs := range map[string][]config.Document{
+		"parameter": {withParam("Table", table, nil), pageDoc(`{"children": [{"kind": "Table", "ref": "c", "params": {"DS": "$src"}}]}`)},
+		"default":   {withParam("Table", table, &value), pageDoc(`{"children": [{"kind": "Table", "ref": "c"}]}`)},
+		"card":      {withParam("LayoutCard", card, nil), pageDoc(`{"children": [{"kind": "LayoutCard", "ref": "c", "params": {"DS": "$src"}}]}`)},
+		"tree":      {pageDoc(`{"children": [{"kind": "Tree", "spec": {"edges": [], "nodes": [{"id": "a", "kind": "LayoutCard", "spec": {"children": [{"kind": "Table", "spec": {"dataset": "$src"}}]}}]}}]}`)},
+	} {
+		docs = append(docs, specDoc("DataSource", "src", inlineSource), specDoc("DataSource", "unused", inlineSource))
+		pages := map[string][]byte{}
+		res, _, err := GenerateHTMLFromDocumentsWithDatasets(context.Background(), docs, nil, "en", "", "", ModeBuild, nil, nil, "v1.0.0", nil, nil, "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages["build"] = res.HTML
+		frame, _, err := GenerateFrameAndContext(context.Background(), docs, nil, "en", "", "", ModePreview, nil, nil, "v1.0.0", nil, nil, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages["preview"] = frame.ContextHTML
+		slides, _, err := GeneratePresentationHTML(context.Background(), docs, nil, config.Artifact{}, config.PresentationConfig{}, nil, nil, "v1.0.0", nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages["slides"] = slides.HTML
+		slidesFrame, _, err := GeneratePresentationFrameAndContext(context.Background(), docs, nil, config.Artifact{}, config.PresentationConfig{}, nil, nil, "v1.0.0", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages["slides in the preview"] = slidesFrame.ContextHTML
+		for where, page := range pages {
+			if !strings.Contains(string(page), "<bn-datasource name='src'") || strings.Contains(string(page), "name='unused'") {
+				t.Errorf("%s, %s: the sources in the page are wrong", name, where)
+			}
+		}
+	}
+}

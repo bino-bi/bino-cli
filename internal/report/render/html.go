@@ -353,7 +353,7 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 		segments = append(segments, sg...)
 	}
 	// Filter datasources to only include those directly referenced by components via $ prefix.
-	referencedSources := collectReferencedDatasources(docs, allDocs)
+	referencedSources := boundDatasources(ctx, docs, datasetResults, targetFormat, constraintCtx, allDocs)
 	sources = filterDatasourcesByRefs(sources, referencedSources)
 
 	var emitted []EmittedData
@@ -653,7 +653,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		sets, sources = keepBoundData(rc.dataRefs, datasetResults, sources)
 	} else {
 		// Filter datasources to only include those directly referenced by components via $ prefix.
-		referencedSources := collectReferencedDatasources(docs, allDocs)
+		referencedSources := boundDatasources(ctx, docs, datasetResults, targetFormat, constraintCtx, allDocs)
 		sources = filterDatasourcesByRefs(sources, referencedSources)
 	}
 
