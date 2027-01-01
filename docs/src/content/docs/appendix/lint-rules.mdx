@@ -563,7 +563,11 @@ These names are not reported:
 - a name that only exists under other constraints, for example a DataSet for another artefact;
 - a name in a document of a registry package, or of the package that the project itself publishes. When a component of yours uses such a document by `ref` and sets no dataset, the finding is on that `ref`.
 
-The build looks at the name that a component really binds. So it also fails when a parameter has a name that does not exist as its value, and when the Markdown of a `DocumentArtefact` draws a component of a package that has no data. Lint does not know these.
+The build looks at the name that a component really binds. So it also fails in cases that lint does not know:
+
+- the value of a parameter is a name that does not exist;
+- the Markdown of a `DocumentArtefact` draws a component of a package that has no data;
+- a component names a DataSource without `$`, and only a component that the artefact does not draw binds it with `$`.
 
 A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
 

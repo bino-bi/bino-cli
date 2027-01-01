@@ -73,7 +73,7 @@ spec:
 		{"tree node by ref, in a grid", page("p", child("{kind: Grid, spec: {rowHeaders: [r], columnHeaders: [c], children: [{row: r, column: c, kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table}]}}]}}")), "", []string{`27: scenarios reads column "pp7", which DataSet "sales" does not have`}},
 		{"the tree node replaces the scenarios", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {scenarios: [ac1]}}]}}")), "", nil},
 		{"the tree node has the wrong scenario", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {scenarios: [pl1]}}]}}")), "", []string{`42: scenarios reads column "pl1", which DataSet "sales" does not have`}},
-		{"the tree node replaces the dataset", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {dataset: empty}}]}}")), "", nil},
+		{"the tree node replaces the dataset", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {dataset: derived}}]}}")), "", []string{`27: scenarios reads column "pp7", which DataSet "derived" does not have`}},
 		{"not drawn", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1]}}")) + page("q", child("{kind: Table, spec: {dataset: sales, scenarios: [pl1]}}")), ", layoutPages: [p]", nil},
 		{"preview only", page("p", child(`{kind: Table, metadata: {constraints: ["mode==preview"]}, spec: {dataset: sales, scenarios: [pl1]}}`)), "", nil},
 		{"with parameters", page("p", "\n  params: [{name: S}]"+child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, \"${S}\"]}}")), ", layoutPages: [{page: p, params: {S: pl1}}, {page: p, params: {S: fc1}}]",
