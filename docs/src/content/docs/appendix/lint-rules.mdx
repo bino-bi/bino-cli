@@ -547,7 +547,7 @@ spec:
 
 A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. For `sumDataset` and `totals.dataset` only the totals are missing. The message names the existing name that is nearest to it.
 
-The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and the `dataset` of an entry in `panels.items` of a SmallMultiple. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource.
+The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and the `dataset` of an entry in `panels.items` of a SmallMultiple. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource. The dataset of a panel, and of a SmallMultiple with `panels.by`, must be a DataSet.
 
 ```yaml
 kind: Table
@@ -561,13 +561,13 @@ These names are not reported:
 
 - a name with a parameter (`${...}`) and an `inherited-...` value;
 - a name that only exists under other constraints, for example a DataSet for another artefact;
+- the name of a DataSource without `$`, when another component binds it with `$`, or when only the Markdown of a `DocumentArtefact` draws the component. The data is loaded then;
 - a name in a document of a registry package, or of the package that the project itself publishes. When a component of yours uses such a document by `ref` and sets no dataset, the finding is on that `ref`.
 
 The build looks at the name that a component really binds. So it also fails in cases that lint does not know:
 
 - the value of a parameter is a name that does not exist;
-- the Markdown of a `DocumentArtefact` draws a component of a package that has no data;
-- a component names a DataSource without `$`, and only a component that the artefact does not draw binds it with `$`.
+- a `--screenshot` draws a component of a package that has no data.
 
 A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
 
@@ -1380,7 +1380,7 @@ In `bino build` the check runs on the rows that the build loaded, so no query ru
 
 ### datasource-unreadable
 
-A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
+A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`, or as `name` in the Markdown of a `DocumentArtefact`. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
 
 ```yaml
 kind: DataSource
