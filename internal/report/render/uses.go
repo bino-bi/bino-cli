@@ -14,7 +14,8 @@ type Uses struct {
 	// Data has the names that the components bind, "$x" for a DataSource.
 	Data map[string]bool
 	// Read is Data without the names that no drawn component reads: the dataset
-	// of a SmallMultiple can be one of them.
+	// of a SmallMultiple can be one of them. It has "" when a table or a chart got
+	// an empty name, as from a parameter without a value.
 	Read map[string]bool
 	// AnyData is true when a plugin draws a component. It can read every
 	// DataSet, and nothing says which.

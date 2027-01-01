@@ -59,6 +59,21 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
 			return d
 		}()}, `{"layoutPages": [{"page": "p", "params": {"DS": "typo"}}]}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
+		{"page parameter without a value", []config.Document{func() config.Document {
+			d := usesDoc("LayoutPage", "p", table("${DS}"))
+			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+			return d
+		}()}, `{}`, `main.yaml:0:0: DataSet "${DS}" has no value for the parameter "DS", so the component shows no data (dataset-reference-undefined)`},
+		{"component parameter without a value", []config.Document{func() config.Document {
+			d := usesDoc("Table", "t", `{"dataset": "${DS}"}`)
+			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+			return d
+		}(), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t"}]}`)}, `{}`, `DataSet "${DS}" has no value for the parameter "DS", so the component shows no data (dataset-reference-undefined)`},
+		{"parameter with an empty value", []config.Document{func() config.Document {
+			d := usesDoc("LayoutPage", "p", table("${DS}"))
+			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+			return d
+		}()}, `{"layoutPages": [{"page": "p", "params": {"DS": ""}}]}`, ""},
 		{"every panel has its own dataset", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("typo", "{}", `{"items": [{"label": "a", "dataset": "sales"}]}`))}, `{}`, ""},
 		{"a panel reads the shared dataset", []config.Document{usesDoc("LayoutPage", "p", smallMultiple("typo", "{}", `{"items": [{"label": "a", "dataset": "sales"}, {"label": "b"}]}`))}, `{}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
 		{"no panel without rows", []config.Document{usesDoc("DataSet", "none", `{"query": "SELECT 'a' AS category WHERE false"}`),
@@ -226,6 +241,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 		{"undefined", "typo", "sales", `DataSet "typo" is not defined`},
 		{"broken source", "$csv", "sales", `DataSource "csv"`},
 		{"broken source without its sign", "csv", "sales", `DataSource "csv" cannot be read`},
+		{"parameter", "${DS}", "sales", `DataSet "${DS}" has no value for the parameter "DS", so the component shows no data; a :ref in Markdown sets no parameter, also not to its default`},
 		{"not in the Markdown", "sales", "typo", ""},
 		{"broken source not in the Markdown", "sales", "$csv", ""},
 	} {

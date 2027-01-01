@@ -160,6 +160,31 @@ func rowColumns(data []byte, uniform bool) []string {
 	return slices.Collect(maps.Keys(keys))
 }
 
+// withUnsetParams returns drawn with "${NAME}" in the pages where a parameter has
+// no value. The render draws an empty text there. all has the pages as written.
+func withUnsetParams(drawn, all []config.Document) []config.Document {
+	out := slices.Clone(drawn)
+	for i, page := range out {
+		written := slices.IndexFunc(all, func(doc config.Document) bool {
+			return doc.Kind == page.Kind && doc.File == page.File && doc.Position == page.Position
+		})
+		if page.Kind != "LayoutPage" || written < 0 || len(page.PageParams) == len(page.Params) {
+			continue
+		}
+		raw, _ := config.ExpandVars(string(all[written].Raw), func(name string) (string, bool) {
+			if value, ok := page.PageParams[name]; ok {
+				return value, true
+			}
+			if slices.ContainsFunc(page.Params, func(p config.LayoutPageParamSpec) bool { return p.Name == name }) {
+				return "${" + name + "}", true
+			}
+			return config.EnvLookup()(name)
+		})
+		out[i].Raw = json.RawMessage(raw)
+	}
+	return out
+}
+
 // checkBound returns the errors of the data that the drawn components bind: a
 // name that stands for nothing, and a DataSource that could not be read. With
 // tolerant the second is a finding.
@@ -176,7 +201,11 @@ func (c DataChecks) checkBound(root string, d drawnData, tolerant bool) error {
 		}
 	}
 	if c.Lint != nil && len(empty) > 0 {
-		for _, f := range c.Lint.UndefinedDatasets(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(d.drawn), empty) {
+		drawn := d.drawn
+		if d.bound[""] {
+			drawn = withUnsetParams(drawn, d.allDocs)
+		}
+		for _, f := range c.Lint.UndefinedDatasets(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(drawn), empty) {
 			if f.Severity == "error" {
 				f.Message += " (" + f.RuleID + ")"
 				errs = append(errs, FindingError(root, f))

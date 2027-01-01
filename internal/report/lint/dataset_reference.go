@@ -31,6 +31,8 @@ type componentRef struct {
 	// unused has the spec keys that no panel of a SmallMultiple reads: in its
 	// base the dataset, and in both what every panels.items entry replaces.
 	unused map[string]bool
+	// params are the names of the parameters that the object gives a value.
+	params map[string]any
 	// markdown is true for a ":ref" in the Markdown of a DocumentArtefact.
 	markdown bool
 }
@@ -72,7 +74,8 @@ func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
 // data. names are what a render binds, drawn the documents it draws, docs all
 // documents. Other than a run of the rule it also sees a component that only
 // this render draws as it is, the value of a parameter, and what a package
-// binds. The findings have the [lint] table applied.
+// binds. The name "" stands for a parameter without a value. The findings have
+// the [lint] table applied.
 func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Finding {
 	refs := newDatasetRefs(docs, drawn, r.pkg)
 	refs.rendered = true
@@ -88,7 +91,7 @@ func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Fin
 		found := len(findings)
 		for _, places := range [][]Finding{own, packages} {
 			for _, f := range places {
-				if f.Dataset == name && !slices.Contains(findings, f) {
+				if (f.Dataset == name || name == "" && lacksParameter(f)) && !slices.Contains(findings, f) {
 					findings = append(findings, f)
 				}
 			}
@@ -96,12 +99,12 @@ func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Fin
 				break
 			}
 		}
-		if len(findings) > found {
+		if len(findings) > found || name == "" {
 			continue
 		}
 		// No spec has the name, so the render would not load a source for it.
-		what, hint := refs.describe(name, true)
-		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s is not defined, so %s%s", what, withoutData["dataset"], hint), Severity: "error", Dataset: name}
+		what, why, hint := refs.describe(name, true)
+		f := Finding{RuleID: RuleDatasetReference, Message: fmt.Sprintf("%s %s, so %s%s", what, why, withoutData["dataset"], hint), Severity: "error", Dataset: name}
 		if i := slices.IndexFunc(drawn, func(d Document) bool { return d.File != "" }); i >= 0 {
 			f.File, f.DocIdx = drawn[i].File, drawn[i].Position
 		}
@@ -121,6 +124,8 @@ type datasetRefs struct {
 	components [][]componentRef // per checked document
 	// kept says for "Kind:name" which spec keys a ref in a layout does not replace.
 	kept map[string]map[string]bool
+	// refs has the refs to a "Kind:name".
+	refs map[string][]componentRef
 	// inMarkdown has the "Kind:name" that a ":ref" in Markdown draws as it is.
 	inMarkdown map[string]bool
 	// rendered is true after a render, which knows the sources without rows.
@@ -130,7 +135,7 @@ type datasetRefs struct {
 func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *datasetRefs {
 	r := &datasetRefs{
 		pkg: pkg, sets: map[string]bool{}, sources: map[string]bool{}, bound: map[string]bool{},
-		byName: map[string][]Document{}, kept: map[string]map[string]bool{}, inMarkdown: map[string]bool{},
+		byName: map[string][]Document{}, kept: map[string]map[string]bool{}, refs: map[string][]componentRef{}, inMarkdown: map[string]bool{},
 	}
 	for _, doc := range docs {
 		r.byName[doc.Kind+":"+doc.Name] = append(r.byName[doc.Kind+":"+doc.Name], doc)
@@ -161,6 +166,7 @@ func newDatasetRefs(docs, checked []Document, pkg *pathutil.IncludeSet) *dataset
 				r.inMarkdown[target] = true
 				continue
 			}
+			r.refs[target] = append(r.refs[target], c)
 			if r.kept[target] == nil {
 				r.kept[target] = map[string]bool{}
 			}
@@ -221,11 +227,16 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 				continue
 			}
 		}
-		if r.defined(b.name) {
+		if r.defined(b.name) || r.hasValue(doc, b.name) {
 			continue
 		}
-		what, hint := r.describe(b.name, r.takesNoSource(c, b.use))
-		report(b.path, b.name, fmt.Sprintf("%s is not defined, so %s%s", what, withoutData[b.use], hint))
+		what, why, hint := r.describe(b.name, r.takesNoSource(c, b.use))
+		if param := parameterIn(b.name); param != "" && r.inMarkdown[target] {
+			hint = "; a :ref in Markdown sets no parameter, also not to its default"
+		} else if param != "" && doc.Kind == "LayoutPage" && hasDefault(doc, param) {
+			hint = "; a ScreenshotArtefact sets no page parameter, also not to its default"
+		}
+		report(b.path, b.name, fmt.Sprintf("%s %s, so %s%s", what, why, withoutData[b.use], hint))
 	}
 	if c.ref == "" {
 		return findings
@@ -239,11 +250,11 @@ func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
 				continue
 			}
 			for _, b := range boundNames(tc) {
-				if replaces(c.spec, b.key) || c.unused[b.key] || r.defined(b.name) {
+				if replaces(c.spec, b.key) || c.unused[b.key] || r.defined(b.name) || r.hasValue(target, b.name) {
 					continue
 				}
-				what, _ := r.describe(b.name, false)
-				report(joinLintPath(c.path, "ref"), b.name, fmt.Sprintf("%s %q reads %s, which is not defined; set spec.%s here", c.kind, c.ref, what, b.key))
+				what, why, _ := r.describe(b.name, false)
+				report(joinLintPath(c.path, "ref"), b.name, fmt.Sprintf("%s %q reads %s, which %s; set spec.%s here", c.kind, c.ref, what, why, b.key))
 			}
 		}
 	}
@@ -267,11 +278,49 @@ func (r *datasetRefs) withTargets(c componentRef) []map[string]any {
 	return specs
 }
 
+// hasValue reports whether the first parameter in name has a value in doc: a
+// default, a variable of the environment, or one from every ref. Then it is
+// another document that writes the same name and has none.
+func (r *datasetRefs) hasValue(doc Document, name string) bool {
+	param := parameterIn(name)
+	target := doc.Kind + ":" + doc.Name
+	if param == "" || r.inMarkdown[target] || len(r.refs[target]) == 0 {
+		return false
+	}
+	_, inEnv := config.EnvLookup()(param)
+	if inEnv || strings.Contains(name, "${"+param+":") || hasDefault(doc, param) {
+		return true
+	}
+	return !slices.ContainsFunc(r.refs[target], func(c componentRef) bool { return c.params[param] == nil })
+}
+
+func hasDefault(doc Document, param string) bool {
+	return slices.ContainsFunc(doc.Params, func(p config.LayoutPageParamSpec) bool { return p.Name == param && p.Default != nil })
+}
+
+// lacksParameter reports whether f is about a component dataset with a parameter.
+// The names of totals can have "${panel.label}", which each panel replaces.
+func lacksParameter(f Finding) bool {
+	return parameterIn(f.Dataset) != "" && (strings.Contains(f.Path, "spec.dataset") || strings.HasSuffix(f.Message, "set spec.dataset here"))
+}
+
+// parameterIn returns the name of the first "${...}" in a dataset name.
+func parameterIn(name string) string {
+	_, rest, _ := strings.Cut(name, "${")
+	param, _, _ := strings.Cut(rest, "}")
+	param, _, _ = strings.Cut(param, ":") // an inline default
+	return param
+}
+
 // defined reports whether the engine finds data under name. It keeps DataSets
 // and DataSources in one table list, but only the sources that some component
-// binds with "$" are in the page.
+// binds with "$" are in the page. A render gives every parameter its value, so a
+// name that still has one after it stands for nothing.
 func (r *datasetRefs) defined(name string) bool {
-	if strings.Contains(name, "${") || strings.HasPrefix(name, "inherited-") || strings.HasPrefix(name, "_inline_") {
+	if strings.Contains(name, "${") {
+		return !r.rendered
+	}
+	if strings.HasPrefix(name, "inherited-") || strings.HasPrefix(name, "_inline_") {
 		return true
 	}
 	base, isSource := strings.CutPrefix(name, "$")
@@ -290,13 +339,16 @@ func (r *datasetRefs) takesNoSource(c componentRef, use string) bool {
 	})
 }
 
-// describe names the reference and the existing name that is nearest to it.
-// With setsOnly that is never a DataSource.
-func (r *datasetRefs) describe(name string, setsOnly bool) (what, hint string) {
+// describe names the reference, what is wrong with it and the existing name that
+// is nearest to it. With setsOnly that is never a DataSource.
+func (r *datasetRefs) describe(name string, setsOnly bool) (what, why, hint string) {
 	base, isSource := strings.CutPrefix(name, "$")
 	what = fmt.Sprintf("DataSet %q", name)
-	if isSource {
+	if isSource && !strings.HasPrefix(name, "${") {
 		what = fmt.Sprintf("DataSource %q", base)
+	}
+	if param := parameterIn(name); param != "" {
+		return what, fmt.Sprintf("has no value for the parameter %q", param), ""
 	}
 	known := make([]string, 0, len(r.sets)+len(r.sources))
 	for n := range r.sets {
@@ -327,7 +379,7 @@ func (r *datasetRefs) describe(name string, setsOnly bool) (what, hint string) {
 	if best != "" {
 		hint = fmt.Sprintf("; did you mean %q?", best)
 	}
-	return what, hint
+	return what, "is not defined", hint
 }
 
 // editDistance is the Levenshtein distance of two names.
@@ -422,7 +474,8 @@ func componentsOf(doc Document) []componentRef {
 		}
 		componentSpec, _ := node["spec"].(map[string]any)
 		ref, _ := node["ref"].(string)
-		walk(componentRef{kind: kind, ref: strings.TrimSpace(ref), spec: componentSpec, path: path, unused: unused})
+		params, _ := node["params"].(map[string]any)
+		walk(componentRef{kind: kind, ref: strings.TrimSpace(ref), spec: componentSpec, path: path, unused: unused, params: params})
 	}
 	walk = func(c componentRef) {
 		if c.kind == "SmallMultiple" {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/spec"
 )
 
@@ -210,6 +211,10 @@ func TestRunner_UndefinedDatasets(t *testing.T) {
 	synthetic := refPage(`{"kind":"Table","ref":"t"}`)
 	synthetic.File = ""
 	docs := []Document{sales, csv, table, kpi}
+	withParam := refDoc("Table", "p", `{"dataset":"${DS}"}`)
+	withParam.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+	withDefault := refPage(`{"kind":"Table","spec":{"dataset":"${DS}"}}`)
+	withDefault.Params = []config.LayoutPageParamSpec{{Name: "DS", Default: &sales.Name}}
 
 	tests := []struct {
 		name  string
@@ -217,7 +222,7 @@ func TestRunner_UndefinedDatasets(t *testing.T) {
 		names []string
 		want  []string // "file path: message"
 	}{
-		{"defined", []Document{refPage(`{"kind":"Table","spec":{"dataset":["sales","$csv","${DS}"]}}`)}, []string{"sales", "$csv", "${DS}", "inherited-closest", "_inline_dataset_1"}, nil},
+		{"defined", []Document{refPage(`{"kind":"Table","spec":{"dataset":["sales","$csv"]}}`)}, []string{"sales", "$csv", "inherited-closest", "_inline_dataset_1"}, nil},
 		{"on the page", []Document{refPage(`{"kind":"Table","spec":{"dataset":"typo"}},{"kind":"Table","spec":{"dataset":"other"}}`)}, []string{"typo"},
 			[]string{`/p/page.yaml spec.children.0.spec.dataset: DataSet "typo" is not defined, so the component shows no data`}},
 		{"a component alone", []Document{table}, []string{"nope"}, []string{`/p/t.yaml spec.dataset: DataSet "nope" is not defined`}},
@@ -226,6 +231,13 @@ func TestRunner_UndefinedDatasets(t *testing.T) {
 		{"from a package", []Document{refPage(`{"kind":"Table","ref":"@acme/kpi"}`), kpi}, []string{"rows"}, []string{`/p/page.yaml spec.children.0.ref: Table "@acme/kpi" reads DataSet "rows", which is not defined; set spec.dataset here`}},
 		{"from a package without a ref", []Document{kpi}, []string{"rows"}, []string{`/p/.bino/registry/acme/kpi/kpi.yml spec.dataset: DataSet "rows" is not defined`}},
 		{"a source that only another page binds", []Document{refPage(`{"kind":"Table","spec":{"dataset":"csv"}}`)}, []string{"csv"}, []string{`did you mean "$csv"?`}},
+		{"a parameter without a value", []Document{refPage(`{"kind":"Table","ref":"p"}`), withParam}, []string{""},
+			[]string{`/p/p.yaml spec.dataset: DataSet "${DS}" has no value for the parameter "DS", so the component shows no data`}},
+		{"a total per panel next to it", []Document{refPage(`{"kind":"Table","ref":"p"},{"kind":"SmallMultiple","spec":{"dataset":"sales","base":{"kind":"ChartStructure","spec":{"sumDataset":"sum_${panel.label}"}},"panels":{"by":"category"}}}`), withParam}, []string{""},
+			[]string{`/p/p.yaml spec.dataset: DataSet "${DS}" has no value for the parameter "DS", so the component shows no data`}},
+		{"a parameter with a value from each ref", []Document{refPage(`{"kind":"Table","ref":"p","params":{"DS":""}}`), withParam}, []string{""}, nil},
+		{"a page parameter in a screenshot", []Document{withDefault}, []string{"${DS}"},
+			[]string{`/p/page.yaml spec.children.0.spec.dataset: DataSet "${DS}" has no value for the parameter "DS", so the component shows no data; a ScreenshotArtefact sets no page parameter, also not to its default`}},
 		{"a name that no component writes", []Document{synthetic, refPage(`{"kind":"Table","spec":{}}`)}, []string{"typo"}, []string{`/p/page.yaml : DataSet "typo" is not defined, so the component shows no data`}},
 	}
 	for _, tt := range tests {

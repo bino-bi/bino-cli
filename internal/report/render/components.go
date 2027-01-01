@@ -353,6 +353,12 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 	switch kind {
 	case "Table", "ChartStructure", "ChartTime", "ChartScatter", "ChartBubble", "ChartBullet":
 		used = append(used, "RuleSet:_default") // a rule set of its own is merged on top
+		var name struct {
+			Dataset *string `json:"dataset"`
+		}
+		if json.Unmarshal(specRaw, &name) == nil && name.Dataset != nil && *name.Dataset == "" {
+			read[""] = true
+		}
 	case "Text", "Image":
 		var s struct {
 			Source string `json:"source"`
