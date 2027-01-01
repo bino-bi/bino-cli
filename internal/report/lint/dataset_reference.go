@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,10 +345,7 @@ func (r *datasetRefs) describe(name string, setsOnly bool) (what, why, hint stri
 	if param := parameterIn(name); param != "" {
 		return what, fmt.Sprintf("has no value for the parameter %q", param), ""
 	}
-	known := make([]string, 0, len(r.sets)+len(r.sources))
-	for n := range r.sets {
-		known = append(known, n)
-	}
+	known := slices.Collect(maps.Keys(r.sets))
 	if !setsOnly {
 		for n := range r.sources {
 			// A plugin document can be a component too. It is a source when
