@@ -5,9 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"bino.bi/bino/internal/pathutil"
 )
 
 // buildExcelSourceSQL creates a query for Excel datasources. read_xlsx takes no
@@ -22,7 +26,11 @@ func buildExcelSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (stri
 	}
 	parts := make([]string, len(files))
 	for i, file := range files {
-		call, err := excelFileCall(ctx, db, file, spec)
+		find := excelFileCall
+		if pathutil.IsURL(file) {
+			find = excelURLCall
+		}
+		call, err := find(ctx, db, file, spec)
 		if err != nil {
 			return "", err
 		}
@@ -32,6 +40,25 @@ func buildExcelSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (stri
 	}
 	// In one SELECT the sample is taken before the WHERE, so it gets its own.
 	return "SELECT * FROM (" + strings.Join(parts, " UNION ALL ") + ")", nil
+}
+
+// excelURLCall is excelFileCall for a URL. read_xlsx sends more than a thousand
+// requests for a small file, so excelFileCall gets a copy that takes two.
+func excelURLCall(ctx context.Context, db *sql.DB, url string, spec sourceSpec) (string, error) {
+	dir, err := os.MkdirTemp("", "bino-excel-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir) //nolint:errcheck // best-effort cleanup of the copy
+	file := filepath.ToSlash(filepath.Join(dir, "copy.xlsx"))
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("COPY (SELECT content FROM read_blob('%s')) TO '%s' (FORMAT BLOB)", escapeSQLString(url), escapeSQLString(file))); err != nil {
+		return "", err
+	}
+	call, err := excelFileCall(ctx, db, file, spec)
+	if err != nil {
+		return "", errors.New(strings.ReplaceAll(err.Error(), file, url))
+	}
+	return strings.ReplaceAll(call, escapeSQLString(file), escapeSQLString(url)), nil
 }
 
 // excelFileCall returns the read_xlsx call for one file. read_xlsx takes the

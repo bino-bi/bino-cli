@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -216,5 +219,47 @@ func TestProbeExcelOptions(t *testing.T) {
 		if len(res.Columns) != 2 || res.Columns[0].Name != "Filiale" || len(res.SampleRows) != 2 {
 			t.Errorf("%s: columns = %v, rows = %v", option, res.Columns, res.SampleRows)
 		}
+	}
+}
+
+// TestExcelSourceURL reads a workbook over http. read_xlsx sends a request for a
+// few bytes at a time, so the search for blank rows must not add to them.
+func TestExcelSourceURL(t *testing.T) {
+	needExcel(t)
+	if err := openTestSession(t, nil).InstallAndLoadExtensions(t.Context(), []string{"httpfs"}); err != nil {
+		t.Skip("httpfs extension unavailable:", err)
+	}
+	dir := t.TempDir()
+	writeXLSX(t, filepath.Join(dir, "book.xlsx"), []string{"S"}, [][]any{{"Report"}, {"F", "AC1"}, nil, {"A", 10}})
+	var requests atomic.Int64
+	files := http.FileServer(http.Dir(dir))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		files.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	url := server.URL + "/book.xlsx"
+
+	got, err := readSource(t, `{"type": "excel", "path": "`+url+`", "skipRows": 1}`, nil)
+	if want := `[{"AC1":10,"F":"A"}]`; err != nil || got != want {
+		t.Errorf("rows = %s, error = %v, want %s", got, err, want)
+	}
+
+	db := openTestSession(t, nil).DB()
+	requests.Store(0)
+	source, err := buildExcelSourceSQL(t.Context(), db, sourceSpec{Type: sourceTypeExcel, Path: url, SkipRows: 1})
+	if err != nil || !strings.Contains(source, "read_xlsx('"+url+"'") {
+		t.Errorf("source = %s, error = %v, want it to read the URL", source, err)
+	}
+	if n := requests.Load(); n > 5 {
+		t.Errorf("%d requests to find the table, want one read of the file", n)
+	}
+
+	_, err = buildExcelSourceSQL(t.Context(), db, sourceSpec{Type: sourceTypeExcel, Path: url, Sheet: "X"})
+	if err == nil || !strings.Contains(err.Error(), url) {
+		t.Errorf("error = %v, want the URL in it", err)
+	}
+	if _, err = buildExcelSourceSQL(t.Context(), db, sourceSpec{Type: sourceTypeExcel, Path: server.URL + "/none.xlsx"}); err == nil {
+		t.Error("no error for a file that is not there")
 	}
 }
