@@ -61,7 +61,7 @@ This will:
 
 1. Run every DataSet query with `LIMIT 0`. A DuckDB error is a [`dataset-sql`](/appendix/lint-rules/#dataset-sql) finding on the line of the query that DuckDB names.
 2. Compare the columns each component reads with the columns of its DataSet: [`dataset-column`](/appendix/lint-rules/#dataset-column) for a missing column, [`scenario-column`](/appendix/lint-rules/#scenario-column) for a missing scenario slot of a scenario or variance (`dac1_pl1_pos` needs `ac1` and `pl1`).
-3. Report every DataSource that cannot be read and that a component binds as `$name`: [`datasource-unreadable`](/appendix/lint-rules/#datasource-unreadable).
+3. Report every DataSource that cannot be read and that a component binds: [`datasource-unreadable`](/appendix/lint-rules/#datasource-unreadable).
 4. Sniff the file of every local CSV DataSource: [`csv-format`](/appendix/lint-rules/#csv-format) for a missing header row, a header row read as data, a delimiter other than the declared one, and dates that the declared `dateFormat` does not parse.
 5. Execute all DataSet queries and validate the results against the [DataSet schema](/reference/dataset/#standard-dataset-schema).
 6. Report data validation warnings alongside lint findings.

@@ -79,7 +79,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `dataset-sql` | DataSet SQL | Error | A DataSet query must run in DuckDB. Needs `--with-data`. |
 | `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. |
 | `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
-| `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds as `$name` must be readable. Needs `--with-data`. |
+| `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds must be readable. Needs `--with-data`. |
 | `csv-format` | CSV Format | Warning | A local CSV file must match the declared header, delimiter and `dateFormat`. Needs `--with-data`. |
 | `data-timeout` | Data Timeout | Info | The `--with-data` checks stopped at `--data-timeout`; the message names what was not checked. |
 | `data-unchecked` | Data Unchecked | Info | A DataSet or DataSource that no ReportArtefact, ScreenshotArtefact or live route selects is not checked by `--with-data`. |
@@ -1380,7 +1380,7 @@ In `bino build` the check runs on the rows that the build loaded, so no query ru
 
 ### datasource-unreadable
 
-A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`, or as `name` in the Markdown of a `DocumentArtefact`. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
+A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`, or as `name` when no DataSet has that name. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
 
 ```yaml
 kind: DataSource
