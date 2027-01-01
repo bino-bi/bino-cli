@@ -151,6 +151,8 @@ FROM bino_cum('monthly', 'ac1', 'year', 'month')
 
 - Every column except `date` and the slots is part of the identity. Leave out what you do not need, and give
   a result the name of a slot before the next function reads it.
+- A region without a row in a month gets one, when any other row of `src` has that month. So filter to one
+  region after the function and not in the CTE. Do not fill a missing month with 0.
 - For the same value one year earlier add `derive: { pp1: { from: ac1, shift: 1 year, grain: month } }`.
 - Never add up a year-to-date or rolling value over months: filter a Table to one month, and use
   `dateInterval: month` in a ChartTime.
