@@ -379,6 +379,9 @@ func TestRequestTemplates_List(t *testing.T) {
 		{"titleMeasures", page + `titleMeasures: [{name: a, unit: "${X}"}]`, nil},
 		{"page format", page + `pageOrientation: "${X:landscape}"`, nil},
 		{"name of a dataset", strings.Replace(component, "%s", "Table", 1) + `dataset: "${X}"`, nil},
+		{"period", dataSet + "query: SELECT 1\n  period: ${X:2026}", nil},
+		{"period in a list", dataSet + "query: SELECT 1\n  period: [2025, \"${X:2026}\"]", nil},
+		{"periods", dataSet + "query: SELECT 1\n  periods: {A: \"${X:2026}\"}", nil},
 		{"path of a DataSource", strings.Replace(component, "%s", "DataSource", 1) + `{type: csv, path: "${X}.csv"}`, nil},
 		{"key", dataSet + `query: SELECT 1` + "\n  constants: {\"${X}\": 1}", nil},
 		{"group separator", catalog + "code: en\n  groupSeparator: ${X}\n  content: {}", nil},
@@ -486,5 +489,50 @@ spec:
 		}
 		_, _, err = ExpandDocument(docs[0], params)
 		t.Run(name, func(t *testing.T) { assertRefused(t, err, "X") })
+	}
+}
+
+// A period takes the values that the grammar of a period takes, and nothing
+// else, also when the type of the parameter limits the value.
+func TestRequestTemplates_Period(t *testing.T) {
+	tests := []struct {
+		spec  string
+		takes map[string]any // the filled field, by value
+		not   []string
+	}{
+		{"period: ${X:latest month}",
+			map[string]any{"2026": 2026.0, "2026-Q3": "2026-Q3", "2026-09": "2026-09", "ytd": "ytd", "latest 3 months": "latest 3 months", "ytd 2026-09": "ytd 2026-09"},
+			[]string{"2026-09-01", "26", "latest", "Q3-2026", "[2026]", "2026, 2025", "{ytd: 2026-09}", "2026'); DROP TABLE t; --", "2026' OR '1'='1", "true", "null", "~", "${Y}"}},
+		{`period: "${X:latest month}"`, map[string]any{"2026": "2026"}, []string{"2026 ", "sales"}},
+		{"period: latest ${X:3} months", map[string]any{"12": "latest 12 months"}, []string{"0", "3 years or", "99999", "-1"}},
+		{"period: {ytd: ${X:2026-09}}", map[string]any{"2026-01": map[string]any{"ytd": "2026-01"}}, []string{"2026", "2026-Q1", "ytd"}},
+		{"period: {from: ${X:2026-01}, to: 2026-09}", map[string]any{"2025": map[string]any{"from": 2025.0, "to": "2026-09"}}, []string{"2026-10", "latest month", "x"}},
+		{"period: [2024, ${X:2025}]", map[string]any{"2026-Q1": []any{2024.0, "2026-Q1"}}, []string{"x", "2025, 2026"}},
+		{"periods: {Month: ${X:latest month}, Year: 2026}", map[string]any{"2026-02": map[string]any{"Month": "2026-02", "Year": 2026.0}}, []string{"x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.spec, func(t *testing.T) {
+			templates := newTestTemplates(t, "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: {name: a}\nspec:\n  query: SELECT 1\n  "+tt.spec+"\n", "X")
+			key, _, _ := strings.Cut(tt.spec, ":")
+			for _, limited := range []bool{false, true} {
+				fill := func(text string) ([]Document, error) {
+					return templates.Fill(t.Context(), QueryValues{Sent: map[string]QueryValue{"X": {Text: text, Limited: limited}}}, "", "")
+				}
+				for text, want := range tt.takes {
+					docs, err := fill(text)
+					if err != nil {
+						t.Errorf("%q: %v", text, err)
+						continue
+					}
+					if got := specOf(t, docs)[key]; !reflect.DeepEqual(got, want) {
+						t.Errorf("%q: %#v, want %#v", text, got, want)
+					}
+				}
+				for _, text := range tt.not {
+					_, err := fill(text)
+					assertRefused(t, err, "X")
+				}
+			}
+		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"bino.bi/bino/internal/report/period"
 	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/schema"
 )
@@ -741,6 +742,7 @@ const (
 	placeTranslations        // the spec of an Internationalization
 	placeDataSet             // a dataset: a name or an inline definition
 	placeConstants           // constants of a DataSet: data
+	placePeriod              // period or periods of a DataSet: only what the grammar of a period takes
 	placeDataSource          // a DataSource: a name or an inline definition
 	placeName                // opens or names something
 	placeAuthor              // takes no request value, the author's value stays
@@ -894,6 +896,8 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeDataSource)
 		case "constants":
 			return in(placeConstants)
+		case "period", "periods":
+			return in(placePeriod)
 		default:
 			return in(placeName)
 		}
@@ -1014,6 +1018,9 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 				out[filledKey] = f.keep(child)
 			default:
 				out[filledKey] = f.fill(child, at.field(key, v), below)
+				if at.at == placeDataSet {
+					f.checkPeriod(key, out[filledKey], below)
+				}
 				if entries, ok := out[filledKey].(flowEntries); ok { // an alias of an entry
 					out[filledKey] = nil
 					if len(entries) > 0 {
@@ -1042,6 +1049,30 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 		return f.scalar(v, at.at, path)
 	default:
 		return node
+	}
+}
+
+// checkPeriod refuses the request values in the filled period or periods of a
+// DataSet when it is no period. The place looks at the whole field, because a
+// value can be a part of the text, as in "latest ${N} months".
+func (f *filler) checkPeriod(key string, filled any, path string) {
+	used := f.usedAt(path)
+	if len(used) == 0 || f.values.Lists != nil { // that one looks for lists only
+		return
+	}
+	switch key {
+	case "period":
+		if _, err := period.Parse(filled); err != nil {
+			f.refuse(used...)
+		}
+	case "periods":
+		names, _ := filled.(map[string]any)
+		for name, value := range names {
+			if _, err := period.Parse(value); err != nil {
+				f.refuse(f.usedAt(path + "." + name)...)
+			}
+		}
+	default:
 	}
 }
 
@@ -1282,6 +1313,8 @@ func takesText(at place, text string) bool {
 		return true
 	case placeComponent, placeSmallMultiple, placePanels:
 		return settingPattern.MatchString(text)
+	case placePeriod: // see checkPeriod
+		return true
 	default:
 		return namePattern.MatchString(text)
 	}
