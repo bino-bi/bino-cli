@@ -1550,11 +1550,27 @@ func layoutPageListed(refs config.LayoutPagesOrRefs, name string) bool {
 
 // LogDiagnostics logs datasource diagnostics as errors.
 func LogDiagnostics(logger logx.Logger, diags []datasource.Diagnostic) {
-	if logger == nil || len(diags) == 0 {
+	logNewDiagnostics(logger, nil, diags)
+}
+
+// logNewDiagnostics logs diags without repeats and without those in logged.
+// Running the DataSets and collecting the DataSources both read every source.
+func logNewDiagnostics(logger logx.Logger, logged, diags []datasource.Diagnostic) {
+	if logger == nil {
 		return
 	}
-	for _, diag := range diags {
-		logger.Errorf("%s", diag.Error())
+	seen := map[string]bool{}
+	key := func(d datasource.Diagnostic) string {
+		return d.Datasource + "\n" + strings.TrimPrefix(d.Err.Error(), "datasource: ")
+	}
+	for _, d := range logged {
+		seen[key(d)] = true
+	}
+	for _, d := range diags {
+		if !seen[key(d)] {
+			logger.Errorf("%s", d.Error())
+			seen[key(d)] = true
+		}
 	}
 }
 
@@ -1659,8 +1675,8 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	datasetResults, warnings, err := dataset.Execute(ctx, workdir, execDocs, execOpts)
 	// The TOC pass repeats the content pass, so it would log every line twice.
 	// A canceled run reports the interrupted query as failed; that is not a finding.
+	var datasetDiags []datasource.Diagnostic
 	if !opts.TOCOnly && ctx.Err() == nil {
-		datasetDiags := make([]datasource.Diagnostic, 0, len(warnings))
 		for _, w := range warnings {
 			datasetDiags = append(datasetDiags, datasource.Diagnostic{
 				Datasource: w.DataSet,
@@ -1697,7 +1713,7 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	}
 	datasourceResults, diags, err := datasource.Collect(ctx, collectDocs, collectOpts)
 	if !opts.TOCOnly {
-		LogDiagnostics(logger, diags)
+		logNewDiagnostics(logger, datasetDiags, diags)
 	}
 	if err != nil {
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: collect datasources: %w", artifact.Document.Name, err)

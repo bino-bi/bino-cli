@@ -108,10 +108,12 @@ func (c DataChecks) checkBound(root string, bound map[string]bool, docs []config
 			errs = append(errs, c.Undefined[name])
 		}
 	}
+	failed := map[string]bool{}
 	for _, d := range diags {
-		if d.Stage == "dataset" || !bound["$"+d.Datasource] || hasRows(d.Datasource) {
+		if d.Stage == "dataset" || !bound["$"+d.Datasource] || hasRows(d.Datasource) || failed[d.Datasource] {
 			continue
 		}
+		failed[d.Datasource] = true // the first error is the reason of the others
 		i := slices.IndexFunc(docs, func(doc config.Document) bool {
 			return doc.Name == d.Datasource && (doc.Kind == "DataSource" || !schema.IsBuiltinKind(doc.Kind))
 		})
