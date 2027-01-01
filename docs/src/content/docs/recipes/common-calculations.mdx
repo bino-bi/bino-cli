@@ -241,6 +241,7 @@ spec:
     content:
       - { region: North, Jan: "1.200,50", Feb: "1.150,00", Mrz: "1.300,00" }
       - { region: South, Jan: "800,00", Feb: "75,00-", Mrz: "offen" }
+      - { region: West, Jan: "90,00", Feb: null, Mrz: "95,50" }
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
@@ -250,13 +251,12 @@ spec:
   query: |
     SELECT
       region AS category,
-      list_position(['North', 'South'], region) AS categoryIndex,
+      list_position(['North', 'South', 'West'], region) AS categoryIndex,
       last_day(make_date(2026, bino_month(month), 1)) AS date,
       bino_num(amount) AS pl1
-    FROM (
-      UNPIVOT budget_sheet
-      ON COLUMNS(* EXCLUDE (region))
-      INTO NAME month VALUE amount
+    FROM budget_sheet
+    UNPIVOT INCLUDE NULLS (
+      amount FOR month IN (COLUMNS(* EXCLUDE (region)))
     )
   dependencies:
     - budget_sheet
@@ -272,8 +272,13 @@ Result:
 | South    | `2026-01-31` |    800 |
 | South    | `2026-02-28` |    -75 |
 | South    | `2026-03-31` |        |
+| West     | `2026-01-31` |     90 |
+| West     | `2026-02-28` |        |
+| West     | `2026-03-31` |   95.5 |
 
-"offen" is not a number, so the value is empty. `UNPIVOT` leaves out cells that are null, so a month without a value has no row. That is the same as empty for a component. If a whole CSV file has German numbers and dates, set [`locale: de`](/reference/datasource/#german-files) on the DataSource. The columns are then numbers already.
+"offen" is not a number, so the value is empty. `INCLUDE NULLS` keeps the row for the empty cell of West. Without it, West has no row for February, and a Table that shows only February then has no West. The short form `UNPIVOT budget_sheet ON ...` always leaves out empty cells.
+
+When the sheet is a CSV file, read the months as text with `columns: { Jan: VARCHAR, Feb: VARCHAR, Mrz: VARCHAR }` on the DataSource. Without these types, each column gets its own: a month with only `1.200` and `1.150` is read as 1.2 and 1.15, without a message, and `UNPIVOT` refuses to mix numbers and text. [`locale: de`](/reference/datasource/#german-files) reads `1.200` as 1200, but only in a column where every cell is a plain number. One `75,00-` or `offen` keeps the whole column as text.
 
 ## Closing balance
 
