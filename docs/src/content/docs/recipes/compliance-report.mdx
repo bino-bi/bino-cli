@@ -153,12 +153,17 @@ kind: DataSet
 metadata:
   name: compliance_summary
 spec:
+  dependencies:
+    - financial_data
+    - auditor_adjustments
   query: |
     SELECT
       COUNT(*) AS total_line_items,
-      COUNT(adjustment) AS items_adjusted,
-      SUM(ABS(COALESCE(adjustment, 0))) AS total_adjustment_value
-    FROM adjusted_financials
+      COUNT(a.adjustment) AS items_adjusted,
+      SUM(ABS(COALESCE(a.adjustment, 0))) AS total_adjustment_value
+    FROM financial_data f
+    LEFT JOIN auditor_adjustments a
+      ON f.period = a.period AND f.category = a.category
 ```
 
 ## Layout pages - A4 portrait

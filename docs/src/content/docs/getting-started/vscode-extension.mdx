@@ -232,8 +232,8 @@ the workspace (CI, Compose, Kubernetes) stay silent.
 
 The extension provides completions in YAML files for:
 
-- `dataset:` / `dependencies:` - suggests DataSet names and `$DataSource` references.
-- `source:` - suggests DataSource names.
+- `dataset:` - suggests DataSet names and `$DataSource` references.
+- `source:` / `dependencies:` - suggests DataSource names.
 - `secret:` - suggests ConnectionSecret names.
 - `signingProfile:` - suggests SigningProfile names.
 - `selectedStyle:` - suggests defined ComponentStyle names.
@@ -258,7 +258,7 @@ Ctrl/Cmd+Click (or F12) on:
 - `selectedStyle:` → ComponentStyle.
 - `page:` / `layoutPages:` entries → LayoutPage.
 - `ref:` (layout children) → the referenced component, resolved via its sibling `kind`.
-- A name after `FROM` / `JOIN` in a query → its DataSet or DataSource.
+- A name after `FROM` / `JOIN` in a query → its DataSource.
 
 Shift+F12 (**Find All References**) and F2 (**Rename Symbol**) work on any
 `metadata.name` and update every reference site across the workspace, including
@@ -571,7 +571,7 @@ The wizard:
 [PRQL](https://prql-lang.org/). Inside them the language server:
 
 - completes the bound sources' column names and, in SQL, DuckDB keywords and functions,
-- completes DataSet and DataSource names after `FROM` / `JOIN`,
+- completes DataSource names after `FROM` / `JOIN` (a DataSet cannot read another DataSet),
 - goes to the definition of, and shows the columns and first rows of, a name after `FROM` / `JOIN`.
 
 **Query diagnostics** are off by default. With `bino.lsp.queryDiagnostics` on,

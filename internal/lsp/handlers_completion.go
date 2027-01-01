@@ -329,7 +329,7 @@ func (s *Server) hoverText(ctx context.Context, doc *Document, pc reportspec.Pos
 		if pc.FieldName == "ref" || pc.FieldName == "page" {
 			return s.refTargetHover(ctx, pc)
 		}
-		return s.datasetHover(ctx, pc.Prefix)
+		return s.datasetHover(ctx, pc.Prefix, strings.TrimPrefix(pc.Prefix, "$"))
 	case reportspec.PosParamKey, reportspec.PosParamValue:
 		decls, ok := s.paramsForTarget(ctx, pc.RefKind, pc.RefName)
 		if !ok {

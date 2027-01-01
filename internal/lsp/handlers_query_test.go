@@ -32,13 +32,23 @@ func TestQueryCompletion_TablesAfterFrom(t *testing.T) {
 				t.Fatal(err)
 			}
 			labels := completionLabels(t, res)
-			if !contains(labels, "sales") || !contains(labels, "sales_src") {
-				t.Errorf("want DataSet and DataSource names, got %v", labels)
+			if !contains(labels, "sales_src") || contains(labels, "sales") {
+				t.Errorf("want DataSource names and no DataSet names, got %v", labels)
 			}
 			if contains(labels, "SELECT") || contains(labels, "region") {
 				t.Errorf("after FROM only table names belong in the list, got %v", labels)
 			}
 		})
+	}
+}
+
+// A DataSet may have the name of the DataSource it reads.
+func TestQueryCompletion_DataSourceNamedLikeTheDataSet(t *testing.T) {
+	s := newTestServer()
+	u := openDoc(t, s, "kind: DataSet\nmetadata:\n  name: sales_src\nspec:\n  query: SELECT * FROM sa\n")
+	res, _ := s.Completion(context.Background(), completionParams(u, 4, 26))
+	if labels := completionLabels(t, res); !contains(labels, "sales_src") {
+		t.Errorf("the DataSource is missing, got %v", labels)
 	}
 }
 
@@ -109,6 +119,24 @@ func TestQueryDefinition_FromName(t *testing.T) {
 	}
 	if locs[0].URI != dataURI || locs[0].Range.Start.Line != 2 {
 		t.Errorf("definition = %v, want data.yaml line 2", locs[0])
+	}
+}
+
+// A query reads DataSources, so the DataSource wins over a DataSet of that name.
+func TestQueryDefinition_DataSourceNamedLikeTheDataSet(t *testing.T) {
+	s := newTestServer()
+	dataURI := uri.File("/proj/data.yaml")
+	s.docs.Set(dataURI, "kind: DataSource\nmetadata:\n  name: sales\nspec:\n  type: csv\n", 1)
+	u := openDoc(t, s, "kind: DataSet\nmetadata:\n  name: sales\nspec:\n  query: SELECT * FROM sales\n")
+	res, _ := s.Definition(context.Background(), &protocol.DefinitionParams{
+		TextDocumentPositionParams: protocol.TextDocumentPositionParams{
+			TextDocument: protocol.TextDocumentIdentifier{URI: u},
+			Position:     protocol.Position{Line: 4, Character: 26},
+		},
+	})
+	locs, ok := res.(protocol.LocationSlice)
+	if !ok || len(locs) != 1 || locs[0].URI != dataURI {
+		t.Errorf("definition = %v, want the DataSource in data.yaml", res)
 	}
 }
 
@@ -225,6 +253,30 @@ func TestHover_DatasetSample(t *testing.T) {
 	}
 }
 
+// Hover agrees with go to definition when a DataSet has the name of a DataSource.
+func TestQueryHover_DataSourceNamedLikeTheDataSet(t *testing.T) {
+	samples := map[string]DatasetSample{
+		"sales":  {Kind: "DataSet", Columns: []string{"from_set"}},
+		"$sales": {Kind: "DataSource", Columns: []string{"from_source"}},
+	}
+	for name, be := range map[string]*queryBackend{"sample": {samples: samples}, "columns only": {}} {
+		t.Run(name, func(t *testing.T) {
+			s := newQueryServer(be)
+			be.index = []IndexDoc{{Kind: "DataSet", Name: "sales"}, {Kind: "DataSource", Name: "sales"}}
+			be.columns = map[string][]string{"sales": {"from_set"}, "$sales": {"from_source"}}
+			u := openDoc(t, s, "kind: DataSet\nmetadata:\n  name: sales\nspec:\n  query: SELECT * FROM sales\n")
+			h, _ := s.Hover(context.Background(), hoverParams(u, 4, 26))
+			if h == nil {
+				t.Fatal("expected a hover")
+			}
+			md := h.Contents.(*protocol.MarkupContent).Value
+			if !strings.HasPrefix(md, "**sales**") || !strings.Contains(md, "source") || strings.Contains(md, "set") {
+				t.Errorf("want the DataSource, got:\n%s", md)
+			}
+		})
+	}
+}
+
 func TestColumnCache_InvalidatedOnProjectChange(t *testing.T) {
 	be := &queryBackend{}
 	s := newQueryServer(be)
@@ -330,11 +382,11 @@ func TestDataCache_CachesErrors(t *testing.T) {
 }
 
 func TestQueryCompletion_PRQLQuotesWithBackticks(t *testing.T) {
-	items := completeTableNames([]IndexDoc{{Kind: "DataSet", Name: "my-ds"}}, "", false, true)
+	items := completeTableNames([]IndexDoc{{Kind: "DataSource", Name: "my-ds"}}, false, true)
 	if got, _ := items[0].InsertText.Get(); got != "`my-ds`" {
 		t.Errorf("PRQL insert text = %q, want backticks", got)
 	}
-	items = completeTableNames([]IndexDoc{{Kind: "DataSet", Name: "my-ds"}}, "", false, false)
+	items = completeTableNames([]IndexDoc{{Kind: "DataSource", Name: "my-ds"}}, false, false)
 	if got, _ := items[0].InsertText.Get(); got != `"my-ds"` {
 		t.Errorf("SQL insert text = %q, want double quotes", got)
 	}

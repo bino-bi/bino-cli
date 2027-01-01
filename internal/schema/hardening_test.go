@@ -1734,6 +1734,46 @@ func TestValidate_OrderRejectsUnknown(t *testing.T) {
 	}
 }
 
+// TestValidate_DimensionKeySpelling: the index columns are named categoryIndex,
+// so the order, level and titleOrder fields below take the column name too, next
+// to the lowercase key. The level of the other charts takes only lowercase keys.
+// A dataset default (constants.spec) never refused the column name.
+func TestValidate_DimensionKeySpelling(t *testing.T) {
+	categories := []string{"category", "categoryindex", "categoryIndex", "rowgroup", "rowGroup", "rowgroupindex", "rowGroupIndex"}
+	all := append([]string{"subcategory", "subCategory", "subcategoryindex", "subCategoryIndex"}, categories...)
+	for _, c := range []struct {
+		kind, field string
+		accepted    []string
+	}{
+		{"ChartStructure", "order", categories},
+		{"ChartStructure", "level", all},
+		{"ChartTime", "order", categories},
+		{"ChartTime", "level", all},
+		{"ChartBullet", "order", all},
+		{"Table", "order", all},
+		{"LayoutPage", "titleOrder", all},
+		{"LayoutCard", "titleOrder", all},
+	} {
+		check := func(value string) error {
+			doc := "apiVersion: bino.bi/v1alpha1\nkind: " + c.kind + "\nmetadata:\n  name: c\nspec:\n  " + c.field + ": '" + value + "'\n"
+			if c.field != "titleOrder" {
+				doc += "  dataset: d\n"
+			}
+			return Validate([]byte(doc))
+		}
+		for _, value := range c.accepted {
+			if err := check(value); err != nil {
+				t.Errorf("%s %s %q should be valid, got: %v", c.kind, c.field, value, err)
+			}
+		}
+		for _, value := range []string{"CATEGORYINDEX", "category_index", "categoryIndex2", "columnGroup"} {
+			if err := check(value); err == nil {
+				t.Errorf("%s %s %q: expected validation error, got nil", c.kind, c.field, value)
+			}
+		}
+	}
+}
+
 // TestValidate_TableOrderTokens pins the Table order grammar: dimensions,
 // scenarios and variances, the last two with an optional @<setname> bucket.
 // titleOrder of a page or card feeds an inheriting Table, so it takes the same.

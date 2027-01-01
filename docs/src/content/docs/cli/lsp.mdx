@@ -47,7 +47,7 @@ bound dataset actually emits, a guided builder for the variance grammar
 `d{base}_{compare}_{pos|neg|neu|op|opinv}`, the live `kind:` list, schema-driven fields and enum values,
 references (`dataset:`, `ref:`, `source:`, `layoutPages:`, `selectedStyle:`, …) valid at that position, and,
 inside a DataSet `query:` / `prql:` block, the upstream source's column names, DuckDB keywords and
-functions, and DataSet and DataSource names after `FROM` / `JOIN`.
+functions, and DataSource names after `FROM` / `JOIN`.
 
 **Hover** - a dataset reference (also a name after `FROM` / `JOIN` in a query) shows its columns with
 their types and the first rows; a field shows its schema description; a scenario or variance token
@@ -61,7 +61,7 @@ save each inline SQL DataSet query runs with `LIMIT 0`, and DuckDB parse and bin
 query line. This reads no rows, but it may open remote sources.
 
 **Navigation & refactor** - Go to Definition / Find All References / Go to Implementation across the
-project (also from a name after `FROM` / `JOIN` in a query), project-wide Rename of a DataSet / DataSource / component (and every reference, including its name in the SQL of DataSets that read it), document
+project (also from a name after `FROM` / `JOIN` in a query), project-wide Rename of a DataSet / DataSource / component (and every reference, including its use as a table name in DataSet queries), document
 outline and workspace symbol search, and quick-fixes: add a missing `${VAR}` to `.env`, insert a
 missing required field, add a DataSource the query reads to `spec.dependencies`, or scaffold the
 manifest a dangling reference points to.

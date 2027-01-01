@@ -19,7 +19,7 @@ YAML manifests  →  Validation  →  Data collection  →  SQL execution  →  
 
 3. **Data collection.** `DataSource` manifests are resolved: CSV and Excel files are read from disk, Parquet files are loaded, and database queries are sent to Postgres or MySQL. Each source becomes a named view in the embedded query engine.
 
-4. **SQL execution.** `DataSet` manifests run SQL queries on top of data sources (and other datasets). The query engine is DuckDB - a fast, in-process analytical database. Results are held in memory for the rendering step.
+4. **SQL execution.** `DataSet` manifests run SQL queries on top of data sources. A dataset cannot read another dataset. The query engine is DuckDB - a fast, in-process analytical database. Results are held in memory for the rendering step.
 
 5. **HTML rendering.** `LayoutPage` manifests define the visual structure: page grids, charts, tables, and text blocks. bino's renderer turns these specs and their bound data into HTML pages.
 

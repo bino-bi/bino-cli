@@ -4,7 +4,7 @@ description: Define derived tables with SQL or PRQL.
 ---
 
 `DataSet` manifests describe derived tables built using SQL or [PRQL](https://prql-lang.org) (Pipelined Relational Query Language).
-Datasets typically select from `DataSource` views and may depend on other datasets.
+A query reads `DataSource` views. It cannot read another DataSet: the build stops with `Table with name ... does not exist`. Read the DataSources behind it instead.
 
 ## Minimal definition
 
@@ -179,7 +179,7 @@ Datasets are referenced from layouts via their `metadata.name` using the `datase
 When you specify `spec.prql`, bino automatically loads the [PRQL extension](https://duckdb.org/community_extensions/extensions/prql) and sends your PRQL query directly to the query engine for compilation and execution.
 
 :::caution[PRQL works only in bino build at the moment]
-In DuckDB 2.0 the prql extension does not work next to the postgres extension. The query then fails with the error "PRQL statement source text not found". `bino preview` and `bino serve` always load the postgres extension, so a DataSet with `spec.prql` fails there. `bino build` loads it only for a `postgres_query` DataSource or a `postgres` ConnectionSecret, so a project with one of them cannot use PRQL either. For macOS on Intel the prql extension is not published at all, there the error is "PRQL is currently not available". Write the query in SQL (`spec.query`) in these cases.
+In DuckDB 2.0 the prql extension does not work next to the postgres extension. The query then fails with the error "PRQL statement source text not found". `bino preview`, `bino serve`, the daemon behind the VS Code extension and the [MCP tools](/cli/mcp/) `get_columns` and `get_rows` always load the postgres extension, so a DataSet with `spec.prql` fails there, in every project. Only rows that an earlier `bino build` or `bino lint --with-data` has put into the dataset cache still show in `bino preview`, until the query or the data changes. `bino build`, `bino lint --with-data` and the MCP tools `query_data` and `profile_data` load the postgres extension only for a `postgres_query` DataSource or a `postgres` ConnectionSecret, so a project with one of them cannot use PRQL there either. For macOS on Intel the prql extension is not published at all, there the error is "PRQL is currently not available". Write the query in SQL (`spec.query`) in these cases.
 :::
 
 ### Simple PRQL example
@@ -346,7 +346,7 @@ A lambda with two parameters becomes `lambda x, i: x + i`. A query that still us
 - `X'...'` literals are `BLOB` values.
 - S3 parameters in a URL (for example `s3://bucket/file.csv?s3_region=...`) are ignored by default. Set credentials and region through a DuckDB secret instead.
 - DuckDB has a new SQL parser. Some unusual syntax that the old parser accepted can now be a syntax error.
-- `bino_shift` over a view or DataSet whose query itself calls `bino_shift` fails with "infinite recursion detected". `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
+- `bino_shift` over a view whose query itself calls `bino_shift` fails with "infinite recursion detected". `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
 
 The full list is in the [DuckDB 2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration).
 
@@ -403,7 +403,7 @@ SELECT op(variance) || abs(variance)::VARCHAR AS signed_variance
 
 | Parameter | Value                                                                                                          |
 | :-------- | :------------------------------------------------------------------------------------------------------------- |
-| `src`     | Name of a view or table in the session (a DataSource or DataSet name). A macro parameter cannot be a subquery. |
+| `src`     | Name of a DataSource. In a DataSet query a DataSet name does not work. A macro parameter cannot be a subquery. |
 | `source`  | The slot to read from the earlier row: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`               |
 | `shift`   | `'<n> <unit>'`, e.g. `'1 year'`, `'1 month'`, `'2 week'`, `'3 day'`, `'1 quarter'`                             |
 | `grain`   | The period one row stands for: `'day'`, `'week'`, `'month'`, `'quarter'` or `'year'`                           |
@@ -944,7 +944,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 
 | Attribute                | Type             | Required    | Default | Description                                                                                                                                                                                                                                                                             | Sample                                                                |
 | ------------------------ | ---------------- | ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `spec.query`             | string or object | conditional | -       | SQL query executed against DuckDB, inline or from an external file. DataSource and DataSet names are the table names; inline dependencies are addressed as `@inline(N)`. Required if `prql` and `source` are not set.                                                                   | `query: SELECT * FROM sales`                                          |
+| `spec.query`             | string or object | conditional | -       | SQL query executed against DuckDB, inline or from an external file. DataSource names are the table names; inline dependencies are addressed as `@inline(N)`. Required if `prql` and `source` are not set.                                                                               | `query: SELECT * FROM sales`                                          |
 | `spec.query.$file`       | string           | conditional | -       | Path to an external `.sql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                                | `$file: ./queries/sales_summary.sql`                                  |
 | `spec.prql`              | string or object | conditional | -       | [PRQL](https://prql-lang.org) query, inline or from an external file, compiled to SQL by DuckDB's prql extension. Required if `query` and `source` are not set. Works only in `bino build` at the moment, see [Using PRQL](#using-prql).                                                 | `prql: from sales_csv`                                                |
 | `spec.prql.$file`        | string           | conditional | -       | Path to an external `.prql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                               | `$file: ./queries/customer_orders.prql`                               |
