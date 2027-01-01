@@ -29,8 +29,8 @@ type DataChecks struct {
 	// then the names are not checked.
 	Lint *lint.Runner
 	// OnFinding receives what does not fail the build: a scenario column that
-	// the rows do not have, and a name or a DataSource error that is a warning. May
-	// be nil, then the columns are not checked.
+	// the rows do not have, and a name or a DataSource error that is a warning.
+	// May be nil, then the columns are not checked.
 	OnFinding func(lint.Finding)
 	// KindProvider supplies plugin kinds for the column check. May be nil.
 	KindProvider config.KindProvider

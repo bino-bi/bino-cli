@@ -269,10 +269,10 @@ type Component struct {
 }
 
 // ScenarioColumns returns the scenario-column findings of the pages in docs and
-// of more, as warnings. It runs no query: columns has the columns of the loaded rows for
-// each binding ("name" of a DataSet, "$name" of a DataSource), and a binding
-// that is not in it is not checked. A child that constraintCtx leaves out is
-// not checked.
+// of more, as warnings. It runs no query: columns has the columns of the loaded
+// rows for each binding ("name" of a DataSet, "$name" of a DataSource), and a
+// binding that is not in it is not checked. A child that constraintCtx leaves
+// out is not checked.
 func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
 	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, constraintCtx: constraintCtx}
 	for binding, cols := range columns {
