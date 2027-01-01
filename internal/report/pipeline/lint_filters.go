@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strings"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datacheck"
@@ -39,48 +41,85 @@ func LintFilters(ctx context.Context, docs []config.Document, results []dataset.
 		}
 		return data
 	}
-	return datacheck.CheckLoaded(ctx, lintPages(docs), datacheck.Loaded{Rows: rows}, nil, kinds, nil)
+	data := &datacheck.Loaded{Rows: rows}
+	views := lintViews(docs)
+	findings := make([]lint.Finding, 0, len(views))
+	for _, v := range views {
+		findings = append(findings, datacheck.CheckLoaded(ctx, v.docs, data, v.constraintCtx, kinds, nil)...)
+	}
+	return datacheck.Dedupe(findings)
 }
 
-// lintPages returns docs with the LayoutPages as the ReportArtefacts draw them,
-// one for each set of params. A page that no artefact selects has its defaults.
-func lintPages(docs []config.Document) []config.Document {
+// lintView is what one artefact or route draws.
+type lintView struct {
+	docs          []config.Document
+	constraintCtx *spec.ConstraintContext
+}
+
+// lintViews returns docs with the LayoutPages as each ReportArtefact draws them
+// in a build or on a route, and as the layoutPages of a route select them. The
+// last view has the pages that none of them selects, with their defaults, and
+// what the Markdown of the DocumentArtefacts draws.
+func lintViews(docs []config.Document) []lintView {
 	artefacts, err := config.CollectArtefacts(docs)
 	if err != nil {
 		return nil
 	}
-	var out []config.Document
-	for _, doc := range docs {
-		if doc.Kind != "LayoutPage" {
-			out = append(out, doc)
-		} else if !slices.ContainsFunc(artefacts, func(a config.Artifact) bool { return layoutPageListed(a.Spec.LayoutPages, doc.Name) }) {
-			if page, err := expandLayoutPageWithParams(doc, nil); err == nil {
-				out = append(out, page)
-			}
+	lives, err := config.CollectLiveArtefacts(docs)
+	if err != nil {
+		return nil
+	}
+	isPage := func(d config.Document) bool { return d.Kind == "LayoutPage" }
+	parts := slices.DeleteFunc(slices.Clone(docs), func(d config.Document) bool {
+		return isPage(d) || strings.HasSuffix(d.Kind, "Artefact")
+	})
+	var views []lintView
+	var selected []config.LayoutPagesOrRefs
+	add := func(constraintCtx *spec.ConstraintContext, err error, refs config.LayoutPagesOrRefs) {
+		selected = append(selected, refs)
+		if err != nil {
+			return
+		}
+		// A context that leaves out a document has another set of documents.
+		kept, err := filterDocsByConstraintsWithContext(docs, constraintCtx)
+		if err != nil || len(kept) != len(docs) {
+			return
+		}
+		pages, err := selectLayoutPagesByRefs(slices.DeleteFunc(kept, func(d config.Document) bool { return !isPage(d) }), refs)
+		if err == nil && len(pages) > 0 {
+			views = append(views, lintView{append(slices.Clone(parts), pages...), constraintCtx})
 		}
 	}
 	for _, a := range artefacts {
-		if !drawsAll(docs, a) {
-			continue
-		}
-		pages, err := selectLayoutPagesByRefs(docs, a.Spec.LayoutPages)
-		if err != nil {
-			continue
-		}
-		for _, page := range pages {
-			if page.Kind == "LayoutPage" && !slices.ContainsFunc(out, func(o config.Document) bool { return o.Kind == page.Kind && o.Name == page.Name }) {
-				out = append(out, page)
+		constraintCtx, err := buildConstraintContext(a, spec.ModeBuild)
+		add(constraintCtx, err, a.Spec.LayoutPages)
+	}
+	for _, live := range lives {
+		for _, path := range slices.Sorted(maps.Keys(live.Spec.Routes)) {
+			route := live.Spec.Routes[path]
+			if len(route.LayoutPages) > 0 {
+				constraintCtx, err := config.ServeConstraintContext(live.Document)
+				add(constraintCtx, err, route.LayoutPages)
+				continue
+			}
+			for _, a := range artefacts {
+				if a.Document.Name == route.Artifact {
+					constraintCtx, err := buildConstraintContext(a, spec.ModeServe)
+					add(constraintCtx, err, a.Spec.LayoutPages)
+				}
 			}
 		}
 	}
-	return out
-}
-
-// drawsAll reports whether the constraints keep all docs for the artefact, in a
-// build or in serve. Else docs are the set of another artefact.
-func drawsAll(docs []config.Document, artefact config.Artifact) bool {
-	return slices.ContainsFunc([]spec.Mode{spec.ModeBuild, spec.ModeServe}, func(mode spec.Mode) bool {
-		kept, err := filterDocsByConstraints(docs, artefact, mode)
-		return err == nil && len(kept) == len(docs)
-	})
+	rest := lintView{docs: parts}
+	for _, doc := range docs {
+		switch {
+		case doc.Kind == "DocumentArtefact":
+			rest.docs = append(rest.docs, doc)
+		case isPage(doc) && !slices.ContainsFunc(selected, func(refs config.LayoutPagesOrRefs) bool { return layoutPageListed(refs, doc.Name) }):
+			if page, err := expandLayoutPageWithParams(doc, nil); err == nil {
+				rest.docs = append(rest.docs, page)
+			}
+		}
+	}
+	return append(views, rest)
 }

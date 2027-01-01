@@ -1436,7 +1436,7 @@ The `filter` of a component compares texts, see [Dates in the rows](/reference/d
 | `2026-01-31T00:00:00Z` | `'2026-01-31'` | `=`, `<>`, `IN`, `<=`, `>`, the end of `BETWEEN` | `>=`, `<`, the start of `BETWEEN` |
 | `2026-01-31` | `'2026-01-31T00:00:00Z'` | `=`, `<>`, `IN`, `>=`, `<`, the start of `BETWEEN` | `<=`, `>`, the end of `BETWEEN` |
 
-No row is equal, so `=` finds nothing and `<>` leaves nothing out. With the others the rows of that one day are on the wrong side: `<=` on a `TIMESTAMP` loses them. The rule reports only the wrong ones. With a `DATE` column and another time than midnight, `>=` and `<` are right too.
+No row is equal, so `=` finds nothing and `<>` leaves nothing out. With the others the rows of that one day are on the wrong side: `<=` on a `TIMESTAMP` loses them. The rule reports only the wrong ones. With a `DATE` column and another time than midnight, only `=` and `IN` are reported. A filter that names the day in both forms, such as `date IN ('2026-01-31', '2026-01-31T00:00:00Z')`, is not reported.
 
 ```yaml
 kind: DataSet
@@ -1457,14 +1457,14 @@ spec:
 
 **Fix:** when the rows have a time, cast the column in the SQL: `date_trunc('month', day)::DATE AS date`. When the rows have plain days, write the plain day: `date = '2026-01-31'`. A parameter with this value needs the type `date`, not `date_time`.
 
-The check reads the loaded rows, so it only looks at a column where every value has the same form. A column with another text in it is not checked, and not one without values. It knows the comparison of a column with a text by `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `BETWEEN`. It also reports a day that no row has at the moment, because the next data can have it. A parameter is checked with the value that the page has in the artefact, and a page that is drawn with several values has one warning.
+The check reads the loaded rows, so it only looks at a column where every value has the same form. A column with another text in it is not checked, and not one without values. It knows the comparison of a column with a text by `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `BETWEEN`. It also reports a day that no row has at the moment, because the next data can have it. A parameter is checked with the value that the page has in the artefact, with `bino lint` also in the `layoutPages` of a LiveReportArtefact route, and a page that is drawn with several values has one warning.
 
 Not checked are:
 
 - a filter that a [dataset default](/reference/dataset/#dataset-defaults) sets, such as a `_spec_` column;
 - a component in a card that a Tree node draws;
 - a filter with `${panel.label}`, or with the parameter in `panels.param` of a SmallMultiple;
-- an expression, such as `SUBSTRING(date, 1, 10) = '2026-01-31'`, and `LIKE`;
+- an expression, such as `SUBSTRING(date, 1, 10) = '2026-01-31'`, a column or a day in brackets of its own, and `LIKE`;
 - the form of the time, for example one without `Z`;
 - with `bino lint --with-data`, a Tree node with a `ref`, and a parameter of a ScreenshotArtefact or of a request to `bino serve`.
 

@@ -36,6 +36,11 @@ spec: {query: "SELECT 'a' AS category, date, 1 AS ac1 FROM (VALUES ('2026-01-31T
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
+metadata: {name: slots}
+spec: {query: "SELECT 'a' AS category, '2026-01-31 08:00-12:00' AS date, 1 AS ac1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
 metadata: {name: empty}
 spec: {query: "SELECT 'a' AS category, now() AS date, 1 AS ac1 WHERE false"}
 ---
@@ -77,8 +82,8 @@ spec: {dataset: times, scenarios: [ac1], filter: "date = '${MONTH}'"}
 		later    = "the rows of that day count as later"
 		earlier  = "the rows of that day count as earlier"
 	)
-	timeEqual, timeOrder := "39:82: "+time+none+cast, "39:82: "+time+later+cast
-	dayEqual, dayOrder := "39:81: "+day+none+plain, "39:81: "+day+earlier+plain
+	timeEqual, timeOrder := "44:82: "+time+none+cast, "44:82: "+time+later+cast
+	dayEqual, dayOrder := "44:81: "+day+none+plain, "44:81: "+day+earlier+plain
 	tests := []struct {
 		name, pages, art string
 		want             []string // line:column: message
@@ -99,27 +104,36 @@ spec: {dataset: times, scenarios: [ac1], filter: "date = '${MONTH}'"}
 		{"plain day, <", table("days", "date < '2026-02-01T00:00:00Z'"), "", []string{dayOrder}},
 		{"plain day, BETWEEN", table("days", "date BETWEEN '2026-01-01T00:00:00Z' AND '2026-02-01T00:00:00Z'"), "", []string{dayOrder}},
 		{"plain day, the right ones", table("days", "date <= '2026-01-01T00:00:00Z' OR date > '2026-02-01T00:00:00Z' OR date >= '2026-01-01T12:00:00Z'"), "", nil},
+		{"plain day, not noon", table("days", "date <> '2026-01-01T12:00:00Z' AND date NOT IN ('2026-01-01T12:00:00Z')"), "", nil},
+		{"both forms, IN", table("times", "date IN ('2026-01-01', '2026-01-01T00:00:00Z')"), "", nil},
+		{"both forms, OR", table("days", "date = '2026-01-01' OR date = '2026-01-01T00:00:00Z'"), "", nil},
+		{"both forms, NOT IN", table("days", "date NOT IN ('2026-01-01', '2026-01-01T00:00:00Z')"), "", nil},
+		{"both forms, <= and LIKE", table("times", "date <= '2026-01-01' OR date LIKE '2026-01-01%'"), "", nil},
+		{"both forms of another day", table("times", "date IN ('2026-01-01', '2026-02-01T00:00:00Z')"), "", []string{timeEqual}},
+		{"a range in both forms", table("times", "date >= '2026-01-01T00:00:00Z' AND date <= '2026-01-01'"), "", []string{timeOrder}},
+		{"in a comment", table("times", "ac1 > 0 /* AND date = '2026-01-01' AND category = 'a' */"), "", nil},
+		{"a text that starts with a time", table("slots", "date = '2026-01-31'"), "", nil},
 		{"plain day, a day", table("days", "date = '2026-01-01'"), "", nil},
 		{"a text that is sometimes a date", table("texts", "date = '2026-01-31'"), "", nil},
 		{"no rows", table("empty", "date = '2026-01-31'"), "", nil},
 		{"no date in the rows", table("unknown", "date = '2026-01-31'"), "", nil},
 		{"no such column", table("times", "day = '2026-01-31'"), "", nil},
-		{"a source", table("$src", "date = '2026-01-31'"), "", []string{"39:81: " + strings.Replace(time, `DataSet "times"`, `DataSource "src"`, 1) + none + cast}},
-		{"a param with a default", page(param("date", "2026-01-01"), filterOf), "", []string{"39:82: " + time + none + cast}},
+		{"a source", table("$src", "date = '2026-01-31'"), "", []string{"44:81: " + strings.Replace(time, `DataSet "times"`, `DataSource "src"`, 1) + none + cast}},
+		{"a param with a default", page(param("date", "2026-01-01"), filterOf), "", []string{"44:82: " + time + none + cast}},
 		{"a param that is a text with a time", page(param("string", `"2026-01-01T00:00:00Z"`), filterOf), "", nil},
 		{"a param without a value", page(", params: [{name: MONTH}]", filterOf), "", nil},
 		{"a date_time param", page(param("date_time", "2026-01-01"), strings.Replace(filterOf, "times", "days", 1)), "", []string{dayEqual}},
 		{"two values of a param are one warning", page(param("date", "2026-01-01"), filterOf), ", layoutPages: [{page: p, params: {MONTH: 2026-02-01}}, {page: p, params: {MONTH: 2026-01-01}}]", []string{timeEqual}},
 		{"the artefact has the param", page(param("string", "x"), filterOf), ", layoutPages: [{page: p, params: {MONTH: 2026-02-01}}]", []string{timeEqual}},
-		{"the default of a ref", page("", "{kind: Table, ref: month}"), "", []string{"34:50: " + time + none + cast}},
-		{"the param of a ref", page("", `{kind: Table, ref: month, params: {MONTH: "2026-02-01"}}`), "", []string{"34:50: " + time + none + cast}},
+		{"the default of a ref", page("", "{kind: Table, ref: month}"), "", []string{"39:50: " + time + none + cast}},
+		{"the param of a ref", page("", `{kind: Table, ref: month, params: {MONTH: "2026-02-01"}}`), "", []string{"39:50: " + time + none + cast}},
 		{"the ref has another filter", page("", `{kind: Table, ref: month, spec: {filter: "ac1 > 0"}}`), "", nil},
 		{"the ref has another dataset", page("", `{kind: Table, ref: month, spec: {dataset: days}}`), "", nil},
-		{"in a grid in a card", page("", `{kind: LayoutCard, spec: {children: [{kind: Grid, spec: {rowHeaders: [r], columnHeaders: [c], children: [{row: r, column: c, kind: Table, ref: month}]}}]}}`), "", []string{"34:50: " + time + none + cast}},
-		{"a tree node", page("", `{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, spec: {dataset: times, scenarios: [ac1], filter: "date = '2026-01-01'"}}]}}`), "", []string{"39:128: " + time + none + cast}},
-		{"the base of panels", panels("times", "{by: category}"), "", []string{"34:50: " + time + none + cast}},
-		{"the filter of an item", panels("days", `{items: [{label: a, filter: "date = '2026-01-01'"}, {label: b, dataset: times, filter: "date = '2026-01-01T00:00:00Z'"}]}`), "", []string{"34:50: " + time + none + cast}},
-		{"the item has the wrong filter", panels("days", `{items: [{label: a, filter: "date = '2026-01-01T00:00:00Z'"}]}`), "", []string{"39:158: " + day + none + plain}},
+		{"in a grid in a card", page("", `{kind: LayoutCard, spec: {children: [{kind: Grid, spec: {rowHeaders: [r], columnHeaders: [c], children: [{row: r, column: c, kind: Table, ref: month}]}}]}}`), "", []string{"39:50: " + time + none + cast}},
+		{"a tree node", page("", `{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, spec: {dataset: times, scenarios: [ac1], filter: "date = '2026-01-01'"}}]}}`), "", []string{"44:128: " + time + none + cast}},
+		{"the base of panels", panels("times", "{by: category}"), "", []string{"39:50: " + time + none + cast}},
+		{"the filter of an item", panels("days", `{items: [{label: a, filter: "date = '2026-01-01'"}, {label: b, dataset: times, filter: "date = '2026-01-01T00:00:00Z'"}]}`), "", []string{"39:50: " + time + none + cast}},
+		{"the item has the wrong filter", panels("days", `{items: [{label: a, filter: "date = '2026-01-01T00:00:00Z'"}]}`), "", []string{"44:158: " + day + none + plain}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,6 +305,45 @@ func TestLintFilters_Variants(t *testing.T) {
 		}
 		if got := LintFilters(context.Background(), set, results, nil); len(got) != 0 {
 			t.Errorf("findings = %+v", got)
+		}
+	}
+}
+
+// TestLintFilters_Drawn checks each page as its artefacts and routes draw it.
+func TestLintFilters_Drawn(t *testing.T) {
+	times := usesDoc("DataSet", "times", `{"query": "SELECT TIMESTAMP '2026-01-31' AS date, 1 AS ac1"}`)
+	page := func(name, constraint string) config.Document {
+		doc := usesDoc("LayoutPage", name, `{"children": [{"kind": "Table", "metadata": {"constraints": [`+constraint+`]}, "spec": {"dataset": "times", "filter": "date = '${D}'"}}]}`)
+		day := "2026-01-31"
+		doc.Params = []config.LayoutPageParamSpec{{Name: "D", Type: "string", Default: &day}}
+		return doc
+	}
+	report := usesDoc("ReportArtefact", "r", `{"filename": "r.pdf", "title": "R", "layoutPages": ["in*"]}`)
+	live := func(route string) config.Document {
+		return usesDoc("LiveReportArtefact", "l", `{"title": "L", "routes": {"/": `+route+`}}`)
+	}
+	for _, tt := range []struct {
+		name string
+		docs []config.Document
+		want int
+	}{
+		{"the report", []config.Document{page("in", ""), report}, 1},
+		{"a child for the build", []config.Document{page("in", `"mode==build"`), report}, 1},
+		{"a child for serve without a route", []config.Document{page("in", `"mode==serve"`), report}, 0},
+		{"a child for serve", []config.Document{page("in", `"mode==serve"`), report, live(`{"artefact": "r"}`)}, 1},
+		{"a route with the default", []config.Document{page("other", ""), report, live(`{"layoutPages": ["other"]}`)}, 1},
+		{"a route with a right value", []config.Document{page("other", ""), report, live(`{"layoutPages": [{"page": "other", "params": {"D": "2026-01-31T00:00:00Z"}}]}`)}, 0},
+		{"a route with a wrong value", []config.Document{page("other", ""), report, live(`{"layoutPages": [{"page": "other", "params": {"D": "2026-02-28"}}]}`)}, 1},
+		{"a route with a value of the request", []config.Document{page("other", ""), report, live(`{"layoutPages": [{"page": "other", "params": {"D": "${DAY}"}}], "queryParams": [{"name": "DAY", "default": "2026-01-31"}]}`)}, 0},
+		{"no artefact", []config.Document{page("other", ""), report}, 1},
+	} {
+		docs := append([]config.Document{times}, tt.docs...)
+		results, _, err := dataset.Execute(context.Background(), t.TempDir(), docs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := LintFilters(context.Background(), docs, results, nil); len(got) != tt.want {
+			t.Errorf("%s: findings = %+v, want %d", tt.name, got, tt.want)
 		}
 	}
 }

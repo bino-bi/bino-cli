@@ -126,18 +126,18 @@ func (f fields) panels() []filterPanel {
 // Comparison is a column that a filter compares with a text.
 type Comparison struct {
 	Column string
-	// Op is "=", "<", "<=", ">" or ">=", with the column on the left side. "="
-	// stands for <> and IN too.
+	// Op is "=", "<>", "<", "<=", ">", ">=" or "LIKE", with the column on the
+	// left side. IN is "=", and NOT IN is "<>".
 	Op    string
 	Value string
 }
 
 var comparisonOps = map[string]string{
-	"=": "=", "==": "=", "===": "=", "<>": "=", "!=": "=", "!==": "=",
+	"=": "=", "==": "=", "===": "=", "<>": "<>", "!=": "<>", "!==": "<>",
 	"<": "<", "<=": "<=", ">": ">", ">=": ">=",
 }
 
-var flippedOps = map[string]string{"=": "=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+var flippedOps = map[string]string{"=": "=", "<>": "<>", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 
 // filterPart is a token of a filter with the text between it and the one before.
 type filterPart struct {
@@ -162,7 +162,7 @@ func filterParts(filter string) []filterPart {
 		before += filter[end:m[0]]
 		end = m[1]
 		token := group(0)
-		if strings.HasPrefix(token, "--") {
+		if strings.HasPrefix(token, "--") || strings.HasPrefix(token, "/*") {
 			continue
 		}
 		p := filterPart{before: strings.TrimSpace(before), call: group(5) != ""}
@@ -184,7 +184,7 @@ func filterParts(filter string) []filterPart {
 }
 
 // Comparisons returns where a filter compares a column with a text: with an
-// operator, IN or BETWEEN. An expression on one of the sides is left out.
+// operator, IN, BETWEEN or LIKE. An expression on one of the sides is left out.
 func Comparisons(filter string) []Comparison {
 	parts := filterParts(filter)
 	last := len(parts) - 1 // it has no token, only the text at the end
@@ -227,10 +227,18 @@ func Comparisons(filter string) []Comparison {
 		}
 		switch at(j).keyword {
 		case "IN":
+			op := "="
+			if not {
+				op = "<>"
+			}
 			for j++; j < last && parts[j].isText; j++ {
 				if ends(j + 1) {
-					out = append(out, Comparison{left.column, "=", parts[j].text})
+					out = append(out, Comparison{left.column, op, parts[j].text})
 				}
+			}
+		case "LIKE":
+			if like := at(j + 1); like.isText && like.before == "" && ends(j+2) {
+				out = append(out, Comparison{left.column, "LIKE", like.text})
 			}
 		case "BETWEEN":
 			from, to := at(j+1), at(j+3)

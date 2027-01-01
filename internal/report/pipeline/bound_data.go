@@ -90,7 +90,7 @@ func (c DataChecks) checkRows(ctx context.Context, d drawnData, docs []config.Do
 			delete(rows, "$"+r.Name)
 		}
 	}
-	data := datacheck.Loaded{Columns: columns, Rows: func(binding string) []byte { return rows[binding] }}
+	data := &datacheck.Loaded{Columns: columns, Rows: func(binding string) []byte { return rows[binding] }}
 	for _, f := range datacheck.CheckLoaded(ctx, docs, data, constraintCtx, c.KindProvider, more) {
 		c.OnFinding(f)
 	}

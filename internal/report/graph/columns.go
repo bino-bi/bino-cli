@@ -647,7 +647,7 @@ func sortRefs(refs []ColumnRef) []ColumnRef {
 
 // filterToken lexes an AlaSQL WHERE fragment: strings, ${PARAM}, comments,
 // quoted identifiers, words (group 3 prefix, 4 name, 5 call) and numbers.
-var filterToken = regexp.MustCompile(`'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|\$\{[^}]*\}|--[^\n]*|\[([^\]']*)\]|` +
+var filterToken = regexp.MustCompile(`'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"|\$\{[^}]*\}|--[^\n]*|/\*(?s:.*?)\*/|\[([^\]']*)\]|` +
 	"`([^`']*)`" + `|([@:$]?)([A-Za-z_][A-Za-z0-9_]*)(\s*\()?|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?`)
 
 var filterKeywords = map[string]bool{

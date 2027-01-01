@@ -275,6 +275,8 @@ type Loaded struct {
 	Columns map[string][]string
 	// Rows returns the rows as a JSON array, for the filters. May be nil.
 	Rows func(binding string) []byte
+	// forms has what the date columns in Rows look like, once they are read.
+	forms map[[2]string]dateForm
 }
 
 // CheckLoaded returns the findings about the scenario slots and the filters of
@@ -283,8 +285,8 @@ type Loaded struct {
 // dataset-column finding, the others are scenario-column, and those of a filter
 // are filter-day-time. It runs no query. A child that constraintCtx leaves out
 // is not checked.
-func CheckLoaded(ctx context.Context, docs []config.Document, data Loaded, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
-	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, rows: data.Rows, slotsOnly: true, constraintCtx: constraintCtx}
+func CheckLoaded(ctx context.Context, docs []config.Document, data *Loaded, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
+	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, data: data, slotsOnly: true, constraintCtx: constraintCtx}
 	for binding, cols := range data.Columns {
 		if len(cols) == 0 {
 			continue // without rows the columns are not known
@@ -351,9 +353,8 @@ type checker struct {
 	unreadable map[string]bool
 	findings   []lint.Finding
 	unchecked  []string
-	// rows are those of CheckLoaded, and dateForms what their columns have.
-	rows      func(binding string) []byte
-	dateForms map[[2]string]dateForm
+	// data is that of CheckLoaded, else nil.
+	data *Loaded
 	// slotsOnly limits CheckLoaded to the scenario slots, only and
 	// constraintCtx limit it to what is drawn.
 	slotsOnly     bool

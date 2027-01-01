@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +16,7 @@ import (
 
 var (
 	dayText     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	dayTimeText = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}`)
+	dayTimeText = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(Z|:\d{2}(\.\d+)?(Z|[+-]\d{2}(:?\d{2})?)?)?$`)
 	midnight    = regexp.MustCompile(`^.{11}00:00(:00(\.0+)?)?(Z|[+-]\d{2}(:?\d{2})?)?$`)
 )
 
@@ -68,6 +69,7 @@ func dateFormOf(rows []byte, column string) dateForm {
 // comparisons are right for both forms.
 func comparedForm(cmp graph.Comparison) dateForm {
 	switch {
+	case cmp.Op == "LIKE":
 	case dayText.MatchString(cmp.Value) && cmp.Op != ">=" && cmp.Op != "<":
 		return daysWithTime
 	case dayTimeText.MatchString(cmp.Value) && (cmp.Op == "=" || midnight.MatchString(cmp.Value) && cmp.Op != "<=" && cmp.Op != ">"):
@@ -76,17 +78,40 @@ func comparedForm(cmp graph.Comparison) dateForm {
 	return noDates
 }
 
+// namesBothForms reports whether the filter has the day of cmp in the other form
+// too, as in "d = '2026-01-31' OR d = '2026-01-31T00:00:00Z'". Then it is written
+// for both.
+func namesBothForms(all []graph.Comparison, cmp graph.Comparison) bool {
+	day := cmp.Value[:len("2026-01-31")]
+	return slices.ContainsFunc(all, func(o graph.Comparison) bool {
+		if o.Column != cmp.Column || !strings.HasPrefix(o.Value, day) {
+			return false
+		}
+		switch o.Op {
+		case "LIKE":
+			return true
+		case "=", "<>":
+			if cmp.Value == day {
+				return midnight.MatchString(o.Value)
+			}
+			return o.Value == day
+		}
+		return false
+	})
+}
+
 // checkFilter reports the columns that f compares with a day although the rows
 // have a time, or the other way round. The message leaves the value out: it can
 // come from a param, and then each page would have a warning of its own.
 func (c *checker) checkFilter(f graph.Filter, locate func(r read) (doc *config.Document, path, token string)) {
-	if c.rows == nil {
+	if c.data == nil || c.data.Rows == nil {
 		return
 	}
 	reported := map[string]bool{}
-	for _, cmp := range graph.Comparisons(f.Text) {
+	all := graph.Comparisons(f.Text)
+	for _, cmp := range all {
 		wrong := comparedForm(cmp)
-		if wrong == noDates || reported[cmp.Column] || c.dateForm(f.Dataset, cmp.Column) != wrong {
+		if wrong == noDates || reported[cmp.Column] || namesBothForms(all, cmp) || c.dateForm(f.Dataset, cmp.Column) != wrong {
 			continue
 		}
 		reported[cmp.Column] = true
@@ -98,7 +123,7 @@ func (c *checker) checkFilter(f graph.Filter, locate func(r read) (doc *config.D
 		if wrong == plainDays {
 			with, have, effect, fix = "a day and a time", "plain days, like 2026-01-31", "the rows of that day count as earlier", "write the plain day in the filter"
 		}
-		if cmp.Op == "=" {
+		if cmp.Op == "=" || cmp.Op == "<>" {
 			effect = "no row is equal"
 		}
 		c.findings = append(c.findings, c.src.finding(doc, lint.RuleFilterDayTime, "warning", path,
@@ -109,13 +134,13 @@ func (c *checker) checkFilter(f graph.Filter, locate func(r read) (doc *config.D
 // dateForm is dateFormOf for a column of the rows of a binding.
 func (c *checker) dateForm(binding, column string) dateForm {
 	key := [2]string{c.canonical(binding), column}
-	form, ok := c.dateForms[key]
+	form, ok := c.data.forms[key]
 	if !ok {
-		form = dateFormOf(c.rows(key[0]), column)
-		if c.dateForms == nil {
-			c.dateForms = map[[2]string]dateForm{}
+		form = dateFormOf(c.data.Rows(key[0]), column)
+		if c.data.forms == nil {
+			c.data.forms = map[[2]string]dateForm{}
 		}
-		c.dateForms[key] = form
+		c.data.forms[key] = form
 	}
 	return form
 }
