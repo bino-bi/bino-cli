@@ -220,6 +220,9 @@ type InlineDataSource struct {
 	// Range is the cell range to read, for example A4:D7 (for type "excel").
 	Range string `json:"range,omitempty"`
 
+	// Locale sets the CSV options of a country that are not set here, for example "de".
+	Locale string `json:"locale,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	Delimiter string `json:"delimiter,omitempty"`
 

@@ -665,6 +665,11 @@
           "type": "boolean",
           "description": "Controls whether this datasource is always refetched or may be cached between builds. When not set, bino derives ephemerality from the source type: database queries and remote URLs are treated as changing, inline content and in-project files as stable. Set explicitly to false to enable caching even for remote or database sources (for example a static S3 dataset)."
         },
+        "locale": {
+          "type": "string",
+          "enum": ["de"],
+          "description": "Country format of a CSV file. 'de' sets delimiter ';', thousands '.', decimalSeparator ',' and dateFormat '%d.%m.%Y' together, for values like '1.234,56' and '31.12.2025'. Each of these fields that is set next to it wins. CSV only."
+        },
         "delimiter": {
           "type": "string",
           "maxLength": 4,
@@ -1317,7 +1322,7 @@
         "$file": {
           "type": "string",
           "minLength": 1,
-          "description": "Relative path to an external file. The path is resolved relative to the manifest file containing this reference. Changes to the referenced file trigger cache invalidation and auto-reload in preview mode."
+          "description": "Path to an external file, relative to this manifest. A change of the file clears the cache and reloads the preview."
         }
       },
       "additionalProperties": false,
@@ -1376,6 +1381,11 @@
         "ephemeral": {
           "type": "boolean",
           "description": "Controls caching behavior."
+        },
+        "locale": {
+          "type": "string",
+          "enum": ["de"],
+          "description": "CSV format of a country: 'de' reads '1.234,56;31.12.2025'. A field set next to it wins."
         },
         "delimiter": {
           "type": "string",

@@ -24,6 +24,8 @@ func TestDataSourceOptionUnused(t *testing.T) {
 		{"excel with CSV options", source(`{"type": "excel", "path": "a.xlsx", "delimiter": ";", "thousands": ".", "decimalSeparator": ",",
 			"dateFormat": "%d.%m.%Y", "columnNames": ["a"], "columns": {"a": "DATE"}}`),
 			[]string{"spec.columnNames", "spec.columns", "spec.dateFormat", "spec.decimalSeparator", "spec.delimiter", "spec.thousands"}},
+		{"csv with a locale", source(`{"type": "csv", "path": "a.csv", "locale": "de"}`), nil},
+		{"excel with a locale", source(`{"type": "excel", "path": "a.xlsx", "locale": "de"}`), []string{"spec.locale"}},
 		{"csv with Excel options", source(`{"type": "csv", "path": "a.csv", "sheet": "S", "range": "A1:B2"}`), []string{"spec.range", "spec.sheet"}},
 		{"parquet", source(`{"type": "parquet", "path": "a.parquet", "header": true, "skipRows": 1, "columns": {"a": "DATE"}}`),
 			[]string{"spec.columns", "spec.header", "spec.skipRows"}},

@@ -64,6 +64,10 @@ type DataSourceSpec struct {
 	// Range is the cell range to read, for example A4:D7 (for type "excel").
 	Range string `yaml:"range,omitempty" json:"range,omitempty"`
 
+	// Locale sets the CSV options of a country that are not set here. "de" stands
+	// for Delimiter ';', Thousands '.', DecimalSeparator ',' and DateFormat '%d.%m.%Y'.
+	Locale string `yaml:"locale,omitempty" json:"locale,omitempty"`
+
 	// Delimiter is the field delimiter character for CSV files.
 	// Defaults to comma if not specified.
 	Delimiter string `yaml:"delimiter,omitempty" json:"delimiter,omitempty"`

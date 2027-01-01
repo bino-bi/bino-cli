@@ -480,6 +480,41 @@ spec:
 	}
 }
 
+// An inline CSV source goes through a typed copy of its spec, which drops a key
+// it does not know.
+func TestExecute_InlineCSVLocale(t *testing.T) {
+	t.Parallel()
+
+	const source = `{type: csv, path: sales.csv, locale: de}`
+	tests := map[string]string{
+		"source of a DataSet":           "kind: DataSet\nmetadata: {name: sales}\nspec: {source: " + source + "}\n",
+		"dependency of a DataSet":       "kind: DataSet\nmetadata: {name: sales}\nspec: {query: 'SELECT * FROM @inline(0)', dependencies: [" + source + "]}\n",
+		"inline DataSet of a component": "kind: Table\nmetadata: {name: sales}\nspec: {dataset: {source: " + source + "}}\n",
+		"named DataSource":              "kind: DataSource\nmetadata: {name: src}\nspec: " + source + "\n---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: {name: sales}\nspec: {source: src}\n",
+	}
+	for name, manifest := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			workdir := t.TempDir()
+			writeTestFile(t, workdir, "sales.csv", "category;ac1;date\nKiel;1.234,56;31.12.2025\n")
+			writeTestFile(t, workdir, "sales.yaml", "apiVersion: bino.bi/v1alpha1\n"+manifest)
+			docs, err := config.LoadDir(ctx, workdir)
+			if err != nil {
+				t.Fatalf("load docs: %v", err)
+			}
+			results, warnings, err := Execute(ctx, workdir, docs, nil)
+			if err != nil || len(warnings) != 0 || len(results) != 1 {
+				t.Fatalf("results = %v, warnings = %v, error = %v", results, warnings, err)
+			}
+			const want = `[{"ac1":1234.56,"category":"Kiel","date":"2025-12-31"}]`
+			if got := string(results[0].Data); got != want {
+				t.Errorf("rows = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestExecute_InlineDataSourceCacheInvalidation(t *testing.T) {
 	t.Parallel()
 
