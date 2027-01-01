@@ -376,9 +376,9 @@ func (r *datasetRefs) describe(name string, setsOnly bool) (what, why, hint stri
 
 // editDistance is the Levenshtein distance of two names.
 func editDistance(a, b string) int {
-	row := []int{0}
-	for j := range len(b) {
-		row = append(row, j+1)
+	row := make([]int, 0, 32) // names are short
+	for j := 0; j <= len(b); j++ {
+		row = append(row, j)
 	}
 	for i := 1; i <= len(a); i++ {
 		diagonal := row[0]
