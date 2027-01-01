@@ -172,7 +172,7 @@ func TestDatasetReferenceUndefined_MarkdownSource(t *testing.T) {
 		}
 	}
 	// A render that has no rows for the name still says where it is.
-	if f := NewDefaultRunner().UndefinedDatasets(append(base, chart, artefact), []Document{chart, artefact}, []string{"csv"}); len(f) != 1 || f[0].Path != "spec.dataset" {
+	if f := NewDefaultRunner().UndefinedDatasets(append([]Document{chart, artefact}, base...), []Document{chart, artefact}, []string{"csv"}); len(f) != 1 || f[0].Path != "spec.dataset" {
 		t.Errorf("after a render = %+v", f)
 	}
 }

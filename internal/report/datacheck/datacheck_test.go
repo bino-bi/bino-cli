@@ -417,7 +417,7 @@ spec:
 				"lint":  byRule(run(t, docs).Findings, lint.RuleScenarioColumn),
 				"build": ScenarioColumns(context.Background(), docs, columns, nil, nil, nil),
 			} {
-				var got []string
+				got := make([]string, 0, len(findings))
 				for _, f := range findings {
 					got = append(got, f.Path+": "+f.Message)
 				}
