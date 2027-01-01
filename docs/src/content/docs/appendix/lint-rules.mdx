@@ -545,9 +545,9 @@ spec:
 
 ### dataset-reference-undefined
 
-A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. For `sumDataset` and `totals.dataset` only the totals are missing. The message names the existing name that is nearest to it.
+A component names a dataset that does not exist. Without this rule a typo is easy to miss: the component shows "No data", or a total has no values. The rule also reports a name that changes nothing on the page, for example a `sumDataset` in a chart without a total row, or the dataset of a `Text` that does not read it. The message names the existing name that is nearest to it.
 
-The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and in an entry of `panels.items` of a SmallMultiple its `dataset`, `spec.sumDataset` and `spec.totals.dataset`. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource. The dataset of a panel, and of a SmallMultiple with `panels.by`, must be a DataSet.
+The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and in an entry of `panels.items` of a SmallMultiple its `dataset`, `spec.sumDataset` and `spec.totals.dataset`. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple. Of a plugin component it reads only `spec.dataset`. A plain name must be a DataSet. A name with `$` must be a DataSource. The dataset of a panel, and of a SmallMultiple with `panels.by`, must be a DataSet.
 
 ```yaml
 kind: Table
@@ -555,7 +555,7 @@ spec:
   dataset: slaes # DataSet "slaes" is not defined; did you mean "sales"?
 ```
 
-`bino build` fails with exit code 2 when it draws a component with this finding in an artefact or a `--screenshot`, also with `--stateless`. A component that the build does not draw gives the finding only. `bino preview`, `bino serve` and the editor show the finding and go on: `bino serve` logs it once at the start, `bino preview` on load and after a change, also without `--lint`. To let the build go on too, set the severity to `"warning"` in [`[lint]`](#disabling-and-re-grading-rules).
+`bino build` fails with exit code 2 when it draws a component with this finding in an artefact or a `--screenshot`, also with `--stateless`. This includes a component next to the captured one on the page of a `ScreenshotArtefact`. A component that the build does not draw gives the finding only. `bino preview`, `bino serve` and the editor show the finding and go on: `bino serve` logs it once at the start, `bino preview` on load and after a change, also without `--lint`. To let the build go on too, set the severity to `"warning"` in [`[lint]`](#disabling-and-re-grading-rules).
 
 These names are not reported:
 
@@ -568,8 +568,10 @@ These names are not reported:
 The build looks at the name that a component really binds. So it also fails in cases that lint does not know:
 
 - the value of a parameter is a name that does not exist;
-- a parameter in the name has no value. A `:ref` in the Markdown of a `DocumentArtefact` sets no parameter, and a `ScreenshotArtefact` sets no page parameter, also not to its default;
+- a parameter in the name has no value, for example in the Markdown of a `DocumentArtefact`: a `:ref` there sets no parameter, also not to its default;
 - a `--screenshot` draws a component of a package that has no data.
+
+A `ScreenshotArtefact` sets no page parameter, also not to its default. So there a wrong name that needs a parameter without a value is only a build warning.
 
 A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
 
@@ -1380,11 +1382,18 @@ spec:
 
 **Fix:** add the slot column to the DataSet, or remove the scenario or variance.
 
-In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws and the components of a `DocumentArtefact`, and it does not check a dataset without rows. It also does not check components in a card that a Tree node draws, and scenarios that a [dataset default](/reference/dataset/#dataset-defaults) sets, such as a `_spec_` column.
+In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws and the components of a `DocumentArtefact`, and it does not check a dataset without rows. It also does not check:
+
+- components in a card that a Tree node draws;
+- scenarios that a [dataset default](/reference/dataset/#dataset-defaults) sets, such as a `_spec_` column;
+- a scenario, variance or measure with the parameter in `panels.param` of a SmallMultiple, because each panel has its own value;
+- the totals of a chart: `sumScenarios` and `totals.scenarios`, and the columns of `sumDataset` and `totals.dataset`.
+
+`bino lint --with-data` does not check the last two either.
 
 ### datasource-unreadable
 
-A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`, or as `name` when no DataSet has that name. The component would show no data. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
+A DataSource cannot be read, for example because its file is missing, and a component binds it as `$name`, or as `name` when no DataSet has that name. The finding is on `path` of the DataSource. When a DataSet reads the DataSource, [`dataset-sql`](#dataset-sql) reports the error instead. A DataSource that no component binds is not reported.
 
 ```yaml
 kind: DataSource

@@ -87,7 +87,8 @@ authoritative (never overridden into an auto-fix).
 when the DataSet was never made. A DataSource that cannot be read goes to **data**. `scenario-column`
 goes to **data** when the slot belongs in the query, else to **author**. Never fill a slot with invented
 numbers to get rid of it. After a build, read its warnings: a green build can still list
-`scenario-column`.
+`scenario-column`, and `dataset-reference-undefined` for a `ScreenshotArtefact` when a parameter in the
+dataset name has no value there.
 
 `annotation-point-missing` goes to whoever owns the annotation: compare `target.point` with `get_rows`. A
 wrong value is an authoring fix. A value that is really gone is a question for the human, because the
