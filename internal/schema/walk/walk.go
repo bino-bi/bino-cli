@@ -252,8 +252,9 @@ func (m *Model) ways(node any, kind string, depth int, seen map[string]bool) [][
 	return out
 }
 
-// joinWays combines every way of a with every way of b. Above maxWays only the
-// fields that all ways of b share are kept.
+// joinWays combines every way of a with every way of b. A way that asks for all
+// fields of another one is left out: the shorter one is enough. Above maxWays
+// only the fields that all ways of b share are kept.
 func joinWays(a, b [][]string) [][]string {
 	if len(a)*len(b) > maxWays {
 		b = [][]string{sharedFields(b)}
@@ -261,10 +262,20 @@ func joinWays(a, b [][]string) [][]string {
 	out := make([][]string, 0, len(a)*len(b))
 	for _, x := range a {
 		for _, y := range b {
-			out = append(out, appendUniqueStrings(slices.Clone(x), y))
+			way := appendUniqueStrings(slices.Clone(x), y)
+			if slices.ContainsFunc(out, func(o []string) bool { return containsAll(way, o) }) {
+				continue
+			}
+			out = slices.DeleteFunc(out, func(o []string) bool { return containsAll(o, way) })
+			out = append(out, way)
 		}
 	}
 	return out
+}
+
+// containsAll reports whether every field of sub is in way, in any order.
+func containsAll(way, sub []string) bool {
+	return !slices.ContainsFunc(sub, func(f string) bool { return !slices.Contains(way, f) })
 }
 
 // sharedFields returns the fields that are in every way.
@@ -305,9 +316,7 @@ func (n Node) OneOf() [][]string {
 		if len(rest) == 0 {
 			return nil
 		}
-		if !slices.ContainsFunc(out, func(o []string) bool { return slices.Equal(o, rest) }) {
-			out = append(out, rest)
-		}
+		out = append(out, rest)
 	}
 	return out
 }

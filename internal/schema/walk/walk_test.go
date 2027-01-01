@@ -443,6 +443,12 @@ const choiceSchema = `{
       {"required": ["a"], "anyOf": [{"required": ["b"]}, {"required": ["c"]}]},
       {"required": ["d"]}
     ]},
+    "contained": {"properties": {"a": {}, "b": {}, "c": {}}, "anyOf": [
+      {"required": ["a", "b"]},
+      {"required": ["b", "a"]},
+      {"required": ["a", "b", "c"]},
+      {"required": ["c"]}
+    ]},
     "sum": {"properties": {"a": {}, "b": {}, "c": {}}, "required": ["a"], "allOf": [{"required": ["b"]}, {"required": ["c"]}]}
   }
 }`
@@ -472,6 +478,7 @@ func TestRequiredAcrossBranches(t *testing.T) {
 		{"common", []string{"b"}, [][]string{{"a"}, {"c"}}},
 		{"optional", nil, nil},
 		{"nested", nil, [][]string{{"a", "b"}, {"a", "c"}, {"d"}}},
+		{"contained", nil, [][]string{{"a", "b"}, {"c"}}},
 		{"sum", []string{"a", "b", "c"}, nil},
 	} {
 		n := m.ResolveAt([]string{c.field}, nil)
@@ -480,6 +487,32 @@ func TestRequiredAcrossBranches(t *testing.T) {
 		}
 		if got := n.OneOf(); !slices.EqualFunc(got, c.oneOf, slices.Equal) {
 			t.Errorf("%s: one of = %v, want %v", c.field, got, c.oneOf)
+		}
+	}
+}
+
+// A child position is described by more than one schema node with the same
+// choice. The choice must not be multiplied with itself.
+func TestOneOfThroughSeveralNodes(t *testing.T) {
+	m := Parse(schema.DocumentSchemaBytes())
+	for _, c := range []struct {
+		path  string
+		kinds map[string]string
+		want  [][]string
+	}{
+		{
+			"spec.children.0.spec.children.0.spec.panels",
+			map[string]string{"": "LayoutPage", "spec.children.0": "LayoutCard", "spec.children.0.spec.children.0": "SmallMultiple"},
+			[][]string{{"by"}, {"items"}},
+		},
+		{
+			"spec.children.0.spec.dataset",
+			map[string]string{"": "Grid", "spec.children.0": "Table"},
+			[][]string{{"query"}, {"prql"}, {"source"}},
+		},
+	} {
+		if got := m.ResolveAt(strings.Split(c.path, "."), c.kinds).OneOf(); !slices.EqualFunc(got, c.want, slices.Equal) {
+			t.Errorf("%s: one of = %v, want %v", c.path, got, c.want)
 		}
 	}
 }
