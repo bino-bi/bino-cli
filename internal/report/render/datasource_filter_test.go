@@ -1,7 +1,10 @@
 package render
 
 import (
+	"context"
 	"encoding/json"
+	"html"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -150,6 +153,35 @@ func TestCollectReferencedDatasources(t *testing.T) {
 			want: map[string]bool{"fromDocs": true, "fromGlobal": true},
 		},
 		{
+			name: "datasets of totals",
+			docs: []config.Document{
+				makeDoc("ChartTime", "t", json.RawMessage(`{"spec":{"dataset":"rows","totals":{"dataset":"$year"}}}`)),
+				makeDoc("LayoutPage", "page1", json.RawMessage(`{"spec":{"children":[
+					{"kind":"ChartStructure","spec":{"dataset":"rows","sumDataset":"$sum"}},
+					{"kind":"ChartStructure","spec":{"dataset":"rows","sumDataset":"sumset"}},
+					{"kind":"Grid","spec":{"children":[{"kind":"ChartStructure","spec":{"sumDataset":"$cell"}}]}}
+				]}}`)),
+			},
+			want: map[string]bool{"year": true, "sum": true, "cell": true},
+		},
+		{
+			name: "SmallMultiple with totals in the base and in a panel",
+			docs: []config.Document{
+				makeDoc("SmallMultiple", "sm", json.RawMessage(`{"spec":{"dataset":"$rows","base":{"kind":"ChartStructure","spec":{"sumDataset":"$sum"}}}}`)),
+				makeDoc("LayoutPage", "page1", json.RawMessage(`{"spec":{"children":[{"kind":"SmallMultiple","spec":{"dataset":"rows",
+					"base":{"kind":"ChartTime","spec":{"totals":{"dataset":"$year"}}},
+					"panels":{"items":[{"label":"a","spec":{"totals":{"dataset":"$panel"}}}]}}}]}}`)),
+			},
+			want: map[string]bool{"rows": true, "sum": true, "year": true, "panel": true},
+		},
+		{
+			name: "plugin component with fields of other types",
+			docs: []config.Document{
+				makeDoc("LayoutPage", "page1", json.RawMessage(`{"spec":{"children":[{"kind":"AcmeChart","spec":{"dataset":"$src","totals":true,"base":1,"panels":[2]}}]}}`)),
+			},
+			want: map[string]bool{"src": true},
+		},
+		{
 			name: "no dataset field",
 			docs: []config.Document{
 				makeDoc("Image", "img1", json.RawMessage(`{"spec":{"source":"test.png"}}`)),
@@ -236,5 +268,33 @@ func TestFilterDatasourcesByRefs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The engine finds the rows of a total under the name without "$".
+func TestGenerateHTML_TotalsFromDatasource(t *testing.T) {
+	source := func(name string) config.Document {
+		return specDoc("DataSource", name, `{"type": "inline", "content": [{"date": "2024-12-31", "ac1": 7777}]}`)
+	}
+	docs := []config.Document{
+		source("tot"), source("year"), source("unused"),
+		pageDoc(`{"children": [
+			{"kind": "ChartStructure", "spec": {"dataset": "rows", "unitScaling": 1, "sums": "total", "sumDataset": "$tot"}},
+			{"kind": "ChartTime", "spec": {"dataset": "rows", "unitScaling": 1, "totals": {"by": "all", "dataset": "$year"}}},
+			{"kind": "ChartTime", "spec": {"dataset": "rows", "unitScaling": 1, "totals": {"dataset": "rows", "by": "all"}}}
+		]}`),
+	}
+	res, _, err := GenerateHTMLFromDocumentsWithDatasets(context.Background(), docs, datasetResults("rows"), "en", "", "", ModeBuild, nil, nil, "v1.0.0", nil, nil, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := html.UnescapeString(string(res.HTML))
+	for _, want := range []string{"<bn-datasource name='tot'", "<bn-datasource name='year'", "sum-dataset='tot'", `totals='{"by":"all","dataset":"year"}'`, `totals='{"dataset":"rows","by":"all"}'`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %s in the page", want)
+		}
+	}
+	if strings.Contains(page, "name='unused'") {
+		t.Error("a source that nothing binds is in the page")
 	}
 }

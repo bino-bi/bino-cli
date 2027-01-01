@@ -266,7 +266,7 @@ func (s chartStructureSpec) writeAttrs(b *strings.Builder) {
 	writeBoolAttr(b, "data-format-percent-sign", s.DataFormatPercentSign)
 	writeBoolAttr(b, "variance-waterfall", s.VarianceWaterfall)
 	writeAttr(b, "sum-scenarios", strings.Join(s.SumScenarios, ","))
-	writeAttr(b, "sum-dataset", s.SumDataset)
+	writeAttr(b, "sum-dataset", tableName(s.SumDataset))
 	writeRowLinesAttr(b, s.RowLines)
 	writeBoolAttr(b, "order-mark", s.OrderMark)
 	writeAttr(b, "sums", s.Sums)
@@ -354,7 +354,7 @@ func (s chartTimeSpec) writeAttrs(b *strings.Builder) {
 	writeIntAttr(b, "data-format-digits-percent", s.DataFormatDigitsPercent)
 	writeBoolAttr(b, "data-format-percent-sign", s.DataFormatPercentSign)
 	writeFloatAttr(b, "scaling-indicator", s.ScalingIndicator)
-	writeJSONObjAttr(b, "totals", s.Totals)
+	writeJSONObjAttr(b, "totals", totalsAttr(s.Totals))
 	writeIntAttr(b, "axis-labels-step", s.AxisLabelsStep)
 	writeAttr(b, "axis-labels-hide", labelsHideAttr(s.AxisLabelsHide))
 	writeIntAttr(b, "period-lines", s.PeriodLines)
@@ -737,6 +737,27 @@ func writeMeasureAttr(b *strings.Builder, name string, raw json.RawMessage) {
 		return
 	}
 	writeJSONObjAttr(b, name, trimmed)
+}
+
+// tableName is the name under which the engine has the rows of a dataset. It
+// takes the "$" of a DataSource off itself only in the dataset attribute.
+func tableName(name string) string {
+	return strings.TrimPrefix(strings.TrimSpace(name), "$")
+}
+
+// totalsAttr is the totals object of a ChartTime with the tableName of its dataset.
+func totalsAttr(raw json.RawMessage) json.RawMessage {
+	var totals map[string]json.RawMessage
+	var name string
+	if json.Unmarshal(raw, &totals) != nil || json.Unmarshal(totals["dataset"], &name) != nil || tableName(name) == name {
+		return raw
+	}
+	totals["dataset"] = jsonString(tableName(name))
+	out, err := json.Marshal(totals)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // writeJSONObjAttr writes an object-valued attribute as compact JSON.

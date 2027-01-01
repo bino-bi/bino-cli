@@ -550,22 +550,20 @@ func collectDatasourceRefsFromDoc(doc config.Document, refs map[string]bool) {
 			}
 		}
 	default:
-		// Plugin component documents can be used by ref; only spec.dataset is known.
+		// Plugin component documents can be used by ref.
 		if !schema.IsBuiltinKind(doc.Kind) {
 			addSpecDatasetRefs(doc.Raw, refs)
 		}
 	}
 }
 
-// addSpecDatasetRefs adds the $-prefixed refs in a document's spec.dataset.
+// addSpecDatasetRefs adds the $-prefixed refs in the spec of a component document.
 func addSpecDatasetRefs(raw json.RawMessage, refs map[string]bool) {
 	var p struct {
-		Spec struct {
-			Dataset spec.DatasetList `json:"dataset"`
-		} `json:"spec"`
+		Spec json.RawMessage `json:"spec"`
 	}
 	if json.Unmarshal(raw, &p) == nil {
-		addDatasourceRefs(p.Spec.Dataset, refs)
+		extractDatasetFromSpec(p.Spec, refs)
 	}
 }
 
@@ -630,16 +628,34 @@ func collectDatasourceRefsFromLayoutChild(raw json.RawMessage, refs map[string]b
 	}
 }
 
-// extractDatasetFromSpec parses a component spec JSON and adds any $-prefixed dataset refs.
+// extractDatasetFromSpec parses a component spec JSON and adds any $-prefixed dataset refs,
+// also those of totals and of the components in a SmallMultiple.
 func extractDatasetFromSpec(raw json.RawMessage, refs map[string]bool) {
 	if raw == nil {
 		return
 	}
 	var p struct {
-		Dataset spec.DatasetList `json:"dataset"`
+		Dataset    spec.DatasetList `json:"dataset"`
+		SumDataset spec.DatasetList `json:"sumDataset"`
+		Totals     struct {
+			Dataset spec.DatasetList `json:"dataset"`
+		} `json:"totals"`
+		Base struct {
+			Spec json.RawMessage `json:"spec"`
+		} `json:"base"`
+		Panels struct {
+			Items []struct {
+				Spec json.RawMessage `json:"spec"`
+			} `json:"items"`
+		} `json:"panels"`
 	}
-	if json.Unmarshal(raw, &p) == nil {
-		addDatasourceRefs(p.Dataset, refs)
+	_ = json.Unmarshal(raw, &p) //nolint:errcheck // a field of a plugin kind can have another type, the others count
+	for _, list := range []spec.DatasetList{p.Dataset, p.SumDataset, p.Totals.Dataset} {
+		addDatasourceRefs(list, refs)
+	}
+	extractDatasetFromSpec(p.Base.Spec, refs)
+	for _, item := range p.Panels.Items {
+		extractDatasetFromSpec(item.Spec, refs)
 	}
 }
 
