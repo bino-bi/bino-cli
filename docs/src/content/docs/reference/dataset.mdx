@@ -371,13 +371,24 @@ A lambda with two parameters becomes `lambda x, i: x + i`. A query that still us
 - `X'...'` literals are `BLOB` values.
 - S3 parameters in a URL (for example `s3://bucket/file.csv?s3_region=...`) are ignored by default. Set credentials and region through a DuckDB secret instead.
 - DuckDB has a new SQL parser. Some unusual syntax that the old parser accepted can now be a syntax error.
-- `bino_shift` over a view whose query itself calls `bino_shift` fails with "infinite recursion detected". `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
+- A table macro over a view whose query itself calls the same macro fails with "infinite recursion detected". This is so for `bino_shift`, `bino_cum` and `bino_rolling`. A CTE in place of the view works. `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
 
 The full list is in the [DuckDB 2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration).
 
 ## Built-in SQL functions
 
-bino registers a few helper functions on the DuckDB engine - two scalar functions and one table macro - so they are available in every DataSet (and DataSource) query without any import or extension.
+bino registers a few helper functions on the DuckDB engine, so they are available in every DataSet (and DataSource) query without any import or extension:
+
+| Function                                                                            | Kind        | Result                                           |
+| :---------------------------------------------------------------------------------- | :---------- | :----------------------------------------------- |
+| [`op`](#opvalue---sign-as-an-operator), [`iop`](#iopvalue---inverse-sign)           | scalar      | the sign of a number                             |
+| [`bino_shift`](#bino_shiftsrc-source-shift-grain-fill---previous-period-as-a-table-macro) | table macro | the value of an earlier period             |
+| [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total)                       | table macro | a running total, for example year to date        |
+| [`bino_rolling`](#bino_rollingsrc-source-span-grain---rolling-sum)                  | table macro | a rolling sum, for example over 12 months        |
+| [`bino_num`](#bino_numtext---number-in-german-notation)                             | scalar      | a number from a text like `1.234,56-`            |
+| [`bino_month`](#bino_monthtext---number-of-a-month-name)                            | scalar      | the number of a month name like `Mrz`            |
+
+[Common calculations](/recipes/common-calculations/) has examples with data and results.
 
 ### `op(value)` - sign as an operator
 
@@ -422,16 +433,17 @@ SELECT op(variance) || abs(variance)::VARCHAR AS signed_variance
 -- variance =  500  ->  '+500'
 ```
 
-### `bino_shift(src, source, shift, grain)` - previous period as a table macro
+### `bino_shift(src, source, shift, grain, fill)` - previous period as a table macro
 
 `bino_shift` is the table macro behind [`derive` and `assert`](#deriving-previous-period). It returns every row and column of `src` plus one column named `shifted`: the value of `source` on the row with the same identity one `shift` earlier, or `NULL` when there is none.
 
 | Parameter | Value                                                                                                          |
 | :-------- | :------------------------------------------------------------------------------------------------------------- |
-| `src`     | Name of a DataSource. In a DataSet query a DataSet name does not work. A macro parameter cannot be a subquery. |
+| `src`     | Name of a DataSource or of a CTE in the same query, as a text. A DataSet name and a subquery do not work.      |
 | `source`  | The slot to read from the earlier row: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`               |
 | `shift`   | `'<n> <unit>'`, e.g. `'1 year'`, `'1 month'`, `'2 week'`, `'3 day'`, `'1 quarter'`                             |
 | `grain`   | The period one row stands for: `'day'`, `'week'`, `'month'`, `'quarter'` or `'year'`                           |
+| `fill`    | Optional, default `true`: an identity that has a row one `shift` earlier but none in this period gets a row, as with [`derive`](#how-a-row-is-matched). `false` adds no rows. |
 
 The identity of a row is every column except `date` and the sixteen slot columns; two rows match when their identities are equal and the period of the earlier one (`date` truncated to `grain`) equals the period of the later one minus `shift`. The extra column is always called `shifted` - a macro cannot name an output column from a parameter - so alias it to the slot you want:
 
@@ -440,9 +452,89 @@ SELECT * EXCLUDE (shifted), shifted AS pp2
 FROM bino_shift('sales_view', 'ac1', '1 year', 'month')
 ```
 
-`src` must not itself be built with `bino_shift`: DuckDB 2.0 then fails with "infinite recursion detected". Use `derive` for a chain of shifts.
+`src` must not be a view that was built with `bino_shift`: DuckDB 2.0 then fails with "infinite recursion detected". A CTE works. For a chain of shifts use `derive`.
 
 Prefer `derive` on the DataSet unless you need the shifted value inside a larger query; the declaration also gives you the [checks](#checks-and-diagnostics) and the caption.
+
+### `bino_cum(src, source, reset, grain)` - running total
+
+`bino_cum` returns every row and column of `src` plus one column named `cum`: the sum of `source` from the last restart up to and including the period of the row. Use it in place of a window function. A window function adds up the rows that are there, so a region without a row in February is missing in the year to date for February.
+
+| Parameter | Value                                                                                                                                                    |
+| :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src`     | Name of a DataSource or of a CTE in the same query, as a text. A DataSet name and a subquery do not work. It needs the columns `date` and `source`.      |
+| `source`  | The slot to add up: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`                                                                             |
+| `reset`   | Where the total starts again: `'year'`, `'quarter'`, `'month'` or `'none'`                                                                               |
+| `grain`   | The period one row stands for: `'day'`, `'week'`, `'month'`, `'quarter'` or `'year'`                                                                     |
+
+```sql
+WITH monthly AS (
+  SELECT region AS category, date, sum(revenue) AS ac1
+  FROM sales
+  GROUP BY ALL
+)
+SELECT * EXCLUDE (cum) REPLACE (cum AS ac1)
+FROM bino_cum('monthly', 'ac1', 'year', 'month')
+```
+
+These rules are the same for `bino_cum` and `bino_rolling`:
+
+- **Identity.** Every column except `date` and the sixteen slot columns says which rows belong together, as for `bino_shift`. So select only the columns that you need. A rank by value, or a column like `cum` from an earlier step, changes the identity and splits the total without a message. Give such a result the name of a slot first: `SELECT * EXCLUDE (cum), cum AS ac2`.
+- **Missing rows.** An identity without a row in a period gets one, from its first period to the last period with a value in `source`. All its slots are empty, only `cum` or `rolled` has a value. Only periods that some row of the data has are added. For a month that is missing everywhere, [build a calendar](/recipes/common-calculations/#calendar-without-gaps) first.
+- **After the last value.** When `source` has no more values for any identity, for example in the months after the last actual, the result is empty and not the last total.
+- **Several rows in one period.** Each of them has the total for the whole period. Aggregate to the grain first, otherwise a component adds up the same total twice.
+- **Nesting.** `src` can be a CTE that was made with the same function. It cannot be a view that was made with it: DuckDB 2.0 then fails with "infinite recursion detected".
+- **Do not add up the result.** A year to date or a rolling value already has the earlier periods in it. Show one period in a Table, for example with `filter: "date = '2026-02-28'"`.
+
+An unknown slot, `reset`, `span`, or `grain` is an error that names the function and the allowed values.
+
+The year of a row comes from its `date`. With `grain: week`, a week that starts in December and has a `date` in January counts for the new year.
+
+### `bino_rolling(src, source, span, grain)` - rolling sum
+
+`bino_rolling` returns every row and column of `src` plus one column named `rolled`: the sum of `source` over a window that ends with the period of the row. The window counts periods and not rows, so it is right when a row is missing. `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW` counts rows.
+
+`src`, `source` and `grain` are those of [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total), and the rules there are the same. The third argument is the window:
+
+| Parameter | Value                                                                                                                                                                                                     |
+| :-------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `span`    | `'<n> <unit>'` with the unit `day`, `week`, `month`, `quarter` or `year`, for example `'12 months'`, `'4 quarters'` or `'1 year'`. It must be a whole number of periods of the `grain`: `'30 days'` with the grain `'month'` is an error. |
+
+```sql
+SELECT * EXCLUDE (rolled) REPLACE (rolled AS ac1)
+FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
+```
+
+`rolled` stays empty until the window is full. With `'12 months'`, the first value is in the 12th month, counted from the first month with a value in `source` for any identity. So a region that starts later can have a value in its first month, and it is then the sum of fewer months.
+
+### `bino_num(text)` - number in German notation
+
+`bino_num` reads a text with a number in German notation: a comma for the decimals, dots between the thousands, and the minus in front or behind. Everything that is not clearly such a number is `NULL`, never a guess.
+
+| Input                        | Result     |
+| :--------------------------- | :--------- |
+| `'1.234,56'`                 | `1234.56`  |
+| `'1.234,56-'`, `'(1.234,56)'` | `-1234.56` |
+| `'-1.000'`                   | `-1000`    |
+| `'12.5'`                     | `NULL`     |
+| `'1,5 EUR'`, `'5 %'`, `''`   | `NULL`     |
+
+`'12.5'` is not German notation, and reading it as 125 would be wrong. A column that is a number already is not changed. To read a whole CSV file in this notation, set [`locale: de`](/reference/datasource/#german-files) on the DataSource instead.
+
+### `bino_month(text)` - number of a month name
+
+`bino_month` gives 1 to 12 for the name of a month or its short form, in German or English, in upper or lower case. A dot after the name and a year behind it are allowed. Everything else is `NULL`.
+
+| Input                                      | Result |
+| :----------------------------------------- | :----- |
+| `'Mrz'`, `'März'`, `'Mar'`, `'March'`      | `3`    |
+| `'Dez.'`, `'Dezember 2026'`, `'Dec-26'`    | `12`   |
+| `'Marketing'`, `'3'`                       | `NULL` |
+
+```sql
+SELECT make_date(2026, bino_month(month), 1) AS date, bino_num(amount) AS ac1
+FROM planning
+```
 
 ## Deriving previous period
 
@@ -983,7 +1075,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, same shape as `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
 | `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row after the query has run. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
 
-An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, `gateway`, plus `path`, `content`, `columns`, `connection`, `gateway`, `delimiter`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).
+An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, `gateway`, plus `path`, `content`, `columns`, `connection`, `gateway`, `delimiter`, `locale`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).
 
 #### External file reference
 

@@ -842,7 +842,7 @@ spec:
 
 ### reserved-name-prefix
 
-Names starting with `bino_` are reserved for the functions and macros the CLI registers in every DuckDB session (`op`, `iop`, `bino_shift`), and names starting with `_bino_` for the views it creates while executing a dataset with `derive` or `assert`. A DataSource or DataSet with such a name can shadow one of them. The executor also refuses to run a project with a `_bino_` name.
+Names starting with `bino_` are reserved for the functions and macros the CLI registers in every DuckDB session (such as `bino_shift` and `bino_cum`), and names starting with `_bino_` for the views it creates while executing a dataset with `derive` or `assert`. A DataSource or DataSet with such a name can shadow one of them. The executor also refuses to run a project with a `_bino_` name.
 
 A plugin that registers [DuckDB macros](/guides/plugins/#duckdb-macros) reserves `<plugin>_` in the same way, for example `stats_` for the plugin `stats`. The finding names the plugin.
 
@@ -899,7 +899,7 @@ The rule only sees what it can read from the query:
 - A query DuckDB cannot parse at lint time is not checked, for example a `PIVOT` or an unquoted `${param}` placeholder.
 - A CTE named like a DataSource hides unqualified reads of that DataSource.
 - Only names of DataSource documents count; tables in attached databases are ignored.
-- Table functions are not seen, except `bino_shift` and `query_table` with a literal table name.
+- Table functions are not seen, except `bino_shift`, `bino_cum`, `bino_rolling` and `query_table` with a literal table name.
 
 ### dataset-dependency-unused
 
@@ -971,7 +971,7 @@ The reader options of a DataSource work only with some types. On another type th
 
 | Option                                                                                    | Types          |
 | ----------------------------------------------------------------------------------------- | -------------- |
-| `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`, `columnNames`      | `csv`          |
+| `locale`, `delimiter`, `thousands`, `decimalSeparator`, `dateFormat`, `columns`, `columnNames` | `csv`     |
 | `header`, `skipRows`                                                                      | `csv`, `excel` |
 | `sheet`, `range`                                                                          | `excel`        |
 
