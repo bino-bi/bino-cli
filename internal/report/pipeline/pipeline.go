@@ -365,6 +365,9 @@ type RenderOptions struct {
 	// datasets (RenderResult.Datasets), for the build fact sheet.
 	DatasetShape bool
 
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
+
 	// RootComponent, when set, renders the named standalone component directly
 	// inside <bn-context> with no wrapping LayoutPage. Only leaf component kinds
 	// (Text, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Image) are supported. Used by the
@@ -509,6 +512,13 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 	if err != nil {
 		return RenderResult{Diagnostics: append(diags, renderDiags...)}, err
 	}
+	if opts.Mode == RenderModeBuild {
+		uses := render.FindUses(ctx, docs, datasetResults, opts.Format, opts.ConstraintContext, opts.AllDocs)
+		if err := opts.DataChecks.checkBound(opts.Workdir, uses.Data, docs, datasetResults, result.Sources, renderDiags, opts.ContinueOnQueryError); err != nil {
+			return RenderResult{Diagnostics: renderDiags}, err
+		}
+		opts.DataChecks.checkScenarios(ctx, docs, uses, datasetResults, result.Sources, opts.ConstraintContext)
+	}
 
 	// Dispatch post-render-html hook.
 	if opts.PostRenderHTMLHook != nil {
@@ -614,6 +624,8 @@ type RenderArtefactOptions struct {
 	// DatasetShape counts the rows and reads the columns of the executed
 	// datasets (RenderResult.Datasets), for the build fact sheet.
 	DatasetShape bool
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
 }
 
 // RenderArtefactHTML generates HTML for a specific artifact using its spec settings.
@@ -666,6 +678,7 @@ func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Docum
 		PluginOptions:            opts.PluginOptions,
 		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
 		PostDatasetHook:          opts.PostDatasetHook,
+		DataChecks:               opts.DataChecks,
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
 		DatasetShape:             opts.DatasetShape,
@@ -707,6 +720,7 @@ type RenderScreenshotArtefactOptions struct {
 	PluginOptions            *render.PluginOptions
 	PostRenderHTMLHook       func(ctx context.Context, html []byte) ([]byte, error)
 	PostDatasetHook          func(ctx context.Context, datasets []DatasetPayload) error
+	DataChecks               DataChecks
 }
 
 // RenderScreenshotArtefactHTML generates HTML for capturing screenshots.
@@ -772,6 +786,7 @@ func RenderScreenshotArtefactHTML(ctx context.Context, workdir string, docs []co
 		PluginOptions:            opts.PluginOptions,
 		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
 		PostDatasetHook:          opts.PostDatasetHook,
+		DataChecks:               opts.DataChecks,
 	})
 }
 
@@ -1612,6 +1627,8 @@ type DocumentArtefactRenderOptions struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
 }
 
 // RenderDocumentArtefactHTML generates HTML from markdown files for a DocumentArtefact.
@@ -1684,6 +1701,11 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	}
 	if err != nil {
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: collect datasources: %w", artifact.Document.Name, err)
+	}
+	if opts.RenderMode != "preview" && !opts.TOCOnly {
+		if err := opts.DataChecks.checkBound(workdir, scope.bound, docs, datasetResults, datasourceResults, diags, opts.ContinueOnQueryError); err != nil {
+			return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
+		}
 	}
 
 	// Get the manifest file's directory to resolve relative paths
@@ -1823,6 +1845,8 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 type docDataScope struct {
 	dataSets    map[string]struct{}
 	dataSources map[string]struct{}
+	// bound has the names as the components write them.
+	bound map[string]bool
 }
 
 // documentDataScope computes the data closure of the named DocumentArtefact:
@@ -1844,6 +1868,7 @@ func documentDataScope(ctx context.Context, logger logx.Logger, docs []config.Do
 	scope := docDataScope{
 		dataSets:    make(map[string]struct{}),
 		dataSources: make(map[string]struct{}),
+		bound:       make(map[string]bool),
 	}
 	for _, node := range g.CollectReachable([]*reportgraph.Node{root}) {
 		switch node.Kind {
@@ -1851,9 +1876,13 @@ func documentDataScope(ctx context.Context, logger logx.Logger, docs []config.Do
 			scope.dataSets[node.Name] = struct{}{}
 		case reportgraph.NodeDataSource:
 			scope.dataSources[node.Name] = struct{}{}
+		case reportgraph.NodeComponent:
+			for _, name := range strings.Split(node.Attributes["dataset"], ",") {
+				scope.bound[strings.TrimSpace(name)] = true
+			}
 		default:
-			// Markdown files, components, layouts: structural nodes on the
-			// way down - only the data leaves matter for scoping.
+			// Markdown files, layouts: structural nodes on the way down -
+			// only the data leaves matter for scoping.
 		}
 	}
 	return scope, true

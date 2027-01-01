@@ -1,0 +1,116 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/lint"
+)
+
+// TestBuild_ScenarioColumns draws pages whose components ask for columns that
+// the loaded rows do and do not have. Nothing here fails the build.
+func TestBuild_ScenarioColumns(t *testing.T) {
+	const data = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: sales}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1, CAST(NULL AS INTEGER) AS fc1, 2 AS pp9"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: empty}
+spec: {query: "SELECT 1 AS ac1 WHERE false"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: derived}
+spec:
+  query: "SELECT 'a' AS category, make_date(y, 1, 1) AS date, y AS ac1, y AS pp2 FROM (VALUES (2024), (2025)) t(y)"
+  derive: {pp1: {from: ac1, shift: 1 year, grain: year}}
+  constants: {note: x}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: {name: src}
+spec: {type: inline, content: [{category: a, ac1: 1}, {category: b, pp1: 2}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: {name: table}
+spec: {dataset: sales, scenarios: [ac1, pp7]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutCard
+metadata: {name: card}
+spec:
+  children:
+    - {kind: Table, spec: {dataset: sales, scenarios: [ac1, pp8]}}
+---
+`
+	page := func(name, body string) string {
+		return "apiVersion: bino.bi/v1alpha1\nkind: LayoutPage\nmetadata:\n  name: " + name + body + "\n---\n"
+	}
+	child := func(c string) string { return "\nspec:\n  children:\n    - " + c }
+	tests := []struct {
+		name, pages, art string
+		want             []string // line: column
+	}{
+		{"missing", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, pl1]}}")), "", []string{`42: scenarios reads column "pl1", which DataSet "sales" does not have`}},
+		{"variance", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1], variances: [dpp1_ac1_pos]}}")), "", []string{`42: variance dpp1_ac1_pos needs column "pp1", which DataSet "sales" does not have`}},
+		{"a column of empty cells is there", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, fc1]}}")), "", nil},
+		{"no rows", page("p", child("{kind: Table, spec: {dataset: empty, scenarios: [pl1]}}")), "", nil},
+		{"derived", page("p", child("{kind: Table, spec: {dataset: derived, scenarios: [ac1, pp1]}}")), "", nil},
+		{"rows of a source differ", page("p", child("{kind: Table, spec: {dataset: $src, scenarios: [ac1, pp1]}}")), "", nil},
+		{"missing in a source", page("p", child("{kind: Table, spec: {dataset: $src, scenarios: [ac1, pl1]}}")), "", []string{`42: scenarios reads column "pl1", which DataSource "src" does not have`}},
+		{"by ref", page("p", child("{kind: Table, ref: table}")), "", []string{`27: scenarios reads column "pp7", which DataSet "sales" does not have`}},
+		{"the ref replaces the scenarios", page("p", child("{kind: Table, ref: table, spec: {scenarios: [ac1]}}")), "", nil},
+		{"in a card", page("p", child("{kind: LayoutCard, ref: card}")), "", []string{`34: scenarios reads column "pp8", which DataSet "sales" does not have`}},
+		{"not drawn", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1]}}")) + page("q", child("{kind: Table, spec: {dataset: sales, scenarios: [pl1]}}")), ", layoutPages: [p]", nil},
+		{"preview only", page("p", child(`{kind: Table, metadata: {constraints: ["mode==preview"]}, spec: {dataset: sales, scenarios: [pl1]}}`)), "", nil},
+		{"with parameters", page("p", "\n  params: [{name: S}]"+child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, \"${S}\"]}}")), ", layoutPages: [{page: p, params: {S: pl1}}, {page: p, params: {S: fc1}}]",
+			[]string{`43: scenarios reads column "pl1", which DataSet "sales" does not have`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			text := data + tt.pages + "apiVersion: bino.bi/v1alpha1\nkind: ReportArtefact\nmetadata: {name: r}\nspec: {filename: r.pdf, title: R" + tt.art + "}\n"
+			if err := os.WriteFile(filepath.Join(dir, "main.yaml"), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			docs, err := config.LoadDir(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			arts, err := config.CollectArtefacts(docs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var queries int
+			var got []string
+			b := &Builder{Workdir: dir, EngineVersion: "v1.0.0", QueryLogger: func(string) { queries++ }}
+			if _, err := b.RenderArtefactHTML(context.Background(), docs, arts[0]); err != nil {
+				t.Fatal(err)
+			}
+			without := queries
+			b.DataChecks.OnFinding = func(f lint.Finding) {
+				if f.RuleID != lint.RuleScenarioColumn || f.Severity != "warning" || f.File != filepath.Join(dir, "main.yaml") {
+					t.Errorf("finding = %+v", f)
+				}
+				got = append(got, fmt.Sprintf("%d: %s", f.Line, f.Message))
+			}
+			if _, err := b.RenderArtefactHTML(context.Background(), docs, arts[0]); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("findings = %q, want %q", got, tt.want)
+			}
+			if queries != without { // the second render has its rows from the cache
+				t.Errorf("the check ran %d queries", queries-without)
+			}
+		})
+	}
+}

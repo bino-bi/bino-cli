@@ -75,6 +75,8 @@ type Builder struct {
 	DatasetShape bool
 	// KindProvider supplies plugin kinds for document data scoping. May be nil.
 	KindProvider config.KindProvider
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
 }
 
 func (b *Builder) logger() logx.Logger {
@@ -102,6 +104,7 @@ func (b *Builder) RenderArtefactHTML(ctx context.Context, docs []config.Document
 		PluginOptions:            b.PluginOptions,
 		PostRenderHTMLHook:       b.PostRenderHTMLHook,
 		PostDatasetHook:          b.PostDatasetHook,
+		DataChecks:               b.DataChecks,
 		DatasetShape:             b.DatasetShape,
 	})
 }
@@ -120,6 +123,7 @@ func (b *Builder) RenderScreenshotHTML(ctx context.Context, docs []config.Docume
 		PluginOptions:            b.PluginOptions,
 		PostRenderHTMLHook:       b.PostRenderHTMLHook,
 		PostDatasetHook:          b.PostDatasetHook,
+		DataChecks:               b.DataChecks,
 	})
 }
 
@@ -141,6 +145,7 @@ func (b *Builder) RenderDocumentHTML(ctx context.Context, docs []config.Document
 		opts.PostDatasetHook = b.PostDatasetHook
 	}
 	opts.ContinueOnQueryError = opts.ContinueOnQueryError || b.ContinueOnQueryError
+	opts.DataChecks = b.DataChecks
 	return RenderDocumentArtefactHTML(ctx, b.Workdir, docs, artifact, opts)
 }
 
