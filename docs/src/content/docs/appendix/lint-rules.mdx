@@ -77,7 +77,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `small-multiple-xy-facet` | Small Multiple XY Facet | Info | A SmallMultiple of `ChartScatter` or `ChartBubble` by `rowGroup` or `category` repeats axes and legend in every panel. `facet` on the chart shares them. |
 | `small-multiple-override-unmatched` | Small Multiple Override Unmatched | Warning | A `panels.overrides` value of a SmallMultiple must be a value of the `by` column. Needs the data: `--execute-queries`, build and preview. |
 | `dataset-sql` | DataSet SQL | Error | A DataSet query must run in DuckDB. Needs `--with-data`. |
-| `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. |
+| `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. `bino build` reports a missing scenario slot of a measure as a warning. |
 | `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
 | `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds must be readable. Needs `--with-data`. |
 | `csv-format` | CSV Format | Warning | A local CSV file must match the declared header, delimiter and `dateFormat`. Needs `--with-data`. |
@@ -547,7 +547,7 @@ spec:
 
 A component names a dataset that does not exist. The component shows "No data" and the page looks empty, so a typo is easy to miss. For `sumDataset` and `totals.dataset` only the totals are missing. The message names the existing name that is nearest to it.
 
-The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and the `dataset` of an entry in `panels.items` of a SmallMultiple. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource. The dataset of a panel, and of a SmallMultiple with `panels.by`, must be a DataSet.
+The rule reads `dataset` of every component, each entry when it is a list, `sumDataset`, `totals.dataset`, and in an entry of `panels.items` of a SmallMultiple its `dataset`, `spec.sumDataset` and `spec.totals.dataset`. It also reads components inline in `children`, `nodes` and the base of a SmallMultiple, and the `spec.dataset` of plugin components. A plain name must be a DataSet. A name with `$` must be a DataSource. The dataset of a panel, and of a SmallMultiple with `panels.by`, must be a DataSet.
 
 ```yaml
 kind: Table
@@ -560,6 +560,7 @@ spec:
 These names are not reported:
 
 - a name with a parameter (`${...}`) and an `inherited-...` value;
+- the dataset of a SmallMultiple that no panel reads, because there is no `panels.by` and every entry in `panels.items` has its own;
 - a name that only exists under other constraints, for example a DataSet for another artefact;
 - the name of a DataSource without `$`, when another component binds it with `$`, or when only the Markdown of a `DocumentArtefact` draws the component. The data is loaded then;
 - a name in a document of a registry package, or of the package that the project itself publishes. When a component of yours uses such a document by `ref` and sets no dataset, the finding is on that `ref`.
@@ -567,6 +568,7 @@ These names are not reported:
 The build looks at the name that a component really binds. So it also fails in cases that lint does not know:
 
 - the value of a parameter is a name that does not exist;
+- a parameter in the name has no value. A `:ref` in the Markdown of a `DocumentArtefact` sets no parameter, and a `ScreenshotArtefact` sets no page parameter, also not to its default;
 - a `--screenshot` draws a component of a package that has no data.
 
 A component with a wrong name is not reported when every `ref` to it sets another dataset. A `:ref` in the Markdown of a `DocumentArtefact` cannot set one, so then it is reported.
@@ -1361,6 +1363,8 @@ spec:
   filter: "region = 'EU'"   # sales has no column region
 ```
 
+`bino build` has one part of this check: a build warning when a measure of ChartScatter, ChartBubble or ChartBullet names a scenario slot (`ac1` to `pl4`) that the loaded rows do not have. The chart is empty then, or lacks these values.
+
 **Fix:** add the column to the query of the DataSet, or correct the name in the component.
 
 ### scenario-column
@@ -1376,7 +1380,7 @@ spec:
 
 **Fix:** add the slot column to the DataSet, or remove the scenario or variance.
 
-In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws and the components of a `DocumentArtefact`, and it does not check a dataset without rows.
+In `bino build` the check runs on the rows that the build loaded, so no query runs twice. A missing column is a build warning there and does not fail the build. The build checks the pages it draws and the components of a `DocumentArtefact`, and it does not check a dataset without rows. It also does not check components in a card that a Tree node draws, and scenarios that a [dataset default](/reference/dataset/#dataset-defaults) sets, such as a `_spec_` column.
 
 ### datasource-unreadable
 

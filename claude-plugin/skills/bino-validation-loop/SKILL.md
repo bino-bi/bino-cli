@@ -29,9 +29,9 @@ Run all four; a single FAIL in any layer makes the overall FAIL.
    `ReportArtefact` wires to real pages/embeddables (`graph_deps`), and nothing trips the
    engine-compatibility surface. Don't call `build` - that's gated and the orchestrator's to run.
    Compare the scenario slots that each component reads with `get_columns` of its dataset. A missing
-   slot does not stop `bino build`, it is only a warning (`scenario-column`), but the numbers are
-   missing on the page: count it as a **fail**. A DataSource that cannot be read stops the build when a
-   component binds it as `$name`.
+   slot does not stop `bino build`, it is only a warning (`scenario-column`, for a measure
+   `dataset-column`), but the numbers are missing on the page: count it as a **fail**. A DataSource
+   that cannot be read stops the build when a component binds it as `$name`.
 4. **Acceptance** - spot-check each `brief.acceptance_criteria` against the data with `get_rows`. A
    criterion you can't check mechanically (a subjective "looks right") is reported as
    `routeTo:"human"`, not silently passed.
