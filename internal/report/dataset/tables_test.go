@@ -127,6 +127,18 @@ func TestReadTables(t *testing.T) {
 			wantOK: true,
 		},
 		{
+			name:   "running total and rolling sum macros",
+			spec:   query(`SELECT * FROM bino_cum('actuals_csv', 'ac1', 'year', 'month') JOIN Bino_Rolling('plan_csv', 'pl1', '12 months', 'month') USING ("date")`),
+			want:   []string{"actuals_csv", "plan_csv"},
+			wantOK: true,
+		},
+		{
+			name:   "running total macro over a cte",
+			spec:   query(`WITH a AS (SELECT * FROM sales_csv) SELECT * FROM bino_cum('a', 'ac1', 'year', 'month')`),
+			want:   []string{"sales_csv"},
+			wantOK: true,
+		},
+		{
 			name:   "query_table",
 			spec:   query(`SELECT * FROM query_table('sales')`),
 			want:   []string{"sales"},
