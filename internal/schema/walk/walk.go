@@ -2,6 +2,7 @@ package walk
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,6 +110,10 @@ func (m *Model) KindDoc(kind string) (desc string, required []string) {
 type Node struct {
 	m        *Model
 	variants []map[string]any
+	// roots are the schema nodes that variants were expanded from, resolved for
+	// kind. The flat variants do not say which of them exclude each other.
+	roots []any
+	kind  string
 }
 
 // maxSchemaDepth caps normalize recursion as a backstop; the visited-$ref set
@@ -123,6 +128,7 @@ func (m *Model) ResolveAt(path []string, kinds map[string]string) Node {
 		return Node{m: m}
 	}
 	cur := m.normalize(m.doc, kinds[""], 0, map[string]bool{})
+	roots := []any{m.doc}
 	dotted := ""
 	for _, seg := range path {
 		if dotted == "" {
@@ -130,17 +136,19 @@ func (m *Model) ResolveAt(path []string, kinds map[string]string) Node {
 		} else {
 			dotted += "." + seg
 		}
-		var next []map[string]any
+		roots = nil
 		for _, v := range cur {
-			next = append(next, m.step(v, seg)...)
+			for _, sub := range m.step(v, seg) {
+				roots = append(roots, sub)
+			}
 		}
 		var expanded []map[string]any
-		for _, v := range next {
+		for _, v := range roots {
 			expanded = append(expanded, m.normalize(v, kinds[dotted], 0, map[string]bool{})...)
 		}
 		cur = expanded
 	}
-	return Node{m: m, variants: cur}
+	return Node{m: m, variants: cur, roots: roots, kind: kinds[dotted]}
 }
 
 // normalize expands one raw schema node into its concrete variants: $refs are
@@ -165,24 +173,7 @@ func (m *Model) normalize(node any, kind string, depth int, seen map[string]bool
 	expand := func(sub any) {
 		variants = append(variants, m.normalize(sub, kind, depth+1, seen)...)
 	}
-	if allOf, ok := obj["allOf"].([]any); ok {
-		for _, member := range allOf {
-			mo, ok := member.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, isCond := mo["if"]; isCond {
-				m.expandConditional(mo, kind, expand)
-				continue
-			}
-			expand(mo)
-		}
-	}
-	// An object-level conditional (if/then/else beside other keys) - the shape
-	// layoutChild uses to switch a child's spec on `ref` presence.
-	if _, isCond := obj["if"]; isCond {
-		m.expandConditional(obj, kind, expand)
-	}
+	m.eachMember(obj, kind, expand)
 	for _, key := range []string{"oneOf", "anyOf"} {
 		if branches, ok := obj[key].([]any); ok {
 			for _, b := range branches {
@@ -191,6 +182,134 @@ func (m *Model) normalize(node any, kind string, depth int, seen map[string]bool
 		}
 	}
 	return variants
+}
+
+// eachMember visits the sub-schemas that hold together with obj: its allOf
+// members and the branches of its conditionals.
+func (m *Model) eachMember(obj map[string]any, kind string, visit func(any)) {
+	if allOf, ok := obj["allOf"].([]any); ok {
+		for _, member := range allOf {
+			mo, ok := member.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, isCond := mo["if"]; isCond {
+				m.expandConditional(mo, kind, visit)
+				continue
+			}
+			visit(mo)
+		}
+	}
+	// An object-level conditional (if/then/else beside other keys) - the shape
+	// layoutChild uses to switch a child's spec on `ref` presence.
+	if _, isCond := obj["if"]; isCond {
+		m.expandConditional(obj, kind, visit)
+	}
+}
+
+// maxWays bounds the combinations of independent choices in one object.
+const maxWays = 64
+
+// ways returns the sets of fields that satisfy the required keywords of a
+// schema node, one set per way to do it, in schema order. What allOf members
+// and conditionals ask for adds up, each oneOf and anyOf branch is a way of its
+// own. A node that admits no object, like the text in a oneOf of text and
+// object, has no way.
+func (m *Model) ways(node any, kind string, depth int, seen map[string]bool) [][]string {
+	obj, ok := node.(map[string]any)
+	if !ok || depth > maxSchemaDepth {
+		return [][]string{nil}
+	}
+	if ref, ok := obj["$ref"].(string); ok {
+		if seen[ref] {
+			return [][]string{nil}
+		}
+		seen[ref] = true
+		out := m.ways(m.resolveRef(ref), kind, depth+1, seen)
+		delete(seen, ref)
+		return out
+	}
+	types := typesOf(obj["type"])
+	if (len(types) > 0 && !slices.Contains(types, "object")) || obj["enum"] != nil || obj["const"] != nil {
+		return nil
+	}
+	req, _ := obj["required"].([]any)
+	out := [][]string{toStrings(req)}
+	m.eachMember(obj, kind, func(sub any) {
+		out = joinWays(out, m.ways(sub, kind, depth+1, seen))
+	})
+	for _, key := range []string{"oneOf", "anyOf"} {
+		branches, ok := obj[key].([]any)
+		if !ok {
+			continue
+		}
+		var either [][]string
+		for _, b := range branches {
+			either = append(either, m.ways(b, kind, depth+1, seen)...)
+		}
+		out = joinWays(out, either)
+	}
+	return out
+}
+
+// joinWays combines every way of a with every way of b. Above maxWays only the
+// fields that all ways of b share are kept.
+func joinWays(a, b [][]string) [][]string {
+	if len(a)*len(b) > maxWays {
+		b = [][]string{sharedFields(b)}
+	}
+	out := make([][]string, 0, len(a)*len(b))
+	for _, x := range a {
+		for _, y := range b {
+			out = append(out, appendUniqueStrings(slices.Clone(x), y))
+		}
+	}
+	return out
+}
+
+// sharedFields returns the fields that are in every way.
+func sharedFields(ways [][]string) []string {
+	if len(ways) == 0 {
+		return nil
+	}
+	var out []string
+	for _, f := range ways[0] {
+		if !slices.ContainsFunc(ways[1:], func(w []string) bool { return !slices.Contains(w, f) }) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ways returns the ways to satisfy all schema nodes that describe the position.
+func (n Node) ways() [][]string {
+	out := [][]string{nil}
+	for _, root := range n.roots {
+		if w := n.m.ways(root, n.kind, 0, map[string]bool{}); len(w) > 0 {
+			out = joinWays(out, w)
+		}
+	}
+	return out
+}
+
+// OneOf returns the choice of required fields at the position, in schema order:
+// the object needs all fields of one of the sets, besides the fields that Props
+// marks as required. It is nil when there is no choice, or when one of the ways
+// needs no further field.
+func (n Node) OneOf() [][]string {
+	ways := n.ways()
+	shared := sharedFields(ways)
+	var out [][]string
+	for _, w := range ways {
+		rest := slices.DeleteFunc(slices.Clone(w), func(f string) bool { return slices.Contains(shared, f) })
+		if len(rest) == 0 {
+			return nil
+		}
+		if !slices.ContainsFunc(out, func(o []string) bool { return slices.Equal(o, rest) }) {
+			out = append(out, rest)
+		}
+	}
+	return out
 }
 
 // expandConditional applies one if/then/else block: a kind-discriminated
@@ -244,16 +363,10 @@ func isIndexSegment(seg string) bool {
 // Props returns the union of the variants' properties. `required` entries may
 // name properties defined in a sibling variant (tableSpec declares required
 // while tableSpecBase declares the properties), so requiredness is collected
-// across all variants first.
+// for the whole position first. A property that only some oneOf or anyOf
+// branches ask for is not required, see OneOf.
 func (n Node) Props() []PropInfo {
-	required := map[string]bool{}
-	for _, v := range n.variants {
-		if req, ok := v["required"].([]any); ok {
-			for _, r := range toStrings(req) {
-				required[r] = true
-			}
-		}
-	}
+	required := sharedFields(n.ways())
 	index := map[string]int{}
 	var out []PropInfo
 	for _, v := range n.variants {
@@ -266,7 +379,7 @@ func (n Node) Props() []PropInfo {
 				n.m.enrichProp(&out[i], raw)
 				continue
 			}
-			p := PropInfo{Name: name, Required: required[name]}
+			p := PropInfo{Name: name, Required: slices.Contains(required, name)}
 			n.m.enrichProp(&p, raw)
 			index[name] = len(out)
 			out = append(out, p)
