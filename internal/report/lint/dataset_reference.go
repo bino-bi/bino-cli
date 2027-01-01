@@ -1,0 +1,336 @@
+package lint
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"bino.bi/bino/internal/pathutil"
+	"bino.bi/bino/internal/report/spec"
+)
+
+// RuleDatasetReference is the ID of the rule for a dataset name that nothing
+// defines. bino build fails when a component it draws has such a finding.
+const RuleDatasetReference = "dataset-reference-undefined"
+
+// componentRef is one {kind, ref, spec} object of a layout, or a component
+// document itself.
+type componentRef struct {
+	kind, ref string
+	spec      map[string]any
+	path      string // of the object in its document, "" for the document
+	// base is true for the base of a SmallMultiple, whose dataset is never used.
+	base bool
+}
+
+// boundName is a dataset name in a component spec.
+type boundName struct {
+	key, path, name string
+}
+
+// datasetReferenceUndefined reports a dataset name that stands for no DataSet
+// and no DataSource. The component would say "No data". Constraints do not
+// count: a DataSet that exists for another artefact only is not a typo. The
+// documents of a package are left out, whoever uses it binds the data there.
+func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
+	return Rule{
+		ID:   RuleDatasetReference,
+		Name: "Dataset Reference Undefined",
+		Description: "A dataset name of a component ('dataset', 'sumDataset', 'totals.dataset' and the dataset of a panel) " +
+			"must be the name of a DataSet, or '$' and the name of a DataSource.",
+		Check: func(_ context.Context, docs []Document) []Finding {
+			r := newDatasetRefs(docs, pkg)
+			var findings []Finding
+			for i, doc := range docs {
+				if r.isPackage(doc) {
+					continue
+				}
+				for _, c := range r.components[i] {
+					findings = append(findings, r.check(doc, c)...)
+				}
+			}
+			locate(findings)
+			return findings
+		},
+	}
+}
+
+type datasetRefs struct {
+	pkg        *pathutil.IncludeSet
+	sets       map[string]bool
+	sources    map[string]bool // DataSource and plugin documents
+	bound      map[string]bool // every name that a component binds
+	byName     map[string][]Document
+	components [][]componentRef // per document
+	// kept says for "Kind:name" which spec keys a ref to it does not replace.
+	kept map[string]map[string]bool
+}
+
+func newDatasetRefs(docs []Document, pkg *pathutil.IncludeSet) *datasetRefs {
+	r := &datasetRefs{
+		pkg: pkg, sets: map[string]bool{}, sources: map[string]bool{}, bound: map[string]bool{},
+		byName: map[string][]Document{}, kept: map[string]map[string]bool{},
+	}
+	for _, doc := range docs {
+		r.byName[doc.Kind+":"+doc.Name] = append(r.byName[doc.Kind+":"+doc.Name], doc)
+		switch {
+		case doc.Kind == "DataSet":
+			r.sets[doc.Name] = true
+		case doc.Kind == "DataSource" || isPluginKind(doc.Kind):
+			r.sources[doc.Name] = true
+		}
+		r.components = append(r.components, componentsOf(doc))
+	}
+	for _, list := range r.components {
+		for _, c := range list {
+			for _, b := range boundNames(c) {
+				r.bound[b.name] = true
+			}
+			if c.ref == "" {
+				continue
+			}
+			target := c.kind + ":" + c.ref
+			if r.kept[target] == nil {
+				r.kept[target] = map[string]bool{}
+			}
+			for _, key := range []string{"dataset", "sumDataset", "totals", "panels"} {
+				if _, own := c.spec[key]; !own && (key != "dataset" || !c.base) {
+					r.kept[target][key] = true
+				}
+			}
+		}
+	}
+	return r
+}
+
+func (r *datasetRefs) isPackage(doc Document) bool {
+	return strings.Contains(filepath.ToSlash(doc.File), "/.bino/registry/") || r.pkg.Contains(doc.File)
+}
+
+// check returns the findings of one component of doc. A component document
+// counts when nothing refers to it, or when a ref keeps the value. A plugin
+// document counts only with a ref: without one it may be a source.
+func (r *datasetRefs) check(doc Document, c componentRef) []Finding {
+	var findings []Finding
+	report := func(path, name, message string) {
+		findings = append(findings, Finding{
+			RuleID: RuleDatasetReference, Message: message, File: doc.File, DocIdx: doc.Position, Path: path, Severity: "error", Dataset: name,
+		})
+	}
+	kept, hasRef := r.kept[doc.Kind+":"+doc.Name]
+	for _, b := range boundNames(c) {
+		if c.path == "" && (hasRef && !kept[b.key] || !hasRef && isPluginKind(c.kind)) {
+			continue
+		}
+		if !r.defined(b.name) {
+			what, hint := r.describe(b.name)
+			report(b.path, b.name, fmt.Sprintf("%s is not defined, so the component shows no data%s", what, hint))
+		}
+	}
+	if c.ref == "" {
+		return findings
+	}
+	for _, target := range r.byName[c.kind+":"+c.ref] {
+		if !r.isPackage(target) {
+			continue // reported in the document itself
+		}
+		for _, tc := range componentsOf(target) {
+			if tc.path != "" {
+				continue
+			}
+			for _, b := range boundNames(tc) {
+				if _, own := c.spec[b.key]; own || c.base && b.key == "dataset" || r.defined(b.name) {
+					continue
+				}
+				what, _ := r.describe(b.name)
+				report(joinLintPath(c.path, "ref"), b.name, fmt.Sprintf("%s %q reads %s, which is not defined; set spec.%s here", c.kind, c.ref, what, b.key))
+			}
+		}
+	}
+	return findings
+}
+
+// defined reports whether the engine finds data under name. It keeps DataSets
+// and DataSources in one table list, but only the sources that some component
+// binds with "$" are in the page.
+func (r *datasetRefs) defined(name string) bool {
+	if strings.Contains(name, "${") || strings.HasPrefix(name, "inherited-") || strings.HasPrefix(name, "_inline_") {
+		return true
+	}
+	base, isSource := strings.CutPrefix(name, "$")
+	return r.sets[base] || r.sources[base] && (isSource || r.bound["$"+base])
+}
+
+// describe names the reference and the existing name that is nearest to it.
+func (r *datasetRefs) describe(name string) (what, hint string) {
+	base, isSource := strings.CutPrefix(name, "$")
+	what = fmt.Sprintf("DataSet %q", name)
+	if isSource {
+		what = fmt.Sprintf("DataSource %q", base)
+	}
+	known := make([]string, 0, len(r.sets)+len(r.sources))
+	for n := range r.sets {
+		known = append(known, n)
+	}
+	for n := range r.sources {
+		known = append(known, "$"+n)
+	}
+	slices.Sort(known)
+	best, bestDistance := "", max(2, len(base)/3)+1
+	for _, k := range known {
+		plain := strings.TrimPrefix(k, "$")
+		if strings.HasPrefix(plain, "_inline_") {
+			continue
+		}
+		d := editDistance(strings.ToLower(base), strings.ToLower(plain))
+		sameKind := strings.HasPrefix(k, "$") == isSource
+		if d < bestDistance || d == bestDistance && best != "" && sameKind && strings.HasPrefix(best, "$") != isSource {
+			best, bestDistance = k, d
+		}
+	}
+	if best != "" {
+		hint = fmt.Sprintf("; did you mean %q?", best)
+	}
+	return what, hint
+}
+
+// editDistance is the Levenshtein distance of two names.
+func editDistance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		diagonal := row[0]
+		row[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := diagonal
+			if a[i-1] != b[j-1] {
+				cost = 1 + min(diagonal, row[j], row[j-1])
+			}
+			diagonal, row[j] = row[j], cost
+		}
+	}
+	return row[len(b)]
+}
+
+// DatasetNames returns the dataset names that the components of a document bind.
+func DatasetNames(doc Document) []string {
+	var out []string
+	for _, c := range componentsOf(doc) {
+		for _, b := range boundNames(c) {
+			out = append(out, b.name)
+		}
+	}
+	return out
+}
+
+// componentsOf lists the components of a document: the document when it is one
+// itself, and what its layout has inline. The spec of a plugin kind is not
+// looked into.
+func componentsOf(doc Document) []componentRef {
+	var root map[string]any
+	if json.Unmarshal(doc.Raw, &root) != nil {
+		return nil // Schema validation reports malformed documents.
+	}
+	if !isPluginKind(doc.Kind) && !layoutKinds[doc.Kind] {
+		return nil
+	}
+	var out []componentRef
+	var walk func(c componentRef)
+	child := func(v any, path string, base bool) {
+		node, _ := v.(map[string]any)
+		kind, _ := node["kind"].(string)
+		if kind == "" {
+			return
+		}
+		componentSpec, _ := node["spec"].(map[string]any)
+		ref, _ := node["ref"].(string)
+		walk(componentRef{kind: kind, ref: strings.TrimSpace(ref), spec: componentSpec, path: path, base: base})
+	}
+	walk = func(c componentRef) {
+		out = append(out, c)
+		if isPluginKind(c.kind) {
+			return
+		}
+		for _, key := range []string{"children", "nodes"} {
+			items, _ := c.spec[key].([]any)
+			for i, item := range items {
+				child(item, joinLintPath(c.path, "spec."+key+"."+strconv.Itoa(i)), false)
+			}
+		}
+		if c.kind == "SmallMultiple" {
+			child(c.spec["base"], joinLintPath(c.path, "spec.base"), true)
+		}
+	}
+	rootSpec, _ := root["spec"].(map[string]any)
+	walk(componentRef{kind: doc.Kind, spec: rootSpec})
+	return out
+}
+
+// layoutKinds are the built-in documents that are a component or hold some.
+var layoutKinds = map[string]bool{
+	"LayoutPage": true, "LayoutCard": true, "Grid": true, "Tree": true, "SmallMultiple": true, "Text": true, "Table": true,
+	"ChartStructure": true, "ChartTime": true, "ChartScatter": true, "ChartBubble": true, "ChartBullet": true,
+}
+
+// boundNames returns the dataset names in the spec of a component.
+func boundNames(c componentRef) []boundName {
+	var out []boundName
+	add := func(key, path string, v any) {
+		s, _ := v.(string)
+		for _, name := range strings.Split(s, ",") { // the engine splits it too
+			if name = strings.TrimSpace(name); name != "" {
+				out = append(out, boundName{key, joinLintPath(c.path, "spec."+path), name})
+			}
+		}
+	}
+	if !c.base { // the dataset of the SmallMultiple replaces it
+		add("dataset", "dataset", c.spec["dataset"])
+		list, _ := c.spec["dataset"].([]any)
+		for i, v := range list {
+			add("dataset", "dataset."+strconv.Itoa(i), v)
+		}
+	}
+	add("sumDataset", "sumDataset", c.spec["sumDataset"])
+	totals, _ := c.spec["totals"].(map[string]any)
+	add("totals", "totals.dataset", totals["dataset"])
+	if c.kind == "SmallMultiple" {
+		panels, _ := c.spec["panels"].(map[string]any)
+		items, _ := panels["items"].([]any)
+		for i, item := range items {
+			panel, _ := item.(map[string]any)
+			add("panels", "panels.items."+strconv.Itoa(i)+".dataset", panel["dataset"])
+		}
+	}
+	return out
+}
+
+// locate fills the line and column of findings from the manifest files.
+func locate(findings []Finding) {
+	files := map[string][]*yaml.Node{}
+	for i := range findings {
+		f := &findings[i]
+		nodes, ok := files[f.File]
+		if !ok {
+			if text, err := os.ReadFile(f.File); err == nil {
+				parsed, _ := spec.ParseYAMLNodes(string(text)) //nolint:errcheck // a broken file yields no nodes
+				nodes = spec.ManifestNodes(parsed)
+			}
+			files[f.File] = nodes
+		}
+		if f.DocIdx < 1 || f.DocIdx > len(nodes) {
+			continue
+		}
+		if line, column, ok := spec.ResolvePathPosition(nodes[f.DocIdx-1], f.Path); ok {
+			f.Line, f.Column = line, column
+		}
+	}
+}

@@ -58,6 +58,7 @@ type Finding struct {
 	Line     int    // 1-based line number (0 if unknown).
 	Column   int    // 1-based column number (0 if unknown).
 	Severity string // "error" | "warning" | "info"; empty means warning.
+	Dataset  string // The name that a dataset-reference-undefined finding is about.
 }
 
 // Rule defines a single lint check.

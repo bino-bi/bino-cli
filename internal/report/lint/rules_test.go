@@ -483,6 +483,7 @@ func TestDefaultRulesIncludesAllRules(t *testing.T) {
 		"page-layout-slots-used",
 		"card-layout-slots-used",
 		"ref-params",
+		"dataset-reference-undefined",
 		"asset-reference-undefined",
 		"asset-source-missing",
 		"asset-prefix-deprecated",

@@ -14,6 +14,7 @@ type FindingData struct {
 	Line     int
 	Column   int
 	Severity string
+	Dataset  string
 }
 
 // ToFindingData converts a Finding to FindingData for use by the buildlog package.

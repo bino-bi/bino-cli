@@ -31,6 +31,7 @@ func DefaultRules() []Rule {
 		pageLayoutSlotsUsed,
 		cardLayoutSlotsUsed,
 		refParams,
+		datasetReferenceUndefined(nil),
 		assetReferenceUndefined,
 		assetSourceMissing,
 		assetPrefixDeprecated,
