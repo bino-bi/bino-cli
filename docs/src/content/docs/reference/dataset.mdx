@@ -4,7 +4,7 @@ description: Define derived tables with SQL or PRQL.
 ---
 
 `DataSet` manifests describe derived tables built using SQL or [PRQL](https://prql-lang.org) (Pipelined Relational Query Language).
-Datasets typically select from `DataSource` views and may depend on other datasets.
+A query reads `DataSource` views. It cannot read another DataSet: the build stops with `Table with name ... does not exist`. Read the DataSources behind it instead.
 
 ## Minimal definition
 
@@ -944,7 +944,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 
 | Attribute                | Type             | Required    | Default | Description                                                                                                                                                                                                                                                                             | Sample                                                                |
 | ------------------------ | ---------------- | ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `spec.query`             | string or object | conditional | -       | SQL query executed against DuckDB, inline or from an external file. DataSource and DataSet names are the table names; inline dependencies are addressed as `@inline(N)`. Required if `prql` and `source` are not set.                                                                   | `query: SELECT * FROM sales`                                          |
+| `spec.query`             | string or object | conditional | -       | SQL query executed against DuckDB, inline or from an external file. DataSource names are the table names; inline dependencies are addressed as `@inline(N)`. Required if `prql` and `source` are not set.                                                                               | `query: SELECT * FROM sales`                                          |
 | `spec.query.$file`       | string           | conditional | -       | Path to an external `.sql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                                | `$file: ./queries/sales_summary.sql`                                  |
 | `spec.prql`              | string or object | conditional | -       | [PRQL](https://prql-lang.org) query, inline or from an external file, compiled to SQL by DuckDB's prql extension. Required if `query` and `source` are not set. Works only in `bino build` at the moment, see [Using PRQL](#using-prql).                                                 | `prql: from sales_csv`                                                |
 | `spec.prql.$file`        | string           | conditional | -       | Path to an external `.prql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                               | `$file: ./queries/customer_orders.prql`                               |

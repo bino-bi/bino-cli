@@ -36,7 +36,7 @@ The wizard guides you through:
 
 1. Name and description
 2. Query type selection (SQL, PRQL, or pass-through)
-3. Dependencies (DataSets and DataSources)
+3. Dependencies (DataSources)
 4. Constraints
 5. Output file location
 6. YAML preview and confirmation
@@ -74,11 +74,11 @@ Query source (one required in non-interactive mode):
 - `--sql-file` - path to external SQL file (uses `$file()` syntax)
 - `--prql` - inline PRQL query
 - `--prql-file` - path to external PRQL file (uses `$file()` syntax)
-- `--source` - pass-through from another DataSet
+- `--source` - pass-through of a DataSource
 
 Configuration:
 
-- `--deps` - dependencies (DataSet or DataSource names), repeatable
+- `--deps` - dependencies (DataSource names), repeatable
 - `--constraint` - constraints in `field:operator:value` format, repeatable
 - `--description` - optional description
 

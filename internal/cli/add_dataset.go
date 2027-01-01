@@ -38,7 +38,8 @@ func newAddDataSetCommand() *cobra.Command { //nolint:gocognit,funlen // grandfa
 		Long: strings.TrimSpace(`
 Create a new DataSet manifest for defining SQL or PRQL queries.
 
-A DataSet transforms data from DataSources or other DataSets using SQL or PRQL queries.
+A DataSet transforms data from DataSources using SQL or PRQL queries.
+It cannot read another DataSet.
 The wizard guides you through query definition, dependency selection, and file placement.
 
 Modes:
@@ -285,7 +286,7 @@ Modes:
 	cmd.Flags().StringVar(&flagPRQL, "prql", "", "PRQL query (inline)")
 	cmd.Flags().StringVar(&flagPRQLFile, "prql-file", "", "Path to PRQL file")
 	cmd.Flags().StringVar(&flagSource, "source", "", "DataSource name (pass-through mode)")
-	cmd.Flags().StringSliceVar(&flagDeps, "deps", nil, "Dependencies (comma-separated)")
+	cmd.Flags().StringSliceVar(&flagDeps, "deps", nil, "DataSources the query reads (comma-separated)")
 	cmd.Flags().StringSliceVar(&flagConstraint, "constraint", nil, "Constraints (repeatable)")
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output file path")
 	cmd.Flags().StringVar(&flagAppendTo, "append-to", "", "Append to existing multi-doc YAML file")
@@ -295,7 +296,7 @@ Modes:
 
 	// Shell completion for flags
 	_ = cmd.RegisterFlagCompletionFunc("source", completeDatasources)
-	_ = cmd.RegisterFlagCompletionFunc("deps", completeDatasetsAndDatasources)
+	_ = cmd.RegisterFlagCompletionFunc("deps", completeDatasources)
 
 	return cmd
 }
@@ -316,27 +317,6 @@ func completeDatasources(cmd *cobra.Command, _ []string, _ string) ([]string, co
 	sources := FilterByKind(manifests, "DataSource")
 	names := make([]string, len(sources))
 	for i, m := range sources {
-		names[i] = m.Name
-	}
-	return names, cobra.ShellCompDirectiveNoFileComp
-}
-
-// completeDatasetsAndDatasources provides shell completion for DataSet and DataSource names.
-func completeDatasetsAndDatasources(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	ctx := cmd.Context()
-	workdir, err := pathutil.ResolveWorkdir(".")
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp //nolint:nilerr // best effort: non-fatal for suggestions
-	}
-
-	manifests, err := ScanManifests(ctx, workdir)
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp //nolint:nilerr // best effort: non-fatal for suggestions
-	}
-
-	available := FilterByKind(manifests, "DataSet", "DataSource")
-	names := make([]string, len(available))
-	for i, m := range available {
 		names[i] = m.Name
 	}
 	return names, cobra.ShellCompDirectiveNoFileComp
@@ -538,7 +518,7 @@ func promptDataSource(out io.Writer, manifests []ManifestInfo) (string, error) {
 
 // promptDependencies prompts for dependency selection.
 func promptDependencies(out io.Writer, manifests []ManifestInfo) ([]string, error) {
-	addDeps, err := addPromptConfirm("Does this query depend on other DataSets or DataSources?", false)
+	addDeps, err := addPromptConfirm("Does this query read DataSources?", false)
 	if err != nil {
 		return nil, err
 	}
@@ -546,10 +526,9 @@ func promptDependencies(out io.Writer, manifests []ManifestInfo) ([]string, erro
 		return nil, nil
 	}
 
-	// Filter to DataSets and DataSources
-	available := FilterByKind(manifests, "DataSet", "DataSource")
+	available := FilterByKind(manifests, "DataSource")
 	if len(available) == 0 {
-		fmt.Fprintln(out, "No DataSets or DataSources found. You can add dependencies manually later.")
+		fmt.Fprintln(out, "No DataSources found. You can add dependencies manually later.")
 		return nil, nil
 	}
 

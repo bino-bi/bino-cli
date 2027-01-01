@@ -28,7 +28,8 @@ func (q QueryField) HasInline() bool {
 }
 
 // DataSetSpec represents the spec section of a DataSet manifest.
-// A DataSet transforms data from DataSources or other DataSets using SQL or PRQL queries.
+// A DataSet transforms data from DataSources using SQL or PRQL queries. It
+// cannot read another DataSet.
 type DataSetSpec struct {
 	// Query is an SQL query string or $file reference.
 	// Mutually exclusive with Prql and Source.

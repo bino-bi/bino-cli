@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -539,6 +540,44 @@ spec:
 
 	if len(manifests) > 0 && manifests[0].Name != "test_dataset" {
 		t.Errorf("expected name 'test_dataset', got %q", manifests[0].Name)
+	}
+}
+
+// A DataSet cannot read another DataSet, so --deps completes DataSources only.
+func TestAddDataSetDepsCompletion(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, content := range map[string]string{
+		"bino.toml": "",
+		"data.yaml": `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales_csv
+spec:
+  type: csv
+  path: ./sales.csv
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_csv
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cmd := newAddDataSetCommand()
+	cmd.SetContext(t.Context())
+	complete, ok := cmd.GetFlagCompletionFunc("deps")
+	if !ok {
+		t.Fatal("--deps has no completion")
+	}
+	if got, _ := complete(cmd, nil, ""); !slices.Equal(got, []string{"sales_csv"}) {
+		t.Errorf("--deps completes %v, want [sales_csv]", got)
 	}
 }
 
