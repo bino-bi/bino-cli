@@ -346,7 +346,7 @@ A lambda with two parameters becomes `lambda x, i: x + i`. A query that still us
 - `X'...'` literals are `BLOB` values.
 - S3 parameters in a URL (for example `s3://bucket/file.csv?s3_region=...`) are ignored by default. Set credentials and region through a DuckDB secret instead.
 - DuckDB has a new SQL parser. Some unusual syntax that the old parser accepted can now be a syntax error.
-- `bino_shift` over a view or DataSet whose query itself calls `bino_shift` fails with "infinite recursion detected". `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
+- `bino_shift` over a view whose query itself calls `bino_shift` fails with "infinite recursion detected". `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
 
 The full list is in the [DuckDB 2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration).
 
@@ -403,7 +403,7 @@ SELECT op(variance) || abs(variance)::VARCHAR AS signed_variance
 
 | Parameter | Value                                                                                                          |
 | :-------- | :------------------------------------------------------------------------------------------------------------- |
-| `src`     | Name of a view or table in the session (a DataSource or DataSet name). A macro parameter cannot be a subquery. |
+| `src`     | Name of a DataSource. In a DataSet query a DataSet name does not work. A macro parameter cannot be a subquery. |
 | `source`  | The slot to read from the earlier row: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`               |
 | `shift`   | `'<n> <unit>'`, e.g. `'1 year'`, `'1 month'`, `'2 week'`, `'3 day'`, `'1 quarter'`                             |
 | `grain`   | The period one row stands for: `'day'`, `'week'`, `'month'`, `'quarter'` or `'year'`                           |

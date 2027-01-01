@@ -39,8 +39,8 @@ func (s *Server) PrepareRename(_ context.Context, params *protocol.PrepareRename
 
 // Rename renames a manifest and every reference to it across the project. Edits
 // are precise range replacements (preserving a $ shorthand on DataSource refs).
-// A DataSource or DataSet is also read by name in DataSet queries, so those
-// uses are rewritten too.
+// DataSet queries read a DataSource by its bare name, so those uses are rewritten
+// too. A DataSet gets the same rewrite, although no query can read it.
 func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*protocol.WorkspaceEdit, error) {
 	pc, ok := s.resolve(params.TextDocument.URI, params.Position)
 	if !ok {
