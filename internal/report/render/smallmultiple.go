@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -656,7 +657,18 @@ func resolveSmallMultipleBase(s smallMultipleSpec, rc *renderCtx) (spec json.Raw
 	return res.Spec, false, nil
 }
 
-// recordBaseData notes the data that the base binds in each panel.
+// panelsReadDataset reports whether a panel of the SmallMultiple reads its
+// dataset. An item can have a dataset of its own.
+func panelsReadDataset(raw json.RawMessage) bool {
+	var s smallMultipleSpec
+	if json.Unmarshal(raw, &s) != nil || s.Panels.By != "" {
+		return true
+	}
+	return slices.ContainsFunc(s.Panels.Items, func(item smallMultipleItem) bool { return item.Dataset == "" })
+}
+
+// recordBaseData notes the data that the base binds in each panel. There is no
+// panel that reads it.
 func (rc *renderCtx) recordBaseData(s smallMultipleSpec, name string, baseSpec json.RawMessage) error {
 	panelSpec, err := ref.MergeSpec(baseSpec, json.RawMessage(`{"dataset":`+string(s.Dataset)+`}`))
 	if err == nil {
@@ -665,7 +677,9 @@ func (rc *renderCtx) recordBaseData(s smallMultipleSpec, name string, baseSpec j
 	if err != nil {
 		return err
 	}
-	return rc.recordDataRefs(s.Base.Kind, panelSpec)
+	unread := *rc
+	unread.uses = nil
+	return unread.recordDataRefs(s.Base.Kind, panelSpec)
 }
 
 // fillPanelLabel puts a label with request values into the specs of its panel.

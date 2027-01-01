@@ -23,6 +23,7 @@ import (
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasource"
 	reportgraph "bino.bi/bino/internal/report/graph"
+	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/markdown"
 	"bino.bi/bino/internal/report/mdscan"
 	"bino.bi/bino/internal/report/render"
@@ -365,6 +366,9 @@ type RenderOptions struct {
 	// datasets (RenderResult.Datasets), for the build fact sheet.
 	DatasetShape bool
 
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
+
 	// RootComponent, when set, renders the named standalone component directly
 	// inside <bn-context> with no wrapping LayoutPage. Only leaf component kinds
 	// (Text, Table, ChartStructure, ChartTime, ChartScatter, ChartBubble, ChartBullet, Image) are supported. Used by the
@@ -509,6 +513,20 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 	if err != nil {
 		return RenderResult{Diagnostics: append(diags, renderDiags...)}, err
 	}
+	if opts.Mode == RenderModeBuild {
+		uses := render.FindUses(ctx, docs, datasetResults, opts.Format, opts.ConstraintContext, opts.AllDocs)
+		drawn := drawnData{docs: docs, allDocs: opts.AllDocs, drawn: uses.Docs, bound: uses.Read, results: datasetResults, sources: result.Sources, diags: renderDiags}
+		if drawn.allDocs == nil {
+			drawn.allDocs = docs
+		}
+		if c := opts.ConstraintContext; c != nil && c.ArtefactKind == "screenshot" {
+			drawn.given = render.FindUses(ctx, withMarkedParams(docs), datasetResults, opts.Format, c, opts.AllDocs).Read
+		}
+		if err := opts.DataChecks.checkBound(opts.Workdir, drawn, opts.ContinueOnQueryError); err != nil {
+			return RenderResult{Diagnostics: renderDiags}, err
+		}
+		opts.DataChecks.checkPages(ctx, drawn, result.Facts, opts.ConstraintContext)
+	}
 
 	// Dispatch post-render-html hook.
 	if opts.PostRenderHTMLHook != nil {
@@ -614,6 +632,8 @@ type RenderArtefactOptions struct {
 	// DatasetShape counts the rows and reads the columns of the executed
 	// datasets (RenderResult.Datasets), for the build fact sheet.
 	DatasetShape bool
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
 }
 
 // RenderArtefactHTML generates HTML for a specific artifact using its spec settings.
@@ -666,6 +686,7 @@ func RenderArtefactHTML(ctx context.Context, workdir string, docs []config.Docum
 		PluginOptions:            opts.PluginOptions,
 		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
 		PostDatasetHook:          opts.PostDatasetHook,
+		DataChecks:               opts.DataChecks,
 		SelectedStyle:            artifact.Spec.SelectedStyle,
 		I18nNamespace:            artifact.Spec.I18nNamespace,
 		DatasetShape:             opts.DatasetShape,
@@ -707,6 +728,7 @@ type RenderScreenshotArtefactOptions struct {
 	PluginOptions            *render.PluginOptions
 	PostRenderHTMLHook       func(ctx context.Context, html []byte) ([]byte, error)
 	PostDatasetHook          func(ctx context.Context, datasets []DatasetPayload) error
+	DataChecks               DataChecks
 }
 
 // RenderScreenshotArtefactHTML generates HTML for capturing screenshots.
@@ -772,6 +794,7 @@ func RenderScreenshotArtefactHTML(ctx context.Context, workdir string, docs []co
 		PluginOptions:            opts.PluginOptions,
 		PostRenderHTMLHook:       opts.PostRenderHTMLHook,
 		PostDatasetHook:          opts.PostDatasetHook,
+		DataChecks:               opts.DataChecks,
 	})
 }
 
@@ -1535,11 +1558,27 @@ func layoutPageListed(refs config.LayoutPagesOrRefs, name string) bool {
 
 // LogDiagnostics logs datasource diagnostics as errors.
 func LogDiagnostics(logger logx.Logger, diags []datasource.Diagnostic) {
-	if logger == nil || len(diags) == 0 {
+	logNewDiagnostics(logger, nil, diags)
+}
+
+// logNewDiagnostics logs diags without repeats and without those in logged.
+// Running the DataSets and collecting the DataSources both read every source.
+func logNewDiagnostics(logger logx.Logger, logged, diags []datasource.Diagnostic) {
+	if logger == nil {
 		return
 	}
-	for _, diag := range diags {
-		logger.Errorf("%s", diag.Error())
+	seen := map[string]bool{}
+	key := func(d datasource.Diagnostic) string {
+		return d.Datasource + "\n" + strings.TrimPrefix(d.Err.Error(), "datasource: ")
+	}
+	for _, d := range logged {
+		seen[key(d)] = true
+	}
+	for _, d := range diags {
+		if !seen[key(d)] {
+			logger.Errorf("%s", d.Error())
+			seen[key(d)] = true
+		}
 	}
 }
 
@@ -1612,6 +1651,8 @@ type DocumentArtefactRenderOptions struct {
 	PostRenderHTMLHook func(ctx context.Context, html []byte) ([]byte, error)
 	// PostDatasetHook is called after dataset execution. May be nil.
 	PostDatasetHook func(ctx context.Context, datasets []DatasetPayload) error
+	// DataChecks are the checks of the data that drawn components bind.
+	DataChecks DataChecks
 }
 
 // RenderDocumentArtefactHTML generates HTML from markdown files for a DocumentArtefact.
@@ -1642,8 +1683,8 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	datasetResults, warnings, err := dataset.Execute(ctx, workdir, execDocs, execOpts)
 	// The TOC pass repeats the content pass, so it would log every line twice.
 	// A canceled run reports the interrupted query as failed; that is not a finding.
+	var datasetDiags []datasource.Diagnostic
 	if !opts.TOCOnly && ctx.Err() == nil {
-		datasetDiags := make([]datasource.Diagnostic, 0, len(warnings))
 		for _, w := range warnings {
 			datasetDiags = append(datasetDiags, datasource.Diagnostic{
 				Datasource: w.DataSet,
@@ -1680,7 +1721,7 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	}
 	datasourceResults, diags, err := datasource.Collect(ctx, collectDocs, collectOpts)
 	if !opts.TOCOnly {
-		LogDiagnostics(logger, diags)
+		logNewDiagnostics(logger, datasetDiags, diags)
 	}
 	if err != nil {
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: collect datasources: %w", artifact.Document.Name, err)
@@ -1786,6 +1827,13 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
 	}
 
+	if opts.RenderMode != "preview" && !opts.TOCOnly {
+		drawn := drawnData{docs: docs, allDocs: docs, drawn: renderCtx.Drawn, results: datasetResults, sources: datasourceResults, diags: diags}
+		if err := opts.DataChecks.checkDocument(ctx, workdir, drawn, artifact.Document, opts.ContinueOnQueryError); err != nil {
+			return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
+		}
+	}
+
 	// Wrap in full bino HTML document with template engine, bn-context, etc.
 	html, emitted := markdown.WrapDocumentWithContext(mdResult.HTML, markdown.FullDocumentOptions{
 		DocumentOptions: markdown.DocumentOptions{
@@ -1845,18 +1893,38 @@ func documentDataScope(ctx context.Context, logger logx.Logger, docs []config.Do
 		dataSets:    make(map[string]struct{}),
 		dataSources: make(map[string]struct{}),
 	}
-	for _, node := range g.CollectReachable([]*reportgraph.Node{root}) {
+	for _, node := range g.CollectReachable(withTotals(g, docs, root)) {
 		switch node.Kind {
 		case reportgraph.NodeDataSet:
 			scope.dataSets[node.Name] = struct{}{}
 		case reportgraph.NodeDataSource:
 			scope.dataSources[node.Name] = struct{}{}
 		default:
-			// Markdown files, components, layouts: structural nodes on the
-			// way down - only the data leaves matter for scoping.
+			// Markdown files, components, layouts: structural nodes on the way down -
+			// only the data leaves matter for scoping.
 		}
 	}
 	return scope, true
+}
+
+// withTotals returns root and the data that the charts below it read for their
+// totals. The graph has no edges for those.
+func withTotals(g *reportgraph.Graph, docs []config.Document, root *reportgraph.Node) []*reportgraph.Node {
+	roots := []*reportgraph.Node{root}
+	below := g.CollectReachable(roots)
+	all := lint.DocumentsFromConfig(docs)
+	drawn := slices.DeleteFunc(slices.Clone(all), func(doc lint.Document) bool {
+		node := g.NodeByManifest(doc.Kind, doc.Name)
+		return node == nil || node.Kind != reportgraph.NodeComponent || below[node.ID] == nil
+	})
+	for name := range lint.DatasetNames(all, drawn) {
+		for _, kind := range []string{"DataSet", "DataSource"} {
+			if data := g.NodeByManifest(kind, strings.TrimPrefix(name, "$")); data != nil {
+				roots = append(roots, data)
+			}
+		}
+	}
+	return roots
 }
 
 // filterDataDocs drops DataSet documents not in sets and - when sources is

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -93,5 +94,24 @@ func TestBuildGraphFromBundle(t *testing.T) {
 	}
 	if !foundComponent {
 		t.Fatalf("expected at least one component with a dataset attribute")
+	}
+}
+
+// A card and a page can have one name. Their children do not replace each other.
+func TestBuild_PageAndCardOfOneName(t *testing.T) {
+	page := pageDoc(`[{"kind": "Table", "spec": {"dataset": "sales"}}]`)
+	card := makeDoc("LayoutCard", "page", json.RawMessage(`{"apiVersion":"bino.bi/v1alpha1","kind":"LayoutCard","metadata":{"name":"page"},"spec":{"children":[{"kind":"ChartTime","spec":{"dataset":"sales"}}]}}`))
+	g, err := Build(context.Background(), []config.Document{salesDataSet(), page, card}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, n := range g.Nodes {
+		if n.Attributes["parent"] == "page" {
+			got[n.Attributes["parentKind"]] = n.Attributes["componentKind"]
+		}
+	}
+	if want := map[string]string{"LayoutPage": "Table", "LayoutCard": "ChartTime"}; !maps.Equal(got, want) {
+		t.Errorf("children = %v, want %v", got, want)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +318,114 @@ spec:
 	}
 	if !found {
 		t.Error("the DataSet only a ScreenshotArtefact selects is not checked")
+	}
+}
+
+// A DataSource that cannot be read is a finding only when a component binds it
+// and no dataset-sql finding names it.
+func TestDataSourceUnreadable(t *testing.T) {
+	const src = `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: raw
+spec:
+  type: csv
+  path: missing.csv
+`
+	table := func(dataset string) string {
+		return "apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata: {name: t}\nspec: {dataset: " + dataset + "}\n"
+	}
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"bound", map[string]string{"table.yaml": table("$raw")}, 1},
+		{"bound without the dollar sign", map[string]string{"table.yaml": table("raw")}, 1},
+		{"a DataSet has the name", map[string]string{"table.yaml": table("raw"), "set.yaml": strings.Replace(salesSet, "name: sales", "name: raw", 1), "src.yaml": salesSource}, 0},
+		{"no panel reads it", map[string]string{"sales.yaml": salesSource + "---\n" + salesSet, "sm.yaml": "apiVersion: bino.bi/v1alpha1\nkind: SmallMultiple\nmetadata: {name: sm}\nspec: {dataset: $raw, unitScaling: 1, scale: 1, base: {kind: Table, spec: {}}, panels: {items: [{label: a, dataset: sales}]}}\n"}, 0},
+		{"not used", map[string]string{"table.yaml": table("sales"), "sales.yaml": salesSource + "---\n" + salesSet}, 0},
+		{"read by a DataSet", map[string]string{"table.yaml": table("$raw"), "set.yaml": strings.Replace(salesSet, "sales_src", "raw", 1)}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.files["raw.yaml"] = src
+			res := run(t, loadProject(t, tt.files))
+			got := byRule(res.Findings, lint.RuleSourceUnreadable)
+			if len(got) != tt.want {
+				t.Fatalf("findings = %+v", res.Findings)
+			}
+			if tt.want == 0 {
+				return
+			}
+			if f := got[0]; f.Severity != "error" || f.Line != 7 || filepath.Base(f.File) != "raw.yaml" || !strings.Contains(f.Message, `DataSource "raw" cannot be read`) {
+				t.Errorf("finding = %+v", f)
+			}
+			if csv := byRule(res.Findings, lint.RuleCSVFormat); len(csv) != 0 {
+				t.Errorf("the file is reported twice: %+v", csv)
+			}
+			if !slices.Contains(res.FailedSources, "raw") {
+				t.Errorf("FailedSources = %v", res.FailedSources)
+			}
+		})
+	}
+}
+
+// A panel of a SmallMultiple reads its own dataset and can replace fields of
+// the base.
+func TestScenarioColumnPanels(t *testing.T) {
+	const head = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: sales}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: plan}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1, 2 AS pl1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: p}
+spec:
+  children:
+    - {kind: Table, spec: {dataset: sales, scenarios: [ac1]}}
+    - kind: SmallMultiple
+      spec:
+        unitScaling: 1
+        scale: 1
+`
+	const both = "        base: {kind: Table, spec: {scenarios: [ac1, pl1]}}\n"
+	const one = "        base: {kind: Table, spec: {scenarios: [ac1]}}\n"
+	missing := func(set string) string {
+		return `scenarios reads column "pl1", which DataSet "` + set + `" does not have`
+	}
+	for _, tt := range []struct {
+		name, spec string
+		want       []string // path: message
+	}{
+		{"every panel has its own", both + "        dataset: sales\n        panels: {items: [{label: a, dataset: plan}]}\n", nil},
+		{"one has the dataset of all", both + "        dataset: sales\n        panels: {items: [{label: a, dataset: plan}, {label: b}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"by panels have it", both + "        dataset: sales\n        panels: {by: category, items: [{label: a, dataset: plan}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"its own lacks the column", both + "        dataset: plan\n        panels: {items: [{label: a}, {label: b, dataset: sales}]}\n", []string{"spec.children.1.spec.base.spec.scenarios.1: " + missing("sales")}},
+		{"the panel reads less", both + "        dataset: plan\n        panels: {items: [{label: a, dataset: sales, spec: {scenarios: [ac1]}}]}\n", nil},
+		{"the panel reads more", one + "        dataset: plan\n        panels: {items: [{label: a}, {label: b, dataset: sales, spec: {scenarios: [ac1, pl1]}}]}\n", []string{"spec.children.1.spec.panels.items.1.spec.scenarios.1: " + missing("sales")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			docs := loadProject(t, map[string]string{"main.yaml": head + tt.spec})
+			columns := map[string][]string{"sales": {"category", "ac1"}, "plan": {"category", "ac1", "pl1"}}
+			for check, findings := range map[string][]lint.Finding{
+				"lint":  byRule(run(t, docs).Findings, lint.RuleScenarioColumn),
+				"build": ScenarioColumns(context.Background(), docs, columns, nil, nil, nil),
+			} {
+				got := make([]string, 0, len(findings))
+				for _, f := range findings {
+					got = append(got, f.Path+": "+f.Message)
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("%s: findings = %q, want %q", check, got, tt.want)
+				}
+			}
+		})
 	}
 }

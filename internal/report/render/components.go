@@ -312,20 +312,29 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 			Dataset string `json:"dataset"`
 		} `json:"totals"`
 	}
-	if err := json.Unmarshal(specRaw, &p); err != nil {
+	isPlugin := !schema.IsBuiltinKind(kind)
+	if err := json.Unmarshal(specRaw, &p); err != nil && !isPlugin {
 		return nil //nolint:nilerr // the kind's own parser reports a broken spec
 	}
 	var used []string
 	names := append(strings.Split(p.Dataset.Join(","), ","), p.SumDataset, p.Totals.Dataset)
-	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			rc.dataRefs[name] = true
-			source, isSource := strings.CutPrefix(name, "$")
-			if isSource {
-				used = append(used, "DataSource:"+source)
-			}
-			used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
+	read := map[string]bool{}
+	if rc.uses != nil && (kind != "SmallMultiple" || panelsReadDataset(specRaw)) {
+		read = rc.uses.Read
+	}
+	for i, name := range names {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
 		}
+		rc.dataRefs[name] = true
+		if !isPlugin || i < len(names)-2 { // the totals of a plugin have a meaning of their own
+			read[name] = true
+		}
+		source, isSource := strings.CutPrefix(name, "$")
+		if isSource {
+			used = append(used, "DataSource:"+source)
+		}
+		used = append(used, "DataSet:"+source) // see Uses.BindsDataSet
 	}
 	// A field of a plugin kind can have another type here.
 	var look struct {
@@ -349,6 +358,12 @@ func (rc *renderCtx) recordDataRefs(kind string, specRaw json.RawMessage) error 
 	switch kind {
 	case "Table", "ChartStructure", "ChartTime", "ChartScatter", "ChartBubble", "ChartBullet":
 		used = append(used, "RuleSet:_default") // a rule set of its own is merged on top
+		var name struct {
+			Dataset *string `json:"dataset"`
+		}
+		if json.Unmarshal(specRaw, &name) == nil && name.Dataset != nil && *name.Dataset == "" {
+			read[""] = true
+		}
 	case "Text", "Image":
 		var s struct {
 			Source string `json:"source"`
@@ -550,22 +565,20 @@ func collectDatasourceRefsFromDoc(doc config.Document, refs map[string]bool) {
 			}
 		}
 	default:
-		// Plugin component documents can be used by ref; only spec.dataset is known.
+		// Plugin component documents can be used by ref.
 		if !schema.IsBuiltinKind(doc.Kind) {
 			addSpecDatasetRefs(doc.Raw, refs)
 		}
 	}
 }
 
-// addSpecDatasetRefs adds the $-prefixed refs in a document's spec.dataset.
+// addSpecDatasetRefs adds the $-prefixed refs in the spec of a component document.
 func addSpecDatasetRefs(raw json.RawMessage, refs map[string]bool) {
 	var p struct {
-		Spec struct {
-			Dataset spec.DatasetList `json:"dataset"`
-		} `json:"spec"`
+		Spec json.RawMessage `json:"spec"`
 	}
 	if json.Unmarshal(raw, &p) == nil {
-		addDatasourceRefs(p.Spec.Dataset, refs)
+		extractDatasetFromSpec(p.Spec, refs)
 	}
 }
 
@@ -630,16 +643,34 @@ func collectDatasourceRefsFromLayoutChild(raw json.RawMessage, refs map[string]b
 	}
 }
 
-// extractDatasetFromSpec parses a component spec JSON and adds any $-prefixed dataset refs.
+// extractDatasetFromSpec parses a component spec JSON and adds any $-prefixed dataset refs,
+// also those of totals and of the components in a SmallMultiple.
 func extractDatasetFromSpec(raw json.RawMessage, refs map[string]bool) {
 	if raw == nil {
 		return
 	}
 	var p struct {
-		Dataset spec.DatasetList `json:"dataset"`
+		Dataset    spec.DatasetList `json:"dataset"`
+		SumDataset spec.DatasetList `json:"sumDataset"`
+		Totals     struct {
+			Dataset spec.DatasetList `json:"dataset"`
+		} `json:"totals"`
+		Base struct {
+			Spec json.RawMessage `json:"spec"`
+		} `json:"base"`
+		Panels struct {
+			Items []struct {
+				Spec json.RawMessage `json:"spec"`
+			} `json:"items"`
+		} `json:"panels"`
 	}
-	if json.Unmarshal(raw, &p) == nil {
-		addDatasourceRefs(p.Dataset, refs)
+	_ = json.Unmarshal(raw, &p) //nolint:errcheck // a field of a plugin kind can have another type, the others count
+	for _, list := range []spec.DatasetList{p.Dataset, p.SumDataset, p.Totals.Dataset} {
+		addDatasourceRefs(list, refs)
+	}
+	extractDatasetFromSpec(p.Base.Spec, refs)
+	for _, item := range p.Panels.Items {
+		extractDatasetFromSpec(item.Spec, refs)
 	}
 }
 

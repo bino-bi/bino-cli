@@ -128,3 +128,48 @@ func TestLogLintFindings(t *testing.T) {
 		})
 	}
 }
+
+// Without --lint the preview still says which dataset name nothing defines. It
+// says it again only after the finding was gone or is a new one.
+func TestRun_UndefinedDatasetWithoutLint(t *testing.T) {
+	const page = "apiVersion: bino.bi/v1alpha1\nkind: LayoutPage\nmetadata: {name: p}\nspec:\n  children:\n    - {kind: Table, spec: {dataset: NAME, scenarios: [ac1]}}\n"
+	const sales = "---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: {name: sales}\nspec: {query: SELECT 1 AS ac1}\n"
+	for _, tt := range []struct {
+		name, toml string
+		lint       bool
+		want       []int // lines per refresh
+	}{
+		{"without --lint", "", false, []int{1, 0, 1, 0, 1}},
+		{"rule disabled", "\n[lint]\ndisable = [\"dataset-reference-undefined\"]\n", false, []int{0, 0, 0, 0, 0}},
+		{"with --lint", "", true, []int{1, 1, 1, 0, 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srv := startTestServer(t)
+			logger := &captureLogger{}
+			cfg := &Config{Logger: logger, Workdir: dir, EnableLint: tt.lint, EmbedOnly: true}
+			state := NewState()
+			if err := os.WriteFile(filepath.Join(dir, "bino.toml"), []byte("report-id = \"t\"\n"+tt.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for i, name := range []string{"slaes", "slaes", "salez", "sales", "slaes"} {
+				if err := os.WriteFile(filepath.Join(dir, "page.yaml"), []byte(strings.Replace(page, "NAME", name, 1)+sales), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				logger.warns = nil
+				if _, err := Run(context.Background(), "test", nil, srv, nil, cfg, state); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, line := range logger.warns {
+					if strings.Contains(line, "[dataset-reference-undefined] page.yaml #1: DataSet \""+name+"\" is not defined") {
+						got = append(got, line)
+					}
+				}
+				if len(got) != tt.want[i] {
+					t.Errorf("refresh %d: logged %q, want %d lines", i, logger.warns, tt.want[i])
+				}
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"strings"
 
 	"bino.bi/bino/internal/logx"
 	"bino.bi/bino/internal/report/config"
@@ -13,6 +14,10 @@ import (
 type Uses struct {
 	// Data has the names that the components bind, "$x" for a DataSource.
 	Data map[string]bool
+	// Read is Data without the names that no drawn component reads: the dataset
+	// of a SmallMultiple can be one of them. It has "" when a table or a chart got
+	// an empty name, as from a parameter without a value.
+	Read map[string]bool
 	// AnyData is true when a plugin draws a component. It can read every
 	// DataSet, and nothing says which.
 	AnyData bool
@@ -28,7 +33,7 @@ func FindUses(ctx context.Context, docs []config.Document, results []dataset.Res
 	rc := newRenderCtx(logx.WithLogger(ctx, logx.Nop()), docs, constraintCtx, allDocs, nil, nil, "")
 	rc.withDatasetResults(results)
 	rc.dataRefs = map[string]bool{}
-	rc.uses = &Uses{Data: rc.dataRefs}
+	rc.uses = &Uses{Data: rc.dataRefs, Read: map[string]bool{}}
 	for _, doc := range docs {
 		if doc.Kind != "LayoutPage" {
 			continue
@@ -38,6 +43,18 @@ func FindUses(ctx context.Context, docs []config.Document, results []dataset.Res
 		}
 	}
 	return *rc.uses
+}
+
+// boundDatasources is collectReferencedDatasources with the names that only a
+// render knows: the value of a parameter, and a card in a Tree node.
+func boundDatasources(ctx context.Context, docs []config.Document, results []dataset.Result, renderFormat string, constraintCtx *spec.ConstraintContext, allDocs []config.Document) map[string]bool {
+	refs := collectReferencedDatasources(docs, allDocs)
+	for name := range FindUses(ctx, docs, results, renderFormat, constraintCtx, allDocs).Data {
+		if source, isSource := strings.CutPrefix(name, "$"); isSource {
+			refs[source] = true
+		}
+	}
+	return refs
 }
 
 // BindsDataSet reports whether a component binds the DataSet name. The engine

@@ -132,6 +132,31 @@ func TestRegisterViews_DropsOldView(t *testing.T) {
 	}
 }
 
+// TestRegisterViews_UnreachableDatabase has one error for a database that does
+// not answer: the reason, not the view that is missing because of it.
+func TestRegisterViews_UnreachableDatabase(t *testing.T) {
+	ctx := t.Context()
+	session := openTestSession(t, nil)
+	if err := session.InstallAndLoadExtensions(ctx, []string{"postgres"}); err != nil {
+		t.Skip("postgres extension unavailable:", err)
+	}
+	if _, err := session.DB().ExecContext(ctx, `CREATE VIEW raw AS SELECT 'old' AS region`); err != nil {
+		t.Fatal(err)
+	}
+	doc := config.Document{File: "main.yaml", Kind: "DataSource", Name: "raw", Raw: []byte(
+		`{"spec": {"type": "postgres_query", "query": "SELECT 1", "connection": {"host": "127.0.0.1", "port": 1, "database": "app", "user": "report"}}}`)}
+	diags, err := RegisterViews(ctx, session, []config.Document{doc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) != 1 || !strings.Contains(diags[0].Error(), "127.0.0.1") {
+		t.Errorf("diagnostics = %v, want one with the reason", diags)
+	}
+	if rows, err := QueryView(ctx, session.DB(), session, "raw", 0); err == nil {
+		t.Errorf("the old view answers with %s", rows)
+	}
+}
+
 // TestUnregister registers a ConnectionSecret and a DataSource for each run on
 // one session. Between the runs both are gone, a secret from somewhere else is
 // not. A page registers more than once in a run, that is no error.

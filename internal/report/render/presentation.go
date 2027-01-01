@@ -304,7 +304,7 @@ func GeneratePresentationHTML(ctx context.Context, docs []config.Document, datas
 	if sg := renderScalingGroups(scalingGroups); len(sg) > 0 {
 		segments = append(segments, sg...)
 	}
-	referencedSources := collectReferencedDatasources(docs, allDocs)
+	referencedSources := boundDatasources(ctx, docs, datasetResults, "", constraintCtx, allDocs)
 	sources = filterDatasourcesByRefs(sources, referencedSources)
 	var emitted []EmittedData
 	if ds, em := renderDatasources(sources, dataMode, dataBaseURL); len(ds) > 0 {
@@ -471,7 +471,7 @@ func GeneratePresentationFrameAndContext(ctx context.Context, docs []config.Docu
 	if sg := renderScalingGroups(scalingGroups); len(sg) > 0 {
 		segments = append(segments, sg...)
 	}
-	referencedSources := collectReferencedDatasources(docs, allDocs)
+	referencedSources := boundDatasources(ctx, docs, datasetResults, "", constraintCtx, allDocs)
 	sources = filterDatasourcesByRefs(sources, referencedSources)
 	var emitted []EmittedData
 	if ds, em := renderDatasources(sources, dataMode, dataBaseURL); len(ds) > 0 {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -50,6 +51,11 @@ type builder struct {
 
 	dataSourceIndex map[string]string
 	dataSetIndex    map[string]string
+
+	// rootKind is the kind of the layout whose children are built. childIDPrefix
+	// is part of the IDs of these children.
+	rootKind      NodeKind
+	childIDPrefix string
 
 	// docIndex maps kind+name to the document for ref resolution.
 	// Key format: "Kind:Name" (e.g., "ChartTime:sampleTimeChart").
@@ -297,6 +303,10 @@ func (b *builder) buildLayouts(kind NodeKind, docs []config.Document) error {
 			Attributes: map[string]string{"componentKind": string(kind)},
 			baseDigest: hashBytes(doc.Raw),
 		}
+		b.rootKind, b.childIDPrefix = kind, ""
+		if _, shared := b.docIndex["LayoutPage:"+doc.Name]; shared && kind == NodeLayoutCard {
+			b.childIDPrefix = "LayoutCard:" // the children of the page have the same names
+		}
 		t := parseTitles(doc.Raw)
 		anc := ancestors{closest: &t}
 		if kind == NodeLayoutPage {
@@ -364,14 +374,14 @@ func (b *builder) buildLayoutChild(parentName, file string, child layoutChild, i
 			spec = wrapper.Spec
 		}
 		name := fmt.Sprintf("%s#%s", parentName, pathKey(indexPath))
-		id := makeNodeID(NodeLayoutCard, name)
+		id := makeNodeID(NodeLayoutCard, b.childIDPrefix+name)
 		node := &Node{
 			ID:         id,
 			Kind:       NodeLayoutCard,
 			Name:       name,
 			Label:      fmt.Sprintf("LayoutCard %s", name),
 			File:       effectiveFile,
-			Attributes: map[string]string{"parent": parentName},
+			Attributes: map[string]string{"parent": parentName, "parentKind": string(b.rootKind)},
 			baseDigest: hashBytes(effectiveSpec),
 		}
 		cardTitles := anc.resolve(parseTitles(effectiveSpec))
@@ -391,7 +401,7 @@ func (b *builder) buildLayoutChild(parentName, file string, child layoutChild, i
 		if err != nil {
 			return "", err
 		}
-		node.Attributes["parent"] = parentName
+		node.Attributes["parent"], node.Attributes["parentKind"] = parentName, string(b.rootKind)
 
 		// Parse grid children and resolve their dataset dependencies.
 		var gridPayload struct {
@@ -446,14 +456,17 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 	if err != nil {
 		return "", err
 	}
-	node.Attributes["parent"] = parentName
+	node.Attributes["parent"], node.Attributes["parentKind"] = parentName, string(b.rootKind)
 
 	var sm struct {
 		Dataset json.RawMessage `json:"dataset"`
 		Base    gridChildSpec   `json:"base"`
 		Panels  struct {
+			By    string `json:"by"`
+			Param string `json:"param"`
 			Items []struct {
-				Dataset string `json:"dataset"`
+				Dataset string          `json:"dataset"`
+				Spec    json.RawMessage `json:"spec"`
 			} `json:"items"`
 		} `json:"panels"`
 	}
@@ -475,7 +488,12 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 				return "", fmt.Errorf("small multiple base: %w", err)
 			}
 		}
-		base := layoutChild{Kind: sm.Base.Kind, Ref: sm.Base.Ref, Params: sm.Base.Params, Spec: baseSpec}
+		params := map[string]string{}
+		maps.Copy(params, sm.Base.Params)
+		if sm.Panels.Param != "" {
+			params[sm.Panels.Param] = "${panel.label}" // no panel uses the default, see the render
+		}
+		base := layoutChild{Kind: sm.Base.Kind, Ref: sm.Base.Ref, Params: params, Spec: baseSpec}
 		childPath := append(append([]int(nil), indexPath...), 0)
 		baseID, err := b.buildLayoutChild(parentName, file, base, childPath, anc)
 		if err != nil {
@@ -483,6 +501,32 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		}
 		if baseID != "" {
 			node.DependsOn = append(node.DependsOn, baseID)
+		}
+		if baseNode := b.nodes[baseID]; baseNode != nil && len(sm.Panels.Items) > 0 {
+			baseSpec, _, err := b.resolveChildSpec(parentName, base)
+			if err != nil {
+				return "", err
+			}
+			shared, err := extractDatasets(effectiveSpec)
+			if err != nil {
+				return "", err
+			}
+			if sm.Panels.By != "" {
+				baseNode.Panels = append(baseNode.Panels, Panel{Item: -1, Columns: baseNode.Columns})
+			}
+			for i, item := range sm.Panels.Items {
+				panelSpec := baseSpec
+				if len(item.Spec) > 0 {
+					if panelSpec, err = componentref.MergeSpec(baseSpec, item.Spec); err != nil {
+						return "", fmt.Errorf("small multiple panel %d: %w", i, err)
+					}
+				}
+				datasets := shared
+				if item.Dataset != "" {
+					datasets = []string{item.Dataset}
+				}
+				baseNode.Panels = append(baseNode.Panels, Panel{Item: i, Columns: columnRefs(base.Kind, panelSpec, datasets, anc)})
+			}
 		}
 	}
 	node.DependsOn = uniqueStrings(node.DependsOn)
@@ -497,7 +541,7 @@ func (b *builder) buildChildComponent(parentName, kind string, effectiveSpec jso
 	if err != nil {
 		return "", err
 	}
-	node.Attributes["parent"] = parentName
+	node.Attributes["parent"], node.Attributes["parentKind"] = parentName, string(b.rootKind)
 	b.nodes[node.ID] = node
 	return node.ID, nil
 }
@@ -546,7 +590,7 @@ func (b *builder) buildComponentNode(kind string, raw json.RawMessage, file, lab
 			return nil, err
 		}
 	}
-	id := makeNodeID(NodeComponent, name)
+	id := makeNodeID(NodeComponent, b.childIDPrefix+name)
 	node := &Node{
 		ID:    id,
 		Kind:  NodeComponent,

@@ -177,6 +177,8 @@ type Result struct {
 	Warnings []string
 	// Facts is what a build render drew; nil in the other modes.
 	Facts *Facts
+	// Sources are the rows of the DataSources that components name with "$".
+	Sources []datasource.Result
 }
 
 // FrameResult captures a two-phase render output: a lightweight frame HTML
@@ -351,7 +353,7 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 		segments = append(segments, sg...)
 	}
 	// Filter datasources to only include those directly referenced by components via $ prefix.
-	referencedSources := collectReferencedDatasources(docs, allDocs)
+	referencedSources := boundDatasources(ctx, docs, datasetResults, targetFormat, constraintCtx, allDocs)
 	sources = filterDatasourcesByRefs(sources, referencedSources)
 
 	var emitted []EmittedData
@@ -457,7 +459,7 @@ func GenerateHTMLFromDocumentsWithDatasets(ctx context.Context, docs []config.Do
 	}
 	headMarkup := fontMarkup + extraHeadMarkup
 	markup := fmt.Sprintf(baseTemplate, html.EscapeString(locale), engineVersion, engineVersion, headMarkup, contextAttrs, html.EscapeString(locale), body.String())
-	result := Result{HTML: []byte(markup), LocalAssets: localAssets, EmittedData: emitted, Warnings: renderWarnings}
+	result := Result{HTML: []byte(markup), LocalAssets: localAssets, EmittedData: emitted, Warnings: renderWarnings, Sources: sources}
 	if rc.facts != nil {
 		result.Facts = &rc.facts.facts
 	}
@@ -651,7 +653,7 @@ func GenerateFrameAndContext(ctx context.Context, docs []config.Document, datase
 		sets, sources = keepBoundData(rc.dataRefs, datasetResults, sources)
 	} else {
 		// Filter datasources to only include those directly referenced by components via $ prefix.
-		referencedSources := collectReferencedDatasources(docs, allDocs)
+		referencedSources := boundDatasources(ctx, docs, datasetResults, targetFormat, constraintCtx, allDocs)
 		sources = filterDatasourcesByRefs(sources, referencedSources)
 	}
 

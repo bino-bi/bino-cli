@@ -158,6 +158,17 @@ func (s *sources) queryErrorFinding(doc config.Document, err error) lint.Finding
 	return s.finding(d, lint.RuleDatasetSQL, "error", path, msg)
 }
 
+// SourceErrorFinding places the error of a DataSource that cannot be read on
+// its path, or on the document when it has none.
+func SourceErrorFinding(doc config.Document, err error) lint.Finding {
+	s := newSources([]config.Document{doc})
+	path := "spec"
+	if sp, ok := s.json(&doc)["spec"].(map[string]any); ok && sp["path"] != nil {
+		path = "spec.path"
+	}
+	return s.finding(&doc, lint.RuleSourceUnreadable, "error", path, fmt.Sprintf("%s cannot be read: %s", dataName("DataSource", doc.Name), oneLine(err.Error())))
+}
+
 // csvFinding places a CSV issue on the spec option it concerns, or on the
 // path when the option is not written.
 func (s *sources) csvFinding(doc config.Document, option, msg string) lint.Finding {

@@ -37,7 +37,9 @@ func (e *DocumentError) Unwrap() error { return e.Err }
 type SourceError struct {
 	File     string
 	Position int
-	Err      error
+	// Line and Column are set when the place in the document is known.
+	Line, Column int
+	Err          error
 }
 
 // WithSource wraps err with the location of doc. A nil err stays nil.

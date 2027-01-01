@@ -213,22 +213,24 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 	}
 
 	// Attach external databases (postgres, mysql) before creating views
+	attached := views[:0]
 	for _, v := range views {
 		if err := ctx.Err(); err != nil {
 			return diags, err
 		}
 
 		attachName, attachSQL := buildAttachSQL(v.spec)
-		if attachSQL == "" {
-			continue
+		if attachSQL != "" {
+			if err := attachDatabase(ctx, session, v.name, attachName, attachSQL, attachKey(attachSQL, v.spec.Connection.Secret, docs)); err != nil {
+				fail(v.name, "datasource", err)
+				continue
+			}
 		}
-		if err := attachDatabase(ctx, session, v.name, attachName, attachSQL, attachKey(attachSQL, v.spec.Connection.Secret, docs)); err != nil {
-			diags = append(diags, diagnostic(v.name, "datasource", err))
-		}
+		attached = append(attached, v)
 	}
 
 	// Create views for each DataSource
-	for _, v := range views {
+	for _, v := range attached {
 		if err := ctx.Err(); err != nil {
 			return diags, err
 		}

@@ -66,6 +66,8 @@ type RenderContext struct {
 	RenderMode string
 	// PluginHead is extra <head> markup for plugin assets.
 	PluginHead string
+	// Drawn is filled with the document of each component that a :ref draws.
+	Drawn []config.Document
 	// docIndex maps kind:name to documents for ref resolution.
 	docIndex map[string]config.Document
 }
@@ -1229,6 +1231,7 @@ func (r *refRendererWithContext) renderRef(w util.BufWriter, source []byte, node
 				componentHTML, err = r.rc.renderPluginRef(doc)
 			}
 			if err == nil {
+				r.rc.Drawn = append(r.rc.Drawn, doc)
 				_, _ = w.WriteString(`<div class='bn-ref-container' data-ref-kind='`)
 				_, _ = w.WriteString(html.EscapeString(kind))
 				_, _ = w.WriteString(`' data-ref-name='`)

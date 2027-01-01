@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/spec"
 )
@@ -58,6 +59,7 @@ type Finding struct {
 	Line     int    // 1-based line number (0 if unknown).
 	Column   int    // 1-based column number (0 if unknown).
 	Severity string // "error" | "warning" | "info"; empty means warning.
+	Dataset  string // The name that a dataset-reference-undefined finding is about.
 }
 
 // Rule defines a single lint check.
@@ -73,9 +75,10 @@ type Rule struct {
 // NewRunner behaves exactly as it always has.
 type Runner struct {
 	rules    []Rule
-	disabled map[string]struct{} // rule IDs from [lint] disable
-	severity map[string]string   // rule ID -> "error"|"warning"|"info" from [lint] severity
-	warnings []string            // problems found in the [lint] table itself
+	disabled map[string]struct{}  // rule IDs from [lint] disable
+	severity map[string]string    // rule ID -> "error"|"warning"|"info" from [lint] severity
+	warnings []string             // problems found in the [lint] table itself
+	pkg      *pathutil.IncludeSet // the files of the package that the project is, nil without one
 }
 
 // NewRunner creates a Runner with the given rules.
@@ -100,6 +103,16 @@ func (r *Runner) Run(ctx context.Context, docs []Document) []Finding {
 		all = append(all, findings...)
 	}
 	return all
+}
+
+// RunRule runs one rule and applies the [lint] table to its findings.
+func (r *Runner) RunRule(ctx context.Context, id string, docs []Document) []Finding {
+	for _, rule := range r.rules {
+		if rule.ID == id {
+			return r.Apply(rule.Check(ctx, docs))
+		}
+	}
+	return nil
 }
 
 // Rules returns the list of rules configured in this runner.

@@ -18,7 +18,8 @@ Run all four; a single FAIL in any layer makes the overall FAIL.
 
 1. **Schema** - `validate_project()` (**without** `execute_queries`: the data correctness pass is
    `bino-data`'s single-owner step; you read its result, you never re-run the SQL). Structural and
-   cross-document/reference errors.
+   cross-document/reference errors. `dataset-reference-undefined` is a **fail**: a component names a
+   dataset that does not exist, and `bino build` stops on it. The message has the nearest name.
 2. **IBCS** - apply the **SUCCESS** rules from `bino-ibcs` (see its self-audit and
    `references/ibcs-standard.md`): **SAY** message↔content coherence (does the report actually say its
    primary message?), **UNIFY** correct scenario codes and variance favorable-direction, **EXPRESS**
@@ -27,6 +28,10 @@ Run all four; a single FAIL in any layer makes the overall FAIL.
 3. **Build-readiness** - structurally confirm the report would build **without building it**: the
    `ReportArtefact` wires to real pages/embeddables (`graph_deps`), and nothing trips the
    engine-compatibility surface. Don't call `build` - that's gated and the orchestrator's to run.
+   Compare the scenario slots that each component reads with `get_columns` of its dataset. A missing
+   slot does not stop `bino build`, it is only a warning (`scenario-column`, for a measure
+   `dataset-column`), but the numbers are missing on the page: count it as a **fail**. A DataSource
+   that cannot be read stops the build when a component binds it as `$name`.
 4. **Acceptance** - spot-check each `brief.acceptance_criteria` against the data with `get_rows`. A
    criterion you can't check mechanically (a subjective "looks right") is reported as
    `routeTo:"human"`, not silently passed.
@@ -77,6 +82,13 @@ classes first**:
 
 The validator _proposes_ `routeTo`; the **orchestrator re-derives** it and treats human classes as
 authoritative (never overridden into an auto-fix).
+
+`dataset-reference-undefined` goes to **author** when the name in the component is wrong, or to **data**
+when the DataSet was never made. A DataSource that cannot be read goes to **data**. `scenario-column`
+goes to **data** when the slot belongs in the query, else to **author**. Never fill a slot with invented
+numbers to get rid of it. After a build, read its warnings: a green build can still list
+`scenario-column`, and `dataset-reference-undefined` for a `ScreenshotArtefact` when a parameter in the
+dataset name has no value there.
 
 `annotation-point-missing` goes to whoever owns the annotation: compare `target.point` with `get_rows`. A
 wrong value is an authoring fix. A value that is really gone is a question for the human, because the

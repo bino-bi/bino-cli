@@ -242,6 +242,29 @@ func TestStatelessBuild_BadFormat(t *testing.T) {
 	}
 }
 
+// A bound DataSource that cannot be read fails like a failed query.
+func TestStatelessBuild_BrokenSource(t *testing.T) {
+	requireRenderStack(t)
+	yaml := strings.Replace(statelessSampleYAML, "dataset: revenue_by_region", "dataset: $gone", 1) +
+		"---\napiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: gone\nspec: {type: csv, path: gone.csv}\n"
+	_, serr := runStatelessForTest(t, "pdf", "-", yaml)
+	if serr == nil || serr.Code != statelessErrRenderFailed || !strings.Contains(serr.Message, `DataSource "gone" cannot be read`) {
+		t.Fatalf("error = %+v, want %s", serr, statelessErrRenderFailed)
+	}
+}
+
+// A dataset name that nothing defines fails the same way, for both formats.
+func TestStatelessBuild_UndefinedDataset(t *testing.T) {
+	requireRenderStack(t)
+	yaml := strings.Replace(statelessSampleYAML, "dataset: revenue_by_region", "dataset: revenue_by_regoin", 1)
+	for _, format := range []string{"pdf", "png"} {
+		_, serr := runStatelessForTest(t, format, "-", yaml)
+		if serr == nil || serr.Code != statelessErrRenderFailed || !strings.Contains(serr.Message, `did you mean "revenue_by_region"?`) {
+			t.Errorf("%s: error = %+v, want %s", format, serr, statelessErrRenderFailed)
+		}
+	}
+}
+
 func firstBytes(b []byte) string {
 	if len(b) > 8 {
 		b = b[:8]

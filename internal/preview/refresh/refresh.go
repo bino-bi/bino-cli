@@ -61,6 +61,10 @@ type State struct {
 	// finishes initializing after the first refresh.
 	lastDocs []config.Document
 
+	// undefinedDatasets has the log lines of the dataset names that nothing
+	// defines, so a refresh logs only the new ones.
+	undefinedDatasets map[string]bool
+
 	// artefacts and documentArtefacts are snapshots used by the
 	// /__embedding/{name} handler to find an artefact by name and render
 	// it as standalone build-equivalent HTML.
@@ -240,7 +244,13 @@ func logLintFindings(ctx context.Context, logger logx.Logger, watchDir string, l
 	if pluginLinters != nil {
 		findings = append(findings, lint.RunPluginLinters(ctx, lintDocs, pluginLinters)...)
 	}
-	findings = runner.Apply(findings)
+	logFindings(logger, runner, watchDir, runner.Apply(findings), nil)
+}
+
+// logFindings logs the findings that are not in known, and returns the lines of
+// all of them.
+func logFindings(logger logx.Logger, runner *lint.Runner, watchDir string, findings []lint.Finding, known map[string]bool) map[string]bool {
+	lines := map[string]bool{}
 	for _, f := range findings {
 		relPath := pathutil.RelPath(watchDir, f.File)
 		loc := relPath
@@ -248,6 +258,10 @@ func logLintFindings(ctx context.Context, logger logx.Logger, watchDir string, l
 			loc = fmt.Sprintf("%s #%d", relPath, f.DocIdx)
 		}
 		line := fmt.Sprintf("[%s] %s: %s", f.RuleID, loc, f.Message)
+		lines[line] = true
+		if known[line] {
+			continue
+		}
 		switch runner.SeverityOverride(f.RuleID) {
 		case "error":
 			logger.Errorf("%s", line)
@@ -257,6 +271,7 @@ func logLintFindings(ctx context.Context, logger logx.Logger, watchDir string, l
 			logger.Warnf("%s", line)
 		}
 	}
+	return lines
 }
 
 // Run loads manifests, renders affected artifacts, and updates the preview
@@ -317,6 +332,10 @@ func Run(ctx context.Context, reason string, changed []string, server *httpserve
 
 	if cfg.EnableLint {
 		logLintFindings(ctx, logger, watchDir, lint.DocumentsFromConfig(docs), cfg.PluginLinters)
+	} else {
+		runner := lint.NewProjectRunner(watchDir)
+		findings := runner.RunRule(ctx, lint.RuleDatasetReference, lint.DocumentsFromConfig(docs))
+		state.undefinedDatasets = logFindings(logger, runner, watchDir, findings, state.undefinedDatasets)
 	}
 
 	artifacts, err := config.CollectArtefacts(docs)

@@ -170,6 +170,37 @@ spec:
 	}
 }
 
+// A component that binds the DataSource has no DataSet query to fail, so the
+// DataSource has the finding itself.
+func TestLintWithDataUnreadableSource(t *testing.T) {
+	src := `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales_src
+spec:
+  type: csv
+  path: missing.csv
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata:
+  name: sales
+spec:
+  dataset: $sales_src
+`
+	dir := writeLintProject(t, lintDataTOML, map[string]string{"src.yaml": src})
+	out, err := runLintCommand(t, dir, "--with-data")
+	if err == nil {
+		t.Error("the command does not fail")
+	}
+	if !strings.Contains(out, `[datasource-unreadable] src.yaml:7:9 (spec.path): DataSource "sales_src" cannot be read`) || strings.Count(out, "missing.csv") != 1 {
+		t.Errorf("want one finding for the missing file:\n%s", out)
+	}
+	if out, err := runLintCommand(t, dir); err != nil || strings.Contains(out, "datasource-unreadable") {
+		t.Errorf("without --with-data: %v\n%s", err, out)
+	}
+}
+
 // lintVariantTOML silences the page findings the minimal artefacts raise.
 const lintVariantTOML = "report-id = \"t\"\n\n[lint]\ndisable = [\"artefact-layoutpage-required\"]\n"
 

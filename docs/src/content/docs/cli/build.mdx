@@ -21,11 +21,11 @@ Common flags:
 - `--chrome-path` - path to a Chrome or Chromium binary (default: auto-detected from cache or `CHROME_PATH` env).
 - `--no-graph` - skip writing dependency graph files.
 - `--no-fact-sheet` - skip writing `<out-dir>/bino-factsheet-<id>.json`, the versioned summary of the build. See [Fact Sheet](/cli/build-logs/#fact-sheet).
-- `--no-lint` - skip running lint rules (lint runs by default).
+- `--no-lint` - skip running lint rules (lint runs by default). The build then does not check dataset names and scenario columns, see [Components without data](#components-without-data).
 - `--log-sql` - log executed SQL queries.
 - `--layout-state` - write `<artefact>.layout.json` describing the rendered report and report render issues (empty components, overflow, diverging scales) as build warnings. Without it a build reports only content that is lost: cut off (`layout-overflow`) or not drawn because of an error (`layout-component-error`), one line per component. See [Layout State](/cli/layout-state/).
 - `--data-validation` - data validation mode: `warn` (default), `fail`, or `off`. See [Data Validation](#data-validation).
-- `--warn-on-query-errors` - downgrade a failed dataset query to a warning and render the report with the remaining data. By default a failed query fails the build.
+- `--warn-on-query-errors` - downgrade a failed dataset query, and a DataSource that cannot be read, to a warning and render the report with the remaining data. By default both fail the build.
 - `--screenshot` - write a PNG of a report, page or component to `<out-dir>/screenshots/`, with no `ScreenshotArtefact` needed (can be repeated). See [Screenshots](#screenshots).
 - `--screenshot-scale` - device scale factor for `--screenshot`: `1` (default) or `2` for twice the pixels.
 - `--review-map` - with `--screenshot`, write `<name>.map.json` next to each PNG: the box of every component and data point on it, see [Review map](#review-map).
@@ -392,6 +392,22 @@ For efficiency, only the first rows are validated (default: 10). Configure via `
 ```bash
 BNR_DATA_VALIDATION_SAMPLE_SIZE=100 bino build
 ```
+
+## Components without data
+
+A mistake in a name or a column can leave a component without data, and the page still looks finished. `bino build` checks what it draws, in an artefact or a `--screenshot`:
+
+| Mistake | Result | To change it |
+| ------- | ------ | ------------ |
+| The component names a DataSet or `$DataSource` that does not exist | The build fails with exit code 2, [`dataset-reference-undefined`](/appendix/lint-rules/#dataset-reference-undefined) | `[lint]` in `bino.toml`: disable the rule or set it to `"warning"` |
+| A `ScreenshotArtefact` draws a component whose dataset name needs a parameter that has no value there | A build warning, [`dataset-reference-undefined`](/appendix/lint-rules/#dataset-reference-undefined) | `[lint]` in `bino.toml`: disable the rule |
+| The component binds a DataSource as `$name`, in the Markdown of a `DocumentArtefact` also as `name`, and it cannot be read, for example a missing file | The build fails with exit code 2, as for a failed query | `--warn-on-query-errors` |
+| A scenario or variance needs a column that the rows do not have | A build warning, [`scenario-column`](/appendix/lint-rules/#scenario-column) | `[lint]` in `bino.toml`: disable the rule |
+| A measure of ChartScatter, ChartBubble or ChartBullet names a scenario slot (`ac1` to `pl4`) that the rows do not have | A build warning, [`dataset-column`](/appendix/lint-rules/#dataset-column) | `[lint]` in `bino.toml`: disable the rule |
+
+The build does not check every column, see [`scenario-column`](/appendix/lint-rules/#scenario-column), and not the names in the placeholders of a `Text`. The message has the file, line and column. A build that fails writes it to the terminal, and with `--log-format json` as a JSON line with `file`, `line` and `column`. A build that goes on lists it in the warnings of the build log, and in `lint` of the JSON build log.
+
+A component that is not drawn does not fail the build: one on a page of another artefact, one that constraints leave out, or a DataSource that nothing uses. With `--stateless` the build checks only the dataset names and the DataSources, and a mistake there fails it with exit code 2 and the error code `render_failed`. There is no `[lint]` table then.
 
 ## CI tips
 

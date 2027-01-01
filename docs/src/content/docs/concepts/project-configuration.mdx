@@ -113,9 +113,12 @@ Only a severity you set here affects an exit code.
 - `"info"` keeps the finding visible but exempts it from `--fail-on-warnings`.
 - A rule that reports `Error` in the [rules table](/appendix/lint-rules/) by itself stays advisory and changes no exit code. That has always been true, and `[lint]` does not change it - name the rule in `[lint.severity]` if you want it to fail the command.
 
-`bino build` is not affected at all. It prints the findings that survive
-`[lint]`, but no lint finding has ever failed a build, and `[lint]` neither
-makes one fail nor makes `bino build` accept a bundle it cannot render.
+`bino build` prints the findings that survive `[lint]`. Only
+[`dataset-reference-undefined`](/appendix/lint-rules/#dataset-reference-undefined)
+fails a build, and only when the build draws the component and the severity is
+`"error"`, which is its default. Disable the rule or set it to `"warning"`, and
+the build goes on. A severity on any other rule changes nothing for the build,
+and `[lint]` never makes `bino build` accept a bundle it cannot render.
 
 `disable` also never repairs a bundle. With
 `disable = ["schema-validation", "manifest-load"]`, manifests that fail to load

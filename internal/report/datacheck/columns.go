@@ -10,6 +10,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/graph"
 	"bino.bi/bino/internal/report/lint"
+	"bino.bi/bino/internal/report/spec"
 )
 
 // optionalColumns are columns the graph lists although the engine renders
@@ -29,18 +30,24 @@ type read struct {
 func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 	ids := make([]string, 0, len(g.Nodes))
 	for id, n := range g.Nodes {
-		if n.Kind == graph.NodeComponent && len(n.Columns) > 0 {
+		if n.Kind == graph.NodeComponent && len(n.Columns) > 0 && (c.only == nil || c.only(n)) {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
 		node := g.Nodes[id]
-		for _, r := range componentReads(node.Columns) {
-			if ctx.Err() != nil {
-				return
+		panels := node.Panels
+		if len(panels) == 0 {
+			panels = []graph.Panel{{Item: -1, Columns: node.Columns}}
+		}
+		for _, p := range panels {
+			for _, r := range componentReads(p.Columns) {
+				if ctx.Err() != nil {
+					return
+				}
+				c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locate(node, r, p.Item) })
 			}
-			c.checkRead(ctx, node, r)
 		}
 	}
 }
@@ -68,7 +75,13 @@ func componentReads(refs []graph.ColumnRef) []read {
 	return out
 }
 
-func (c *checker) checkRead(ctx context.Context, node *graph.Node, r read) {
+// checkRead reports r when no dataset of it has the column. locate finds its
+// place, see checker.locate.
+func (c *checker) checkRead(ctx context.Context, r read, locate func() (doc *config.Document, path, token string)) {
+	isScenario := r.role == graph.RoleScenario || r.role == graph.RoleVariance
+	if c.slotsOnly && !isScenario && (r.role != graph.RoleMeasure || !graph.IsScenarioSlot(r.column)) {
+		return
+	}
 	var sets []columnSet
 	for _, b := range r.bindings {
 		set, ok := c.bindingColumns(ctx, b)
@@ -81,38 +94,47 @@ func (c *checker) checkRead(ctx context.Context, node *graph.Node, r read) {
 		sets = append(sets, set)
 	}
 
-	doc, path, token := c.locate(node, r)
+	doc, path, token := locate()
 	if doc == nil {
 		return
 	}
 	rule := lint.RuleDatasetColumn
-	if r.role == graph.RoleScenario || r.role == graph.RoleVariance {
+	if isScenario {
 		rule = lint.RuleScenarioColumn
 	}
 	what := fmt.Sprintf("%s reads column %q", r.field, r.column)
 	if rule == lint.RuleScenarioColumn && token != "" && token != r.column {
 		what = fmt.Sprintf("variance %s needs column %q", token, r.column)
 	}
-	msg := fmt.Sprintf("%s, which %s does not have", what, bindingNames(r.bindings))
+	msg := fmt.Sprintf("%s, which %s does not have", what, c.bindingNames(r.bindings))
 	if hint := caseHint(r.column, sets); hint != "" {
 		msg += "; " + hint
 	}
 	c.findings = append(c.findings, c.src.finding(doc, rule, "error", path, msg))
 }
 
-func bindingNames(bindings []string) string {
+func (c *checker) bindingNames(bindings []string) string {
 	names := make([]string, len(bindings))
 	for i, b := range bindings {
-		if name, ok := strings.CutPrefix(b, "$"); ok {
-			names[i] = fmt.Sprintf("DataSource %q", name)
+		if name, ok := strings.CutPrefix(c.canonical(b), "$"); ok {
+			names[i] = dataName("DataSource", name)
 		} else {
-			names[i] = fmt.Sprintf("DataSet %q", b)
+			names[i] = dataName("DataSet", name)
 		}
 	}
 	if len(names) == 1 {
 		return names[0]
 	}
 	return "none of " + strings.Join(names, ", ")
+}
+
+// dataName is how a message calls a DataSet or a DataSource. An inline one has
+// a generated name, which nobody wrote.
+func dataName(kind, name string) string {
+	if strings.HasPrefix(name, "_inline_") {
+		return "the inline " + kind
+	}
+	return fmt.Sprintf("%s %q", kind, name)
 }
 
 // caseHint names a column that differs only in case: the engine reads the
@@ -138,9 +160,10 @@ type place struct {
 // locate finds the YAML path of the field a read comes from. It walks the
 // layout the way the graph builder does: node names are "<root>#<i>.<j>"
 // for layout children, and a ref child's fields are either its own spec
-// overrides or the referenced document's spec. token is the scenario or
-// variance token that names the column, when one does.
-func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, token string) {
+// overrides or the referenced document's spec. item is the graph.Panel.Item of
+// the read. token is the scenario or variance token that names the column, when
+// one does.
+func (c *checker) locate(node *graph.Node, r read, item int) (doc *config.Document, path, token string) {
 	kind := node.Attributes["componentKind"]
 	var places []place
 	var fallback place
@@ -155,15 +178,11 @@ func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, 
 			places = append(places, place{d, "spec", sp})
 		}
 	} else {
-		_, key, _ := strings.Cut(node.Name, "#")
+		// the name of a page with parameters has a "#" of its own
+		key := strings.TrimPrefix(node.Name, parent+"#")
 		var ok bool
-		for _, rootKind := range []string{"LayoutPage", "LayoutCard"} {
-			for _, d := range c.src.byKey[rootKind+":"+parent] {
-				if places, fallback, ok = c.walkLayout(d, key); ok {
-					break
-				}
-			}
-			if ok {
+		for _, d := range c.src.byKey[node.Attributes["parentKind"]+":"+parent] {
+			if places, fallback, ok = c.walkLayout(d, key, item); ok {
 				break
 			}
 		}
@@ -194,9 +213,57 @@ func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, 
 	return fallback.doc, fallback.path, ""
 }
 
+// locateRef is locate for m. The field is in a layout that refers to the
+// document, or in the document.
+func (c *checker) locateRef(m Component, r read) (doc *config.Document, path, token string) {
+	inSpec := func(v any, at string) bool {
+		own, _ := v.(map[string]any)
+		sub, tok := matchValue(own[r.field], r)
+		if tok == "" {
+			return false
+		}
+		path, token = at+"."+r.field, tok
+		if sub != "" {
+			path += "." + sub
+		}
+		return true
+	}
+	var inLayout func(v any, at string) bool
+	inLayout = func(v any, at string) bool {
+		switch val := v.(type) {
+		case []any:
+			for i, item := range val {
+				if inLayout(item, at+"."+strconv.Itoa(i)) {
+					return true
+				}
+			}
+		case map[string]any:
+			if val["kind"] == m.Kind && val["ref"] == m.Ref && inSpec(val["spec"], at+".spec") {
+				return true
+			}
+			for _, key := range sortedKeys(val) {
+				if inLayout(val[key], at+"."+key) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := range c.docs {
+		if d := &c.docs[i]; inLayout(c.src.json(d)["spec"], "spec") {
+			return d, path, token
+		}
+	}
+	if doc = c.src.doc(m.Kind, m.Ref); doc == nil || !inSpec(c.src.json(doc)["spec"], "spec") {
+		path = "spec"
+	}
+	return doc, path, token
+}
+
 // walkLayout follows an index path ("0.1") from a layout document to a
-// child and returns the places its fields can be in, and the child itself.
-func (c *checker) walkLayout(root *config.Document, key string) (places []place, at place, ok bool) {
+// child and returns the places its fields can be in, and the child itself. For
+// the base of a SmallMultiple, the spec of the panel item is one of them.
+func (c *checker) walkLayout(root *config.Document, key string, item int) (places []place, at place, ok bool) {
 	sp, ok := c.src.json(root)["spec"].(map[string]any)
 	if !ok {
 		return nil, place{}, false
@@ -219,7 +286,7 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 			child, _ = list[idx].(map[string]any)
 			childPath = cur.path + ".children." + part
 		}
-		if child == nil {
+		if child == nil || !c.passesConstraints(child) {
 			return nil, place{}, false
 		}
 		childKind, _ := child["kind"].(string)
@@ -234,6 +301,15 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 		}
 
 		if i == len(parts)-1 {
+			if curKind == "SmallMultiple" && item >= 0 {
+				panels, _ := cur.spec["panels"].(map[string]any)
+				if items, _ := panels["items"].([]any); item < len(items) {
+					panel, _ := items[item].(map[string]any)
+					if sp, ok := panel["spec"].(map[string]any); ok {
+						places = append(places, place{cur.doc, fmt.Sprintf("%s.panels.items.%d.spec", cur.path, item), sp})
+					}
+				}
+			}
 			if own != nil {
 				places = append(places, place{cur.doc, childPath + ".spec", own})
 			}
@@ -258,6 +334,24 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 		curKind = childKind
 	}
 	return nil, place{}, false
+}
+
+// passesConstraints reports whether a layout child is drawn. Without a
+// constraint context every child is.
+func (c *checker) passesConstraints(child map[string]any) bool {
+	meta, _ := child["metadata"].(map[string]any)
+	list, _ := meta["constraints"].([]any)
+	if c.constraintCtx == nil || len(list) == 0 {
+		return true
+	}
+	kind, _ := child["kind"].(string)
+	name, _ := meta["name"].(string)
+	constraints, err := spec.ParseMixedConstraints(list)
+	if err != nil {
+		return false
+	}
+	ok, err := spec.EvaluateParsedConstraintsWithContext(constraints, c.constraintCtx, kind, name)
+	return err == nil && ok
 }
 
 // treeField splits a Tree node field "nodes[<id>].<field>".
@@ -290,6 +384,9 @@ func matchValue(v any, r read) (sub, token string) {
 	switch val := v.(type) {
 	case string:
 		return "", matchToken(val, r)
+	case map[string]any: // a measure with a label
+		measure, _ := val["measure"].(string)
+		return "", matchToken(measure, r)
 	case []any:
 		for i, item := range val {
 			var text string
