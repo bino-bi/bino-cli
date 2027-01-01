@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"maps"
 	"slices"
@@ -26,7 +27,10 @@ func LintFilters(ctx context.Context, docs []config.Document, results []dataset.
 		if doc.Kind != "DataSource" {
 			continue
 		}
-		if _, both := loaded[doc.Name]; both { // which of the two the engine shows is not known
+		// With rows of both, which of the two the engine shows is not known. The
+		// build loads those of the DataSource only when something binds them.
+		bound := func(d config.Document) bool { return bytes.Contains(d.Raw, []byte(`"$`+doc.Name+`"`)) }
+		if _, both := loaded[doc.Name]; both && slices.ContainsFunc(docs, bound) {
 			loaded[doc.Name], loaded["$"+doc.Name] = nil, nil
 		}
 	}
@@ -74,6 +78,9 @@ func lintViews(docs []config.Document) []lintView {
 	// Constraints on an artefact do not count, as in datacheck.Variants.
 	content := slices.DeleteFunc(slices.Clone(docs), func(d config.Document) bool { return strings.HasSuffix(d.Kind, "Artefact") })
 	parts := slices.DeleteFunc(slices.Clone(content), isPage)
+	// Without constraints on a child, a page is the same in each view.
+	once := !slices.ContainsFunc(docs, func(d config.Document) bool { return bytes.Contains(d.Raw, []byte(`"constraints"`)) })
+	seen := map[string]bool{}
 	var views []lintView
 	var selected []config.LayoutPagesOrRefs
 	add := func(constraintCtx *spec.ConstraintContext, err error, refs config.LayoutPagesOrRefs) {
@@ -87,6 +94,12 @@ func lintViews(docs []config.Document) []lintView {
 			return
 		}
 		pages, err := selectLayoutPagesByRefs(slices.DeleteFunc(kept, func(d config.Document) bool { return !isPage(d) }), refs)
+		if once {
+			pages = slices.DeleteFunc(pages, func(d config.Document) bool { return seen[d.Name] })
+			for _, page := range pages {
+				seen[page.Name] = true
+			}
+		}
 		if err == nil && len(pages) > 0 {
 			views = append(views, lintView{append(slices.Clone(parts), pages...), constraintCtx})
 		}
