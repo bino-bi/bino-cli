@@ -253,6 +253,18 @@ func TestStatelessBuild_BrokenSource(t *testing.T) {
 	}
 }
 
+// A dataset name that nothing defines fails the same way, for both formats.
+func TestStatelessBuild_UndefinedDataset(t *testing.T) {
+	requireRenderStack(t)
+	yaml := strings.Replace(statelessSampleYAML, "dataset: revenue_by_region", "dataset: revenue_by_regoin", 1)
+	for _, format := range []string{"pdf", "png"} {
+		_, serr := runStatelessForTest(t, format, "-", yaml)
+		if serr == nil || serr.Code != statelessErrRenderFailed || !strings.Contains(serr.Message, `did you mean "revenue_by_region"?`) {
+			t.Errorf("%s: error = %+v, want %s", format, serr, statelessErrRenderFailed)
+		}
+	}
+}
+
 func firstBytes(b []byte) string {
 	if len(b) > 8 {
 		b = b[:8]

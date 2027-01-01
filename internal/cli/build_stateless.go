@@ -25,7 +25,8 @@ package cli
 //   - engine_error   (exit 2): the template engine or CDN cache could not be
 //     prepared.
 //   - render_failed  (exit 2): HTML rendering or the Chrome PDF/PNG capture
-//     failed.
+//     failed. Also when a drawn component binds a dataset name that nothing
+//     defines, or a DataSource that cannot be read.
 //   - timeout        (exit 124): the context was canceled or a deadline was
 //     exceeded during rendering.
 //
@@ -53,6 +54,7 @@ import (
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/pdf"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/pipeline"
 	"bino.bi/bino/internal/runtimecfg"
 )
@@ -143,11 +145,7 @@ func runStatelessBuild(cmd *cobra.Command, format, inputArg string) *statelessEr
 		return newStatelessError(statelessErrInvalidInput, errors.New("no YAML documents found in input"))
 	}
 
-	builder := &pipeline.Builder{
-		Workdir:       tmpDir,
-		EngineVersion: engineInfo.Version,
-		CacheDir:      cacheDir,
-	}
+	builder := newStatelessBuilder(tmpDir, engineInfo.Version, cacheDir)
 
 	switch format {
 	case "pdf":
@@ -156,6 +154,17 @@ func runStatelessBuild(cmd *cobra.Command, format, inputArg string) *statelessEr
 		return statelessRenderPNG(ctx, cmd, builder, docs)
 	default:
 		return newStatelessError(statelessErrInvalidInput, fmt.Errorf("invalid --format %q: expected \"pdf\" or \"png\"", format))
+	}
+}
+
+// newStatelessBuilder returns the builder of the mode. There is no lint run, but
+// a drawn component must have its data.
+func newStatelessBuilder(workdir, engineVersion, cacheDir string) *pipeline.Builder {
+	return &pipeline.Builder{
+		Workdir:       workdir,
+		EngineVersion: engineVersion,
+		CacheDir:      cacheDir,
+		DataChecks:    pipeline.DataChecks{Lint: lint.NewDefaultRunner()},
 	}
 }
 
