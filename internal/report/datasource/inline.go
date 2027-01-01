@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // inlinePayloadHash computes a SHA256 hash of the canonical inline payload.
@@ -42,6 +43,7 @@ func inlineToCSV(payload json.RawMessage) (csvData []byte, columns []string, err
 	// Parse all rows as objects and collect column names
 	parsedRows := make([]map[string]any, 0, len(rows))
 	columnSet := make(map[string]struct{})
+	timed := make(map[string]bool) // columns that have a value with a time
 
 	for i, raw := range rows {
 		var obj map[string]any
@@ -55,6 +57,9 @@ func inlineToCSV(payload json.RawMessage) (csvData []byte, columns []string, err
 				return nil, nil, fmt.Errorf("row %d: %w", i, err)
 			}
 			columnSet[key] = struct{}{}
+			if _, err := time.Parse(time.RFC3339, formatScalar(val)); err == nil {
+				timed[key] = true
+			}
 		}
 
 		parsedRows = append(parsedRows, obj)
@@ -86,6 +91,10 @@ func inlineToCSV(payload json.RawMessage) (csvData []byte, columns []string, err
 				continue
 			}
 			record[i] = formatScalar(val)
+			if _, err := time.Parse(time.DateOnly, record[i]); err == nil && timed[col] {
+				// DuckDB reads a column with both forms as text, or a day as local time.
+				record[i] += "T00:00:00Z"
+			}
 		}
 		if err := w.Write(record); err != nil {
 			return nil, nil, fmt.Errorf("write CSV row: %w", err)
