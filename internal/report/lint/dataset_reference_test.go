@@ -85,6 +85,8 @@ func TestDatasetReferenceUndefined(t *testing.T) {
 		{"every ref replaces the dataset", []Document{refDoc("Table", "t", `{"dataset":"nope"}`), refPage(`{"kind":"Table","ref":"t","spec":{"dataset":"sales"}}`)}, nil},
 		{"one ref keeps the dataset", []Document{refDoc("Table", "t", `{"dataset":"nope"}`), refPage(`{"kind":"Table","ref":"t","spec":{"dataset":"sales"}},{"kind":"Table","ref":"t"}`)},
 			[]string{`spec.dataset: DataSet "nope"`}},
+		{"a plugin component is no suggestion", []Document{refDoc("AcmeChart", "nopes", `{"dataset":"nope"}`), refPage(`{"kind":"AcmeChart","ref":"nopes"}`)},
+			[]string{`DataSet "nope" is not defined, so the component shows no data$`}},
 		{"a small multiple replaces the dataset of its base", []Document{refDoc("ChartTime", "c", `{"dataset":"nope"}`), refPage(`{"kind":"SmallMultiple","spec":{"dataset":"sales","base":{"kind":"ChartTime","ref":"c"}}}`)}, nil},
 	}
 	for _, tt := range tests {

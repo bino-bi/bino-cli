@@ -283,7 +283,11 @@ func (r *datasetRefs) describe(name string, setsOnly bool) (what, hint string) {
 	}
 	if !setsOnly {
 		for n := range r.sources {
-			known = append(known, "$"+n)
+			// A plugin document can be a component too. It is a source when
+			// something binds it.
+			if len(r.byName["DataSource:"+n]) > 0 || r.bound["$"+n] {
+				known = append(known, "$"+n)
+			}
 		}
 	}
 	slices.Sort(known)
