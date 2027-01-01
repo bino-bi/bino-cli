@@ -42,6 +42,10 @@ type ViewsOptions struct {
 	// gatewayReadBy); the others get no view and send no request.
 	GatewayAll bool
 
+	// LongLived is for views that stay when a file changes. They have no delimiter
+	// and no quotes of the files they were made with, so each query is slower.
+	LongLived bool
+
 	// Secrets loads the secrets also when no view needs them.
 	Secrets bool
 
@@ -100,6 +104,7 @@ func RegisterViews(ctx context.Context, session *duckdb.Session, docs []config.D
 		baseDir := filepath.Dir(doc.File)
 		spec.Name = doc.Name
 		spec.BaseDir = baseDir
+		spec.longLived = opts != nil && opts.LongLived
 
 		// Handle inline sources separately
 		if spec.Type == sourceTypeInline {
@@ -628,6 +633,9 @@ func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (strin
 		delimiter, glob, err := csvDelimiter(ctx, db, spec)
 		if err != nil && len(spec.ColumnNames) == 0 {
 			return "", err
+		}
+		if spec.longLived {
+			glob.delimiter, glob.quoting = "", "" // another file can come with others
 		}
 		spec.Delimiter = cmp.Or(spec.Delimiter, delimiter, glob.delimiter)
 		spec.glob = glob

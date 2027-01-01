@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"bino.bi/bino/internal/report/config"
 )
 
 // TestCSVCheckMemory registers a folder again in the same process. Only the files
@@ -149,6 +151,96 @@ func TestCSVGlobQuotes(t *testing.T) {
 				t.Errorf("rows = %s\nwant   %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestCSVGlobSQL checks what makes the reader fast: no union_by_name when the
+// files are the same, and the delimiter and the quotes of all files. A view that
+// lives long has neither.
+func TestCSVGlobSQL(t *testing.T) {
+	const (
+		plain  = "F;AC1\nA;1\n"
+		quoted = "F;AC1\n\"x;y\";1\n"
+	)
+	tests := []struct {
+		name            string
+		files           []string
+		want            []string
+		longLived, glob []string // what is not in both
+	}{
+		{"no quotes", []string{plain, plain}, []string{"delim = ';'", "quote = ''"}, nil, []string{"union_by_name"}},
+		{"all quoted", []string{quoted, quoted}, []string{"delim = ';'", `quote = '"', escape = '"'`}, nil, []string{"union_by_name"}},
+		{"first quoted", []string{quoted, plain, quoted, plain}, []string{"delim = ';'", `quote = '"', escape = '"'`}, nil, []string{"union_by_name"}},
+		{"second quoted", []string{plain, quoted, plain}, []string{"delim = ';'", `quote = '"', escape = '"'`, "union_by_name"}, []string{"union_by_name"}, nil},
+		{"other order", []string{plain, "AC1;F\n1;A\n"}, []string{"delim = ';'", "quote = ''", "union_by_name"}, []string{"union_by_name"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, body := range tt.files {
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.csv", i)), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, longLived := range []bool{false, true} {
+				spec := sourceSpec{Type: sourceTypeCSV, BaseDir: dir, Path: "*.csv", Columns: map[string]string{"F": "VARCHAR", "AC1": "DOUBLE"}, longLived: longLived}
+				got, err := buildViewSourceSQL(t.Context(), openTestSession(t, nil).DB(), spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, notWant := tt.want, tt.glob
+				if longLived {
+					want, notWant = tt.longLived, append([]string{"delim =", "quote =", "escape ="}, tt.glob...)
+				}
+				for _, s := range want {
+					if !strings.Contains(got, s) {
+						t.Errorf("longLived %t: SQL = %s, want %s in it", longLived, got, s)
+					}
+				}
+				for _, s := range notWant {
+					if strings.Contains(got, s) {
+						t.Errorf("longLived %t: SQL = %s, want no %s in it", longLived, got, s)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestCSVLongLivedView changes the files of a view that stays registered.
+func TestCSVLongLivedView(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.csv", "F;AC1\nA;1\n")
+	write("b.csv", "F;AC1\nB;2\n")
+	session := openTestSession(t, nil)
+	docs := []config.Document{{
+		File: filepath.Join(dir, "main.yaml"), Kind: "DataSource", Name: "src",
+		Raw: json.RawMessage(`{"spec": {"type": "csv", "path": "*.csv", "columns": {"F": "VARCHAR", "AC1": "DOUBLE"}}}`),
+	}}
+	if diags, err := RegisterViews(t.Context(), session, docs, &ViewsOptions{LongLived: true}); err != nil || len(diags) > 0 {
+		t.Fatal(err, diags)
+	}
+	steps := []struct{ name, file, body, want string }{
+		{"no change", "b.csv", "F;AC1\nB;2\n", `[{"AC1":1,"F":"A"},{"AC1":2,"F":"B"}]`},
+		{"new file with quotes", "c.csv", "F;AC1\n\"x;y\";3\n", `[{"AC1":1,"F":"A"},{"AC1":2,"F":"B"},{"AC1":3,"F":"x;y"}]`},
+		{"quotes in the first file", "a.csv", "F;AC1\n\"A\";1\n", `[{"AC1":1,"F":"A"},{"AC1":2,"F":"B"},{"AC1":3,"F":"x;y"}]`},
+		{"other delimiter", "b.csv", "F,AC1\nB,2\n", `[{"AC1":1,"F":"A"},{"AC1":2,"F":"B"},{"AC1":3,"F":"x;y"}]`},
+		{"changed value", "c.csv", "F;AC1\n\"x;y\";9\n", `[{"AC1":1,"F":"A"},{"AC1":2,"F":"B"},{"AC1":9,"F":"x;y"}]`},
+		// Only a view that is made again has the type of AC1 here.
+		{"other order", "c.csv", "AC1;F\n3;C\n", `[{"AC1":"1","F":"A"},{"AC1":"2","F":"B"},{"AC1":"3","F":"C"}]`},
+	}
+	for _, step := range steps {
+		write(step.file, step.body)
+		rows, err := QueryView(t.Context(), session.DB(), nil, "src", 0)
+		if err != nil || string(rows) != step.want {
+			t.Errorf("%s: rows = %s, error = %v\nwant   %s", step.name, rows, err, step.want)
+		}
 	}
 }
 

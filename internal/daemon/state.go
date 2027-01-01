@@ -100,6 +100,7 @@ func (s *State) Refresh(ctx context.Context) error {
 	_, err = datasource.RegisterViews(ctx, s.session, introspect, &datasource.ViewsOptions{
 		TempDir:           s.tempDir,
 		GatewayLookupOnly: true,
+		LongLived:         true,
 	})
 	if err != nil {
 		s.logger.Warnf("register views: %v", err)
