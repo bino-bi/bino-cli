@@ -255,12 +255,25 @@ func RunSet(ctx context.Context, docs []config.Document, kindProvider config.Kin
 	}, nil
 }
 
-// ScenarioColumns returns the scenario-column findings of the pages in docs,
-// as warnings. It runs no query: columns has the columns of the loaded rows for
+// Component is a drawn component that the graph of the pages has no columns
+// for: a Tree node with a ref, or a component in Markdown.
+type Component struct {
+	// Kind and Ref name its document.
+	Kind, Ref string
+	// Spec is the spec after ref resolution, Datasets what it binds.
+	Spec     json.RawMessage
+	Datasets []string
+	// Containers are the specs of the page and the cards around it, outermost
+	// first.
+	Containers []json.RawMessage
+}
+
+// ScenarioColumns returns the scenario-column findings of the pages in docs and
+// of more, as warnings. It runs no query: columns has the columns of the loaded rows for
 // each binding ("name" of a DataSet, "$name" of a DataSource), and a binding
 // that is not in it is not checked. A child that constraintCtx leaves out is
 // not checked.
-func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider) []lint.Finding {
+func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
 	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, constraintCtx: constraintCtx}
 	for binding, cols := range columns {
 		if len(cols) == 0 {
@@ -278,9 +291,16 @@ func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[st
 			pages[d.Name] = true
 		}
 	}
-	c.only = func(n *graph.Node) bool { return pages[n.Attributes["parent"]] }
-	for _, g := range buildGraphs(ctx, docs, kindProvider) {
-		c.checkComponentColumns(ctx, g)
+	if len(pages) > 0 {
+		c.only = func(n *graph.Node) bool { return pages[n.Attributes["parent"]] }
+		for _, g := range buildGraphs(ctx, docs, kindProvider) {
+			c.checkComponentColumns(ctx, g)
+		}
+	}
+	for _, m := range more {
+		for _, r := range componentReads(graph.DeclaredReads(m.Kind, m.Spec, m.Datasets, m.Containers).Columns) {
+			c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locateRef(m, r) })
+		}
 	}
 	var out []lint.Finding
 	for _, f := range Dedupe(c.findings) {

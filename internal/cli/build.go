@@ -438,7 +438,7 @@ without a ScreenshotArtefact manifest. Without --artefact, only the screenshots 
 				DatasetShape:             !noFactSheet,
 			}
 			dataFinds := &dataFindings{runner: manifests.LintRunner}
-			builder.DataChecks = dataFinds.dataChecks(manifestRoot, lintFindings, env.PluginRegistry)
+			builder.DataChecks = dataFinds.dataChecks(lintFindings, env.PluginRegistry)
 
 			var projectPath func(string) string
 			if overlay != nil {

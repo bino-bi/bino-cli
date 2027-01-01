@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -16,34 +15,28 @@ import (
 // dataFindings collects what the renders of a build find in the data.
 type dataFindings struct {
 	runner *lint.Runner
+	known  []lint.Finding // what lint found before the renders
 	mu     sync.Mutex
 	list   []lint.Finding
 }
 
-// dataChecks returns the checks for the builder. A dataset name that lint
-// reports as an error fails the render that draws it. Without lint there is no
-// check.
-func (d *dataFindings) dataChecks(root string, lintFindings []lint.Finding, kinds config.KindProvider) pipeline.DataChecks {
+// dataChecks returns the checks for the builder. known are the findings of the
+// lint run. Without lint there is no check.
+func (d *dataFindings) dataChecks(known []lint.Finding, kinds config.KindProvider) pipeline.DataChecks {
 	if d.runner == nil {
 		return pipeline.DataChecks{}
 	}
-	undefined := map[string]error{}
-	for _, f := range lintFindings {
-		if f.RuleID != lint.RuleDatasetReference || f.Severity != "error" {
-			continue
-		}
-		f.Message += " (" + f.RuleID + ")"
-		undefined[f.Dataset] = errors.Join(undefined[f.Dataset], pipeline.FindingError(root, f))
-	}
-	return pipeline.DataChecks{Undefined: undefined, OnFinding: d.add, KindProvider: kinds}
+	d.known = known
+	return pipeline.DataChecks{Lint: d.runner, OnFinding: d.add, KindProvider: kinds}
 }
 
-// add keeps a finding once: two artefacts can draw the same page.
+// add keeps a finding once: two artefacts can draw the same page, and lint can
+// know it.
 func (d *dataFindings) add(f lint.Finding) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, f := range d.runner.Apply([]lint.Finding{f}) {
-		if !slices.Contains(d.list, f) {
+		if !slices.Contains(d.list, f) && !slices.Contains(d.known, f) {
 			d.list = append(d.list, f)
 		}
 	}

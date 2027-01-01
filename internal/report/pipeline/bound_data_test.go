@@ -13,6 +13,7 @@ import (
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/render"
+	"bino.bi/bino/internal/report/spec"
 )
 
 const inlineRows = `{"type": "inline", "content": [{"rowGroup": "a", "ac1": 1}]}`
@@ -24,10 +25,10 @@ func boundDoc(t *testing.T, dir, kind, name, spec string) config.Document {
 	return doc
 }
 
-// TestBuild_UndefinedDataset gives every build a name that lint reported. Only
-// a build that draws a component with that name fails.
+// TestBuild_UndefinedDataset draws components with names that nothing defines.
+// What the build does not draw does not count.
 func TestBuild_UndefinedDataset(t *testing.T) {
-	undefined := map[string]error{"typo": errors.New("page.yaml:7: typo is not defined"), "other": errors.New("other is not defined")}
+	const notDefined = ` is not defined, so the component shows no data (dataset-reference-undefined)`
 	table := func(name string) string {
 		return `{"children": [{"kind": "Table", "spec": {"dataset": "` + name + `"}}]}`
 	}
@@ -37,8 +38,8 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 		art  string // the spec of the artefact
 		want string
 	}{
-		{"drawn", []config.Document{usesDoc("LayoutPage", "p", table("typo"))}, `{}`, "page.yaml:7: typo is not defined"},
-		{"drawn by ref", []config.Document{usesDoc("Table", "t", `{"dataset": "typo"}`), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t"}]}`)}, `{}`, "typo is not defined"},
+		{"drawn", []config.Document{usesDoc("LayoutPage", "p", table("typo"))}, `{}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
+		{"drawn by ref", []config.Document{usesDoc("Table", "t", `{"dataset": "typo"}`), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t"}]}`)}, `{}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
 		{"replaced at the ref", []config.Document{usesDoc("Table", "t", `{"dataset": "typo"}`), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "t", "spec": {"dataset": "sales"}}]}`)}, `{}`, ""},
 		{"not used", []config.Document{usesDoc("Table", "t", `{"dataset": "typo"}`), usesDoc("LayoutPage", "p", table("sales"))}, `{}`, ""},
 		{"page of another artefact", []config.Document{usesDoc("LayoutPage", "p", table("sales")), usesDoc("LayoutPage", "q", table("typo"))}, `{"layoutPages": ["p"]}`, ""},
@@ -48,7 +49,28 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
 			return d
 		}()}, `{"layoutPages": [{"page": "p", "params": {"DS": "sales"}}]}`, ""},
-		{"all names at once", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "spec": {"dataset": "typo"}}, {"kind": "Table", "spec": {"dataset": "other"}}]}`)}, `{}`, "other is not defined\npage.yaml:7: typo is not defined"},
+		{"undefined name from a parameter", []config.Document{func() config.Document {
+			d := usesDoc("LayoutPage", "p", table("${DS}"))
+			d.Params = []config.LayoutPageParamSpec{{Name: "DS"}}
+			return d
+		}()}, `{"layoutPages": [{"page": "p", "params": {"DS": "typo"}}]}`, `main.yaml:0:0: DataSet "typo"` + notDefined},
+		{"only for another artefact", []config.Document{func() config.Document {
+			d := usesDoc("DataSet", "draft", `{"query": "SELECT 1 AS ac1"}`)
+			c, err := spec.ParseConstraint("mode==preview")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Constraints = []*spec.Constraint{c}
+			return d
+		}(), usesDoc("LayoutPage", "p", table("draft"))}, `{}`, ""},
+		{"total of a structure chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartStructure", "spec": {"dataset": "sales", "sumDataset": "typo"}}]}`)}, `{}`, `DataSet "typo" is not defined, so the total row has no values (dataset-reference-undefined)`},
+		{"totals of a time chart", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "ChartTime", "spec": {"dataset": "sales", "totals": {"dataset": "typo"}}}]}`)}, `{}`, `DataSet "typo" is not defined, so the totals have no values (dataset-reference-undefined)`},
+		{"from a package", []config.Document{func() config.Document {
+			d := usesDoc("Table", "@acme/kpi", `{"dataset": "typo"}`)
+			d.File = "/p/.bino/registry/acme/kpi.yaml"
+			return d
+		}(), usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "ref": "@acme/kpi"}]}`)}, `{}`, `main.yaml:0:0: Table "@acme/kpi" reads DataSet "typo", which is not defined; set spec.dataset here (dataset-reference-undefined)`},
+		{"all names at once", []config.Document{usesDoc("LayoutPage", "p", `{"children": [{"kind": "Table", "spec": {"dataset": "typo"}}, {"kind": "Table", "spec": {"dataset": "other"}}]}`)}, `{}`, "main.yaml:0:0: DataSet \"other\"" + notDefined + "\nmain.yaml:0:0: DataSet \"typo\"" + notDefined},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			docs := append([]config.Document{usesDoc("DataSet", "sales", `{"query": "SELECT 1 AS ac1"}`)}, tt.docs...)
@@ -56,16 +78,38 @@ func TestBuild_UndefinedDataset(t *testing.T) {
 			if err := json.Unmarshal([]byte(tt.art), &art.Spec); err != nil {
 				t.Fatal(err)
 			}
-			b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{Undefined: undefined}}
+			b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()}}
 			_, err := b.RenderArtefactHTML(context.Background(), docs, art)
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tt.want)) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
-			b.DataChecks.Undefined = nil
+			b.DataChecks.Lint = nil
 			if _, err := b.RenderArtefactHTML(context.Background(), docs, art); err != nil {
-				t.Errorf("without a lint finding: %v", err)
+				t.Errorf("without lint: %v", err)
 			}
 		})
+	}
+}
+
+// A screenshot draws a component that is no direct child of a page as it is, also
+// when the card that has it replaces its dataset.
+func TestBuildScreenshot_UndefinedDataset(t *testing.T) {
+	docs := []config.Document{
+		usesDoc("DataSet", "sales", `{"query": "SELECT 1 AS ac1"}`),
+		usesDoc("Table", "q", `{"dataset": "typo"}`),
+		usesDoc("LayoutPage", "p", `{"children": [{"kind": "LayoutCard", "metadata": {"name": "card"}, "spec": {"children": [{"kind": "Table", "ref": "q", "spec": {"dataset": "sales"}}]}}]}`),
+	}
+	b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()}}
+	shot := config.ScreenshotArtefact{Document: usesDoc("ScreenshotArtefact", "s", `{}`)}
+	for _, tt := range []struct{ kind, name, want string }{
+		{"Table", "q", `DataSet "typo" is not defined`},
+		{"LayoutCard", "card", ""},
+	} {
+		shot.Spec.Refs = []config.ScreenshotRef{{Kind: tt.kind, Name: tt.name}}
+		_, err := b.RenderScreenshotHTML(context.Background(), docs, shot)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: error = %v, want %q", tt.name, err, tt.want)
+		}
 	}
 }
 
@@ -128,8 +172,8 @@ func (viewPlugin) RenderComponent(context.Context, render.PluginRenderRequest) (
 	return "<acme-chart></acme-chart>", nil, nil
 }
 
-// TestBuild_PluginData builds with the findings of the real lint rule. Rows that
-// a plugin collects are data like any other.
+// TestBuild_PluginData has rows that a plugin collects. They are data like any
+// other.
 func TestBuild_PluginData(t *testing.T) {
 	for _, tt := range []struct{ name, kind, dataset, want string }{
 		{"built-in component", "Table", "$feed", ""},
@@ -147,13 +191,8 @@ func TestBuild_PluginData(t *testing.T) {
 				boundDoc(t, dir, "LayoutPage", "p", `{"children": [{"kind": "`+tt.kind+`", "spec": {"dataset": "`+tt.dataset+`", "scenarios": ["ac1"]}}]}`),
 			}
 			b := &Builder{
-				Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Undefined: map[string]error{}},
+				Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()},
 				PluginOptions: &render.PluginOptions{CollectOptions: &datasource.CollectOptions{PluginRouter: sqlPlugin{}}, ComponentRenderer: viewPlugin{}, HasComponentKinds: true},
-			}
-			for _, f := range lint.NewRunner(lint.DefaultRules()).Run(context.Background(), lint.DocumentsFromConfig(docs)) {
-				if f.RuleID == lint.RuleDatasetReference {
-					b.DataChecks.Undefined[f.Dataset] = FindingError(dir, f)
-				}
 			}
 			b.DataChecks.OnFinding = func(f lint.Finding) { t.Errorf("finding %+v", f) }
 			_, err := b.RenderArtefactHTML(context.Background(), docs, config.Artifact{Document: usesDoc("ReportArtefact", "r", `{}`)})
@@ -171,7 +210,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct{ name, used, unused, want string }{
-		{"undefined", "typo", "sales", "typo is not defined"},
+		{"undefined", "typo", "sales", `DataSet "typo" is not defined`},
 		{"broken source", "$csv", "sales", `DataSource "csv"`},
 		{"not in the Markdown", "sales", "typo", ""},
 		{"broken source not in the Markdown", "sales", "$csv", ""},
@@ -186,7 +225,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 			}
 			art := config.DocumentArtefact{Document: docs[4]}
 			art.Spec.Sources = []string{"doc.md"}
-			b := &Builder{Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Undefined: map[string]error{"typo": errors.New("typo is not defined")}}}
+			b := &Builder{Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()}}
 			_, err := b.RenderDocumentHTML(context.Background(), docs, art, DocumentArtefactRenderOptions{})
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("error = %v, want %q", err, tt.want)
@@ -197,6 +236,48 @@ func TestBuildDocument_BoundData(t *testing.T) {
 			b.ContinueOnQueryError = true
 			if _, err := b.RenderDocumentHTML(context.Background(), docs, art, DocumentArtefactRenderOptions{}); err != nil {
 				t.Errorf("query errors are warnings: %v", err)
+			}
+		})
+	}
+}
+
+// TestBuildDocument_Components draws components as they are, whatever the pages
+// of the project do with them.
+func TestBuildDocument_Components(t *testing.T) {
+	const bound = `"dataset": "sales", "scenarios": ["ac1"]`
+	for _, tt := range []struct{ name, kind, spec, markdown, want string }{
+		{"every page replaces the dataset", "Table", `{"dataset": "typo"}`, ":ref[Table:c]", `DataSet "typo" is not defined, so the component shows no data (dataset-reference-undefined)`},
+		{"not drawn", "Table", `{"dataset": "typo"}`, "No component", ""},
+		{"in a code block", "Table", `{"dataset": "typo"}`, "```\n:ref[Table:c]\n```", ""},
+		{"wrong total", "ChartStructure", `{` + bound + `, "sumDataset": "typo"}`, ":ref[ChartStructure:c]", `DataSet "typo" is not defined, so the total row has no values`},
+		{"total", "ChartStructure", `{` + bound + `, "sumDataset": "sums"}`, ":ref[ChartStructure:c]", ""},
+		{"broken source of a total", "ChartStructure", `{` + bound + `, "sumDataset": "$csv"}`, ":ref[ChartStructure:c]", `DataSource "csv" cannot be read`},
+		{"wrong totals", "ChartTime", `{` + bound + `, "totals": {"dataset": "typo"}}`, ":ref[ChartTime:c]", `DataSet "typo" is not defined, so the totals have no values`},
+		{"totals", "ChartTime", `{` + bound + `, "totals": {"dataset": "sums"}}`, ":ref[ChartTime:c]", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte(tt.markdown+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			docs := []config.Document{
+				boundDoc(t, dir, "DataSet", "sales", `{"query": "SELECT 1 AS ac1"}`),
+				boundDoc(t, dir, "DataSource", "numbers", inlineRows),
+				boundDoc(t, dir, "DataSet", "sums", `{"query": "SELECT ac1 FROM numbers", "dependencies": ["numbers"]}`),
+				boundDoc(t, dir, "DataSource", "csv", `{"type": "csv", "path": "missing.csv"}`),
+				boundDoc(t, dir, tt.kind, "c", tt.spec),
+				boundDoc(t, dir, "LayoutPage", "p", `{"children": [{"kind": "`+tt.kind+`", "ref": "c", "spec": {"dataset": "sales", "sumDataset": "", "totals": {}}}]}`),
+				boundDoc(t, dir, "DocumentArtefact", "doc", `{"sources": ["doc.md"]}`),
+			}
+			art := config.DocumentArtefact{Document: docs[len(docs)-1]}
+			art.Spec.Sources = []string{"doc.md"}
+			b := &Builder{Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{Lint: lint.NewDefaultRunner()}}
+			res, err := b.RenderDocumentHTML(context.Background(), docs, art, DocumentArtefactRenderOptions{})
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+			if strings.HasPrefix(tt.name, "total") && !strings.Contains(string(res.HTML), `name='sums'`) {
+				t.Errorf("the page has no rows of the DataSet of the total: %s", res.HTML)
 			}
 		})
 	}

@@ -41,7 +41,7 @@ func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 			if ctx.Err() != nil {
 				return
 			}
-			c.checkRead(ctx, node, r)
+			c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locate(node, r) })
 		}
 	}
 }
@@ -69,7 +69,9 @@ func componentReads(refs []graph.ColumnRef) []read {
 	return out
 }
 
-func (c *checker) checkRead(ctx context.Context, node *graph.Node, r read) {
+// checkRead reports r when no dataset of it has the column. locate finds its
+// place, see checker.locate.
+func (c *checker) checkRead(ctx context.Context, r read, locate func() (doc *config.Document, path, token string)) {
 	var sets []columnSet
 	for _, b := range r.bindings {
 		set, ok := c.bindingColumns(ctx, b)
@@ -82,7 +84,7 @@ func (c *checker) checkRead(ctx context.Context, node *graph.Node, r read) {
 		sets = append(sets, set)
 	}
 
-	doc, path, token := c.locate(node, r)
+	doc, path, token := locate()
 	if doc == nil {
 		return
 	}
@@ -194,6 +196,53 @@ func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, 
 		}
 	}
 	return fallback.doc, fallback.path, ""
+}
+
+// locateRef is locate for m. The field is in a layout that refers to the
+// document, or in the document.
+func (c *checker) locateRef(m Component, r read) (doc *config.Document, path, token string) {
+	inSpec := func(v any, at string) bool {
+		own, _ := v.(map[string]any)
+		sub, tok := matchValue(own[r.field], r)
+		if tok == "" {
+			return false
+		}
+		path, token = at+"."+r.field, tok
+		if sub != "" {
+			path += "." + sub
+		}
+		return true
+	}
+	var inLayout func(v any, at string) bool
+	inLayout = func(v any, at string) bool {
+		switch val := v.(type) {
+		case []any:
+			for i, item := range val {
+				if inLayout(item, at+"."+strconv.Itoa(i)) {
+					return true
+				}
+			}
+		case map[string]any:
+			if val["kind"] == m.Kind && val["ref"] == m.Ref && inSpec(val["spec"], at+".spec") {
+				return true
+			}
+			for _, key := range sortedKeys(val) {
+				if inLayout(val[key], at+"."+key) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := range c.docs {
+		if d := &c.docs[i]; inLayout(c.src.json(d)["spec"], "spec") {
+			return d, path, token
+		}
+	}
+	if doc = c.src.doc(m.Kind, m.Ref); doc == nil || !inSpec(c.src.json(doc)["spec"], "spec") {
+		path = "spec"
+	}
+	return doc, path, token
 }
 
 // walkLayout follows an index path ("0.1") from a layout document to a

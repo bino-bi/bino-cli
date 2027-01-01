@@ -69,6 +69,11 @@ spec:
 		{"by ref", page("p", child("{kind: Table, ref: table}")), "", []string{`27: scenarios reads column "pp7", which DataSet "sales" does not have`}},
 		{"the ref replaces the scenarios", page("p", child("{kind: Table, ref: table, spec: {scenarios: [ac1]}}")), "", nil},
 		{"in a card", page("p", child("{kind: LayoutCard, ref: card}")), "", []string{`34: scenarios reads column "pp8", which DataSet "sales" does not have`}},
+		{"tree node by ref", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table}]}}")), "", []string{`27: scenarios reads column "pp7", which DataSet "sales" does not have`}},
+		{"tree node by ref, in a grid", page("p", child("{kind: Grid, spec: {rowHeaders: [r], columnHeaders: [c], children: [{row: r, column: c, kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table}]}}]}}")), "", []string{`27: scenarios reads column "pp7", which DataSet "sales" does not have`}},
+		{"the tree node replaces the scenarios", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {scenarios: [ac1]}}]}}")), "", nil},
+		{"the tree node has the wrong scenario", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {scenarios: [pl1]}}]}}")), "", []string{`42: scenarios reads column "pl1", which DataSet "sales" does not have`}},
+		{"the tree node replaces the dataset", page("p", child("{kind: Tree, spec: {edges: [], nodes: [{id: a, kind: Table, ref: table, spec: {dataset: empty}}]}}")), "", nil},
 		{"not drawn", page("p", child("{kind: Table, spec: {dataset: sales, scenarios: [ac1]}}")) + page("q", child("{kind: Table, spec: {dataset: sales, scenarios: [pl1]}}")), ", layoutPages: [p]", nil},
 		{"preview only", page("p", child(`{kind: Table, metadata: {constraints: ["mode==preview"]}, spec: {dataset: sales, scenarios: [pl1]}}`)), "", nil},
 		{"with parameters", page("p", "\n  params: [{name: S}]"+child("{kind: Table, spec: {dataset: sales, scenarios: [ac1, \"${S}\"]}}")), ", layoutPages: [{page: p, params: {S: pl1}}, {page: p, params: {S: fc1}}]",
@@ -112,5 +117,69 @@ spec:
 				t.Errorf("the check ran %d queries", queries-without)
 			}
 		})
+	}
+}
+
+// TestBuildDocument_ScenarioColumns checks the components that the Markdown of a
+// DocumentArtefact draws.
+func TestBuildDocument_ScenarioColumns(t *testing.T) {
+	const manifest = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: sales}
+spec: {query: "SELECT 'a' AS category, 1 AS ac1"}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: {name: drawn}
+spec: {dataset: sales, scenarios: [ac1, pp1]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: {name: fine}
+spec: {dataset: sales, scenarios: [ac1]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: {name: unused}
+spec: {dataset: sales, scenarios: [pp2]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: p}
+spec:
+  children:
+    - {kind: Table, ref: fine, spec: {scenarios: [pp3]}}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DocumentArtefact
+metadata: {name: doc}
+spec: {format: a4, filename: doc.pdf, title: D, sources: [doc.md]}
+`
+	dir := t.TempDir()
+	for name, text := range map[string]string{"main.yaml": manifest, "doc.md": ":ref[Table:drawn]\n\n:ref[Table:fine]\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs, err := config.LoadDir(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arts, err := config.CollectDocumentArtefacts(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	b := &Builder{Workdir: dir, EngineVersion: "v1.0.0", DataChecks: DataChecks{OnFinding: func(f lint.Finding) {
+		got = append(got, fmt.Sprintf("%s:%d: %s (%s)", filepath.Base(f.File), f.Line, f.Message, f.Severity))
+	}}}
+	for _, opts := range []DocumentArtefactRenderOptions{{}, {TOCOnly: true}, {RenderMode: "preview"}} {
+		if _, err := b.RenderDocumentHTML(context.Background(), docs, arts[0], opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{`main.yaml:9: scenarios reads column "pp1", which DataSet "sales" does not have (warning)`}
+	if !slices.Equal(got, want) {
+		t.Errorf("findings = %q, want %q", got, want)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/lint"
+	"bino.bi/bino/internal/report/pipeline"
 )
 
 const checkedTypo = `apiVersion: bino.bi/v1alpha1
@@ -28,6 +29,19 @@ metadata: {name: r}
 spec: {filename: r.pdf, title: R}
 `
 
+// renderChecked renders the report of checkedTypo with the checks of a build.
+func renderChecked(t *testing.T, dir string, manifests *buildManifestData) (*dataFindings, error) {
+	t.Helper()
+	d := &dataFindings{runner: manifests.LintRunner}
+	b := &pipeline.Builder{Workdir: dir, EngineVersion: "v1.0.0", DataChecks: d.dataChecks(manifests.LintFindings, nil)}
+	arts, err := config.CollectArtefacts(manifests.Documents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.RenderArtefactHTML(t.Context(), manifests.Documents, arts[0])
+	return d, err
+}
+
 // The [lint] table decides whether a name that nothing defines fails the build.
 func TestDataChecks_UndefinedFollowsLintTable(t *testing.T) {
 	for _, tt := range []struct {
@@ -42,10 +56,12 @@ func TestDataChecks_UndefinedFollowsLintTable(t *testing.T) {
 			dir := t.TempDir()
 			writeFiles(t, dir, map[string]string{"bino.toml": "report-id = \"t\"\n" + tt.table, "main.yaml": checkedTypo})
 			manifests := loadOverlayManifests(t, dir)
-			d := &dataFindings{runner: manifests.LintRunner}
-			err := d.dataChecks(dir, manifests.LintFindings, nil).Undefined["slaes"]
+			d, err := renderChecked(t, dir, manifests)
 			if (err != nil) != tt.want {
 				t.Fatalf("error = %v, want one: %v", err, tt.want)
+			}
+			if len(d.list) != 0 {
+				t.Errorf("reported again after lint: %+v", d.list)
 			}
 			if !tt.want {
 				return
@@ -72,8 +88,8 @@ func TestDataChecks_OverlayPath(t *testing.T) {
 	}
 	defer overlay.Close() //nolint:errcheck // test cleanup
 	manifests := loadOverlayManifests(t, overlay.Root)
-	d := &dataFindings{runner: manifests.LintRunner}
-	err = overlay.WrapError(d.dataChecks(overlay.Root, manifests.LintFindings, nil).Undefined["slaes"])
+	_, err = renderChecked(t, overlay.Root, manifests)
+	err = overlay.WrapError(err)
 	var at *config.SourceError
 	if !errors.As(err, &at) || at.File != filepath.Join(project, "main.yaml") || !strings.HasPrefix(err.Error(), "main.yaml:11:37: ") {
 		t.Errorf("error = %v at %+v", err, at)
@@ -81,13 +97,13 @@ func TestDataChecks_OverlayPath(t *testing.T) {
 }
 
 func TestDataChecks_Findings(t *testing.T) {
-	if c := (&dataFindings{}).dataChecks("", nil, nil); c.OnFinding != nil || c.Undefined != nil {
+	if c := (&dataFindings{}).dataChecks(nil, nil); c.OnFinding != nil || c.Lint != nil {
 		t.Error("--no-lint leaves a check on")
 	}
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"bino.toml": "report-id = \"t\"\n[lint]\ndisable = [\"scenario-column\"]\n"})
 	d := &dataFindings{runner: lint.NewProjectRunner(dir)}
-	add := d.dataChecks(dir, nil, nil).OnFinding
+	add := d.dataChecks(nil, nil).OnFinding
 	f := lint.Finding{RuleID: lint.RuleSourceUnreadable, Message: "m", File: filepath.Join(dir, "a.yaml"), Line: 3, Column: 5, Severity: "warning"}
 	add(f)
 	add(f)

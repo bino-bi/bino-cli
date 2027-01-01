@@ -24,12 +24,12 @@ import (
 // DataChecks configures the checks a build makes on the data that its drawn
 // components bind. The preview and serve do not use them.
 type DataChecks struct {
-	// Undefined has an error for each dataset name that stands for nothing, as
-	// a component writes it. The render fails with it when it draws such a
-	// component.
-	Undefined map[string]error
+	// Lint finds the names that components bind and that stand for no data. The
+	// render fails for those that are errors in its [lint] table. May be nil,
+	// then the names are not checked.
+	Lint *lint.Runner
 	// OnFinding receives what does not fail the build: a scenario column that
-	// the rows do not have, and a DataSource error that was made a warning. May
+	// the rows do not have, and a name or a DataSource error that is a warning. May
 	// be nil, then the columns are not checked.
 	OnFinding func(lint.Finding)
 	// KindProvider supplies plugin kinds for the column check. May be nil.
@@ -45,30 +45,83 @@ func FindingError(root string, f lint.Finding) error {
 	}
 }
 
-// checkScenarios reports the scenario columns that the components of the drawn
-// pages read and the loaded rows do not have. Rows that are missing say nothing
-// about the columns.
-func (c DataChecks) checkScenarios(ctx context.Context, docs []config.Document, uses render.Uses, results []dataset.Result, sources []datasource.Result, constraintCtx *spec.ConstraintContext) {
+// drawnData is what a render drew and the data that it has for it.
+type drawnData struct {
+	// docs are the documents of the render, allDocs also those that constraints
+	// leave out. drawn are the documents with the drawn components.
+	docs, allDocs, drawn []config.Document
+	// bound has the dataset names as the components write them.
+	bound   map[string]bool
+	results []dataset.Result
+	sources []datasource.Result
+	diags   []datasource.Diagnostic
+}
+
+// checkScenarios reports the scenario columns that the components of the pages
+// in docs, and those in more, read and the loaded rows do not have. Rows that
+// are missing say nothing about the columns.
+func (c DataChecks) checkScenarios(ctx context.Context, d drawnData, docs []config.Document, constraintCtx *spec.ConstraintContext, more []datacheck.Component) {
 	if c.OnFinding == nil {
 		return
 	}
 	columns := map[string][]string{}
-	for _, r := range results {
-		if uses.Data[r.Name] {
+	for _, r := range d.results {
+		if d.bound[r.Name] {
 			columns[r.Name] = rowColumns(r.Data, true)
 		}
 	}
-	for _, r := range sources {
-		if uses.Data["$"+r.Name] {
+	for _, r := range d.sources {
+		if d.bound["$"+r.Name] {
 			columns["$"+r.Name] = rowColumns(r.Data, false)
 		}
 	}
-	checked := slices.DeleteFunc(slices.Clone(docs), func(doc config.Document) bool {
-		return doc.Kind == "LayoutPage" && !slices.ContainsFunc(uses.Docs, func(d config.Document) bool { return d.Kind == doc.Kind && d.Name == doc.Name })
-	})
-	for _, f := range datacheck.ScenarioColumns(ctx, checked, columns, constraintCtx, c.KindProvider) {
+	for _, f := range datacheck.ScenarioColumns(ctx, docs, columns, constraintCtx, c.KindProvider, more) {
 		c.OnFinding(f)
 	}
+}
+
+// checkPages is checkScenarios for the drawn pages of a report.
+func (c DataChecks) checkPages(ctx context.Context, d drawnData, facts *render.Facts, constraintCtx *spec.ConstraintContext) {
+	docs := slices.DeleteFunc(slices.Clone(d.docs), func(doc config.Document) bool {
+		return doc.Kind == "LayoutPage" && !slices.ContainsFunc(d.drawn, func(o config.Document) bool { return o.Kind == doc.Kind && o.Name == doc.Name })
+	})
+	var treeRefs []datacheck.Component
+	if facts != nil {
+		for _, f := range facts.Components {
+			if f.Ref != "" && f.ID == "" {
+				treeRefs = append(treeRefs, datacheck.Component{Kind: f.Kind, Ref: f.Ref, Spec: f.Spec, Datasets: f.Datasets, Containers: f.Containers})
+			}
+		}
+	}
+	c.checkScenarios(ctx, d, docs, constraintCtx, treeRefs)
+}
+
+// checkDocument makes both checks for a DocumentArtefact. Its Markdown draws the
+// component documents in d.drawn as they are.
+func (c DataChecks) checkDocument(ctx context.Context, root string, d drawnData, artefact config.Document, tolerant bool) error {
+	components := d.drawn
+	d.bound = map[string]bool{}
+	var drawn []datacheck.Component
+	for _, doc := range lint.DocumentsFromConfig(components) {
+		for _, name := range lint.DatasetNames(doc) {
+			d.bound[name] = true
+		}
+		var payload struct {
+			Spec json.RawMessage `json:"spec"`
+		}
+		var bound struct {
+			Dataset spec.DatasetList `json:"dataset"`
+		}
+		if json.Unmarshal(doc.Raw, &payload) == nil && json.Unmarshal(payload.Spec, &bound) == nil {
+			drawn = append(drawn, datacheck.Component{Kind: doc.Kind, Ref: doc.Name, Spec: payload.Spec, Datasets: bound.Dataset.Strings()})
+		}
+	}
+	d.drawn = append(slices.Clone(components), artefact) // the artefact has the refs
+	if err := c.checkBound(root, d, tolerant); err != nil {
+		return err
+	}
+	c.checkScenarios(ctx, d, components, nil, drawn)
+	return nil
 }
 
 // rowColumns returns the keys of a JSON array of rows. The rows of a DataSet
@@ -94,40 +147,51 @@ func rowColumns(data []byte, uniform bool) []string {
 	return slices.Collect(maps.Keys(keys))
 }
 
-// checkBound returns the errors of the data in bound, the names that the drawn
-// components bind: a name that stands for nothing, and a DataSource that could
-// not be read. With tolerant the second is a finding.
-func (c DataChecks) checkBound(root string, bound map[string]bool, docs []config.Document, results []dataset.Result, sources []datasource.Result, diags []datasource.Diagnostic, tolerant bool) error {
+// checkBound returns the errors of the data that the drawn components bind: a
+// name that stands for nothing, and a DataSource that could not be read. With
+// tolerant the second is a finding.
+func (c DataChecks) checkBound(root string, d drawnData, tolerant bool) error {
 	hasRows := func(name string) bool {
-		return slices.ContainsFunc(results, func(r dataset.Result) bool { return r.Name == name }) ||
-			slices.ContainsFunc(sources, func(r datasource.Result) bool { return r.Name == name })
+		return slices.ContainsFunc(d.results, func(r dataset.Result) bool { return r.Name == name }) ||
+			slices.ContainsFunc(d.sources, func(r datasource.Result) bool { return r.Name == name })
 	}
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(c.Undefined)) {
-		if bound[name] && !hasRows(strings.TrimPrefix(name, "$")) {
-			errs = append(errs, c.Undefined[name])
+	var empty []string
+	for _, name := range slices.Sorted(maps.Keys(d.bound)) {
+		if !hasRows(strings.TrimPrefix(name, "$")) {
+			empty = append(empty, name)
+		}
+	}
+	if c.Lint != nil && len(empty) > 0 {
+		for _, f := range c.Lint.UndefinedDatasets(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(d.drawn), empty) {
+			if f.Severity == "error" {
+				f.Message += " (" + f.RuleID + ")"
+				errs = append(errs, FindingError(root, f))
+			} else if c.OnFinding != nil {
+				c.OnFinding(f)
+			}
 		}
 	}
 	failed := map[string]bool{}
-	for _, d := range diags {
-		if d.Stage == "dataset" || !bound["$"+d.Datasource] || hasRows(d.Datasource) || failed[d.Datasource] {
+	for _, diag := range d.diags {
+		if diag.Stage == "dataset" || !d.bound["$"+diag.Datasource] || hasRows(diag.Datasource) || failed[diag.Datasource] {
 			continue
 		}
-		failed[d.Datasource] = true // the first error is the reason of the others
-		i := slices.IndexFunc(docs, func(doc config.Document) bool {
-			return doc.Name == d.Datasource && (doc.Kind == "DataSource" || !schema.IsBuiltinKind(doc.Kind))
+		failed[diag.Datasource] = true // the first error is the reason of the others
+		i := slices.IndexFunc(d.docs, func(doc config.Document) bool {
+			return doc.Name == diag.Datasource && (doc.Kind == "DataSource" || !schema.IsBuiltinKind(doc.Kind))
 		})
 		if i < 0 {
 			continue
 		}
-		f := datacheck.SourceErrorFinding(docs[i], d.Err)
+		f := datacheck.SourceErrorFinding(d.docs[i], diag.Err)
 		if !tolerant {
 			errs = append(errs, FindingError(root, f))
 		} else if c.OnFinding != nil {
 			// The log line has the reason. It can hold resolved secrets, and the
 			// fact sheet must not.
 			f.Severity = "warning"
-			f.Message = fmt.Sprintf("DataSource %q cannot be read, so the components that bind it show no data", d.Datasource)
+			f.Message = fmt.Sprintf("DataSource %q cannot be read, so the components that bind it show no data", diag.Datasource)
 			c.OnFinding(f)
 		}
 	}

@@ -66,24 +66,34 @@ func datasetReferenceUndefined(pkg *pathutil.IncludeSet) Rule {
 	}
 }
 
-// UndefinedDatasets returns one finding for each of names that stands for no
-// data. names are those that a render binds, drawn the documents it draws and
-// docs all documents. Other than a run of the rule it also sees a component
-// that only this render draws as it is, and the value of a parameter. The
-// findings have the [lint] table applied.
+// UndefinedDatasets returns the findings for those of names that stand for no
+// data. names are what a render binds, drawn the documents it draws, docs all
+// documents. Other than a run of the rule it also sees a component that only
+// this render draws as it is, the value of a parameter, and what a package
+// binds. The findings have the [lint] table applied.
 func (r *Runner) UndefinedDatasets(docs, drawn []Document, names []string) []Finding {
 	refs := newDatasetRefs(docs, drawn, r.pkg)
 	for _, name := range names {
 		refs.bound[name] = true
 	}
-	places := append(refs.findings(drawn, false), refs.findings(drawn, true)...)
+	own, packages := refs.findings(drawn, false), refs.findings(drawn, true)
 	var findings []Finding
 	for _, name := range names {
 		if refs.defined(name) {
 			continue
 		}
-		if i := slices.IndexFunc(places, func(f Finding) bool { return f.Dataset == name }); i >= 0 {
-			findings = append(findings, places[i])
+		found := len(findings)
+		for _, places := range [][]Finding{own, packages} {
+			for _, f := range places {
+				if f.Dataset == name && !slices.Contains(findings, f) {
+					findings = append(findings, f)
+				}
+			}
+			if len(findings) > found {
+				break
+			}
+		}
+		if len(findings) > found {
 			continue
 		}
 		what, hint := refs.describe(name)

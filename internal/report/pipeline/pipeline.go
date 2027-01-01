@@ -23,6 +23,7 @@ import (
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasource"
 	reportgraph "bino.bi/bino/internal/report/graph"
+	"bino.bi/bino/internal/report/lint"
 	"bino.bi/bino/internal/report/markdown"
 	"bino.bi/bino/internal/report/mdscan"
 	"bino.bi/bino/internal/report/render"
@@ -514,10 +515,14 @@ func RenderHTML(ctx context.Context, docs []config.Document, opts RenderOptions)
 	}
 	if opts.Mode == RenderModeBuild {
 		uses := render.FindUses(ctx, docs, datasetResults, opts.Format, opts.ConstraintContext, opts.AllDocs)
-		if err := opts.DataChecks.checkBound(opts.Workdir, uses.Data, docs, datasetResults, result.Sources, renderDiags, opts.ContinueOnQueryError); err != nil {
+		drawn := drawnData{docs: docs, allDocs: opts.AllDocs, drawn: uses.Docs, bound: uses.Data, results: datasetResults, sources: result.Sources, diags: renderDiags}
+		if drawn.allDocs == nil {
+			drawn.allDocs = docs
+		}
+		if err := opts.DataChecks.checkBound(opts.Workdir, drawn, opts.ContinueOnQueryError); err != nil {
 			return RenderResult{Diagnostics: renderDiags}, err
 		}
-		opts.DataChecks.checkScenarios(ctx, docs, uses, datasetResults, result.Sources, opts.ConstraintContext)
+		opts.DataChecks.checkPages(ctx, drawn, result.Facts, opts.ConstraintContext)
 	}
 
 	// Dispatch post-render-html hook.
@@ -1718,11 +1723,6 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 	if err != nil {
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: collect datasources: %w", artifact.Document.Name, err)
 	}
-	if opts.RenderMode != "preview" && !opts.TOCOnly {
-		if err := opts.DataChecks.checkBound(workdir, scope.bound, docs, datasetResults, datasourceResults, diags, opts.ContinueOnQueryError); err != nil {
-			return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
-		}
-	}
 
 	// Get the manifest file's directory to resolve relative paths
 	manifestDir := filepath.Dir(artifact.Document.File)
@@ -1824,6 +1824,13 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 		return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
 	}
 
+	if opts.RenderMode != "preview" && !opts.TOCOnly {
+		drawn := drawnData{docs: docs, allDocs: docs, drawn: renderCtx.Drawn, results: datasetResults, sources: datasourceResults, diags: diags}
+		if err := opts.DataChecks.checkDocument(ctx, workdir, drawn, artifact.Document, opts.ContinueOnQueryError); err != nil {
+			return DocumentArtefactResult{}, fmt.Errorf("document artefact %s: %w", artifact.Document.Name, err)
+		}
+	}
+
 	// Wrap in full bino HTML document with template engine, bn-context, etc.
 	html, emitted := markdown.WrapDocumentWithContext(mdResult.HTML, markdown.FullDocumentOptions{
 		DocumentOptions: markdown.DocumentOptions{
@@ -1861,8 +1868,6 @@ func RenderDocumentArtefactHTML(ctx context.Context, workdir string, docs []conf
 type docDataScope struct {
 	dataSets    map[string]struct{}
 	dataSources map[string]struct{}
-	// bound has the names as the components write them.
-	bound map[string]bool
 }
 
 // documentDataScope computes the data closure of the named DocumentArtefact:
@@ -1884,24 +1889,40 @@ func documentDataScope(ctx context.Context, logger logx.Logger, docs []config.Do
 	scope := docDataScope{
 		dataSets:    make(map[string]struct{}),
 		dataSources: make(map[string]struct{}),
-		bound:       make(map[string]bool),
 	}
-	for _, node := range g.CollectReachable([]*reportgraph.Node{root}) {
+	for _, node := range g.CollectReachable(withTotals(g, docs, root)) {
 		switch node.Kind {
 		case reportgraph.NodeDataSet:
 			scope.dataSets[node.Name] = struct{}{}
 		case reportgraph.NodeDataSource:
 			scope.dataSources[node.Name] = struct{}{}
-		case reportgraph.NodeComponent:
-			for _, name := range strings.Split(node.Attributes["dataset"], ",") {
-				scope.bound[strings.TrimSpace(name)] = true
-			}
 		default:
-			// Markdown files, layouts: structural nodes on the way down -
+			// Markdown files, components, layouts: structural nodes on the way down -
 			// only the data leaves matter for scoping.
 		}
 	}
 	return scope, true
+}
+
+// withTotals returns root and the data that the charts below it read for their
+// totals. The graph has no edges for those.
+func withTotals(g *reportgraph.Graph, docs []config.Document, root *reportgraph.Node) []*reportgraph.Node {
+	roots := []*reportgraph.Node{root}
+	below := g.CollectReachable(roots)
+	for _, doc := range lint.DocumentsFromConfig(docs) {
+		node := g.NodeByManifest(doc.Kind, doc.Name)
+		if node == nil || node.Kind != reportgraph.NodeComponent || below[node.ID] == nil {
+			continue
+		}
+		for _, name := range lint.DatasetNames(doc) {
+			for _, kind := range []string{"DataSet", "DataSource"} {
+				if data := g.NodeByManifest(kind, strings.TrimPrefix(name, "$")); data != nil {
+					roots = append(roots, data)
+				}
+			}
+		}
+	}
+	return roots
 }
 
 // filterDataDocs drops DataSet documents not in sets and - when sources is
