@@ -791,13 +791,19 @@ func checkCSVColumns(spec sourceSpec) error {
 	return nil
 }
 
-// explainCSVError says where the names in spec.columns come from when DuckDB
-// does not find one of them in the file.
+// explainCSVError adds what DuckDB does not know: where the names in
+// spec.columns come from, and that the delimiter can be the reason.
 func explainCSVError(err error) error {
-	if err == nil || !strings.Contains(err.Error(), "COLUMN_TYPES error") {
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "COLUMN_TYPES error"):
+		return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames; with the wrong delimiter the names are not found either, then set delimiter): %w", err)
+	case strings.Contains(err.Error(), "detect the CSV Header"):
+		return fmt.Errorf("the file has fewer columns than columnNames (when the rows are not split at the right character, set delimiter): %w", err)
+	default:
 		return err
 	}
-	return fmt.Errorf("columns names a column the file does not have (the names come from the header row or from columnNames; a file without a header row needs header: false and columnNames; with the wrong delimiter the names are not found either, then set delimiter): %w", err)
 }
 
 // buildCSVParams builds the DuckDB parameter string from CSV reader options on the spec.

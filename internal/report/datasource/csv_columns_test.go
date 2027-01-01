@@ -212,6 +212,13 @@ func TestCSVDelimiterInError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "set delimiter") {
 		t.Errorf("error = %v, want the delimiter in it", err)
 	}
+	for _, header := range []string{"true", "false"} {
+		_, err = readSource(t, `{"type": "csv", "path": "data.csv", "header": `+header+`, "columnNames": ["a", "b"], "columns": {"b": "DOUBLE"}}`,
+			map[string]string{"data.csv": "A~1\nB~2\n"})
+		if err == nil || !strings.Contains(err.Error(), "set delimiter") {
+			t.Errorf("names and header: %s: error = %v, want the delimiter in it", header, err)
+		}
+	}
 	_, err = readSource(t, `{"type": "csv", "path": "http://127.0.0.1:1/data.csv", "columns": {"Umsatz": "DOUBLE"}}`, nil)
 	if err == nil || strings.Contains(err.Error(), "columns names a column") {
 		t.Errorf("error = %v, want the one of the connection", err)
