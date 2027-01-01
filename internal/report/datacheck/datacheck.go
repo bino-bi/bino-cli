@@ -30,8 +30,8 @@ type Result struct {
 	Unchecked []string
 	// FailedDataSets are the DataSets with a dataset-sql finding.
 	FailedDataSets []string
-	// FailedSources are the DataSources whose view error a dataset-sql
-	// finding already names.
+	// FailedSources are the DataSources whose view error a finding already
+	// names.
 	FailedSources []string
 }
 
@@ -206,6 +206,7 @@ func RunSet(ctx context.Context, docs []config.Document, kindProvider config.Kin
 		columns:      map[string]columnSet{},
 		failed:       map[string]bool{},
 		usedViewErrs: map[string]bool{},
+		unreadable:   map[string]bool{},
 	}
 	opts, err := duckdb.DefaultOptions()
 	if err != nil {
@@ -238,6 +239,7 @@ func RunSet(ctx context.Context, docs []config.Document, kindProvider config.Kin
 	}
 
 	c.checkDataSets(ctx)
+	c.checkBoundSources()
 	c.checkCSVFiles(ctx)
 	if ctx.Err() == nil {
 		for _, g := range buildGraphs(ctx, docs, kindProvider) {
@@ -253,6 +255,43 @@ func RunSet(ctx context.Context, docs []config.Document, kindProvider config.Kin
 	}, nil
 }
 
+// ScenarioColumns returns the scenario-column findings of the pages in docs,
+// as warnings. It runs no query: columns has the columns of the loaded rows for
+// each binding ("name" of a DataSet, "$name" of a DataSource), and a binding
+// that is not in it is not checked. A child that constraintCtx leaves out is
+// not checked.
+func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider) []lint.Finding {
+	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, constraintCtx: constraintCtx}
+	for binding, cols := range columns {
+		if len(cols) == 0 {
+			continue // without rows the columns are not known
+		}
+		set := columnSet{}
+		for _, col := range cols {
+			set[col] = true
+		}
+		c.columns[binding] = set
+	}
+	pages := map[string]bool{}
+	for _, d := range docs {
+		if d.Kind == "LayoutPage" {
+			pages[d.Name] = true
+		}
+	}
+	c.only = func(n *graph.Node) bool { return pages[n.Attributes["parent"]] }
+	for _, g := range buildGraphs(ctx, docs, kindProvider) {
+		c.checkComponentColumns(ctx, g)
+	}
+	var out []lint.Finding
+	for _, f := range Dedupe(c.findings) {
+		if f.RuleID == lint.RuleScenarioColumn {
+			f.Severity = "warning"
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 type columnSet map[string]bool
 
 type checker struct {
@@ -266,8 +305,13 @@ type checker struct {
 	failed  map[string]bool
 	// usedViewErrs are the DataSources whose view error a finding names.
 	usedViewErrs map[string]bool
-	findings     []lint.Finding
-	unchecked    []string
+	// unreadable are those of them with a finding of their own.
+	unreadable map[string]bool
+	findings   []lint.Finding
+	unchecked  []string
+	// only and constraintCtx limit ScenarioColumns to what is drawn.
+	only          func(*graph.Node) bool
+	constraintCtx *spec.ConstraintContext
 }
 
 func (c *checker) skip(name string) {
@@ -339,11 +383,35 @@ func (c *checker) sqlFinding(doc config.Document, err error) lint.Finding {
 	return f
 }
 
+// checkBoundSources reports the DataSources that cannot be read and that a
+// component binds as "$name". One that a dataset-sql finding names is left out.
+func (c *checker) checkBoundSources() {
+	if len(c.viewErrs) == 0 {
+		return
+	}
+	bound := map[string]bool{}
+	for _, d := range lint.DocumentsFromConfig(c.docs) {
+		for _, name := range lint.DatasetNames(d) {
+			bound[name] = true
+		}
+	}
+	for _, name := range sortedKeys(c.viewErrs) {
+		if c.usedViewErrs[name] || !bound["$"+name] {
+			continue
+		}
+		if doc := c.src.doc("DataSource", name); doc != nil {
+			c.findings = append(c.findings, SourceErrorFinding(*doc, c.viewErrs[name]))
+			c.unreadable[name] = true
+			c.usedViewErrs[name] = true
+		}
+	}
+}
+
 // checkCSVFiles sniffs the local file of every csv DataSource.
 func (c *checker) checkCSVFiles(ctx context.Context) {
 	for _, doc := range c.docs {
 		path, declared, ok := datasource.LocalCSV(doc)
-		if !ok {
+		if !ok || c.unreadable[doc.Name] {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -372,7 +440,7 @@ func (c *checker) bindingColumns(ctx context.Context, binding string) (columnSet
 		return set, set != nil
 	}
 	name, isSource := strings.CutPrefix(binding, "$")
-	if !isSource || ctx.Err() != nil || c.src.doc("DataSource", name) == nil {
+	if !isSource || c.session == nil || ctx.Err() != nil || c.src.doc("DataSource", name) == nil {
 		return nil, false
 	}
 	rows, err := c.session.DB().QueryContext(ctx, fmt.Sprintf("SELECT * FROM %q LIMIT 0", name))

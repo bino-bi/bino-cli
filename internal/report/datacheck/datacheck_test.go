@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +318,52 @@ spec:
 	}
 	if !found {
 		t.Error("the DataSet only a ScreenshotArtefact selects is not checked")
+	}
+}
+
+// A DataSource that cannot be read is a finding only when a component binds it
+// and no dataset-sql finding names it.
+func TestDataSourceUnreadable(t *testing.T) {
+	const src = `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: raw
+spec:
+  type: csv
+  path: missing.csv
+`
+	table := func(dataset string) string {
+		return "apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata: {name: t}\nspec: {dataset: " + dataset + "}\n"
+	}
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"bound", map[string]string{"table.yaml": table("$raw")}, 1},
+		{"not used", map[string]string{"table.yaml": table("sales"), "sales.yaml": salesSource + "---\n" + salesSet}, 0},
+		{"read by a DataSet", map[string]string{"table.yaml": table("$raw"), "set.yaml": strings.Replace(salesSet, "sales_src", "raw", 1)}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.files["raw.yaml"] = src
+			res := run(t, loadProject(t, tt.files))
+			got := byRule(res.Findings, lint.RuleSourceUnreadable)
+			if len(got) != tt.want {
+				t.Fatalf("findings = %+v", res.Findings)
+			}
+			if tt.want == 0 {
+				return
+			}
+			if f := got[0]; f.Severity != "error" || f.Line != 7 || filepath.Base(f.File) != "raw.yaml" || !strings.Contains(f.Message, `DataSource "raw" cannot be read`) {
+				t.Errorf("finding = %+v", f)
+			}
+			if csv := byRule(res.Findings, lint.RuleCSVFormat); len(csv) != 0 {
+				t.Errorf("the file is reported twice: %+v", csv)
+			}
+			if !slices.Contains(res.FailedSources, "raw") {
+				t.Errorf("FailedSources = %v", res.FailedSources)
+			}
+		})
 	}
 }

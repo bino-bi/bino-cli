@@ -10,6 +10,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/graph"
 	"bino.bi/bino/internal/report/lint"
+	"bino.bi/bino/internal/report/spec"
 )
 
 // optionalColumns are columns the graph lists although the engine renders
@@ -29,7 +30,7 @@ type read struct {
 func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 	ids := make([]string, 0, len(g.Nodes))
 	for id, n := range g.Nodes {
-		if n.Kind == graph.NodeComponent && len(n.Columns) > 0 {
+		if n.Kind == graph.NodeComponent && len(n.Columns) > 0 && (c.only == nil || c.only(n)) {
 			ids = append(ids, id)
 		}
 	}
@@ -155,7 +156,8 @@ func (c *checker) locate(node *graph.Node, r read) (doc *config.Document, path, 
 			places = append(places, place{d, "spec", sp})
 		}
 	} else {
-		_, key, _ := strings.Cut(node.Name, "#")
+		// the name of a page with parameters has a "#" of its own
+		key := strings.TrimPrefix(node.Name, parent+"#")
 		var ok bool
 		for _, rootKind := range []string{"LayoutPage", "LayoutCard"} {
 			for _, d := range c.src.byKey[rootKind+":"+parent] {
@@ -219,7 +221,7 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 			child, _ = list[idx].(map[string]any)
 			childPath = cur.path + ".children." + part
 		}
-		if child == nil {
+		if child == nil || !c.passesConstraints(child) {
 			return nil, place{}, false
 		}
 		childKind, _ := child["kind"].(string)
@@ -258,6 +260,24 @@ func (c *checker) walkLayout(root *config.Document, key string) (places []place,
 		curKind = childKind
 	}
 	return nil, place{}, false
+}
+
+// passesConstraints reports whether a layout child is drawn. Without a
+// constraint context every child is.
+func (c *checker) passesConstraints(child map[string]any) bool {
+	meta, _ := child["metadata"].(map[string]any)
+	list, _ := meta["constraints"].([]any)
+	if c.constraintCtx == nil || len(list) == 0 {
+		return true
+	}
+	kind, _ := child["kind"].(string)
+	name, _ := meta["name"].(string)
+	constraints, err := spec.ParseMixedConstraints(list)
+	if err != nil {
+		return false
+	}
+	ok, err := spec.EvaluateParsedConstraintsWithContext(constraints, c.constraintCtx, kind, name)
+	return err == nil && ok
 }
 
 // treeField splits a Tree node field "nodes[<id>].<field>".

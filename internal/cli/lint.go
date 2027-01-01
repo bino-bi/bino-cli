@@ -45,12 +45,13 @@ It never generates PDFs. Without --with-data it runs no query.
 
 With --with-data (alias --execute-queries) lint also checks the data: every
 DataSet query runs with LIMIT 0, the columns components read are compared
-with the query results, and local CSV files are sniffed for header,
-delimiter and date format problems. --data-timeout bounds these checks.
+with the query results, DataSources that components bind must be readable, and
+local CSV files are sniffed for header, delimiter and date format problems. --data-timeout bounds these checks.
 
 Lint findings are warnings by default; the exit code is non-zero when manifests
 fail to load, when a rule is raised to "error" in bino.toml's [lint] table, when
---with-data finds a failing query or a missing column, or with --fail-on-warnings.`),
+--with-data finds a failing query, a missing column or an unreadable DataSource,
+or with --fail-on-warnings.`),
 		Example: strings.TrimSpace(`  bino lint
   bino lint --work-dir ./reports
   bino lint --lint-log-format json
