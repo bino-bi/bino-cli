@@ -268,13 +268,14 @@ type Component struct {
 	Containers []json.RawMessage
 }
 
-// ScenarioColumns returns the scenario-column findings of the pages in docs and
-// of more, as warnings. It runs no query: columns has the columns of the loaded
-// rows for each binding ("name" of a DataSet, "$name" of a DataSource), and a
-// binding that is not in it is not checked. A child that constraintCtx leaves
-// out is not checked.
+// ScenarioColumns returns the findings about the scenario slots that the pages in
+// docs and the components in more read, as warnings. A slot of a measure is a
+// dataset-column finding, the others are scenario-column. It runs no query:
+// columns has the columns of the loaded rows for each binding ("name" of a
+// DataSet, "$name" of a DataSource), and a binding that is not in it is not
+// checked. A child that constraintCtx leaves out is not checked.
 func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[string][]string, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
-	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, constraintCtx: constraintCtx}
+	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, slotsOnly: true, constraintCtx: constraintCtx}
 	for binding, cols := range columns {
 		if len(cols) == 0 {
 			continue // without rows the columns are not known
@@ -304,12 +305,9 @@ func ScenarioColumns(ctx context.Context, docs []config.Document, columns map[st
 			c.checkRead(ctx, r, func() (*config.Document, string, string) { return c.locateRef(m, r) })
 		}
 	}
-	var out []lint.Finding
-	for _, f := range Dedupe(c.findings) {
-		if f.RuleID == lint.RuleScenarioColumn {
-			f.Severity = "warning"
-			out = append(out, f)
-		}
+	out := Dedupe(c.findings)
+	for i := range out {
+		out[i].Severity = "warning"
 	}
 	return out
 }
@@ -331,7 +329,9 @@ type checker struct {
 	unreadable map[string]bool
 	findings   []lint.Finding
 	unchecked  []string
-	// only and constraintCtx limit ScenarioColumns to what is drawn.
+	// slotsOnly limits ScenarioColumns to the scenario slots, only and
+	// constraintCtx limit it to what is drawn.
+	slotsOnly     bool
 	only          func(*graph.Node) bool
 	constraintCtx *spec.ConstraintContext
 }

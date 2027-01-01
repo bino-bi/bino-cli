@@ -203,6 +203,9 @@ func ParseVariance(tok string) (Variance, bool) {
 	return Variance{Token: tok, Type: m[1], Base: m[2], Delta: m[3], Sentiment: m[4]}, true
 }
 
+// IsScenarioSlot reports whether a column is a scenario slot, "ac1" to "pl4".
+func IsScenarioSlot(column string) bool { return slotToken.MatchString(column) }
+
 // VarianceSlots returns the two scenario slots a variance token reads
 // ("dac1_pl1_pos" reads ac1 and pl1); ok is false for any other token.
 func VarianceSlots(tok string) (a, b string, ok bool) {

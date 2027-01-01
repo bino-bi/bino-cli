@@ -78,6 +78,10 @@ func componentReads(refs []graph.ColumnRef) []read {
 // checkRead reports r when no dataset of it has the column. locate finds its
 // place, see checker.locate.
 func (c *checker) checkRead(ctx context.Context, r read, locate func() (doc *config.Document, path, token string)) {
+	isScenario := r.role == graph.RoleScenario || r.role == graph.RoleVariance
+	if c.slotsOnly && !isScenario && (r.role != graph.RoleMeasure || !graph.IsScenarioSlot(r.column)) {
+		return
+	}
 	var sets []columnSet
 	for _, b := range r.bindings {
 		set, ok := c.bindingColumns(ctx, b)
@@ -95,7 +99,7 @@ func (c *checker) checkRead(ctx context.Context, r read, locate func() (doc *con
 		return
 	}
 	rule := lint.RuleDatasetColumn
-	if r.role == graph.RoleScenario || r.role == graph.RoleVariance {
+	if isScenario {
 		rule = lint.RuleScenarioColumn
 	}
 	what := fmt.Sprintf("%s reads column %q", r.field, r.column)
@@ -371,6 +375,9 @@ func matchValue(v any, r read) (sub, token string) {
 	switch val := v.(type) {
 	case string:
 		return "", matchToken(val, r)
+	case map[string]any: // a measure with a label
+		measure, _ := val["measure"].(string)
+		return "", matchToken(measure, r)
 	case []any:
 		for i, item := range val {
 			var text string

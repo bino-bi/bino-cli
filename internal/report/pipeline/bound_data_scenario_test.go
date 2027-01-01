@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -122,6 +123,40 @@ spec:
 				t.Errorf("the check ran %d queries", queries-without)
 			}
 		})
+	}
+}
+
+// TestBuild_MeasureColumns draws charts whose measures ask for columns that the
+// rows do not have. Only a scenario slot is a finding of the build.
+func TestBuild_MeasureColumns(t *testing.T) {
+	for _, tt := range []struct {
+		name, kind, spec string
+		want             []string
+	}{
+		{"scatter", "ChartScatter", `{"dataset": "sales", "x": "fc1", "y": {"measure": "fc2"}, "level": "category"}`, []string{`x reads column "fc1"`, `y reads column "fc2"`}},
+		{"bubble", "ChartBubble", `{"dataset": "sales", "x": "ac1", "y": "ac1", "size": "pl1", "level": "category"}`, []string{`size reads column "pl1"`}},
+		{"bullet", "ChartBullet", `{"dataset": "sales", "actual": "ac1", "target": "pl1", "level": "category"}`, []string{`target reads column "pl1"`}},
+		{"present", "ChartScatter", `{"dataset": "sales", "x": "ac1", "y": "ac1", "level": "category"}`, nil},
+		{"other columns", "ChartScatter", `{"dataset": "sales", "x": "ac1", "y": "price", "level": "subCategory", "filter": "[nope] = 1"}`, nil},
+	} {
+		docs := []config.Document{
+			usesDoc("DataSet", "sales", `{"query": "SELECT 'a' AS category, 1 AS ac1"}`),
+			usesDoc("LayoutPage", "p", `{"children": [{"kind": "`+tt.kind+`", "spec": `+tt.spec+`}]}`),
+		}
+		var got []string
+		b := &Builder{Workdir: t.TempDir(), EngineVersion: "v1.0.0", DataChecks: DataChecks{OnFinding: func(f lint.Finding) {
+			if f.RuleID != lint.RuleDatasetColumn || f.Severity != "warning" {
+				t.Errorf("%s: finding = %+v", tt.name, f)
+			}
+			text, _, _ := strings.Cut(f.Message, ",")
+			got = append(got, text)
+		}}}
+		if _, err := b.RenderArtefactHTML(context.Background(), docs, config.Artifact{Document: usesDoc("ReportArtefact", "r", `{}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: findings = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 
