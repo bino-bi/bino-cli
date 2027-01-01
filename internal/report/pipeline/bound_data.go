@@ -108,7 +108,15 @@ func (c DataChecks) checkPages(ctx context.Context, d drawnData, facts *render.F
 // component documents in d.drawn as they are.
 func (c DataChecks) checkDocument(ctx context.Context, root string, d drawnData, artefact config.Document, tolerant bool) error {
 	components := d.drawn
-	d.bound = lint.DatasetNames(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(components))
+	d.bound = map[string]bool{}
+	for name := range lint.DatasetNames(lint.DocumentsFromConfig(d.allDocs), lint.DocumentsFromConfig(components)) {
+		// The render loads a source that is named without "$" too.
+		if slices.ContainsFunc(d.diags, func(diag datasource.Diagnostic) bool { return diag.Datasource == name }) &&
+			!slices.ContainsFunc(d.docs, func(doc config.Document) bool { return doc.Kind == "DataSet" && doc.Name == name }) {
+			name = "$" + name
+		}
+		d.bound[name] = true
+	}
 	var drawn []datacheck.Component
 	for _, doc := range lint.DocumentsFromConfig(components) {
 		var payload struct {

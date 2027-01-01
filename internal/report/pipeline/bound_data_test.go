@@ -225,6 +225,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 	for _, tt := range []struct{ name, used, unused, want string }{
 		{"undefined", "typo", "sales", `DataSet "typo" is not defined`},
 		{"broken source", "$csv", "sales", `DataSource "csv"`},
+		{"broken source without its sign", "csv", "sales", `DataSource "csv" cannot be read`},
 		{"not in the Markdown", "sales", "typo", ""},
 		{"broken source not in the Markdown", "sales", "$csv", ""},
 	} {
@@ -243,7 +244,7 @@ func TestBuildDocument_BoundData(t *testing.T) {
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
-			if tt.used != "$csv" {
+			if tt.used != "$csv" && tt.used != "csv" {
 				return
 			}
 			b.ContinueOnQueryError = true
