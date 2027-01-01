@@ -152,8 +152,8 @@ type sourceSpec struct {
 	DateFormat       string            `json:"dateFormat,omitempty"`
 	Columns          map[string]string `json:"columns,omitempty"`
 
-	// quoting is not declared, see csvDialect.
-	quoting string
+	// glob is not declared, see csvGlob.
+	glob csvGlob
 
 	// Ephemeral controls whether the datasource should be refetched on every build.
 	// If nil (not set), ephemeral status is auto-detected based on source type:

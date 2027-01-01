@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,6 +195,7 @@ func TestCSVColumnsGlob(t *testing.T) {
 		{"more columns", "F;X;AC1;PP1\nC;n;30;7\n", "*.csv", `[{"AC1":10,"F":"A","PP1":5,"X":null},{"AC1":30,"F":"C","PP1":7,"X":"n"}]`, nil},
 		{"text with commas", "F;AC1;PP1\nC, x, y;30;7\nD, x, y;40;8\n", "*.csv",
 			`[{"AC1":10,"F":"A","PP1":5},{"AC1":30,"F":"C, x, y","PP1":7},{"AC1":40,"F":"D, x, y","PP1":8}]`, nil},
+		{"rows above the header", "Report 2026\nF;AC1;PP1\nC;30;7\n", "*.csv", want, nil},
 		{"a declared column is missing", "F;AC1\nC;30\n", "*.csv", "", []string{"columns names a column the file does not have", "PP1", "b.csv"}},
 	}
 	for _, tt := range tests {
@@ -209,6 +211,85 @@ func TestCSVColumnsGlob(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCSVGlobDates reads dates from files where not each one says on its own
+// which number is the day. The files have one format, so the one that says it
+// counts for all. An error is right when the first file reads as the wrong one.
+func TestCSVGlobDates(t *testing.T) {
+	const (
+		us      = "F;D\nA;01/31/2026\n"
+		usOpen  = "F;D\nB;02/01/2026\n" // can be the 2nd of January
+		want    = `[{"D":"2026-01-31","F":"A"},{"D":"2026-02-01","F":"B"}]`
+		date    = `"columns": {"F": "VARCHAR", "D": "DATE"}`
+		convert = "Could not convert"
+	)
+	tests := []struct {
+		name    string
+		files   []string
+		spec    string
+		want    string
+		wantErr string
+	}{
+		{"the first file says it", []string{us, usOpen}, date, want, ""},
+		{"the second file says it", []string{usOpen, us}, date, "", convert},
+		{"day first", []string{"F;D\nA;31/01/2026\n", "F;D\nB;01/02/2026\n"}, date, want, ""},
+		{"day first, the second file says it", []string{"F;D\nB;01/02/2026\n", "F;D\nA;31/01/2026\n"}, date, want, ""},
+		{"year with two digits", []string{"F;D\nA;01/31/26\n", "F;D\nB;02/01/26\n"}, date, want, ""},
+		{"year with two digits, the second file says it", []string{"F;D\nB;02/01/26\n", "F;D\nA;01/31/26\n"}, date, "", convert},
+		{"quotes in the second file", []string{us, "F;D\n\"B\";02/01/2026\n"}, date, want, ""},
+		{"quotes in the first file", []string{"F;D\n\"A\";01/31/2026\n", usOpen}, date, want, ""},
+		{"other order", []string{us, "D;F\n02/01/2026;B\n"}, date, want, ""},
+		{"other order, the second file says it", []string{usOpen, "D;F\n01/31/2026;A\n"}, date, "", convert},
+		{"other order, more columns", []string{us, "D;X;F\n02/01/2026;1;B\n"}, date,
+			`[{"D":"2026-01-31","F":"A","X":null},{"D":"2026-02-01","F":"B","X":1}]`, ""},
+		{"only a header in the first file", []string{"F;D\n", us, usOpen}, date, want, ""},
+		{"no type declared", []string{us, usOpen}, `"columns": {"F": "VARCHAR"}`, want, ""},
+		{"no type declared, other order", []string{us, "D;F\n02/01/2026;B\n"}, `"columns": {"F": "VARCHAR"}`, want, ""},
+		{"formats that cannot be mixed up", []string{"F;D\nA;31.01.2026\n", "F;D\nB;2026-02-01\n"}, date, want, ""},
+		{"declared format", []string{usOpen, us}, date + `, "dateFormat": "%m/%d/%Y"`, want, ""},
+		{"declared format, other order", []string{usOpen, "D;F\n01/31/2026;A\n"}, date + `, "dateFormat": "%m/%d/%Y"`, want, ""},
+		{"names and quotes in the second file", []string{"x;y\nA;01/31/2026\n", "x;y\n\"B\";02/01/2026\n"}, date + `, "header": true, "columnNames": ["F", "D"]`, want, ""},
+		{"names, no header row, quotes in the second file", []string{"A;01/31/2026\n", "\"B\";02/01/2026\n"}, date + `, "header": false, "columnNames": ["F", "D"]`, want, ""},
+		{"times", []string{"F;D\nA;31.01.99 10:00:00\n", "F;D\nB;01.02.03 10:00:00\n"}, `"columns": {"F": "VARCHAR", "D": "TIMESTAMP"}`,
+			`[{"D":"1999-01-31T10:00:00Z","F":"A"},{"D":"2003-02-01T10:00:00Z","F":"B"}]`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{}
+			for i, body := range tt.files {
+				files[fmt.Sprintf("%d.csv", i)] = body
+			}
+			got, err := readSource(t, `{"type": "csv", "path": "*.csv", `+tt.spec+`}`, files)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("rows = %s, error = %v, want %q", got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sortRows(t, got) != tt.want {
+				t.Errorf("rows = %s\nwant   %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// sortRows sorts the rows of a JSON list as text.
+func sortRows(t *testing.T, rows string) string {
+	t.Helper()
+	var all []json.RawMessage
+	if err := json.Unmarshal([]byte(rows), &all); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(all, func(a, b json.RawMessage) int { return strings.Compare(string(a), string(b)) })
+	out, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // TestCSVDelimiterFromColumns reads files without a declared delimiter where the

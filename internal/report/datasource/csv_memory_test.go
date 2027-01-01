@@ -50,8 +50,8 @@ func TestCSVCheckMemory(t *testing.T) {
 			}
 		}, "b.csv"},
 		{"same size and time", func(_ *testing.T, _ string, write func(string, string, time.Duration)) {
-			write("b.csv", bad, 0) // nothing says that it has changed
-		}, ""},
+			write("b.csv", bad, 0) // nothing says that it has changed, so the error is the one of the query
+		}, "AC1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,12 +74,6 @@ func TestCSVCheckMemory(t *testing.T) {
 			tt.change(t, dir, write)
 			for range 2 { // an error is not kept as good
 				_, err := querySource(t.Context(), t, dir, spec)
-				if tt.wantErr == "" {
-					if err != nil {
-						t.Errorf("error = %v, want none", err)
-					}
-					continue
-				}
 				if err == nil || !strings.Contains(err.Error(), missing) || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("error = %v, want %q and the file %s", err, missing, tt.wantErr)
 				}
@@ -136,6 +130,13 @@ func TestCSVGlobQuotes(t *testing.T) {
 		{"quotes, then an inch sign", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(5000, "\"5 x;2\n")}, `[{"F":"\"5 x","n":1},{"F":"A","n":5003},{"F":"x;y","n":1}]`},
 		{"quotes, then other quotes", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(5000, "'x;z';2\n")}, `[{"F":"A","n":5003},{"F":"x;y","n":1},{"F":"x;z","n":1}]`},
 		{"other delimiter", map[string]string{"a.csv": lines(3, ""), "b.csv": strings.ReplaceAll(lines(3, ""), ";", ",")}, `[{"F":"A","n":6}]`},
+		{"quotes after the first rows", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(25000, "\"x;y\";2\n")}, `[{"F":"A","n":25003},{"F":"x;y","n":2}]`},
+		{"quotes after the first rows, no quotes", map[string]string{"a.csv": lines(3, ""), "b.csv": lines(25000, "\"x\";2\n"), "c.csv": lines(3, "\"x\";2\n")}, `[{"F":"A","n":25006},{"F":"x","n":2}]`},
+		{"double quotes after the first rows", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(25000, "\"x \"\"y\"\"\";2\n")}, `[{"F":"A","n":25003},{"F":"x \"y\"","n":1},{"F":"x;y","n":1}]`},
+		{"quotes with a backslash, then without", map[string]string{"a.csv": lines(3, "\"x \\\"y\\\"\";2\n"), "b.csv": lines(3, "\"x \"\"y\"\"\";2\n")}, `[{"F":"A","n":6},{"F":"x \"y\"","n":2}]`},
+		{"rows above the header of the first file", map[string]string{"a.csv": "Report 2026\nby region\n" + lines(3, ""), "b.csv": lines(3, "")}, `[{"F":"A","n":6}]`},
+		{"other line ends", map[string]string{"a.csv": strings.ReplaceAll(lines(3, "\"x;y\";2\n"), "\n", "\r\n"), "b.csv": lines(0, "\"x;y\";2\n")}, `[{"F":"A","n":3},{"F":"x;y","n":2}]`},
+		{"quotes, then inch signs", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(3, "\"5 x;2\n\"6 y;2\n")}, `[{"F":"\"5 x","n":1},{"F":"\"6 y","n":1},{"F":"A","n":6},{"F":"x;y","n":1}]`},
 		{"quotes in all files", map[string]string{"a.csv": lines(3, "\"x;y\";2\n"), "b.csv": lines(3, "\"x;y\";2\n")}, `[{"F":"A","n":6},{"F":"x;y","n":2}]`},
 	}
 	for _, tt := range tests {

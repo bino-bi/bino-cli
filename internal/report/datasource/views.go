@@ -625,14 +625,12 @@ func buildViewSourceSQL(ctx context.Context, db *sql.DB, spec sourceSpec) (strin
 	case sourceTypeExcel:
 		return buildExcelSourceSQL(ctx, db, spec)
 	case sourceTypeCSV:
-		delimiter, shared, err := csvDelimiter(ctx, db, spec)
+		delimiter, glob, err := csvDelimiter(ctx, db, spec)
 		if err != nil && len(spec.ColumnNames) == 0 {
 			return "", err
 		}
-		if spec.Delimiter == "" {
-			spec.Delimiter = cmp.Or(delimiter, shared.delimiter)
-		}
-		spec.quoting = shared.quoting
+		spec.Delimiter = cmp.Or(spec.Delimiter, delimiter, glob.delimiter)
+		spec.glob = glob
 		return buildCSVSourceSQL(spec)
 	case sourceTypeParquet:
 		return buildFileSourceSQL(spec, "read_parquet", "")
@@ -722,22 +720,13 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 	if params == "" {
 		return buildFileSourceSQL(spec, "read_csv_auto", "")
 	}
-	if len(spec.Columns) == 0 || len(spec.ColumnNames) > 0 {
-		return buildFileSourceSQL(spec, "read_csv", params)
-	}
-	// A glob can have files with another order of the columns. Without
-	// union_by_name DuckDB then drops declared types. But with
-	// it DuckDB opens a file twice.
-	files, err := sourceFiles(spec)
-	if err != nil {
-		return "", err
-	}
-	if pathutil.HasGlob(files[0]) {
+	params += spec.glob.dates
+	if spec.glob.byName {
 		params += ", union_by_name = true"
 	}
 	source, err := buildFileSourceSQL(spec, "read_csv", params)
-	if err != nil {
-		return "", err
+	if err != nil || len(spec.Columns) == 0 || len(spec.ColumnNames) > 0 {
+		return source, err
 	}
 	// DuckDB finds a name without regard to case and returns it as in the header.
 	names := make([]string, 0, len(spec.Columns))
@@ -752,10 +741,10 @@ func buildCSVSourceSQL(spec sourceSpec) (string, error) {
 // columns. DuckDB goes by the rows alone, and takes the comma in a text or a
 // number for the delimiter. It returns "" when DuckDB finds the columns on its
 // own and when spec has no types. When no delimiter fits, the error says why the
-// one of spec does not. The dialect is the one that the files of a glob share.
-func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, csvDialect, error) {
+// one of spec does not. The csvGlob is for more than one file.
+func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, csvGlob, error) {
 	if len(spec.Columns) == 0 {
-		return "", csvDialect{}, nil
+		return "", csvGlob{}, nil
 	}
 	declared := spec.Delimiter
 	candidates := []string{"", ";", ",", "\t", "|"}
@@ -768,18 +757,18 @@ func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, csv
 	var declaredErr error
 	for _, delimiter := range candidates {
 		spec.Delimiter = delimiter
-		shared, err := csvFits(ctx, db, spec)
+		glob, err := csvFits(ctx, db, spec)
 		if err == nil {
-			return delimiter, shared, nil
+			return delimiter, glob, nil
 		}
 		if strings.HasPrefix(err.Error(), "IO Error") || strings.HasPrefix(err.Error(), "HTTP Error") {
-			return "", csvDialect{}, err // there is no file to read, and a URL is slow to fail
+			return "", csvGlob{}, err // there is no file to read, and a URL is slow to fail
 		}
 		if delimiter == declared {
 			declaredErr = err
 		}
 	}
-	return "", csvDialect{}, declaredErr
+	return "", csvGlob{}, declaredErr
 }
 
 // csvFits returns an error when the file does not have the declared columns with
@@ -787,32 +776,37 @@ func csvDelimiter(ctx context.Context, db *sql.DB, spec sourceSpec) (string, csv
 // row, but of a glob it asks only that one file has the name, so each file is
 // read on its own. Names from columnNames fit any file, so there the number of
 // columns and the types of the first rows decide. For more than one file it
-// returns the dialect that they share.
-func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (csvDialect, error) {
+// returns how to read them together.
+func csvFits(ctx context.Context, db *sql.DB, spec sourceSpec) (csvGlob, error) {
 	source, err := buildCSVSourceSQL(spec)
 	if err != nil {
-		return csvDialect{}, err
+		return csvGlob{}, err
 	}
 	if len(spec.ColumnNames) > 0 {
 		names, err := csvNames(ctx, db, source, csvSampleRows)
 		if err == nil && len(names) != len(spec.ColumnNames) {
 			err = fmt.Errorf("the file has %d columns, columnNames has %d", len(names), len(spec.ColumnNames))
 		}
-		return csvDialect{}, err
+		if err != nil {
+			return csvGlob{}, err
+		}
 	}
 	paths, err := sourceFiles(spec)
 	if err != nil {
-		return csvDialect{}, err
+		return csvGlob{}, err
 	}
 	var found sql.NullString
 	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT string_agg(file, chr(10)) FROM glob('%s')", escapeSQLString(paths[0]))).Scan(&found); err != nil { //nolint:gosec // G201: path is SQL-string-escaped
-		return csvDialect{}, err
+		return csvGlob{}, err
 	}
 	if files := strings.Split(found.String, "\n"); len(files) > 1 {
-		return csvFilesFit(ctx, db, spec, files)
+		return csvGlobFits(ctx, db, spec, files)
+	}
+	if len(spec.ColumnNames) > 0 {
+		return csvGlob{}, nil // read above
 	}
 	_, err = csvFileFits(ctx, db, spec, found.String)
-	return csvDialect{}, err
+	return csvGlob{}, err
 }
 
 // csvNames returns the column names of source after it has read limit rows.
@@ -873,10 +867,8 @@ func buildCSVParams(spec sourceSpec) string {
 	if spec.Delimiter != "" {
 		parts = append(parts, fmt.Sprintf("delim = '%s'", escapeSQLString(spec.Delimiter)))
 	}
-	if spec.quoting != "" {
-		// Without it DuckDB tries all quotes on each file of each query, which takes
-		// most of the time and of the memory.
-		parts = append(parts, spec.quoting)
+	if spec.glob.quoting != "" {
+		parts = append(parts, spec.glob.quoting)
 	}
 	switch {
 	case spec.Header != nil:
