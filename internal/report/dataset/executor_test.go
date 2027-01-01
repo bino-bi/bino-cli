@@ -1850,6 +1850,48 @@ spec:
 	}
 }
 
+// DuckDB gives a DATE with AT TIME ZONE as TIMESTAMPTZ_NS, a type that the Go
+// driver cannot read.
+func TestExecute_DateAtTimeZone(t *testing.T) {
+	t.Parallel()
+
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "main.yaml", `
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: { name: days }
+spec:
+  type: inline
+  content:
+    - { d: 2026-02-28, v: 2 }
+    - { d: 2026-01-31, v: 1 }
+    - { v: 3 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: rows }
+spec:
+  query: |
+    SELECT d AT TIME ZONE 'UTC' AS "date", d AT TIME ZONE 'Europe/Berlin' AS "my day", v FROM days ORDER BY v; -- by day
+  dependencies: [days]
+`)
+	docs, err := config.LoadDir(t.Context(), workdir)
+	if err != nil {
+		t.Fatalf("load docs: %v", err)
+	}
+	results, _, err := Execute(t.Context(), workdir, docs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[` +
+		`{"date":"2026-01-31T00:00:00Z","my day":"2026-01-30T23:00:00Z","v":1},` +
+		`{"date":"2026-02-28T00:00:00Z","my day":"2026-02-27T23:00:00Z","v":2},` +
+		`{"date":null,"my day":null,"v":3}]`
+	if got := string(results[0].Data); got != want {
+		t.Errorf("data =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestExecute_InfiniteDatesAndTimestamps(t *testing.T) {
 	t.Parallel()
 

@@ -155,7 +155,7 @@ func handleQuery(session *Session) http.HandlerFunc {
 		err := session.WithDB(func(db *sql.DB) error {
 			// Run paginated query and count in sequence (same connection)
 			paginatedSQL := fmt.Sprintf("SELECT * FROM (%s) AS _q LIMIT %d OFFSET %d", sqlText, limit, offset) //nolint:gosec // G201: local dev-only SQL explorer, user writes own queries
-			rows, err := db.QueryContext(ctx, paginatedSQL)
+			rows, err := duckdb.QueryRows(ctx, db, paginatedSQL)
 			if err != nil {
 				return err
 			}
@@ -321,7 +321,7 @@ func handleExport(session *Session) http.HandlerFunc {
 
 		err := session.WithDB(func(db *sql.DB) error {
 			cappedSQL := fmt.Sprintf("SELECT * FROM (%s) AS _q LIMIT %d", sqlText, maxRows) //nolint:gosec // G201: local dev-only SQL explorer, user writes own queries
-			rows, err := db.QueryContext(ctx, cappedSQL)
+			rows, err := duckdb.QueryRows(ctx, db, cappedSQL)
 			if err != nil {
 				return err
 			}

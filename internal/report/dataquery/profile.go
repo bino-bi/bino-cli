@@ -9,6 +9,7 @@ import (
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/datasummary"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 const (
@@ -220,7 +221,7 @@ func (s *session) nullCounts(ctx context.Context, src string, cols []ColumnProfi
 
 func (s *session) topValues(ctx context.Context, src, col, typ string) ([]ValueCount, error) {
 	q := fmt.Sprintf("SELECT %s, count(*) FROM %s GROUP BY 1 ORDER BY 2 DESC, 1 NULLS LAST LIMIT %d", quoteIdent(col), src, topValuesCount) //nolint:gosec // G201: col is quoted by quoteIdent, src is built here
-	rows, err := s.conn.QueryContext(ctx, q)
+	rows, err := duckdb.QueryRows(ctx, s.conn, q)
 	if err != nil {
 		return nil, err
 	}

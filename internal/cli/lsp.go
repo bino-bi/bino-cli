@@ -471,7 +471,7 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 	}
 
 	// Execute the query
-	rows, err := session.DB().QueryContext(ctx, query)
+	rows, err := duckdb.QueryRows(ctx, session.DB(), query)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("query: %w", err)
 	}

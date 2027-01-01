@@ -714,7 +714,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	startTime := time.Now()
 
 	// Execute query
-	rows, err := db.QueryContext(queryCtx, query)
+	rows, err := duckdb.QueryRows(queryCtx, db, query)
 	if err != nil {
 		err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
 		// Log failed query execution if logger is available

@@ -495,7 +495,7 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		return rowsPreview{}, fmt.Errorf("unsupported kind: %s", targetDoc.Kind)
 	}
 
-	rows, err := s.session.DB().QueryContext(ctx, query)
+	rows, err := duckdb.QueryRows(ctx, s.session.DB(), query)
 	if err != nil {
 		return rowsPreview{}, ambiguous.Explain(fmt.Errorf("query: %w", err))
 	}
