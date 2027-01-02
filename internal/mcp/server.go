@@ -77,9 +77,9 @@ const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports 
 Schema tools:
   outline_kind(kind)     compact per-field outline of a kind's spec (start here)
   scaffold_kind(kind)    minimal YAML document for a kind, a DataSet with a mapping
-  describe_kind(kind)    full JSON Schema (large; only when the outline is unclear)
+  describe_kind(kind)    full JSON Schema (large, only when unclear)
 
-DataSet fields: write source and mapping, not SQL. Left is a column of Bino, right one of the source:
+DataSet fields: write source and mapping, not SQL. Left is Bino, right the source:
   source: sales_csv
   mapping:
     category: Region
@@ -88,11 +88,12 @@ DataSet fields: write source and mapping, not SQL. Left is a column of Bino, rig
     pl1: { column: Sales, where: { Version: Plan } }
 Bino sums the slots and groups by the rest. If the request and the values do not say which one is the
 plan or last year, ask, never guess. query only for averages, ratios, distinct counts, arithmetic
-between columns, joins, months as columns of the source, two sources. Never query to leave rows out or
-for month names: period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a
-component the rows without an actual. Show months in a ChartTime, one per region with filter, or as
-columns of a Table with interval: month, not as its rows unless asked. An empty cell in the middle is a gap: keep
-it and say it. German CSV: locale: de in the DataSource.
+between columns, joins, months as columns of the source, two sources. Never query for a profit and
+loss: negative costs add up right as they are. Nor to leave rows out or for month names:
+period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a component
+the rows without an actual. Show months in a ChartTime, one per region with filter, or as
+columns of a Table with interval: month, not as its rows unless asked. Keep an empty cell in
+the middle and say it. German CSV: locale: de in the DataSource.
 derive fills a slot from another: shift is an earlier period, cumulate a running total, rolling a
 rolling sum. Set period (latest month, ytd) with it, or a Table adds up all periods; only a chart of
 several periods has none. A month and its

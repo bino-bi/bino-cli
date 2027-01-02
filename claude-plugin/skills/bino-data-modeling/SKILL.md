@@ -83,10 +83,13 @@ spec:
   A database or a gateway has no order of rows: write `order` there. Map an index only to take the number from a
   column of the source.
 - A slot without a matching row is empty and not 0. Never fill it.
-- `negate` changes the numbers, `operation` how a component adds the row. Costs that are negative in the file
-  add up right as they are. To show them as positive numbers, write both, `negate: true` and
-  `operation: { value: "-" }`. A `value` is for all rows: when revenue and costs are in one DataSet, `operation`
-  needs a column with `+` and `-`, and `negate` a condition.
+- **Signs, for example in a profit and loss statement.** Revenue and negative costs in one file: map them as they
+  are, without `negate` and `operation`. The total is right, and no query is needed. Positive costs in the file:
+  `negate: { Type: Cost }` on each slot, and the total is right too. A DataSet with only costs: `negate: true` shows
+  them as positive numbers.
+- Only a Table with `type: opt` or `optnototal` can show a positive cost with a minus in front and subtract it. This
+  needs `negate` with a condition and `operation` from a column with `+` and `-`. A chart or a Table of another
+  type then shows the cost as a negative number.
 - A value needs quotes when YAML changes it: `"0400"`, `"1.10"`. In a registry package it must have them.
 - In a live artefact a request value can only be a value in `where` or `negate`, never a column:
   `where: { Region: "${REGION}" }`.
@@ -117,8 +120,8 @@ you took. Otherwise show what is there and ask one short question per slot:
 > The column `Version` has the values `Ist`, `Budget` and `Hochrechnung`. Which one is the plan? Shall the
 > others be left out, or do they get a slot of their own?
 
-In the autopilot this is an `open_question` for the human. Without an answer leave the slot out. A missing
-column is better than a wrong one.
+In the autopilot put the question into `unmet[]` of the data plan, leave the slot out and return **blocked**. A
+missing column is better than a wrong one.
 
 ## Derive variances
 
@@ -148,9 +151,12 @@ Write `query` in place of `source` and `mapping` only for:
 - months as columns (`Jan`, `Feb`, ...), which must become rows
 - a number or a day that is a text and that the DataSource cannot read, with `bino_num` or a cast
 - a closing balance, a currency rate or another step between the source and the slots
+- positive costs with a minus in front in a Table with `type: opt`, when the source has no column with `+` and `-`.
+  Do this only when the author asks for it
 
 No reason for a query, because a mapping and the components can do it:
 
+- A profit and loss statement with revenue and costs: see the signs above.
 - Leave out the months after the last actual: `period: ytd`, or a range for more years.
 - Compare only the months that have an actual: `filter: "ac1 IS NOT NULL"` on the Table or chart. A month without an
   actual in the middle is a gap in the data. Keep it in the DataSet, and say it to the author and in the report.

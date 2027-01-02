@@ -157,9 +157,13 @@ spec:
 
 ### Costs and signs
 
-A mapping does not change a sign by itself. Two fields deal with it, and they are not the same: `negate` changes the number in the data. `operation` says whether a component adds the row (`+`) or subtracts it (`-`).
+A mapping does not change a sign by itself. In most cases, you need one line or nothing:
 
-When costs are negative in the file, the total is right without both, and a cost shows as -300. To show it as 300 and still subtract it from the total, you need **both**. With only one of them, a component adds the costs. In this file, the column `Sign` has `+` or `-`:
+- **Costs are negative in the file.** Leave them as they are. Revenue 500 and costs -300 give the total 200, so a profit and loss statement with both in one file is a plain mapping.
+- **Costs are positive in the file.** Turn their sign: `ac1: { column: Amount, negate: { Type: Cost } }`. The total is right then too.
+- **The DataSet has only costs.** `negate: true` shows negative costs as positive numbers, in every chart and table.
+
+A [table](/reference/table/) with `type: opt` or `type: optnototal` can also show a cost as 300 with a minus in front, and subtract it. This needs two fields: `negate` makes the number positive, and `operation` says whether the table adds the row (`+`) or subtracts it (`-`). With only one of them, the costs are added. In this file, the column `Sign` has `+` or `-`:
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -185,7 +189,7 @@ spec:
     ac1: { column: Amount, negate: { Sign: "-" } }
 ```
 
-The rows are now `Revenue`, `+`, 500 and `Costs`, `-`, 300, and the total is 200. In a DataSet that has only costs, write `negate: true` and `operation: { value: "-" }`.
+The rows are now `Revenue`, `+`, 500 and `Costs`, `-`, 300, and the total is 200. A chart, or a table of another type, shows this cost as -300, the same as without both fields.
 
 ### The steps of a DataSet
 
@@ -224,6 +228,7 @@ A mapping reads one source, adds up and counts. Write a [`query`](#your-own-quer
 - months that are columns in the file
 - the name of a month, such as `Jan`, as the label of a row. A [`ChartTime`](/reference/chart-time/) writes the months by itself
 - numbers or days that are a text, when the options of the DataSource cannot read them
+- positive costs with a minus in front, as in [Costs and signs](#costs-and-signs), when the source has no column with `+` and `-`
 
 [Common calculations](/recipes/common-calculations/) has an example for most of them.
 
