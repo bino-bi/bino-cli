@@ -2,11 +2,14 @@ package explorer
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -549,5 +552,61 @@ func TestHandleMetadataAndQuery_PrqlDerivedDataset(t *testing.T) {
 	}
 	if len(resp.Rows) != 2 {
 		t.Fatalf("rows = %d", len(resp.Rows))
+	}
+}
+
+func TestHandleMetadata_DependsOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec string
+		want []string
+	}{
+		"source":       {`{"source": "a"}`, []string{"a"}},
+		"dependencies": {`{"query": "FROM a, b", "dependencies": ["a", "b"]}`, []string{"a", "b"}},
+		"both":         {`{"source": "a", "dependencies": ["b", "a"]}`, []string{"b", "a"}},
+		"none":         {`{"query": "SELECT 1"}`, nil},
+	} {
+		if got := extractDependsOn(json.RawMessage(`{"spec": ` + tc.spec + `}`)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The rows of a mapping with a derive are in a table. The explorer reads them
+// again with each refresh, and keeps no table of a DataSet that is gone.
+func TestRefresh_Mapping(t *testing.T) {
+	ctx := context.Background()
+	sess, err := NewSession(ctx, logx.Nop())
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	docs := func(amount string) []config.Document {
+		return []config.Document{
+			{Kind: "DataSource", Name: "csv", Raw: json.RawMessage(`{"apiVersion": "bino.bi/v1beta1", "kind": "DataSource", "metadata": {"name": "csv"}, "spec": {"type": "inline", "content": [
+				{"Region": "Nord", "Monat": "2025-01-31", "Umsatz": 30}, {"Region": "Nord", "Monat": "2026-01-31", "Umsatz": ` + amount + `}]}}`)},
+			{Kind: "DataSet", Name: "sales", Raw: json.RawMessage(`{"apiVersion": "bino.bi/v1beta1", "kind": "DataSet", "metadata": {"name": "sales"}, "spec": {"source": "csv",
+				"mapping": {"category": "Region", "date": "Monat", "ac1": "Umsatz"},
+				"derive": {"pp1": {"from": "ac1", "shift": "1 year", "grain": "month"}}}}`)},
+		}
+	}
+	for _, amount := range []string{"100", "200"} {
+		if err := sess.Refresh(ctx, docs(amount)); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		var ac1, pp1 float64
+		if err := sess.WithDB(func(db *sql.DB) error {
+			return db.QueryRowContext(ctx, `SELECT ac1, shifted FROM _bino_shift_pp1('_bino_ds_sales', 'ac1', '1 year', 'month') WHERE year(date) = 2026`).Scan(&ac1, &pp1)
+		}); err != nil || fmt.Sprint(ac1) != amount || pp1 != 30 {
+			t.Errorf("ac1 %v, pp1 %v, %v, want %s and 30", ac1, pp1, err, amount)
+		}
+	}
+	if err := sess.Refresh(ctx, docs("1")[:1]); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	var tables int
+	if err := sess.WithDB(func(db *sql.DB) error {
+		return db.QueryRowContext(ctx, "SELECT count(*) FROM duckdb_tables() WHERE NOT internal").Scan(&tables)
+	}); err != nil || tables != 0 {
+		t.Errorf("%d tables left, %v", tables, err)
 	}
 }
