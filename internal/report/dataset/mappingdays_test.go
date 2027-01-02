@@ -346,10 +346,10 @@ func TestMapping_FormOfTheTimes(t *testing.T) {
 		}
 		total := func(csv, spec string) string {
 			rows, warned := fromCSV(t, csv, "", spec, "ac1", "pl1")
-			var ac1, pl1 []string
-			for _, line := range strings.Split(rows, "|") {
-				a, p, _ := strings.Cut(line, " ")
-				ac1, pl1 = append(ac1, a), append(pl1, p)
+			lines := strings.Split(rows, "|")
+			ac1, pl1 := make([]string, len(lines)), make([]string, len(lines))
+			for i, line := range lines {
+				ac1[i], pl1[i], _ = strings.Cut(line, " ")
 			}
 			if warned != "" && !strings.Contains(warned, "is in no slot") {
 				t.Errorf("%s: warnings %s", tt.name, warned)
@@ -374,6 +374,47 @@ func TestMapping_FormOfTheTimes(t *testing.T) {
 		if got, _ := fromCSV(t, tt.csv, ", columns: { Tag: VARCHAR }", tt.spec); !strings.HasSuffix(got, tt.want) {
 			t.Errorf("%s: %s\nwant %s", tt.name, got, tt.want)
 		}
+	}
+}
+
+// With a dateFormat that has a time, DuckDB reads dates and cuts off the time. So
+// the messages for a column with times do not name it for a condition with a time.
+func TestMapping_TimesThatDuckDBHasRead(t *testing.T) {
+	const (
+		us     = "Tag;N\n01/02/2026 10:30:00;10\n02/01/2026 23:00:00;20\n03/01/2026 11:00:00;40\n"
+		short  = "Tag;N\n05.01.26 10:30:00;10\n11.01.26 23:00:00;20\n06.02.26 11:00:00;40\n"
+		text   = ", columns: { Tag: VARCHAR }"
+		ranges = "  where: { Tag: { to: '2026-02-01 12:00' } }\n  mapping: { date: { column: Tag, format: '%s' }, ac1: N }\n"
+		keep   = `Keep the text there with columns: { Tag: VARCHAR }`
+	)
+	day, full := fmt.Sprintf(ranges, "%m/%d/%Y"), fmt.Sprintf(ranges, "%m/%d/%Y %H:%M:%S")
+	for _, tt := range []struct{ name, spec, want string }{
+		{"format with a day", day, `and not "%m/%d/%Y". ` + keep + `, and write format: "%m/%d/%Y %H:%M:%S" here`},
+		{"format with a time", full, `and not "%m/%d/%Y %H:%M:%S". ` + keep},
+	} {
+		if got, _ := fromCSV(t, us, "", tt.spec); !strings.HasSuffix(got, tt.want) {
+			t.Errorf("%s: %s\nwant %s", tt.name, got, tt.want)
+		}
+	}
+	if got, warned := fromCSV(t, us, text, full, "date", "ac1"); got != "2026-01-02 10" || warned != "" {
+		t.Errorf("text with the format: %s, warnings %s", got, warned)
+	}
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "source.yaml", "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: days }\nspec: { type: inline, content: [{ Tag: '01/02/2026 10:30:00', N: 10 }, { Tag: '02/01/2026 23:00:00', N: 20 }] }\n")
+	writeTestFile(t, workdir, "dataset.yaml", datasetYAML("  source: days\n"+day))
+	docs, err := config.LoadDir(context.Background(), workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Execute(context.Background(), workdir, docs, nil); err == nil || !strings.HasSuffix(err.Error(), "Write the days there as 2026-01-31 10:30:00") {
+		t.Errorf("inline: %v", err)
+	}
+	const noon = "  where: { Tag: { to: '2026-01-11 12:00' } }\n  mapping: { ac1: N }\n"
+	if _, warned := fromCSV(t, short, "", noon); !strings.HasSuffix(warned, "so the days can be wrong. Keep the text with columns: { Tag: VARCHAR } in the DataSource") {
+		t.Errorf("years: %s", warned)
+	}
+	if got, _ := fromCSV(t, short, text, noon); !strings.HasSuffix(got, `or read the column with date: { column: Tag, format: "%d.%m.%y %H:%M:%S" }`) {
+		t.Errorf("years as text: %s", got)
 	}
 }
 

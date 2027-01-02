@@ -95,8 +95,11 @@ func foundYears(ctx context.Context, session *duckdb.Session, q *mappingSQL, col
 		}
 		// Most files have the day first.
 		hint := fmt.Sprintf("Set dateFormat in the DataSource, for example %q", yearFirst.ReplaceAllString(formats[i], "%d$1%m$1%y"))
+		if column.kind != "DATE" && q.hasTimeFor(use.name) {
+			hint = fmt.Sprintf("Keep the text with columns: { %s: VARCHAR } in the DataSource", column.name)
+		}
 		if view.Inline {
-			hint = "Write the days as 2026-01-31"
+			hint = "Write the days as " + q.exampleDay(use.name, column.kind != "DATE")
 		}
 		notes = append(notes, mappingNote{Path: "source", Text: fmt.Sprintf("source: the column %q has dates that DuckDB has read with the format %q, which it has found on its own. The year has two digits, so the days can be wrong. %s", column.name, formats[i], hint)})
 	}
@@ -229,8 +232,15 @@ func checkReadDates(ctx context.Context, session *duckdb.Session, q *mappingSQL,
 				hint = fmt.Sprintf("Keep the text there with columns: { %s: VARCHAR }, and write a format with the time here, such as %q for 10:30:00", cells.name, column.Format+" %H:%M:%S")
 			}
 		}
+		if isTime && q.hasTimeFor(column.Column) {
+			// With a dateFormat, DuckDB reads dates and cuts off the time.
+			hint = fmt.Sprintf("Keep the text there with columns: { %s: VARCHAR }", cells.name)
+			if !hasTime.MatchString(column.Format) {
+				hint += fmt.Sprintf(", and write format: %q here", column.Format+cmp.Or(timePart(format), " %H:%M:%S"))
+			}
+		}
 		if view.Inline {
-			hint = "Write the days there as 2026-01-31"
+			hint = "Write the days there as " + q.exampleDay(column.Column, isTime)
 		}
 		return mappingFault("mapping."+column.Name+".format", "the source %q has read the column %q as dates already, with the format %q and not %q. %s", q.source, cells.name, format, column.Format, hint)
 	}
@@ -1023,7 +1033,7 @@ type dayForms struct {
 
 // dayForms tries the formats that read cell on the whole column.
 func (q mappingSQL) dayForms(ctx context.Context, db *sql.DB, name, cell string) (dayForms, error) {
-	var all []string
+	all := make([]string, 0, 3*len(dayFormats))
 	for _, format := range dayFormats {
 		all = append(all, format, format+" %H:%M", format+" %H:%M:%S")
 	}
@@ -1089,25 +1099,23 @@ var startsAsDay = regexp.MustCompile(otherDay)
 // the hint too. A DATE has no time, and a condition can have one.
 func (q mappingSQL) dayHint(csv *datasource.CSVView, name string, forms dayForms) string {
 	date := q.dayColumn(name)
-	withTime, example := q.hasTimeFor(name), "2026-01-31"
 	switch {
 	case !forms.known:
 		return "Only days and empty cells go with from and to. Change the cell in the source, leave its row out with a condition on another column, or write a query"
 	case forms.other != "" && date.Year == "":
 		return forms.other + " is no day in a form that Bino knows. Change this cell in the source to a day in the form of the others or leave it empty, or write a query"
 	case forms.all == "" || date.Year != "":
-		if withTime {
-			example += " or 2026-01-31 10:30:00"
+		example := "2026-01-31"
+		if q.hasTimeFor(name) {
+			example += " or " + q.exampleDay(name, true)
 		}
 		return "Write all days of this column in the same form in the source, for example " + example
 	case date.Format != "":
 		return "Write format: " + forms.all + " in mapping.date"
 	}
-	asDate := csv != nil && !csv.Inline
-	if withTime && strings.Contains(forms.all, "%H") {
-		asDate, example = false, example+" 10:30:00"
-	}
-	hint := "write the days in the source as " + example
+	withTime := strings.Contains(forms.all, "%H")
+	asDate := csv != nil && !csv.Inline && (!withTime || !q.hasTimeFor(name))
+	hint := "write the days in the source as " + q.exampleDay(name, withTime)
 	if asDate {
 		hint = fmt.Sprintf("set dateFormat: %s and columns: { %s: DATE } in the DataSource", forms.all, name)
 	}
@@ -1118,6 +1126,15 @@ func (q mappingSQL) dayHint(csv *datasource.CSVView, name string, forms dayForms
 		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: %s }", name, forms.all)
 	}
 	return sentence(hint)
+}
+
+// exampleDay is a day for a message. It has a time when the cells of the column
+// have one that a condition needs.
+func (q mappingSQL) exampleDay(name string, withTime bool) string {
+	if withTime && q.hasTimeFor(name) {
+		return "2026-01-31 10:30:00"
+	}
+	return "2026-01-31"
 }
 
 // hasTimeFor reports whether a condition on the column has a time.
