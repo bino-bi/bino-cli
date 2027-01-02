@@ -312,11 +312,14 @@ func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
 	return tree, err
 }
 
-// decodeScalars decodes text as decodeMarked does.
-func decodeScalars(text string, out any) error {
+// decodeScalars decodes text, which is at at, as decodeMarked does.
+func decodeScalars(text string, at place, out any) error {
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &node); err != nil {
 		return err
+	}
+	if at == placeMapping || at == placeCondition || at == placeBound {
+		spec.ScalarTexts(&node)
 	}
 	spec.PlainDays(&node)
 	return node.Decode(out)
@@ -747,6 +750,10 @@ const (
 	placeDataSet             // a dataset: a name or an inline definition
 	placeConstants           // constants of a DataSet: data
 	placePeriod              // period or periods of a DataSet: only what the grammar of a period takes
+	placeMapping             // mapping of a DataSet: columns and settings, no request value
+	placeWhere               // where, negate or count of a mapping: below it are conditions, itself it takes no request value
+	placeCondition           // a value of the data in a where or a negate: any text, and more values at once as a list
+	placeBound               // from or to there: any text, but one value only
 	placeDataSource          // a DataSource: a name or an inline definition
 	placeName                // opens or names something
 	placeAuthor              // takes no request value, the author's value stays
@@ -902,9 +909,27 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeConstants)
 		case "period", "periods":
 			return in(placePeriod)
+		case "where":
+			return in(placeWhere)
+		case "mapping":
+			return in(placeMapping)
 		default:
 			return in(placeName)
 		}
+	case placeMapping:
+		switch key {
+		case "where", "negate", "count":
+			return in(placeWhere)
+		default:
+			return p
+		}
+	case placeWhere:
+		return in(placeCondition)
+	case placeCondition:
+		if key == "from" || key == "to" {
+			return in(placeBound)
+		}
+		return p
 	case placeDataSource:
 		if key != "query" {
 			return in(placeName)
@@ -1025,6 +1050,7 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 				if at.at == placeDataSet {
 					f.checkPeriod(key, out[filledKey], below)
 					f.checkDerive(key, out[filledKey], below)
+					f.checkMapping(key, out[filledKey], below)
 				}
 				if entries, ok := out[filledKey].(flowEntries); ok { // an alias of an entry
 					out[filledKey] = nil
@@ -1046,6 +1072,12 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 			if entries, ok := filled.(flowEntries); ok {
 				out = append(out, entries...)
 				continue
+			}
+			if chosen, ok := filled.([]any); ok && at.at == placeCondition {
+				if _, isText := child.(string); isText { // the chosen values of a parameter
+					out = append(out, chosen...)
+					continue
+				}
 			}
 			out = append(out, filled)
 		}
@@ -1102,6 +1134,22 @@ func (f *filler) checkDerive(key string, filled any, path string) {
 			used = f.usedAt(path)
 		}
 		f.refuse(used...)
+	}
+}
+
+// checkMapping refuses the request values in the filled where or mapping of a
+// DataSet with a fault, such as an empty side of a range.
+func (f *filler) checkMapping(key string, filled any, path string) {
+	if key != "where" && key != "mapping" || len(f.usedAt(path)) == 0 || f.values.Lists != nil {
+		return
+	}
+	fields, _ := filled.(map[string]any)
+	_, faults := spec.ParseMapping(map[string]any{}, fields)
+	if key == "mapping" {
+		_, faults = spec.ParseMapping(fields, nil)
+	}
+	for _, fault := range faults {
+		f.refuse(f.usedAt(strings.TrimSuffix(path, key) + fault.Path)...)
 	}
 }
 
@@ -1203,6 +1251,19 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 		return v
 	}
+	if at == placeCondition && markerPattern.FindString(text) == text {
+		var v resolvedValue
+		replaceReferences(text, func(ref reference, _ string) string { v = resolve(ref); return "" })
+		if v.List != nil { // one of the chosen values
+			f.used = append(f.used, sent...)
+			values := make([]any, len(v.List))
+			for i, chosen := range v.List {
+				values[i] = chosen
+			}
+			return values
+		}
+		sent = nil
+	}
 	template := text
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
@@ -1227,6 +1288,8 @@ func (f *filler) scalar(s string, at place, path string) any {
 
 	isList := slices.ContainsFunc(sent, func(u usedValue) bool { return f.values.Sent[u.name].List != nil })
 	switch {
+	case len(sent) > 0 && (at == placeCondition || at == placeBound): // a value of the data, whatever YAML would read in it
+		return text
 	case isString:
 		return text
 	case isFlow && text == "":
@@ -1248,12 +1311,12 @@ func (f *filler) scalar(s string, at place, path string) any {
 		return value
 	case isFlow:
 		var entries []any
-		if decodeScalars("["+text+"]", &entries) == nil {
+		if decodeScalars("["+text+"]", at, &entries) == nil {
 			return flowEntries(entries)
 		}
 	default:
 		var value any
-		if decodeScalars(text, &value) == nil {
+		if decodeScalars(text, at, &value) == nil {
 			return value
 		}
 	}
@@ -1301,7 +1364,7 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 		v := resolve(ref)
 		switch {
 		case !v.sent:
-		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text):
+		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text), at == placeMapping, at == placeWhere:
 			refused = append(refused, ref.name)
 			return ""
 		case isJSON:
@@ -1343,6 +1406,8 @@ func takesText(at place, text string) bool {
 	case placeComponent, placeSmallMultiple, placePanels:
 		return settingPattern.MatchString(text)
 	case placePeriod: // see checkPeriod
+		return true
+	case placeCondition, placeBound: // the compiler quotes it
 		return true
 	default:
 		return namePattern.MatchString(text)

@@ -567,3 +567,128 @@ func TestRequestTemplates_Derive(t *testing.T) {
 		}
 	}
 }
+
+// A request value in the where or the negate of a DataSet is a value of the data.
+// It stays one text, whatever is in it, and no other part of a mapping takes one.
+func TestRequestTemplates_FillMapping(t *testing.T) {
+	const named = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: {name: rows}\nspec:\n  source: s\n  "
+	const inline = "apiVersion: bino.bi/v1alpha1\nkind: LayoutPage\nmetadata: {name: p}\nspec:\n  children:\n    - kind: Table\n      spec:\n        dataset:\n          source: s\n          "
+	attacks := []string{"x", "", "null", "0400", "true", "[a]", "{not: a}", `a' OR '1'='1`, `"; DROP TABLE s; --`, "a */ b /* c", "${X}", "2026-01-31"}
+	dataSet := func(t *testing.T, templates *RequestTemplates, values QueryValues) (map[string]any, error) {
+		t.Helper()
+		docs, err := templates.Fill(t.Context(), values, "", "")
+		if err != nil {
+			return nil, err
+		}
+		for _, doc := range docs {
+			if doc.Kind == "DataSet" {
+				return specOf(t, []Document{doc}), nil
+			}
+		}
+		t.Fatal("no DataSet")
+		return nil, nil
+	}
+	send := func(text string) QueryValues { return sentText("X", text) }
+	for _, head := range []string{named, inline} {
+		for form, want := range map[string]func(text string) any{
+			"${X:0400}":                    func(text string) any { return text },
+			`"${X:0400}"`:                  func(text string) any { return text },
+			"[a, ${X:0400}]":               func(text string) any { return []any{"a", text} },
+			"{not: ${X:0400}}":             func(text string) any { return map[string]any{"not": text} },
+			"{not: [\"${X:0400}\", b]}":    func(text string) any { return map[string]any{"not": []any{text, "b"}} },
+			"{from: ${X:0400}}":            func(text string) any { return map[string]any{"from": text} },
+			"{from: 1, to: \"${X:0400}\"}": func(text string) any { return map[string]any{"from": "1", "to": text} },
+		} {
+			for place, entry := range map[string]string{
+				"where":    "mapping: {ac1: U}\n  where: {K: %s}\n",
+				"slot":     "mapping: {ac1: {column: U, where: {K: %s}}}\n",
+				"negation": "mapping: {ac1: {column: U, negate: {K: %s}}}\n",
+			} {
+				if head == inline {
+					entry = strings.Replace(entry, "\n  where", "\n          where", 1)
+				}
+				templates := newTestTemplates(t, head+strings.Replace(entry, "%s", form, 1), "X")
+				condition := func(spec map[string]any) any {
+					mapping, _ := spec["mapping"].(map[string]any)
+					slot, _ := mapping["ac1"].(map[string]any)
+					where := map[string]any{"where": spec["where"], "slot": slot["where"], "negation": slot["negate"]}[place]
+					return where.(map[string]any)["K"]
+				}
+				for _, text := range append(attacks, "") {
+					spec, err := dataSet(t, templates, send(text))
+					if text == "" && (strings.Contains(form, "from") || strings.Contains(form, "to:")) {
+						assertRefused(t, err, "X")
+						continue
+					}
+					if err != nil {
+						t.Errorf("%s %s: %q: %v", place, form, text, err)
+					} else if got := condition(spec); !reflect.DeepEqual(got, want(text)) {
+						t.Errorf("%s %s: %q gives %v, want %v", place, form, text, got, want(text))
+					}
+				}
+				spec, err := dataSet(t, templates, QueryValues{})
+				if err != nil {
+					t.Errorf("%s %s: default: %v", place, form, err)
+				} else if got := condition(spec); !reflect.DeepEqual(got, want("0400")) {
+					t.Errorf("%s %s: default gives %v, want %v", place, form, got, want("0400"))
+				}
+			}
+		}
+
+		// More chosen values are one of a list. A range takes one value.
+		chosen := QueryValues{Sent: map[string]QueryValue{"X": ListValue([]string{"a, b", "c'"}, false)}}
+		for form, want := range map[string]any{
+			"${X}":                  []any{"a, b", "c'"},
+			`"${X}"`:                []any{"a, b", "c'"},
+			"[z, ${X:1}]":           []any{"z", "a, b", "c'"},
+			"{not: ${X:1}}":         map[string]any{"not": []any{"a, b", "c'"}},
+			"{not: [${X:1}, null]}": map[string]any{"not": []any{"a, b", "c'", nil}},
+			"${X:1}-1":              nil,
+			"{from: ${X:1}}":        nil,
+			"{to: ${X:1}}":          nil,
+		} {
+			spec, err := dataSet(t, newTestTemplates(t, head+"mapping: {ac1: {column: U, where: {K: "+form+"}}}\n", "X"), chosen)
+			if want == nil {
+				assertRefused(t, err, "X")
+				continue
+			}
+			if err != nil {
+				t.Errorf("list in %s: %v", form, err)
+				continue
+			}
+			got := spec["mapping"].(map[string]any)["ac1"].(map[string]any)["where"].(map[string]any)["K"]
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("list in %s gives %v, want %v", form, got, want)
+			}
+		}
+
+		// The author's value stays in all other fields, also when the parameter has
+		// a closed list of values.
+		for _, entry := range []string{
+			"mapping: {ac1: \"${X:U}\"}",
+			"mapping: {ac1: {column: \"${X:U}\"}}",
+			"mapping: {\"${X:ac1}\": U}",
+			"mapping: {ac1: {column: U, where: {\"${X:K}\": a}}}",
+			"mapping: {ac1: {column: U, negate: {\"${X:K}\": a}}}",
+			"mapping: {ac1: {column: U, negate: ${X:true}}}",
+			"mapping: {ac1: {count: ${X:true}}}",
+			"mapping: {category: {column: K, order: [a, \"${X:b}\"]}}",
+			"mapping: {category: {value: \"${X:b}\"}}",
+			"mapping: {date: {column: K, format: \"${X:%d}\"}}",
+			"mapping: {date: {column: K, year: ${X:2026}}}",
+			"mapping: {date: {column: K, grain: \"${X:month}\"}}",
+		} {
+			templates := newTestTemplates(t, head+entry+"\n", "X")
+			if _, err := dataSet(t, templates, QueryValues{}); err != nil {
+				t.Errorf("%s: default: %v", entry, err)
+			}
+			for _, text := range []string{"ac2", "true", "month"} {
+				_, err := dataSet(t, templates, QueryValues{Sent: map[string]QueryValue{"X": {Text: text, Limited: true}}})
+				assertRefused(t, err, "X")
+			}
+		}
+	}
+	if ValidRequestText("a\x00b") {
+		t.Error("a request value must not have a NUL character")
+	}
+}

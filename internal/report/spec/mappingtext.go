@@ -27,6 +27,11 @@ func MappingTexts(root *yaml.Node) {
 	}
 }
 
+// ScalarTexts makes a text of each scalar in node, as MappingTexts does.
+func ScalarTexts(node *yaml.Node) {
+	textWalk{copies: map[*yaml.Node]*yaml.Node{}, done: map[textStep]bool{}}.texts(node)
+}
+
 // textLevel is a level of a DataSet, from the document to a value below it.
 type textLevel int
 

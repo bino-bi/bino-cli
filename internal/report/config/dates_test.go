@@ -187,7 +187,7 @@ metadata:
   name: rows
 spec:
   source: sales
-  where: {Konto: 0400, Version: [1.10, null], Tag: {from: 2026-01-05}}
+  where: {Konto: 0400, Version: [1.10, null], Tag: {from: 2026-01-05}, X: ${X:0x10}}
   mapping:
     category: {column: 2024, order: [01, 02]}
     ac1: {column: Umsatz, where: {Konto: 1e3}, negate: true}
@@ -196,7 +196,7 @@ spec:
 	want := map[string]any{
 		"source": "sales",
 		"where": map[string]any{
-			"Konto": "0400", "Version": []any{"1.10", nil}, "Tag": map[string]any{"from": "2026-01-05"},
+			"Konto": "0400", "Version": []any{"1.10", nil}, "Tag": map[string]any{"from": "2026-01-05"}, "X": "0x10",
 		},
 		"mapping": map[string]any{
 			"category": map[string]any{"column": "2024", "order": []any{"01", "02"}},
