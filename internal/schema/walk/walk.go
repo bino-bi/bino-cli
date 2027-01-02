@@ -437,6 +437,16 @@ func (n Node) EnumValues() []string {
 	return out
 }
 
+// Examples returns the texts in the examples of the variants.
+func (n Node) Examples() []string {
+	var out []string
+	for _, v := range n.variants {
+		examples, _ := v["examples"].([]any)
+		out = appendUniqueStrings(out, toStrings(examples))
+	}
+	return out
+}
+
 // Pattern returns the first string pattern across the variants, or "".
 func (n Node) Pattern() string {
 	for _, v := range n.variants {

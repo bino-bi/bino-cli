@@ -1251,11 +1251,14 @@
           "$ref": "#/$defs/shiftDeclarationMap",
           "description": "pp slots (pp1..pp4) the query supplies and the CLI checks against another slot shifted back in time, keyed by slot. A mismatch on any row with a prior period fails the build even under --data-validation warn. A slot cannot be in derive too. The caption follows the shift: a year shift keeps PY, any other unit is captioned PP."
         },
+        "period": { "$ref": "#/$defs/reportingPeriod" },
+        "periods": { "$ref": "#/$defs/reportingPeriodMap" },
         "constants": {
           "$ref": "#/$defs/constantsObject",
           "description": "Values that are the same on every row, added as `_`-prefixed columns after the query has run (works with query, prql and source alike). Every key becomes a column `_<key>`; nested keys join with `_` (spec.table.barColumns -> _spec_table_barColumns); a list of scalars becomes one comma-joined string; an object or a list of objects flattens by key and zero-based index (spec.table.thereof[0].rowGroup -> _spec_table_thereof_0_rowGroup). Keys are camelCase without underscores. A constant wins over a query column of the same name, with a dataset warning. Columns named _spec_<kind>_<field> and _spec_any_<field> are dataset defaults: they fill the spec fields a bound component left unset. Example: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }."
         }
       },
+      "dependentSchemas": { "period": { "properties": { "periods": false } } },
       "anyOf": [
         { "required": ["query"] },
         { "required": ["prql"] },
@@ -1314,6 +1317,37 @@
         "pp4": { "$ref": "#/$defs/shiftDeclaration", "description": "Slot pp4." }
       },
       "additionalProperties": false
+    },
+    "reportingPeriod": {
+      "description": "The reporting period: only its rows stay. Runs after derive; assert checks all rows. Forms: 2026, 2026-Q3, 2026-09, latest month, latest quarter, latest year, latest 3 months, ytd (January to the latest month), { ytd: 2026-09 }, { from: 2026-01, to: 2026-09 }, or a list like [2025, 2026-Q1]. latest and ytd count from the last row with an ac1 value, not from today. Calendar years only. A period without rows is an error. Set it whenever derive is set, unless a chart shows both periods.",
+      "type": ["string", "integer", "object", "array"],
+      "pattern": "^([1-9]\\d{3}(-[Qq][1-4]|-(0[1-9]|1[012]))?|latest (month|quarter|year)|latest [1-9]\\d{0,3} (month|quarter|year)s?|ytd( [1-9]\\d{3}-(0[1-9]|1[012]))?)$",
+      "minimum": 1000,
+      "maximum": 9999,
+      "minProperties": 1,
+      "properties": {
+        "ytd": { "type": "string", "pattern": "^([1-9]\\d{3}-(0[1-9]|1[012]))$", "description": "The last month, for example 2026-09." },
+        "from": { "allOf": [{ "$ref": "#/$defs/fixedPeriod" }], "description": "First year, quarter or month. Without it, from the first row." },
+        "to": { "allOf": [{ "$ref": "#/$defs/fixedPeriod" }], "description": "Last year, quarter or month. Without it, to the last row." }
+      },
+      "dependentSchemas": { "ytd": { "maxProperties": 1 } },
+      "additionalProperties": false,
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/reportingPeriod", "type": ["string", "integer", "object"] },
+      "examples": ["latest month", "latest 3 months", "latest quarter", "latest year", "ytd"]
+    },
+    "reportingPeriodMap": {
+      "description": "Periods with names, for example { Month: latest month, YTD: ytd }: one copy of the rows per name, with the name in the column setname, which the dataset must not have. A Table needs interval: setname, or it adds up the copies. Not together with period.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/reportingPeriod" }
+    },
+    "fixedPeriod": {
+      "type": ["string", "integer"],
+      "pattern": "^([1-9]\\d{3}(-[Qq][1-4]|-(0[1-9]|1[012]))?)$",
+      "minimum": 1000,
+      "maximum": 9999
     },
     "fileReference": {
       "type": "object",
@@ -1538,11 +1572,14 @@
           "$ref": "#/$defs/shiftDeclarationMap",
           "description": "pp slots (pp1..pp4) the query supplies and the CLI checks against another slot shifted back in time, keyed by slot. A mismatch on any row with a prior period fails the build even under --data-validation warn. A slot cannot be in derive too. The caption follows the shift: a year shift keeps PY, any other unit is captioned PP."
         },
+        "period": { "$ref": "#/$defs/reportingPeriod" },
+        "periods": { "$ref": "#/$defs/reportingPeriodMap" },
         "constants": {
           "$ref": "#/$defs/constantsObject",
           "description": "Values that are the same on every row, added as `_`-prefixed columns after the query has run. Nested keys join with `_`; keys are camelCase without underscores. See the DataSet spec for the flattening rules."
         }
       },
+      "dependentSchemas": { "period": { "properties": { "periods": false } } },
       "anyOf": [
         { "required": ["query"] },
         { "required": ["prql"] },

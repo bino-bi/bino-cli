@@ -46,6 +46,7 @@ func DefaultRules() []Rule {
 		inlineNamingConflict,
 		// Derived previous-period rules
 		datasetDeriveConflict,
+		datasetDeriveWithoutPeriod,
 		reservedNamePrefix,
 		// Dataset dependency rules
 		datasetDependencyUndeclared,

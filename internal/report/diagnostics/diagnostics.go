@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"bino.bi/bino/internal/engine"
@@ -36,6 +37,14 @@ type Diagnostic struct {
 	Code     string `json:"code,omitempty"`  // optional error code
 	Field    string `json:"field,omitempty"` // optional field path
 	Hint     string `json:"hint,omitempty"`  // actionable guidance (spec.Hint)
+}
+
+// Valid reports whether a project with these diagnostics is fine: it has none,
+// or only a hint (see lint.IsHint).
+func Valid(diags []Diagnostic) bool {
+	return !slices.ContainsFunc(diags, func(d Diagnostic) bool {
+		return !lint.IsHint(lint.Finding{RuleID: d.Code, Severity: d.Severity})
+	})
 }
 
 // Options configures Collect. The zero value runs the base pipeline: strict

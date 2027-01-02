@@ -102,6 +102,8 @@ func (s *Session) registerBuiltinUDFs(ctx context.Context) error {
 		{RollingMacroName, rollingMacroSQL(RollingMacroName)},
 		{NumMacroName, numMacroSQL()},
 		{MonthMacroName, monthMacroSQL()},
+		{PeriodMacroName, periodMacroSQL()},
+		{PeriodFieldMacroName, periodFieldMacroSQL()},
 	} {
 		if _, err := conn.ExecContext(ctx, m.sql); err != nil {
 			return fmt.Errorf("register macro %q: %w", m.name, err)

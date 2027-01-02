@@ -68,6 +68,13 @@ func IsDataRule(id string) bool {
 	return false
 }
 
+// IsHint reports whether f is a hint: a project that is fine can have it, so it
+// is an info and no warning, and a build does not show it. A severity that the
+// project sets in [lint] replaces the info.
+func IsHint(f Finding) bool {
+	return f.RuleID == RuleDeriveWithoutPeriod && f.Severity == "info"
+}
+
 // fixedSeverityIDs are known finding IDs whose weight is decided by the state
 // of the bundle, not by a severity: a manifest that will not load and an
 // incompatible engine pin are fatal because nothing downstream can run. A

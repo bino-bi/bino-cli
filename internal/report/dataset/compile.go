@@ -83,10 +83,12 @@ func init() {
 // PRQL is always materialized as a view in the prql extension's delimited form,
 // CREATE OR REPLACE VIEW ... AS (| <prql> |), because bare PRQL cannot be used
 // as a subquery. With derive/assert declared the author's query becomes a view
-// too, and the final query wraps it in one bino_shift call per derived slot.
+// too, and the final query wraps it in one bino_shift call per derived slot. A
+// period is the last layer, so derive and assert see every row.
 // Nothing the author typed is interpolated into generated text: slot names come
-// from a closed set, shift and grain are validated against fixed patterns, and
-// the view name is chosen here.
+// from a closed set, shift, grain and period are validated against fixed
+// patterns, the name of a period is a quoted text, and the view name is chosen
+// here.
 func Compile(doc config.Document) (Compiled, error) {
 	spec, err := parseDataSetSpec(doc.Raw)
 	if err != nil {
@@ -136,8 +138,13 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		return Compiled{}, err
 	}
 
+	copies, err := periodCopies(spec)
+	if err != nil {
+		return Compiled{}, err
+	}
+
 	c := Compiled{Query: query, Prql: prql, Derive: spec.Derive, Assert: spec.Assert, Constants: constants}
-	if !prql && !c.Declares() {
+	if !prql && !c.Declares() && len(copies) == 0 {
 		return c, nil
 	}
 
@@ -146,25 +153,35 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		body := strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE VIEW %q AS (| %s |)", c.View, body))
 	} else {
+		if body := strings.TrimSpace(query); strings.HasSuffix(body, ";") {
+			query = strings.TrimRight(body, "; \t\r\n")
+		}
+		if last := query[strings.LastIndex(query, "\n")+1:]; strings.Contains(last, "--") {
+			query += "\n" // a comment must not take the closing bracket
+		}
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE VIEW %q AS (%s)", c.View, query))
 	}
 	c.Query = fmt.Sprintf("SELECT * FROM %q", c.View)
 
 	// One bino_shift layer per derived slot, in slot order. Every layer but the
-	// last becomes a view (a macro argument must be a name); the last is the query.
+	// last becomes a view (a macro argument must be a name); the last is the query,
+	// unless a period reads it.
 	prev := c.View
 	slots := sortedSlots(c.Derive)
 	for i, slot := range slots {
 		d := c.Derive[slot]
 		layer := fmt.Sprintf("SELECT * EXCLUDE (shifted), shifted AS %s FROM %s('%s', '%s', '%s', '%s')",
 			slot, duckdb.SlotShiftMacro(slot), prev, d.From, d.Shift, d.Grain)
-		if i == len(slots)-1 {
+		if i == len(slots)-1 && len(copies) == 0 {
 			c.Query = layer
 			break
 		}
 		name := c.View + "__" + slot
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE VIEW %q AS (%s)", name, layer))
 		prev = name
+	}
+	if len(copies) > 0 {
+		c.Query = periodQuerySQL(prev, copies)
 	}
 	return c, nil
 }

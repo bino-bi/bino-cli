@@ -16,6 +16,7 @@ Get the current bino project validating cleanly. Context: **$ARGUMENTS**
    (`outline_kind`; `describe_kind` only if that is still ambiguous) when a field is in question;
    don't guess. `bino-concepts` explains what a reference or dependency diagnostic means.
 4. **Re-validate after each fix** and confirm the specific diagnostic is gone - don't assume. Repeat
-   until `validate_project()` is clean.
+   until `validate_project()` is clean. The hint `dataset-derive-without-period` can stay when a chart
+   shows both periods on purpose: the project is valid with it.
 5. If a diagnostic is an IBCS-semantic or ambiguous-direction judgment (which scenario, which sign is
    favorable), **ask the human** rather than guessing.

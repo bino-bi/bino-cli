@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	"bino.bi/bino/internal/report/graph"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -60,6 +62,72 @@ var datasetDeriveConflict = Rule{
 
 		return findings
 	},
+}
+
+// RuleDeriveWithoutPeriod is the ID of the hint for a derive without a period.
+const RuleDeriveWithoutPeriod = "dataset-derive-without-period"
+
+// dateFilterPattern finds the column date in the filter of a component.
+var dateFilterPattern = regexp.MustCompile(`(?i)\bdate\b`)
+
+// datasetDeriveWithoutPeriod hints that the components get the prior period too,
+// unless one of them has a filter on the date. Both periods can be wanted, in a
+// ChartTime say, so this is a hint (see IsHint).
+var datasetDeriveWithoutPeriod = Rule{
+	ID:          RuleDeriveWithoutPeriod,
+	Name:        "DataSet Derive Without Period",
+	Description: "'derive' reads the prior period from the data and leaves its rows in the result. 'period' takes them out.",
+	Check: func(_ context.Context, docs []Document) []Finding {
+		var findings []Finding
+		var bound, filtered map[string]bool
+		for _, doc := range docs {
+			if doc.Kind != "DataSet" {
+				continue
+			}
+			var payload struct {
+				Spec struct {
+					Derive  map[string]json.RawMessage `json:"derive"`
+					Period  json.RawMessage            `json:"period"`
+					Periods json.RawMessage            `json:"periods"`
+				} `json:"spec"`
+			}
+			if json.Unmarshal(doc.Raw, &payload) != nil || len(payload.Spec.Derive) == 0 || payload.Spec.Period != nil || payload.Spec.Periods != nil {
+				continue
+			}
+			if bound == nil {
+				bound, filtered = DatasetNames(docs, docs), datasetsFilteredByDate(docs)
+			}
+			if !bound[doc.Name] || filtered[doc.Name] {
+				continue
+			}
+			findings = append(findings, Finding{
+				RuleID:   RuleDeriveWithoutPeriod,
+				Message:  "the rows of the prior period stay in the result of 'derive', and a table adds them to those of the current one; take them out with 'period', for example 'period: latest month'",
+				File:     doc.File,
+				DocIdx:   doc.Position,
+				Path:     "spec.derive",
+				Severity: "info",
+			})
+		}
+		locate(findings)
+		return findings
+	},
+}
+
+// datasetsFilteredByDate returns the DataSets that a component with a filter on
+// the date reads.
+func datasetsFilteredByDate(docs []Document) map[string]bool {
+	names := map[string]bool{}
+	for _, kind := range []string{"Table", "ChartStructure", "ChartTime", "ChartScatter", "ChartBubble", "ChartBullet", "SmallMultiple"} {
+		for _, site := range kindSites(docs, kind, true) {
+			for _, f := range graph.Filters(kind, site.raw) {
+				if dateFilterPattern.MatchString(f.Text) {
+					names[f.Dataset] = true
+				}
+			}
+		}
+	}
+	return names
 }
 
 // reservedNamePrefix ensures DataSource and DataSet names stay clear of the

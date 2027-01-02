@@ -1456,6 +1456,7 @@ type buildAllResults struct {
 
 // buildAllArtefacts iterates over all selected artifact types and builds them.
 func buildAllArtefacts(ctx context.Context, out *Output, manifests *buildManifestData, cfg buildExecutionConfig) (*buildAllResults, error) {
+	ctx = dataset.WithPeriodLog(ctx)
 	spinnerCfg := SpinnerConfig{Stdout: cfg.Stdout, NoColor: cfg.NoColor}
 
 	// Build report artifacts

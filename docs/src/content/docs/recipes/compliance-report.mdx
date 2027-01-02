@@ -61,25 +61,25 @@ spec:
   inline:
     content:
       - {
-          period: "Q4-2024",
+          period: "2024-Q4",
           category: "Revenue",
           amount: 12500000,
           currency: "EUR",
         }
       - {
-          period: "Q4-2024",
+          period: "2024-Q4",
           category: "COGS",
           amount: 7800000,
           currency: "EUR",
         }
       - {
-          period: "Q4-2024",
+          period: "2024-Q4",
           category: "OpEx",
           amount: 2100000,
           currency: "EUR",
         }
       - {
-          period: "Q4-2024",
+          period: "2024-Q4",
           category: "EBIT",
           amount: 2600000,
           currency: "EUR",
@@ -284,10 +284,10 @@ spec:
 
 ```bash
 # Development - uses inline mock data
-REPORT_ENV=dev REPORT_PERIOD=Q4-2024 REPORT_DATE=2025-01-15 bino build
+REPORT_ENV=dev REPORT_PERIOD=2024-Q4 REPORT_DATE=2025-01-15 bino build
 
 # Production - uses real database
-REPORT_ENV=prod REPORT_PERIOD=Q4-2024 REPORT_DATE=2025-01-15 \
+REPORT_ENV=prod REPORT_PERIOD=2024-Q4 REPORT_DATE=2025-01-15 \
   DWH_HOST=dwh.internal DWH_PASSWORD=secret \
   bino build --out-dir dist/
 ```

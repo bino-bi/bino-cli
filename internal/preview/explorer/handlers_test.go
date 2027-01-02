@@ -430,6 +430,48 @@ func TestHandleMetadataAndQuery_DerivedDataset(t *testing.T) {
 	}
 }
 
+// The explorer queries the DataSet with its period.
+func TestHandleMetadataAndQuery_Period(t *testing.T) {
+	ctx := context.Background()
+	sess, err := NewSession(ctx, logx.Nop())
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	t.Cleanup(func() { sess.Close() })
+	docs := []config.Document{
+		{Kind: "DataSource", Name: "src", Raw: json.RawMessage(`{"apiVersion": "bino.bi/v1beta1", "kind": "DataSource", "metadata": {"name": "src"},
+			"spec": {"type": "inline", "content": [{"date": "2019-03-31", "ac1": 30}, {"date": "2020-03-31", "ac1": 130}]}}`)},
+		{Kind: "DataSet", Name: "sales", Raw: json.RawMessage(`{"apiVersion": "bino.bi/v1beta1", "kind": "DataSet", "metadata": {"name": "sales"},
+			"spec": {"source": "src", "period": "latest month"}}`)},
+	}
+	if err := sess.Refresh(ctx, docs); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	handler := Handler(sess)
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/__explorer/metadata", nil))
+	var meta metadataResponse
+	if err := json.NewDecoder(w.Body).Decode(&meta); err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if len(meta.Datasets) != 1 || meta.Datasets[0].SQLError != "" {
+		t.Fatalf("datasets = %+v", meta.Datasets)
+	}
+	body, _ := json.Marshal(map[string]any{"sql": meta.Datasets[0].SQL, "limit": 10})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/__explorer/query", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	var resp queryResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode query: %v", err)
+	}
+	if resp.Error != "" || len(resp.Rows) != 1 || len(resp.Columns) != 2 {
+		t.Errorf("rows = %v, columns = %v, error = %q, want the row of 2020-03", resp.Rows, resp.Columns, resp.Error)
+	}
+}
+
 // A PRQL dataset takes the same view path; bare PRQL cannot be wrapped in a
 // subquery, so the explorer must run the published SQL against the (| |) view.
 func TestHandleMetadataAndQuery_PrqlDerivedDataset(t *testing.T) {

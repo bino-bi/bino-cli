@@ -283,6 +283,22 @@ func TestOutlineKindSizeCeiling(t *testing.T) {
 	}
 }
 
+// An agent reads only the outline: what an open side of a period means, and that
+// a Table adds up the copies of periods.
+func TestOutlineKindPeriod(t *testing.T) {
+	var out outlineKindOutput
+	callToolJSON(t, newTestClient(t), "outline_kind", map[string]any{"kind": "DataSet"}, &out)
+	want := map[string]string{"period.from": "first row", "period.to": "last row", "periods": "interval: setname"}
+	for _, f := range out.Fields {
+		if text, ok := want[f.Path]; ok && strings.Contains(f.Description, text) {
+			delete(want, f.Path)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not in the outline: %v", want)
+	}
+}
+
 func TestOutlineKindUnknown(t *testing.T) {
 	cs := newTestClient(t)
 	var out outlineKindOutput

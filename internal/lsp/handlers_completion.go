@@ -201,14 +201,39 @@ func (s *Server) assembleCompletion(ctx context.Context, doc *Document, pc repor
 			// `- ` slot under `children:`, or the first key being typed under a
 			// still-empty `spec:` - offer the object's keys, plus child
 			// scaffolds when the slot is a layout child.
-			items := completeFields(node.Props(), nil)
-			items = append(items, childScaffolds(node, s.snippetSupport)...)
+			texts, text, key := node.Examples(), false, true
+			if len(texts) > 0 {
+				text, key = valueForms(doc, pc)
+			}
+			if text {
+				items = completeTexts(texts, doc, pc)
+			}
+			if key {
+				items = append(items, completeFields(node.Props(), nil)...)
+				items = append(items, childScaffolds(node, s.snippetSupport)...)
+			}
 			return items, schema.Empty()
 		}
 		return nil, schema.Empty()
 	default:
 		return nil, false
 	}
+}
+
+// valueForms reports whether a text and whether a key can start at the value
+// being typed, where the schema takes both, as in the period of a DataSet. A key
+// right after "period: " or "[" is no valid YAML.
+func valueForms(doc *Document, pc reportspec.PositionContext) (text, key bool) {
+	line, _ := doc.lineText(pc.ReplaceRange.StartLine)
+	before := []rune(line)
+	before = before[:min(max(pc.ReplaceRange.StartCol-1, 0), len(before))]
+	switch last := strings.TrimRight(string(before), " \t\"'"); {
+	case strings.HasSuffix(last, ":"), strings.HasSuffix(last, "["):
+		return true, false
+	case strings.HasSuffix(last, "-"), strings.HasSuffix(last, ","):
+		return true, true
+	}
+	return false, true
 }
 
 // pathSegments converts a resolver dotted path to schema-walk segments; the

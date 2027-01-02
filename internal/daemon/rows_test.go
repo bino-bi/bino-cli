@@ -191,3 +191,37 @@ spec:
 		}
 	}
 }
+
+// The editor sees the rows of the period, not all rows of the query.
+func TestRowsAndColumns_Period(t *testing.T) {
+	root := writeDerivedProject(t)
+	if err := os.WriteFile(filepath.Join(root, "period.yaml"), []byte(`
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: latest
+spec:
+  source: sales_csv
+  derive:
+    pp2: { from: ac1, shift: 1 year, grain: month }
+  period: latest month
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := newWizardTestServer(t, root)
+	if err := srv.state.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+
+	if names := columnNames(t, getJSON(t, srv.handleColumns, "/columns?name=latest")); len(names) != 4 || names[3] != "pp2" {
+		t.Errorf("columns = %v, want [category date ac1 pp2]", names)
+	}
+	rows := getJSON(t, srv.handleRows, "/rows?name=latest&limit=10")
+	data, _ := rows["rows"].([]any)
+	if len(data) != 1 {
+		t.Fatalf("rows = %v, want the one of 2020-02", rows)
+	}
+	if row := data[0].(map[string]any); row["date"] != "2020-02-29" || row["ac1"] != 120.0 || row["pp2"] != 20.0 {
+		t.Errorf("row = %v", row)
+	}
+}

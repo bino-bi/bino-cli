@@ -387,6 +387,26 @@ A DataSet with [`derive` or `assert`](/reference/dataset/#deriving-previous-peri
 
 A derived slot that is `NULL` on every row is a normal warning. `--warn-on-query-errors` downgrades the four errors like any other query failure.
 
+A DataSet with a [`period` or `periods`](/reference/dataset/#reporting-period) also fails the build in every mode when a period has no rows. The message names the first and the last date of the data:
+
+```
+dataset sales: query: Invalid Input Error: period 2031 has no rows, the dates of the data go from 2025-01-31 to 2026-12-31
+```
+
+The same happens when `latest` or `ytd` finds no row with a value in `ac1`. `--warn-on-query-errors` downgrades these errors too.
+
+The build prints what `latest` and `ytd` are for the data, once for each DataSet, also when the rows come from the cache:
+
+```
+DataSet sales: period latest month is 2026-11
+```
+
+When the `latest quarter` has actuals for only one or two months, the build prints a message and goes on. The line has the level `ERR`, like every dataset warning:
+
+```
+✗ ERR build/report/datasource: sales (dataset): period latest quarter is 2026-Q4, which has actuals for 2 of its 3 months
+```
+
 For efficiency, only the first rows are validated (default: 10). Configure via `BNR_DATA_VALIDATION_SAMPLE_SIZE`:
 
 ```bash

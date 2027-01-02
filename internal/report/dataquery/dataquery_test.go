@@ -112,6 +112,25 @@ func TestQueryDataSetAndInlineByName(t *testing.T) {
 	}
 }
 
+func TestQueryDataSetWithPeriod(t *testing.T) {
+	root, _, _ := writeProject(t)
+	if err := os.WriteFile(filepath.Join(root, "period.yaml"), []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: last }\nspec: { source: sales_csv, period: latest month }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	res, err := Query(context.Background(), docs, amb, `SELECT region, ac1 FROM last`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 1 || res.Rows[0][0] != "South" || res.Rows[0][1] != 50.5 {
+		t.Fatalf("rows = %v", res.Rows)
+	}
+}
+
 func TestQueryTruncates(t *testing.T) {
 	_, docs, amb := writeProject(t)
 	res, err := Query(context.Background(), docs, amb, "SELECT * FROM sales_csv ORDER BY ac1;", 2)

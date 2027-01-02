@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"bino.bi/bino/internal/report/period"
 	"bino.bi/bino/internal/schema"
 )
 
@@ -98,10 +99,31 @@ func formatSchemaError(err SchemaError) string {
 // path (daemon → LSP/MCP) can carry it as a field.
 func Hint(err SchemaError) string { return getSuggestion(err) }
 
+// periodField matches the path of the period or the periods of a DataSet, and of
+// a value inside.
+var periodField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.period(s?)(\..+)?$`)
+
+// inlineFieldRE matches the lower case path of a field that takes a name or an
+// inline definition.
+var inlineFieldRE = regexp.MustCompile(`(?:^|\.)(?:dataset|sumdataset|source|query|prql|dependencies)(?:\.\d+)?$`)
+
 // getSuggestion returns a helpful hint for common schema errors.
 func getSuggestion(err SchemaError) string {
 	desc := strings.ToLower(err.Description)
 	field := strings.ToLower(err.Field)
+
+	// Before the hints for a type: "2026-Q3 in quotes" does not help with a day.
+	if m := periodField.FindStringSubmatch(err.Field); m != nil {
+		switch {
+		case strings.Contains(desc, " is after to "): // see checkPeriods
+			return ""
+		case m[1] == "s" && strings.Contains(desc, "false schema"):
+			return "Use 'period' or 'periods', not both"
+		case m[1] == "s" && m[2] == "":
+			return "Write a name and a period per line, for example 'Month: latest month'"
+		}
+		return "A period is a year, a quarter or a month, not a day. Write " + period.Forms
+	}
 
 	// A key typed with no value yet ("kind: " → null; see friendlyDescription).
 	if strings.Contains(desc, "no value provided") {
@@ -135,6 +157,11 @@ func getSuggestion(err SchemaError) string {
 	// Invalid enum value
 	if strings.Contains(desc, "must be one of") {
 		return "Check the allowed values in the schema documentation"
+	}
+
+	// An inline definition with a mistake inside, which has an error of its own.
+	if inlineFieldRE.MatchString(field) && (strings.HasPrefix(desc, "got object") || strings.HasPrefix(desc, "got array")) {
+		return ""
 	}
 
 	// Type mismatch
@@ -190,15 +217,22 @@ func friendlyDescription(msg string) string {
 }
 
 // ValidateDocument verifies that the provided JSON manifest matches the report
-// bundle schema. Delegates to schema.ValidateJSON for actual validation.
+// bundle schema. Delegates to schema.ValidateJSON for actual validation, and
+// looks at the ranges of the periods after it.
 func ValidateDocument(doc []byte) error {
-	return toSchemaValidationError(schema.ValidateJSON(doc))
+	if err := schema.ValidateJSON(doc); err != nil {
+		return toSchemaValidationError(err)
+	}
+	return checkPeriods(doc)
 }
 
 // ValidateDocumentWith is ValidateDocument against a compiled schema, e.g. one
 // that includes plugin kinds.
 func ValidateDocumentWith(v *schema.Validator, doc []byte) error {
-	return toSchemaValidationError(v.ValidateJSON(doc))
+	if err := v.ValidateJSON(doc); err != nil {
+		return toSchemaValidationError(err)
+	}
+	return checkPeriods(doc)
 }
 
 func toSchemaValidationError(err error) error {

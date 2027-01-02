@@ -2,8 +2,8 @@
 name: bino-data-modeling
 description:
   Map raw source columns onto IBCS scenario slots (ac/pp/fc/pl), derive variances (d_/dr_),
-  choose the grain, and write disciplined typed DataSet SQL for a bino report, also year to date and
-  rolling sums. Use when the bino-data
+  choose the grain and the reporting period, and write disciplined typed DataSet SQL for a bino report,
+  also year to date and rolling sums. Use when the bino-data
   autopilot phase models a source into datasets, or when co-authoring a DataSet. Owns the honest
   "the data can't satisfy this" - populate unmet[] rather than fabricate a column.
 ---
@@ -43,7 +43,7 @@ From the brief's `scenario_setup`, decide which raw column carries each scenario
 - A realized/actuals column → `ac1` (a second, _distinct_ actuals measure → `ac2`, …; the numbered
   slots are different scenarios of the same type - IBCS WG1 "more scenarios per type").
 - A prior-period / last-year column → `pp1` (alias `py`). No such column, but the source has rows
-  for the prior period at the grain → declare `derive:` on the DataSet instead (see below).
+  for the prior period at the grain → declare `derive:` and `period:` on the DataSet instead (see below).
 - A budget / target / plan column → `pl1` (alias `bu`).
 - A forecast column → `fc1`.
 
@@ -100,6 +100,7 @@ spec:
   derive:
     pp1: { from: ac1, shift: 1 month, grain: month }
     pp2: { from: ac1, shift: 1 year, grain: month }
+  period: latest month # next to derive
 ```
 
 bino matches rows of the same identity (every column except `date` and the scenario slots) one shift
@@ -114,10 +115,39 @@ them from a stable attribute, never as a per-period rank. An identity that exist
 period is kept: `derive` adds its row with an empty actual and the slot filled, so the drop stays
 visible.
 
-Filter the years in the component, not in the DataSet: the rows of the first year stay in the DataSet,
-because the second year needs them. Give every Table and chart on it a
-`filter: "date >= '2024-01-01'"`. Without it a Table adds the actuals of both years and compares them
-with one prior year.
+## Reporting period - `period`, not a WHERE
+
+From Bino v0.142.0 on, `period` on the DataSet keeps only the rows of the reporting period. It runs after
+`derive`, so the prior period is still there for the comparison.
+
+- **Set `period` whenever the DataSet has `derive`.** Without it, the rows of the prior period stay in the
+  result, and a Table adds both years. `bino lint` and `validate_project` give the hint
+  `dataset-derive-without-period`.
+- **Leave `period` out only for a chart that shows both periods on purpose**, such as a ChartTime over two
+  years. The hint stays then, and that is fine: the project is valid with it. Give a Table for the same
+  numbers its own DataSet with a `period`.
+- **Do not write a `WHERE` on the date in the query for it**, and no date `filter` on the components. The
+  `WHERE` takes away the rows that `derive` needs, and the `pp` slot is then empty. A query that reads one
+  month and has no `date` in its result can keep its `WHERE`.
+- Forms: `2026`, `2026-Q3`, `2026-09`, `latest month`, `latest quarter`, `latest year`, `latest 3 months`,
+  `ytd`, `{ ytd: 2026-09 }`, `{ from: 2026-01, to: 2026-09 }` or a list like `[2025, 2026-Q1]`. A day is
+  refused.
+- "This year against last year" is `period: ytd`: both years then have the same months. `latest year` also has
+  the months after the last actual when the data has a plan for them, and the total compares 9 months with 12.
+- `latest` and `ytd` count from the last row with a value in `ac1`, never from today. Without an `ac1`
+  value, use a fixed period.
+- `period: ytd` keeps one row per month, and a Table adds them to one total: for that you need no
+  `bino_cum`. When `bino_cum` made the values, use `latest month`, otherwise the total counts months twice.
+- One DataSet has one period: a Table of the month and a ChartTime of the year need two DataSets. For the
+  month next to the year to date in one Table, use `periods: { Month: latest month, YTD: ytd }` and
+  `interval: setname` on the Table. `periods` fills the column `setname`, so the query must not return it.
+- For a report that runs on a schedule, write `period: ${REPORT_PERIOD:latest month}`.
+- A period without rows fails the build, and the message names the first and last date of the data.
+- In a query, `bino_period(src, period)` gives the rows of one period, with the period as a text like
+  `'ytd 2026-09'`. Use it only when a later step of the same query needs them.
+
+When `outline_kind` shows no `period` on the DataSet, the Bino is older and refuses the key. Then give
+every Table and chart a `filter: "date >= '2024-01-01'"` instead.
 
 ## SQL functions for year to date, rolling sums and German texts
 
@@ -134,8 +164,8 @@ months. The numbers are then wrong without a message. Bino has SQL functions for
   `bino_num` does not change a number: a CSV column with only `1.200` and `1.150` is already 1.2 and 1.15
   without `locale: de` or `columns: { amount: VARCHAR }`.
 
-`bino_cum` and `bino_rolling` work only in the query of a DataSet. `query_data` refuses them, so write the
-DataSet and read it with `get_rows`. Do not go back to a window function.
+`bino_cum`, `bino_rolling` and `bino_period` work only in the query of a DataSet. `query_data` refuses
+them, so write the DataSet and read it with `get_rows`. Do not go back to a window function.
 
 `src` is the name of a DataSource or of a CTE, in quotes. Bring the CTE to one row per identity and period
 first, with the column `date` and a scenario slot:
@@ -154,7 +184,7 @@ FROM bino_cum('monthly', 'ac1', 'year', 'month')
 - A region without a row in a month gets one, when any other row of `src` has that month. So filter to one
   region after the function and not in the CTE. Do not fill a missing month with 0.
 - For the same value one year earlier add `derive: { pp1: { from: ac1, shift: 1 year, grain: month } }`.
-- Never add up a year-to-date or rolling value over months: filter a Table to one month, and use
+- Never add up a year-to-date or rolling value over months: set `period: latest month` for a Table, and use
   `dateInterval: month` in a ChartTime.
 
 Examples for these and for own order, pivots, closing balances, currency rates, ratios, shares and a

@@ -28,6 +28,9 @@ type Document struct {
 	source  string           // Text of File as the loader read it, shared by its documents.
 	request *documentRequest // Set on a document that takes params and was filled for a request.
 	varies  bool             // See VariesByRequest.
+	// periodValues are the request values in a DataSet when one of them is in its
+	// period, else none.
+	periodValues []string
 }
 
 // Given is what a layoutPages entry, a query parameter of the route or a ref

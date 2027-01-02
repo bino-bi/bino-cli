@@ -13,6 +13,7 @@ var (
 	docYAMLFence   = regexp.MustCompile("(?s)```yaml\n(.*?)```")
 	docDataSetKind = regexp.MustCompile(`(?m)^kind: DataSet$`)
 	docName        = regexp.MustCompile(`(?m)^  name: (\S+)`)
+	docVariable    = regexp.MustCompile(`\$\{\w+:([^}]*)\}`)
 )
 
 // TestValidate_LiveReportArtefactDocDataSets is a regression gate: no other CI
@@ -35,7 +36,8 @@ func TestValidate_LiveReportArtefactDocDataSets(t *testing.T) {
 				name = m[1]
 			}
 			t.Run(name, func(t *testing.T) {
-				if err := Validate([]byte(doc)); err != nil {
+				// A project is validated after the variables are expanded.
+				if err := Validate([]byte(docVariable.ReplaceAllString(doc, "$1"))); err != nil {
 					t.Errorf("DataSet %s in %s:\n%v", name, liveReportArtefactDoc, err)
 				}
 			})

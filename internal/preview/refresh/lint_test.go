@@ -129,6 +129,36 @@ func TestLogLintFindings(t *testing.T) {
 	}
 }
 
+// A hint is logged as an info, unless the project sets a severity.
+func TestLogFindings_Hint(t *testing.T) {
+	docs := []lint.Document{
+		{Kind: "DataSet", Name: "sales", Position: 1, File: "/p/sales.yaml", Raw: []byte(`{"spec": {"derive": {"pp1": {"from": "ac1"}}}}`)},
+		{Kind: "Table", Name: "t", Position: 1, File: "/p/t.yaml", Raw: []byte(`{"kind": "Table", "spec": {"dataset": "sales"}}`)},
+	}
+	for toml, want := range map[string][2]int{
+		"": {1, 0},
+		"\n[lint.severity]\ndataset-derive-without-period = \"warning\"\n": {0, 1},
+	} {
+		dir := lintFixtureProject(t, "report-id = \"t\"\n"+toml)
+		logger := &captureLogger{}
+		logLintFindings(context.Background(), logger, dir, docs, nil)
+		var infos, warns int
+		for _, line := range logger.infos {
+			if strings.Contains(line, "dataset-derive-without-period") {
+				infos++
+			}
+		}
+		for _, line := range logger.warns {
+			if strings.Contains(line, "dataset-derive-without-period") {
+				warns++
+			}
+		}
+		if got := [2]int{infos, warns}; got != want {
+			t.Errorf("toml %q: infos, warnings = %v, want %v", toml, got, want)
+		}
+	}
+}
+
 // Without --lint the preview still says which dataset name nothing defines. It
 // says it again only after the finding was gone or is a new one.
 func TestRun_UndefinedDatasetWithoutLint(t *testing.T) {

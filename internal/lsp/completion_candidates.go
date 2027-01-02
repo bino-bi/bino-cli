@@ -8,6 +8,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/schema/walk"
 )
 
@@ -166,6 +167,20 @@ func completeEnum(vals []string) []protocol.CompletionItem {
 			Label: v,
 			Kind:  protocol.CompletionItemKindEnumMember,
 		})
+	}
+	return items
+}
+
+// completeTexts offers the example texts of a value. A text can have several
+// words, so it replaces the whole one that is typed and not its last word.
+func completeTexts(texts []string, doc *Document, pc reportspec.PositionContext) []protocol.CompletionItem {
+	items := make([]protocol.CompletionItem, 0, len(texts))
+	for _, text := range texts {
+		item := protocol.CompletionItem{Label: text, Kind: protocol.CompletionItemKindValue}
+		if pc.Prefix != "" {
+			item.TextEdit = &protocol.TextEdit{Range: doc.RangeToProtocol(pc.ReplaceRange), NewText: text}
+		}
+		items = append(items, item)
 	}
 	return items
 }

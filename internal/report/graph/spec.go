@@ -69,6 +69,14 @@ type dataSetSpec struct {
 	Prql         reportspec.QueryField `json:"prql"`
 	Source       string                `json:"source"`
 	Dependencies []string              `json:"dependencies"`
+
+	// The graph does not look into these. They count through the hash of the
+	// whole document.
+	Derive    json.RawMessage `json:"derive"`
+	Assert    json.RawMessage `json:"assert"`
+	Period    json.RawMessage `json:"period"`
+	Periods   json.RawMessage `json:"periods"`
+	Constants json.RawMessage `json:"constants"`
 }
 
 // layoutSpec represents the layout structure containing children.

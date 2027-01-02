@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -454,5 +455,63 @@ func TestLoadBuildManifests_LintCannotHideLoadFailure(t *testing.T) {
 	_, err := loadBuildManifests(context.Background(), out, logx.Nop(), dir, nil, nil, false, true, false, nil, nil)
 	if err == nil {
 		t.Fatal("expected loadBuildManifests to reject a schema-invalid bundle")
+	}
+}
+
+// TestLintCommand_HintIsNoWarning: a hint is shown by lint, never fails it, and
+// does not turn up in a build. A severity of the project counts as for any rule.
+func TestLintCommand_HintIsNoWarning(t *testing.T) {
+	const dataSet = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: sales }
+spec:
+  query: SELECT 1
+  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: { name: t }
+spec: { dataset: sales, scenarios: [ac1] }
+`
+	files := map[string]string{"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage, "sales.yaml": dataSet}
+	dir := writeLintProject(t, "report-id = \"t\"\n", files)
+	out, err := runLintCommand(t, dir, "--fail-on-warnings")
+	if err != nil || !strings.Contains(out, "Found 1 info lint finding(s):") || !strings.Contains(out, "[info] [dataset-derive-without-period] sales.yaml:6:11") {
+		t.Errorf("error %v, output:\n%s", err, out)
+	}
+	var build bytes.Buffer
+	_, err = loadBuildManifests(context.Background(), NewOutput(OutputConfig{Stdout: &build, Stderr: &build, NoColor: true}), logx.Nop(), dir, nil, nil, false, true, false, nil, nil)
+	if err != nil || strings.Contains(build.String(), "Lint warnings") {
+		t.Errorf("error %v, build output:\n%s", err, build.String())
+	}
+
+	dir = writeLintProject(t, "report-id = \"t\"\n\n[lint.severity]\ndataset-derive-without-period = \"warning\"\n", files)
+	if out, err := runLintCommand(t, dir, "--fail-on-warnings"); err == nil || !strings.Contains(out, "Found 1 lint warning(s):") {
+		t.Errorf("error %v, output:\n%s", err, out)
+	}
+}
+
+// The pattern of the schema does not tell how to write a period, so build and
+// lint show the hint too.
+func TestSchemaErrorHint(t *testing.T) {
+	for spec, want := range map[string]string{
+		"period: 2026-09-01":                 "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: last month":                 "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: 2026\n  periods: {A: 2026}": "Use 'period' or 'periods', not both",
+	} {
+		dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{
+			"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage,
+			"sales.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: sales }\nspec:\n  query: SELECT 1\n  " + spec + "\n",
+		})
+		if out, err := runLintCommand(t, dir); err == nil || !strings.Contains(out, "hint: ") || !strings.Contains(out, want) {
+			t.Errorf("lint, %s: error %v, output:\n%s", spec, err, out)
+		}
+		_, err := loadBuildManifests(context.Background(), NewOutput(OutputConfig{Stdout: io.Discard, Stderr: io.Discard, NoColor: true}), logx.Nop(), dir, nil, nil, false, true, false, nil, nil)
+		if text, _ := FormatError(context.Background(), err); !strings.Contains(text, "hint: ") || !strings.Contains(text, want) {
+			t.Errorf("build, %s:\n%s", spec, text)
+		}
+		if record := errorRecords(t, err)[0]; !strings.Contains(fmt.Sprint(record["hint"]), want) {
+			t.Errorf("JSON log, %s: %v", spec, record)
+		}
 	}
 }

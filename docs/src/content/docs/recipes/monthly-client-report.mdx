@@ -66,8 +66,9 @@ spec:
       feature,
       feature_sessions
     FROM v_client_monthly_usage
-    WHERE month = DATE_TRUNC('month', CURRENT_DATE - INTERVAL '1 month')
 ```
+
+The view has one row per client, month and feature. The query reads all months, and the DataSets below pick the one for the report.
 
 ## Datasets
 
@@ -82,14 +83,15 @@ spec:
   dependencies:
     - client_usage
   query: |
-    SELECT
-      active_users,
+    SELECT DISTINCT
+      month::DATE AS date,
+      active_users AS ac1,
       api_calls,
       storage_gb,
       ROUND(api_calls::DECIMAL / NULLIF(active_users, 0), 1) AS calls_per_user
     FROM client_usage
     WHERE client_id = '${CLIENT_ID}'
-    LIMIT 1
+  period: ${REPORT_PERIOD:latest month}
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
@@ -106,12 +108,11 @@ spec:
         user: reporting
         secret: analyticsDb
       query: |
-        SELECT month, active_users, api_calls
+        SELECT DISTINCT month, active_users
         FROM v_client_monthly_usage
         WHERE client_id = '${CLIENT_ID}'
-        ORDER BY month
   query: |
-    SELECT * FROM @inline(0)
+    SELECT month::DATE AS date, active_users AS ac1 FROM @inline(0)
 ---
 apiVersion: bino.bi/v1alpha1
 kind: DataSet
@@ -121,12 +122,17 @@ spec:
   dependencies:
     - client_usage
   query: |
-    SELECT feature, SUM(feature_sessions) AS sessions
+    SELECT
+      feature AS category,
+      dense_rank() OVER (ORDER BY feature) AS categoryIndex,
+      month::DATE AS date,
+      feature_sessions AS ac1
     FROM client_usage
     WHERE client_id = '${CLIENT_ID}'
-    GROUP BY feature
-    ORDER BY sessions DESC
+  period: ${REPORT_PERIOD:latest month}
 ```
+
+[`period`](/reference/dataset/#reporting-period) keeps the rows of one month. `REPORT_PERIOD` sets it, and without this variable, it is the last month in the data. `usage_trend` has no `period`, because the chart shows all months.
 
 ## Layout pages
 
@@ -157,7 +163,7 @@ spec:
       spec:
         dataset: client_kpis
         value: |
-          Active users: ${data.client_kpis[0].active_users}
+          Active users: ${data.client_kpis[0].ac1}
           API calls: ${data.client_kpis[0].api_calls}
           Storage: ${data.client_kpis[0].storage_gb} GB
     - kind: ChartTime
@@ -170,10 +176,14 @@ spec:
         dataset: feature_adoption
         chartTitle: "Feature adoption"
         level: category
+        order: ac1
+        orderDirection: desc
     - kind: Table
       spec:
         dataset: feature_adoption
         type: list
+        order: ac1
+        orderDirection: desc
 ```
 
 <img
@@ -206,7 +216,7 @@ spec:
   layoutPages:
     - cover
     - usage-dashboard
-  filename: "${CLIENT_ID}-usage-${REPORT_MONTH}.pdf"
+  filename: "${CLIENT_ID}-usage-${REPORT_PERIOD:latest}.pdf"
   title: "${CLIENT_NAME} - Monthly Usage Report"
   author: "Acme Analytics"
 ```
@@ -248,16 +258,20 @@ spec:
 Pass client details as environment variables:
 
 ```bash
-CLIENT_ID=acme CLIENT_NAME="Acme Corp" REPORT_MONTH=2024-11 bino build
+# The last month in the data
+CLIENT_ID=acme CLIENT_NAME="Acme Corp" bino build
+
+# One month
+CLIENT_ID=acme CLIENT_NAME="Acme Corp" REPORT_PERIOD=2024-11 bino build
 ```
 
-Or loop over all clients in a script:
+In a scheduled run, set the month. When the data of this month is not there yet, the build then fails and names the last date of the data, and no client gets the report of an older month. This script loops over all clients:
 
 ```bash
 #!/bin/bash
 for row in $(cat clients.csv | tail -n +2); do
   IFS=',' read -r id name <<< "$row"
-  CLIENT_ID="$id" CLIENT_NAME="$name" REPORT_MONTH="$(date -d '-1 month' +%Y-%m)" \
+  CLIENT_ID="$id" CLIENT_NAME="$name" REPORT_PERIOD="$(date -d '-1 month' +%Y-%m)" \
     bino build --out-dir "dist/$id/"
 done
 ```

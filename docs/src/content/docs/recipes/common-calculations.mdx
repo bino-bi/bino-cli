@@ -9,7 +9,7 @@ import { Aside } from "@astrojs/starlight/components";
 
 Most reports need one of these calculations. Each example is a complete DataSet with a few rows of data and its result, so you can copy it and put in your own columns. A `category` needs a `categoryIndex` for its order. The result tables leave it out, and [Your own order](#your-own-order) explains it.
 
-For a comparison with an earlier period, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills `pp1` to `pp4` with the value of the last month or the last year, see [Previous period from actuals](/recipes/previous-period-from-actuals/). It does not do the calculations on this page, but it can add the comparison to some of them:
+For a comparison with an earlier period, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills `pp1` to `pp4` with the value of the last month or the last year, see [Previous period from actuals](/recipes/previous-period-from-actuals/). [`period`](/reference/dataset/#reporting-period) then takes the rows of the earlier period out of the result. `derive` does not do the calculations on this page, but it can add the comparison to some of them:
 
 | Calculation                                             | In the query        | What `derive` adds without SQL     |
 | :------------------------------------------------------ | :------------------ | :--------------------------------- |
@@ -26,7 +26,9 @@ For a comparison with an earlier period, you need no SQL: [`derive`](/reference/
 
 ## Year to date
 
-`derive` has no running total. `bino_cum` in the query makes it, and `derive` then adds the year to date of last year as `pp1`.
+`derive` has no running total. `bino_cum` in the query makes it, and `derive` then adds the year to date of last year as `pp1`. `period` keeps the latest month.
+
+For one total from January to now, for example in a Table, you do not need `bino_cum`: [`period: ytd`](/reference/dataset/#reporting-period) on monthly rows is enough, because the Table adds them up. Use `bino_cum` when every month needs its own year to date, or when the rows must already have the total.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -66,28 +68,24 @@ spec:
     - sales
   derive:
     pp1: { from: ac1, shift: 1 year, grain: month }
+  period: latest month
 ```
 
 Result:
 
 | category | date         | ac1 | pp1 |
 | :------- | :----------- | --: | --: |
-| North    | `2025-01-31` | 100 |     |
-| North    | `2025-02-28` | 210 |     |
-| North    | `2026-01-31` | 120 | 100 |
 | North    | `2026-02-28` | 250 | 210 |
-| South    | `2025-01-31` |  50 |     |
-| South    | `2025-02-28` | 110 |     |
-| South    | `2026-01-31` |  30 |  50 |
 | South    | `2026-02-28` |  30 | 110 |
 
 South has no row for February 2026. `bino_cum` adds one, because its year to date is still 30. With `sum(...) OVER (... ORDER BY date)`, this row is missing, and the total of all regions is 30 too low.
 
 <Aside type="caution">
   A year-to-date value already has the months before it. Never add it up over
-  months. A Table adds all rows of a category, so give it one month, for example
-  `filter: "date = '2026-02-28'"`. In a ChartTime, use `dateInterval: month`, and
-  not `quarter` or `year`, which add up the months.
+  months. A Table adds all rows of a category, so it needs one month: `period:
+  latest month`, and not `period: ytd`, which keeps January too. For a ChartTime,
+  make a second DataSet with `period: latest year`, and use `dateInterval:
+  month`, not `quarter` or `year`, which add up the months.
 </Aside>
 
 `reset` is the third argument: `'quarter'` gives quarter to date, and `'none'` never starts again. Columns other than `date` and the scenario slots say which rows belong together, so select only the columns that you need. See [`bino_cum`](/reference/dataset/#bino_cumsrc-source-reset-grain---running-total).
@@ -150,7 +148,7 @@ Result:
 | Bikes    | `2025-12-31` | 780 |
 | Bikes    | `2026-01-31` | 785 |
 
-The first 11 months stay empty because there are no 12 months to add up. Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that counts 12 rows, and a product without a row in one month then gets 13 months. As with the year to date, do not add up these values over months.
+The first 11 months stay empty because there are no 12 months to add up. Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that counts 12 rows, and a product without a row in one month then gets 13 months. As with the year to date, do not add up these values over months: for a Table, add `period: latest month`.
 
 ## Your own order
 

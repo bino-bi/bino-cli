@@ -418,6 +418,42 @@ func TestCompletion_NestedChildKindEmpty(t *testing.T) {
 	}
 }
 
+// A period is a text or a map. After "period: " only a text is valid, and on a
+// line of its own only a key is offered. The text replaces all typed words.
+func TestCompletion_Period(t *testing.T) {
+	words, keys := "latest month,latest 3 months,latest quarter,latest year,ytd", "from,to,ytd"
+	for typed, want := range map[string]string{
+		"  period: |":                 words,
+		"  period:|":                  words,
+		"  period: latest m|":         words,
+		"  period: \"l|\"":            words,
+		"  period: [2025, |]":         words,
+		"  period:\n    - |":          words + "," + keys,
+		"  period: [2025, l|]":        words + "," + keys,
+		"  periods:\n    A: |":        words,
+		"  period:\n    |":            keys,
+		"  period: { f| }":            keys,
+		"  periods:\n    A:\n      |": keys,
+	} {
+		s := newRealSchemaServer(t)
+		before, after, _ := strings.Cut("kind: DataSet\nmetadata:\n  name: ds\nspec:\n"+typed, "|")
+		u := openDoc(t, s, before+after+"\n")
+		line := strings.Count(before, "\n")
+		start := strings.LastIndex(before, "\n") + 1
+		res, err := s.Completion(context.Background(), completionParams(u, uint32(line), uint32(len(before)-start)))
+		if got := strings.Join(completionLabels(t, res), ","); err != nil || got != want {
+			t.Errorf("%q: %s, error %v, want %s", typed, got, err, want)
+		}
+		if typed != "  period: latest m|" {
+			continue
+		}
+		edit, _ := res.(protocol.CompletionItemSlice)[0].TextEdit.(*protocol.TextEdit)
+		if edit == nil || edit.NewText != "latest month" || edit.Range.Start.Character != 10 || edit.Range.End.Character != 18 {
+			t.Errorf("edit %+v", edit)
+		}
+	}
+}
+
 // TestCompletion_ChildKeys: key completion inside a layout child offers the
 // child's own keys (ref/params/...), not the component's spec fields, and
 // filters keys already present.

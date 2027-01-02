@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bino.bi/bino/internal/daemon"
+	"bino.bi/bino/internal/logx"
 )
 
 // The lsp-helper tests used to depend on an examples/ directory that does not
@@ -191,4 +194,52 @@ func TestLSPValidateCommand(t *testing.T) {
 			t.Errorf("no schema diagnostics reported for the invalid manifest; got: %+v", result.Diagnostics)
 		}
 	})
+}
+
+// A hint is in the diagnostics, and the project is valid all the same. It is not
+// with a severity of its own in bino.toml.
+func TestRunLSPValidate_HintIsValid(t *testing.T) {
+	files := map[string]string{"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage, "sales.yaml": `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: sales }
+spec:
+  query: SELECT 1
+  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }
+---
+apiVersion: bino.bi/v1alpha1
+kind: ChartTime
+metadata: { name: years }
+spec: { dataset: sales, scenarios: [ac1] }
+`}
+	for toml, want := range map[string]struct {
+		valid    bool
+		severity string
+	}{
+		"report-id = \"t\"\n": {true, "info"},
+		"report-id = \"t\"\n\n[lint.severity]\ndataset-derive-without-period = \"warning\"\n": {false, "warning"},
+	} {
+		dir := writeLintProject(t, toml, files)
+		var buf bytes.Buffer
+		if err := runLSPValidate(context.Background(), dir, false, &buf); err != nil {
+			t.Fatal(err)
+		}
+		var result LSPValidateResult
+		if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		state, err := daemon.NewState(dir, nil, logx.Nop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer state.Close()
+		if err := state.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := state.Validate(context.Background(), false); got.Valid != want.valid || len(got.Diagnostics) != 1 {
+			t.Errorf("daemon, %s: %+v", toml, got)
+		}
+		if result.Valid != want.valid || len(result.Diagnostics) != 1 || result.Diagnostics[0].Severity != want.severity {
+			t.Errorf("%s: %s", toml, buf.String())
+		}
+	}
 }
