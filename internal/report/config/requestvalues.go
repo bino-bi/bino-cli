@@ -642,12 +642,8 @@ func (t *RequestTemplates) fillDocument(tmpl *requestTemplate, f *filler, valida
 	if err != nil {
 		f.refuseFor(err)
 	}
-	if doc.Kind == "DataSet" {
-		for _, u := range f.used {
-			if u.at == placePeriod {
-				doc.periodValues = append(doc.periodValues, u.name)
-			}
-		}
+	if doc.Kind == "DataSet" && slices.ContainsFunc(f.used, func(u usedValue) bool { return u.at == placePeriod }) {
+		doc.periodValues = namesOf(f.used)
 	}
 	var header documentHeader
 	headerErr := json.Unmarshal(raw, &header)
@@ -1355,7 +1351,8 @@ func (d Document) RefusedValues() error {
 
 // EmptyPeriod returns the error for a DataSet that has no rows in its period. It
 // is a *RefusedValueError when the request has set the period, because another
-// value helps then.
+// value helps then. It names every request value of the DataSet: a filter can
+// have left no rows too.
 func (d Document) EmptyPeriod(err error) error {
 	if len(d.periodValues) == 0 {
 		return err

@@ -79,3 +79,36 @@ func TestServeServer_Period(t *testing.T) {
 		t.Errorf("log %q", lines)
 	}
 }
+
+// Another value of the visitor in the DataSet can also leave no rows or no
+// actuals, so the form names it next to the period. When the visitor does not
+// set the period, it is an error page.
+func TestServeServer_PeriodWithAnotherValue(t *testing.T) {
+	unsetServeValueEnv(t)
+	srv, log := startServeProject(t, writeServeValueProject(t, `[{name: PERIOD, default: latest month}, {name: REGION, default: North}]`, "main",
+		serveValueTable("  query: SELECT * FROM (SELECT unnest(['North', 'North', 'Plan']) AS category, unnest(['2025-01-31', '2026-01-31', '2026-02-28']) AS date, unnest([501, 601, NULL]) AS ac1) WHERE category = '${REGION:North}'\n  period: ${PERIOD:latest month}")))
+	log.take() // the start
+	for query, want := range map[string]struct {
+		status  int
+		invalid []string
+	}{
+		"PERIOD=2025":             {http.StatusOK, nil},
+		"PERIOD=2024":             {http.StatusBadRequest, []string{"PERIOD"}},
+		"PERIOD=2026&REGION=Plan": {http.StatusOK, nil},
+		"PERIOD=ytd&REGION=Plan":  {http.StatusBadRequest, []string{"PERIOD", "REGION"}},
+		"PERIOD=2026&REGION=XX":   {http.StatusBadRequest, []string{"PERIOD", "REGION"}},
+		"REGION=XX":               {http.StatusInternalServerError, nil},
+	} {
+		got := serveGet(t, srv, "/?"+query)
+		var invalid []string
+		for _, p := range got.config.InvalidParams {
+			invalid = append(invalid, p.Name)
+		}
+		if got.status != want.status || !slices.Equal(invalid, want.invalid) {
+			t.Errorf("%s: status %d, invalid %v, want %v", query, got.status, invalid, want)
+		}
+		if lines := log.take(); (len(lines) > 0) != (want.status == http.StatusInternalServerError) {
+			t.Errorf("%s: log %q", query, lines)
+		}
+	}
+}

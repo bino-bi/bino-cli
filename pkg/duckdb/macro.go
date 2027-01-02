@@ -373,7 +373,7 @@ WITH _bino_base AS (
     WHEN _bino_from IS NULL
       THEN %[5]s || 'cannot read ' || %[7]s || ', use 2026, 2026-Q3, 2026-09, latest month, latest 3 months, ytd or ytd 2026-09'
     WHEN _bino_lo IS NULL
-      THEN %[5]s || _bino_t || ' needs a row with a date and an ac1 value, and there is none. Use a fixed period, such as 2026-09'
+      THEN %[5]s || _bino_t || '%[10]sand there is none. Use a fixed period, such as 2026-09'
     WHEN NOT EXISTS (SELECT 1 FROM _bino_rows WHERE _bino_d >= _bino_lo AND _bino_d < _bino_hi)
       THEN %[5]s || _bino_t || '%[9]s' || coalesce('the dates of the data go from ' || _bino_min || ' to ' || _bino_max, 'the data has no row with a date')
   END AS _bino_error
@@ -386,13 +386,19 @@ WITH _bino_base AS (
 SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_date', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[6]s <> '' AND lower(c) = 'setname'))
 FROM _bino_rows, _bino_args
 WHERE len(list_filter(_bino_spans, lambda s: _bino_d >= s.lo AND _bino_d < s.hi)) > 0`,
-		IdentityHelperColumn, ask, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, name, bad, noDate, periodEmpty)
+		IdentityHelperColumn, ask, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, name, bad, noDate, periodEmpty, periodNoActual)
 }
 
-const periodEmpty = " has no rows, "
+const (
+	periodEmpty    = " has no rows, "
+	periodNoActual = " needs a row with a date and an ac1 value, "
+)
 
-// IsEmptyPeriod reports whether err is the one of a period without rows.
-func IsEmptyPeriod(err error) bool { return strings.Contains(err.Error(), periodEmpty) }
+// IsEmptyPeriod reports whether err is the one of a period without rows, or of
+// a latest period without an actual. Another period can help then.
+func IsEmptyPeriod(err error) bool {
+	return strings.Contains(err.Error(), periodEmpty) || strings.Contains(err.Error(), periodNoActual)
+}
 
 // periodStartSQL is the first day of the period that the text t names. It is
 // NULL when the text needs a last actual and there is none.
