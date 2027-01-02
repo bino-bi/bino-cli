@@ -255,6 +255,28 @@ func TestMappingCheck_RangeOverTexts(t *testing.T) {
 	}
 }
 
+// A value in negate that no row has leaves the sign as it is.
+func TestMappingCheck_NegateOfNothing(t *testing.T) {
+	const csv = "Region;Typ;Umsatz;Nr\nNord;Erlös;5;1\nNord;Kosten;3;2\nSüd;Erlös;2;3\n"
+	const miss = "mapping.ac1.negate: no row has Typ = "
+	for spec, want := range map[string]string{
+		"{ ac1: { column: Umsatz, negate: { Typ: erlös } } }":                                             miss + `erlös, did you mean "Erlös"?`,
+		"{ ac1: { column: Umsatz, negate: { Typ: [Erlös, kosten] } } }":                                   miss + `kosten, did you mean "Kosten"?`,
+		"{ ac1: { column: Umsatz, negate: { Nr: 7 } } }":                                                  "mapping.ac1.negate: no row has Nr = 7",
+		"{ ac1: { column: Umsatz, negate: { Typ: '!= Kosten' } } }":                                       miss + "!= Kosten. A condition is no SQL: write { from: 100 } for 100 and more, { to: 100 } for 100 and less, and { not: Plan } for all but Plan",
+		"{ ac1: { column: Umsatz, negate: { Typ: Erlös } } }":                                             "",
+		"{ ac1: { column: Umsatz, negate: { Typ: { not: erlös } } } }":                                    "",
+		"{ ac1: { column: Umsatz, negate: { Typ: null } } }":                                              "",
+		"{ ac1: { column: Umsatz, negate: { Typ: x } }, pl1: { column: Umsatz, negate: { Region: y } } }": miss + "x|mapping.pl1.negate: no row has Region = y",
+		"{ ac1: { column: Umsatz, negate: { Typ: [k1, k2, k3, k4, k5, k6, k7] } } }\n  where: { Region: [Nord, v] }": "where: no row has Region = v|" +
+			miss + "k1|" + miss + "k2|" + miss + "k3|" + miss + "k4|" + miss + "k5|mapping.ac1.negate: no row has 2 other values",
+	} {
+		if got, warned := fromCSV(t, csv, "", "  mapping: "+spec+"\n", "ac1"); warned != want {
+			t.Errorf("%s: %s, warnings %s\nwant %s", spec, got, warned, want)
+		}
+	}
+}
+
 // A source that is not there is named with its line, and not with SQL.
 func TestMappingCheck_NoSource(t *testing.T) {
 	const mapping = "\n  mapping: { ac1: Umsatz }\n"

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -236,23 +237,20 @@ func (q mappingSQL) columnUses() []columnUse {
 }
 
 type conditionUse struct {
-	path string
-	// before are the conditions that a row has passed when this one reads it, and
-	// inWhere is set for the where of the DataSet.
-	before  []reportspec.Condition
-	inWhere bool
+	// place is where, mapping.ac1.where or mapping.ac1.negate, and path has the
+	// column too.
+	place, path string
+	// before are the conditions that a row has passed when this one reads it.
+	before []reportspec.Condition
 	reportspec.Condition
 }
 
-// place is the field with the condition, without the column.
-func (u conditionUse) place() string { return strings.TrimSuffix(u.path, "."+u.Column) }
-
 func (q mappingSQL) conditions() []conditionUse {
 	var uses []conditionUse
-	add := func(path string, where, before []reportspec.Condition) {
+	add := func(place string, where, before []reportspec.Condition) {
 		where = rangesLast(where)
 		for i, c := range where {
-			uses = append(uses, conditionUse{path + "." + c.Column, slices.Concat(before, where[:i]), path == "where", c})
+			uses = append(uses, conditionUse{place, place + "." + c.Column, slices.Concat(before, where[:i]), c})
 		}
 	}
 	add("where", q.mapping.Where, nil)
@@ -417,7 +415,7 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 			continue
 		}
 		check.where = use.before
-		if !use.inWhere {
+		if use.place != "where" {
 			check.where = slices.Concat(q.mapping.Where, use.before)
 		}
 		checks = append(checks, check)
@@ -462,10 +460,10 @@ func (q mappingSQL) slotFilters() (names []string, free string) {
 }
 
 // mostShown is how many sets of values the warning for rows in no slot names, and
-// how many values of a where that no row has.
+// how many values of a where or a negate that no row has.
 const mostShown = 5
 
-// mostWhereValues is how many values of the where of a DataSet are looked up. A
+// mostWhereValues is how many values of a where or a negate are looked up. A
 // request can choose many.
 const mostWhereValues = 50
 
@@ -576,12 +574,13 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 	if keptRows == 0 {
 		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where keeps none of the %d %s", all, plural(all, "row"))})
 	}
-	var missed []string
+	missed := map[string][]string{} // by place
 	for i, v := range values {
 		if hits[i] > 0 || v.onlyDay && others[i] == 0 {
 			continue
 		}
-		if missed = append(missed, v.value); len(missed) <= mostShown {
+		missed[v.place] = append(missed[v.place], v.value)
+		if len(missed[v.place]) <= mostShown {
 			note, err := q.missedValue(ctx, db, csv, v, columns[reportspec.FoldColumn(v.Column)], others[i])
 			if err != nil {
 				return nil, err
@@ -589,8 +588,10 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 			notes = append(notes, note)
 		}
 	}
-	if more := len(missed) - mostShown; more > 0 {
-		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where: no row has %d other %s", more, plural(int64(more), "value")), Values: missed[mostShown:]})
+	for _, place := range slices.Sorted(maps.Keys(missed)) {
+		if more := len(missed[place]) - mostShown; more > 0 {
+			notes = append(notes, mappingNote{Path: place, Text: fmt.Sprintf("%s: no row has %d other %s", place, more, plural(int64(more), "value")), Values: missed[place][mostShown:]})
+		}
 	}
 	for i, check := range checks {
 		if bad[i] == 0 {
@@ -604,7 +605,7 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 			continue
 		}
 		use := check.warns
-		notes = append(notes, mappingNote{Path: use.path, Text: fmt.Sprintf("%s: the range of %s does not match %s", use.place(), use.Column, text), Values: []string{use.From, use.To}})
+		notes = append(notes, mappingNote{Path: use.path, Text: fmt.Sprintf("%s: the range of %s does not match %s", use.place, use.Column, text), Values: []string{use.From, use.To}})
 	}
 	if len(shown) > 0 {
 		notes = append(notes, mappingNote{Path: "mapping", Text: freeRowsText(shown, freeRows, freeSets, named)})
@@ -637,16 +638,18 @@ type whereValue struct {
 	onlyDay bool
 }
 
-// whereValues returns the values that the where of the DataSet keeps. One in not
-// can be there before the data has it, and the rows that a slot misses have their
-// own warning.
+// whereValues returns the values that a where of the DataSet keeps or a negate
+// turns. One in not can be there before the data has it, and the rows that a slot
+// misses have their own warning.
 func (q mappingSQL) whereValues(columns map[string]sourceColumn) []whereValue {
 	var all []whereValue
+	count := map[string]int{} // by place
 	for _, use := range q.conditions() {
 		for _, value := range use.Values {
-			v := whereValue{use, value, use.Not || !use.inWhere}
+			v := whereValue{use, value, use.Not || use.place != "where" && !strings.HasSuffix(use.place, ".negate")}
 			isDay := isDayOrTime(value) && isText(columns[reportspec.FoldColumn(use.Column)].kind)
-			if (!v.onlyDay || isDay) && len(all) < mostWhereValues {
+			if (!v.onlyDay || isDay) && count[use.place] < mostWhereValues {
+				count[use.place]++
 				all = append(all, v)
 			}
 		}
@@ -672,7 +675,7 @@ func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, csv *datasource
 	case hint == "" && column.kind == "VARCHAR":
 		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.Column), quoteIdent(q.source)), v.value)
 	}
-	return mappingNote{Path: v.path, Text: fmt.Sprintf("%s: no row has %s = %s%s", v.place(), v.Column, shortText(v.value), hint), Values: []string{v.value}}, nil
+	return mappingNote{Path: v.path, Text: fmt.Sprintf("%s: no row has %s = %s%s", v.place, v.Column, shortText(v.value), hint), Values: []string{v.value}}, nil
 }
 
 var (
