@@ -122,7 +122,7 @@ func collectRefs(node any, from string, out *[]struct{ kind, name, from string }
 	case map[string]any:
 		for key, child := range value {
 			switch key {
-			case "dataset", "selectedStyle", "artefact":
+			case "dataset", "selectedStyle", "artefact", "source":
 				if name, ok := child.(string); ok && name != "" {
 					*out = append(*out, struct{ kind, name, from string }{key, name, from})
 				}

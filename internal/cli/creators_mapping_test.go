@@ -421,3 +421,45 @@ func TestScaffoldKind_Mapping(t *testing.T) {
 	dir := newGermanSales(t, map[string]string{"source.yaml": germanSalesSource, "sales.yaml": filled})
 	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
 }
+
+// The DataSet of the standard template gives the numbers of the SQL next to it.
+func TestStandardTemplate_Mapping(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "report")
+	if out, err := runInitIn(t, "", "standard", "--yes", "--directory", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := runLintCommand(t, dir, "--fail-on-warnings"); err != nil {
+		t.Errorf("lint: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "datasets", "by_hand.yaml"), []byte(`apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: by_hand }
+spec: { query: { $file: ../resources/sql/example.sql }, dependencies: [new_cities] }
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDir(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, warnings, err := dataset.Execute(t.Context(), dir, docs, nil)
+	if err != nil || len(warnings) > 0 {
+		t.Fatalf("error %v, warnings %v", err, warnings)
+	}
+	rows := map[string][]string{}
+	for _, result := range results {
+		var list []map[string]any
+		if err := json.Unmarshal(result.Data, &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range list {
+			rows[result.Name] = append(rows[result.Name], fmt.Sprint(row["category"], row["operation"], row["ac1"], row["pp1"]))
+		}
+	}
+	got, want := rows["revenue_by_city"], rows["by_hand"]
+	slices.Sort(got)
+	slices.Sort(want)
+	if len(want) != 10 || !slices.Equal(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
