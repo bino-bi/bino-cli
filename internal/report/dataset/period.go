@@ -166,14 +166,8 @@ func reportPeriod(ctx context.Context, name string, data json.RawMessage, spec d
 // coarseGrain reports whether the DataSet says that a row stands for a quarter
 // or a year, so a quarter has no three months of rows.
 func coarseGrain(spec dataSetSpec) bool {
-	for _, m := range []map[string]ShiftDeclaration{spec.Derive, spec.Assert} {
-		for _, d := range m {
-			if d.Grain == "quarter" || d.Grain == "year" {
-				return true
-			}
-		}
-	}
-	return false
+	grains := declaredGrains(spec.Derive, spec.Assert)
+	return slices.Contains(grains, "quarter") || slices.Contains(grains, "year")
 }
 
 var rowDayPattern = regexp.MustCompile(`^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})`)

@@ -151,9 +151,9 @@ type InlineDataSet struct {
 	// where N is the zero-based index in this array.
 	Dependencies []DataSourceRef `json:"dependencies,omitempty"`
 
-	// Derive declares previous-period slots (pp1..pp4) the CLI produces from
-	// another slot shifted back in time.
-	Derive map[string]ShiftDeclaration `json:"derive,omitempty"`
+	// Derive declares scenario slots the CLI produces from another slot: shifted
+	// back in time, as a running total or as a rolling sum.
+	Derive map[string]DeriveDeclaration `json:"derive,omitempty"`
 
 	// Assert declares previous-period slots (pp1..pp4) the query supplies and
 	// the CLI checks against another slot shifted back in time.
@@ -178,6 +178,16 @@ type ShiftDeclaration struct {
 	From  string `json:"from"`
 	Shift string `json:"shift"`
 	Grain string `json:"grain"`
+}
+
+// DeriveDeclaration says how a derived slot is made from the slot From. Exactly
+// one of Shift, Cumulate and Rolling is set.
+type DeriveDeclaration struct {
+	From     string `json:"from"`
+	Shift    string `json:"shift,omitempty"`
+	Cumulate string `json:"cumulate,omitempty"`
+	Rolling  string `json:"rolling,omitempty"`
+	Grain    string `json:"grain"`
 }
 
 // HasQuery returns true if a query is specified.

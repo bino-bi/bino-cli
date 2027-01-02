@@ -50,9 +50,10 @@ type DataSetSpec struct {
 	// where N is the zero-based index in this array.
 	Dependencies []DataSourceRef `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
 
-	// Derive declares previous-period slots (pp1..pp4) the CLI produces from
-	// another slot shifted back in time. The slot must not be in the query result.
-	Derive map[string]ShiftDeclaration `yaml:"derive,omitempty" json:"derive,omitempty"`
+	// Derive declares scenario slots the CLI produces from another slot: shifted
+	// back in time, as a running total or as a rolling sum. The slot must not be
+	// in the query result.
+	Derive map[string]DeriveDeclaration `yaml:"derive,omitempty" json:"derive,omitempty"`
 
 	// Assert declares previous-period slots (pp1..pp4) the query supplies and
 	// the CLI checks against another slot shifted back in time.
@@ -81,6 +82,27 @@ type ShiftDeclaration struct {
 	// Shift is the distance back in time, "<n> <unit>" with unit day, week,
 	// month, quarter or year, e.g. "1 year".
 	Shift string `yaml:"shift" json:"shift"`
+
+	// Grain is the period one row stands for: day, week, month, quarter or year.
+	Grain string `yaml:"grain" json:"grain"`
+}
+
+// DeriveDeclaration says how a derived slot is made from another slot, and the
+// period one row stands for. Exactly one of Shift, Cumulate and Rolling is set.
+type DeriveDeclaration struct {
+	// From is the slot to read (ac1..ac4, pp1..pp4, fc1..fc4, pl1..pl4). It can
+	// be another derived slot.
+	From string `yaml:"from" json:"from"`
+
+	// Shift is the distance back in time, "<n> <unit>" with unit day, week,
+	// month, quarter or year, e.g. "1 year". Only for pp1..pp4.
+	Shift string `yaml:"shift,omitempty" json:"shift,omitempty"`
+
+	// Cumulate is where a running total starts again: year, quarter, month or none.
+	Cumulate string `yaml:"cumulate,omitempty" json:"cumulate,omitempty"`
+
+	// Rolling is the length of the window of a rolling sum, e.g. "12 months".
+	Rolling string `yaml:"rolling,omitempty" json:"rolling,omitempty"`
 
 	// Grain is the period one row stands for: day, week, month, quarter or year.
 	Grain string `yaml:"grain" json:"grain"`

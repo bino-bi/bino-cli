@@ -491,13 +491,15 @@ spec: { dataset: sales, scenarios: [ac1] }
 	}
 }
 
-// The pattern of the schema does not tell how to write a period, so build and
-// lint show the hint too.
+// The pattern of the schema does not tell how to write a period or an entry of
+// derive, so build and lint show the hint too.
 func TestSchemaErrorHint(t *testing.T) {
 	for spec, want := range map[string]string{
-		"period: 2026-09-01":                 "Write 2026, 2026-Q3, 2026-09, latest month",
-		"period: last month":                 "Write 2026, 2026-Q3, 2026-09, latest month",
-		"period: 2026\n  periods: {A: 2026}": "Use 'period' or 'periods', not both",
+		"period: 2026-09-01":                                           "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: last month":                                           "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: 2026\n  periods: {A: 2026}":                           "Use 'period' or 'periods', not both",
+		"derive: { ac2: { from: ac1, cumulate: ytd, grain: month } }":  "Write where the total starts again",
+		"derive: { pp1: { from: ac1, shift: 1 years, grain: month } }": "for example '1 year'",
 	} {
 		dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{
 			"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage,

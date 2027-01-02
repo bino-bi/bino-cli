@@ -385,7 +385,7 @@ UNION ALL
 SELECT 'YTD', 3, category, categoryIndex, ac1, pp1 FROM ytd
 ```
 
-For one month next to its year to date, you need no `UNION ALL`: [`periods`](/reference/dataset/#several-periods-side-by-side) of the DataSet fills `setname`. The groups then have the order of their names.
+For several periods, you need no `UNION ALL`: [`periods`](/reference/dataset/#several-periods-side-by-side) of the DataSet fills `setname`. The groups then have the order of their names. For one month next to its year to date, you need no groups at all: [`cumulate`](/reference/dataset/#running-totals-and-rolling-sums) in the DataSet puts both in one row.
 
 - No row has a numeric `setnameIndex`: the groups keep the order of first
   appearance, as before.

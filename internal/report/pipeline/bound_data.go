@@ -29,9 +29,9 @@ type DataChecks struct {
 	// then the names are not checked.
 	Lint *lint.Runner
 	// OnFinding receives what does not fail the build: a scenario column that
-	// the rows do not have, a filter that compares a day with a time, and a name
-	// or a DataSource error that is a warning. May be nil, then the rows are not
-	// checked.
+	// the rows do not have, a filter that compares a day with a time, a running
+	// total that is added up again, and a name or a DataSource error that is a
+	// warning. May be nil, then the rows are not checked.
 	OnFinding func(lint.Finding)
 	// KindProvider supplies plugin kinds for the column check. May be nil.
 	KindProvider config.KindProvider
@@ -62,8 +62,8 @@ type drawnData struct {
 }
 
 // checkRows reports the scenario columns that the components of the pages in
-// docs, and those in more, read and the loaded rows do not have, and the filters
-// that do not fit the dates in the rows. Rows that are missing say nothing about
+// docs, and those in more, read and the loaded rows do not have, the filters that
+// do not fit the dates in the rows, and the sums that they add up again. Rows that are missing say nothing about
 // the columns.
 func (c DataChecks) checkRows(ctx context.Context, d drawnData, docs []config.Document, constraintCtx *spec.ConstraintContext, more []datacheck.Component) {
 	if c.OnFinding == nil {

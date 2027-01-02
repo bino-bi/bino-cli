@@ -89,14 +89,21 @@ Docs: https://cli.bino.bi/reference/dataset/#standard-dataset-schema
 `spec.period` of a DataSet (from Bino v0.142.0 on) keeps only the rows of the reporting period, for example
 `latest month`, `ytd`, `2026-Q3` or `{ from: 2026-01, to: 2026-09 }`. It runs after `derive`, so set it
 whenever the DataSet has `derive` (not for a chart that shows both periods on purpose), and do not write a `WHERE` on the date for it. `latest` and `ytd` count
-from the last row with a value in `ac1`, not from today. `spec.periods` gives several periods names for a
-Table with `interval: setname`. `bino-data-modeling` has the rules.
+from the last row with a value in `ac1`, not from today. `spec.periods` gives a Table with `interval: setname`
+one block of columns per period. `bino-data-modeling` has the rules.
 Docs: https://cli.bino.bi/reference/dataset/#reporting-period
+
+## Earlier periods, year to date and rolling sums
+
+`spec.derive` of a DataSet fills a scenario slot from another one, without SQL: `shift: 1 year` gives the value
+one year ago, and from Bino v0.143.0 on `cumulate: year` the year to date and `rolling: 12 months` the last 12
+months. A month and its year to date in one row is `derive` with one `period: latest month`.
+Docs: https://cli.bino.bi/reference/dataset/#running-totals-and-rolling-sums
 
 ## SQL functions of Bino
 
-A query can call these without an import: `bino_cum` (running total, for example year to date),
-`bino_rolling` (rolling sum, for example 12 months), `bino_shift` (value of an earlier period, prefer
+A query can call these without an import: `bino_cum` (running total) and `bino_rolling` (rolling sum), for both
+prefer `derive`, `bino_shift` (value of an earlier period, prefer
 `derive`), `bino_period` (rows of one period, prefer `period`), `bino_num` (number from a German text),
 `bino_month` (number of a month name), `op` and `iop` (sign). Do not write a running or rolling sum with a window function by hand: it counts rows, not
 periods, and is wrong when a row is missing. `bino_cum`, `bino_rolling`, `bino_num` and `bino_month` are

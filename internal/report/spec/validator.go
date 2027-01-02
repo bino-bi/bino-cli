@@ -107,6 +107,46 @@ var periodField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.period
 // inline definition.
 var inlineFieldRE = regexp.MustCompile(`(?:^|\.)(?:dataset|sumdataset|source|query|prql|dependencies)(?:\.\d+)?$`)
 
+// deriveField matches the path of an entry in the derive of a DataSet, and of a
+// field of it.
+var deriveField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.derive\.([^.]+)(?:\.(from|shift|cumulate|rolling|grain))?$`)
+
+// deriveHint returns the hint for an entry of derive, or an empty text.
+func deriveHint(slot, key, desc string) string {
+	const from = "'from' is the slot to read, for example ac1"
+	const grain = "'grain' is the period that one row stands for: day, week, month, quarter or year"
+	switch {
+	case key == "shift" && strings.Contains(desc, "additional propert"):
+		return "'shift' fills only pp1 to pp4. Use 'cumulate' for a running total or 'rolling' for a rolling sum"
+	case key == "from":
+		return from
+	case key == "shift":
+		return "Write a number and a unit in the singular, for example '1 year' or '3 month'"
+	case key == "cumulate":
+		return "Write where the total starts again: year, quarter, month, or none for never"
+	case key == "rolling":
+		return "Write a number and a unit, for example '12 months'"
+	case key == "grain":
+		return grain
+	case strings.Contains(desc, "'not' failed"):
+		return fmt.Sprintf("'%s' is not a scenario slot. Use ac1 to ac4, pp1 to pp4, fc1 to fc4 or pl1 to pl4", slot)
+	case strings.Contains(desc, "missing propert") && strings.Contains(desc, "'from'") && strings.Contains(desc, "'grain'"):
+		return from + ". " + grain
+	case strings.Contains(desc, "missing propert") && strings.Contains(desc, "'from'"):
+		return from
+	case strings.Contains(desc, "missing propert") && strings.Contains(desc, "'grain'"):
+		return grain
+	case strings.Contains(desc, "missing propert"), strings.Contains(desc, "oneof"):
+		if strings.HasPrefix(slot, "pp") {
+			return "Write exactly one of 'shift', 'cumulate' and 'rolling'"
+		}
+		return "Write exactly one of 'cumulate' and 'rolling'"
+	case strings.HasPrefix(slot, "pp"):
+		return "Write for example { from: ac1, shift: 1 year, grain: month }"
+	}
+	return "Write for example { from: ac1, cumulate: year, grain: month }"
+}
+
 // getSuggestion returns a helpful hint for common schema errors.
 func getSuggestion(err SchemaError) string {
 	desc := strings.ToLower(err.Description)
@@ -115,7 +155,7 @@ func getSuggestion(err SchemaError) string {
 	// Before the hints for a type: "2026-Q3 in quotes" does not help with a day.
 	if m := periodField.FindStringSubmatch(err.Field); m != nil {
 		switch {
-		case strings.Contains(desc, " is after to "): // see checkPeriods
+		case strings.Contains(desc, " is after to "): // see checkDataSets
 			return ""
 		case m[1] == "s" && strings.Contains(desc, "false schema"):
 			return "Use 'period' or 'periods', not both"
@@ -123,6 +163,13 @@ func getSuggestion(err SchemaError) string {
 			return "Write a name and a period per line, for example 'Month: latest month'"
 		}
 		return "A period is a year, a quarter or a month, not a day. Write " + period.Forms
+	}
+
+	if m := deriveField.FindStringSubmatch(err.Field); m != nil {
+		if strings.HasPrefix(desc, "derive") { // see CheckDerive
+			return ""
+		}
+		return deriveHint(m[1], m[2], desc)
 	}
 
 	// A key typed with no value yet ("kind: " → null; see friendlyDescription).
@@ -218,12 +265,12 @@ func friendlyDescription(msg string) string {
 
 // ValidateDocument verifies that the provided JSON manifest matches the report
 // bundle schema. Delegates to schema.ValidateJSON for actual validation, and
-// looks at the ranges of the periods after it.
+// looks at the periods and the derive of each DataSet after it.
 func ValidateDocument(doc []byte) error {
 	if err := schema.ValidateJSON(doc); err != nil {
 		return toSchemaValidationError(err)
 	}
-	return checkPeriods(doc)
+	return checkDataSets(doc)
 }
 
 // ValidateDocumentWith is ValidateDocument against a compiled schema, e.g. one
@@ -232,7 +279,7 @@ func ValidateDocumentWith(v *schema.Validator, doc []byte) error {
 	if err := v.ValidateJSON(doc); err != nil {
 		return toSchemaValidationError(err)
 	}
-	return checkPeriods(doc)
+	return checkDataSets(doc)
 }
 
 func toSchemaValidationError(err error) error {

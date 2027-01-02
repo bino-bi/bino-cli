@@ -422,3 +422,47 @@ spec: {filename: r.pdf, title: R, layoutPages: [{page: p, params: {MONTH: 2026-0
 		t.Errorf("after the fix: %v\n%s", err, out)
 	}
 }
+
+// The same warning as in a build, and the ways to get rid of it.
+func TestLintWithDataAddedSums(t *testing.T) {
+	const project = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: sales}
+spec:
+  query: "SELECT 'a' AS category, 1 AS categoryIndex, d::DATE AS date, 1 AS ac1 FROM range(DATE '2026-01-01', DATE '2026-04-01', INTERVAL 1 MONTH) t(d)"
+  derive: {ac2: {from: ac1, cumulate: year, grain: month}}%s
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata: {name: p}
+spec: {children: [{kind: ChartStructure, spec: {dataset: sales, level: category, order: category, scenarios: [ac2]}}]}
+---
+apiVersion: bino.bi/v1alpha1
+kind: ReportArtefact
+metadata: {name: r}
+spec: {filename: r.pdf, title: R}
+`
+	const toml = "report-id = \"t\"\n"
+	for _, tt := range []struct {
+		name, toml, period string
+		want               int
+	}{
+		{"three months", toml, "", 1},
+		{"one month", toml, "\n  period: latest month", 0},
+		{"disabled", toml + "[lint]\ndisable = [\"sum-added-up\"]\n", "", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeLintProject(t, tt.toml, map[string]string{"main.yaml": fmt.Sprintf(project, tt.period)})
+			out, err := runLintCommand(t, dir, "--with-data")
+			if err != nil {
+				t.Errorf("a warning must not fail the command: %v\n%s", err, out)
+			}
+			if got := strings.Count(out, "[sum-added-up] main.yaml:11:"); got != tt.want {
+				t.Errorf("%d warnings, want %d:\n%s", got, tt.want, out)
+			}
+			if _, err := runLintCommand(t, dir, "--with-data", "--fail-on-warnings"); (err != nil) != (tt.want > 0) {
+				t.Errorf("--fail-on-warnings: %v", err)
+			}
+		})
+	}
+}

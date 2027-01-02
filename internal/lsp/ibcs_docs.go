@@ -6,11 +6,14 @@ import "strings"
 // knowledge the LSP carries; it powers hover and completion documentation for
 // scenario/variance tokens.
 var scenarioDoc = map[string]string{
-	"ac": "Actual - measured/realized values.",
-	"pp": "Previous Period - the comparable prior period. What a pp slot compares against (shift and grain) is declared per DataSet in derive:/assert:; captioned PY by default, PP when the shift unit is not year.",
-	"fc": "Forecast - expected values for the remaining horizon.",
-	"pl": "Plan - budgeted/target values.",
+	"ac": "Actual - measured/realized values." + sumDoc,
+	"pp": "Previous Period - the comparable prior period. What a pp slot compares against (shift and grain) is declared per DataSet in derive:/assert:; captioned PY by default, PP when the shift unit is not year. It can read another derived slot, for example the year to date one year ago." + sumDoc,
+	"fc": "Forecast - expected values for the remaining horizon." + sumDoc,
+	"pl": "Plan - budgeted/target values." + sumDoc,
 }
+
+// sumDoc is the same for each scenario: a sum stays in its family.
+const sumDoc = " derive: in the DataSet can fill a slot with a running total (cumulate: year is the year to date) or a rolling sum (rolling: 12 months) of a slot of the same scenario."
 
 // varianceSentiment documents the sentiment suffix of the variance grammar.
 var varianceSentiment = map[string]string{

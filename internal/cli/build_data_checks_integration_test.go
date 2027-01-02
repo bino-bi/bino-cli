@@ -53,6 +53,11 @@ apiVersion: bino.bi/v1alpha1
 kind: ReportArtefact
 metadata: {name: r}
 spec: {filename: r.pdf, title: R}
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: {name: ytd}
+spec: {query: "SELECT 'a' AS category, 1 AS categoryIndex, d::DATE AS date, 1 AS ac1 FROM range(DATE '2026-01-01', DATE '2026-04-01', INTERVAL 1 MONTH) t(d)", derive: {ac2: {from: ac1, cumulate: year, grain: month}}}
 `
 	for _, tt := range []struct {
 		name, table, toml string
@@ -74,6 +79,9 @@ spec: {filename: r.pdf, title: R}
 		{name: "day against a time, >= and <", table: `sales, scenarios: [ac1], filter: "month >= '${MONTH}' AND month < '2026-02-01'"`},
 		{name: "day against a day", table: `sales, scenarios: [ac1], filter: "day = '${MONTH}'"`},
 		{name: "time against a day", table: `sales, scenarios: [ac1], filter: "day = '2026-01-01T00:00:00Z'"`, want: `filter compares column "day" as text with a day and a time, but DataSet "sales" has plain days`, rule: "filter-day-time", place: "26:70"},
+		{name: "a running total added up", table: `ytd, scenarios: [ac2]`, want: `Table adds up several months of ac2 from DataSet "ytd", but these are running totals, so the result is wrong; keep one month with 'period'`, rule: "sum-added-up", place: "26:54"},
+		{name: "a running total added up, disabled", table: `ytd, scenarios: [ac2]`, toml: "[lint]\ndisable = [\"sum-added-up\"]\n"},
+		{name: "a running total of one month", table: `ytd, scenarios: [ac2], filter: "date = '2026-03-01'"`},
 		{name: "name from a parameter", table: `"${DS}", scenarios: [ac1]`},
 		{name: "DataSet of another artefact", table: "shots, scenarios: [ac1]"},
 		{name: "unused mistakes", table: "sales, scenarios: [ac1]"},

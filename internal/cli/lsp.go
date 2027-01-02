@@ -463,6 +463,9 @@ func executeRowsPreview(ctx context.Context, doc *config.Document, allDocs []con
 		if err := dataset.RunSetup(ctx, session, compiled); err != nil {
 			return nil, nil, false, err
 		}
+		if err := dataset.CheckDeclarations(ctx, session, compiled); err != nil {
+			return nil, nil, false, err
+		}
 		query = dataset.LimitQuery(compiled.Query, limit+1)
 		constants = compiled.Constants
 

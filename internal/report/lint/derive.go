@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"bino.bi/bino/internal/report/graph"
+	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -86,9 +87,9 @@ var datasetDeriveWithoutPeriod = Rule{
 			}
 			var payload struct {
 				Spec struct {
-					Derive  map[string]json.RawMessage `json:"derive"`
-					Period  json.RawMessage            `json:"period"`
-					Periods json.RawMessage            `json:"periods"`
+					Derive  map[string]spec.DeriveDeclaration `json:"derive"`
+					Period  json.RawMessage                   `json:"period"`
+					Periods json.RawMessage                   `json:"periods"`
 				} `json:"spec"`
 			}
 			if json.Unmarshal(doc.Raw, &payload) != nil || len(payload.Spec.Derive) == 0 || payload.Spec.Period != nil || payload.Spec.Periods != nil {
@@ -100,9 +101,15 @@ var datasetDeriveWithoutPeriod = Rule{
 			if !bound[doc.Name] || filtered[doc.Name] {
 				continue
 			}
+			message := "the rows of the prior period stay in the result of 'derive', and a table adds them to those of the current one; take them out with 'period', for example 'period: latest month'"
+			for _, d := range payload.Spec.Derive {
+				if d.Cumulate != "" || d.Rolling != "" {
+					message = "the rows of the earlier periods stay in the result of 'derive', and a table adds up the sums of all periods; take them out with 'period', for example 'period: latest month'"
+				}
+			}
 			findings = append(findings, Finding{
 				RuleID:   RuleDeriveWithoutPeriod,
-				Message:  "the rows of the prior period stay in the result of 'derive', and a table adds them to those of the current one; take them out with 'period', for example 'period: latest month'",
+				Message:  message,
 				File:     doc.File,
 				DocIdx:   doc.Position,
 				Path:     "spec.derive",

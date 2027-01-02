@@ -510,6 +510,21 @@ func chartBulletUses(f fields) uses {
 	return u
 }
 
+// ancestorsOf returns the ancestors inside containers, the specs of the
+// LayoutPage and the LayoutCards, outermost first.
+func ancestorsOf(containers []json.RawMessage) ancestors {
+	var anc ancestors
+	for i, c := range containers {
+		t := anc.resolve(parseTitles(c))
+		if i == 0 {
+			anc = ancestors{closest: &t, page: &t}
+			continue
+		}
+		anc = ancestors{closest: &t, page: anc.page}
+	}
+	return anc
+}
+
 // Declared is what a component spec asks for: its scenarios and variances
 // after title inheritance, and the dataset columns it reads.
 type Declared struct {
@@ -522,15 +537,7 @@ type Declared struct {
 // effective spec, datasets its bindings as written, containers the specs of
 // the LayoutPage and the LayoutCards around it, outermost first.
 func DeclaredReads(kind string, spec json.RawMessage, datasets []string, containers []json.RawMessage) Declared {
-	var anc ancestors
-	for i, c := range containers {
-		t := anc.resolve(parseTitles(c))
-		if i == 0 {
-			anc = ancestors{closest: &t, page: &t}
-			continue
-		}
-		anc = ancestors{closest: &t, page: anc.page}
-	}
+	anc := ancestorsOf(containers)
 	f := specFields(spec)
 	scenarios, variances := f.joined("scenarios"), f.joined("variances")
 	switch kind {

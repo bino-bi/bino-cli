@@ -170,8 +170,7 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 				return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 			}
 			compiled[t.Name] = c
-			texts = append(texts, c.Query)
-			texts = append(texts, c.Setup...)
+			texts = append(texts, c.Texts()...)
 		}
 	}
 	// A DataSet names the DataSources it reads only in its SQL; a name that
@@ -237,6 +236,9 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 			}
 		}
 		if err := dataset.RunSetup(ctx, s.sess, c); err != nil {
+			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
+		}
+		if err := dataset.CheckDeclarations(ctx, s.sess, c); err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
 		out[key] = strings.TrimRight(strings.TrimSpace(c.Query), "; \t\r\n")

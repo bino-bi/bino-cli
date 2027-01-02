@@ -179,8 +179,10 @@ func collectInternationalizations(docs []config.Document, locale string) ([]inte
 
 // derivedCaptionEntry builds the "_system" bundle that captions previous-period
 // slots declared with a non-year shift as "PP". The engine's built-in label for
-// pp1..pp4 is "PY", which is only right for a year shift. Nil when no DataSet
-// declares such a slot, so projects without derive/assert render unchanged.
+// pp1..pp4 is "PY", which is only right for a year shift. A slot that reads
+// another derived one is named after the first shift, see firstShift. Nil when
+// no DataSet declares such a slot, so projects without derive/assert render
+// unchanged.
 func derivedCaptionEntry(docs []config.Document, locale string) *internationalization {
 	labels := map[string]string{}
 	for _, doc := range docs {
@@ -189,22 +191,27 @@ func derivedCaptionEntry(docs []config.Document, locale string) *internationaliz
 		}
 		var payload struct {
 			Spec struct {
-				Derive map[string]reportspec.ShiftDeclaration `json:"derive"`
-				Assert map[string]reportspec.ShiftDeclaration `json:"assert"`
+				Derive map[string]reportspec.DeriveDeclaration `json:"derive"`
+				Assert map[string]reportspec.ShiftDeclaration  `json:"assert"`
 			} `json:"spec"`
 		}
 		if err := json.Unmarshal(doc.Raw, &payload); err != nil {
 			// The executor reports a broken DataSet; the caption is not the place.
 			continue
 		}
-		for _, decls := range []map[string]reportspec.ShiftDeclaration{payload.Spec.Derive, payload.Spec.Assert} {
-			for slot, decl := range decls {
-				fields := strings.Fields(decl.Shift)
-				if len(fields) == 0 || fields[len(fields)-1] == "year" {
-					continue
-				}
-				labels["global."+slot] = "PP"
+		shifts := map[string]string{}
+		for slot, d := range payload.Spec.Assert {
+			shifts[slot] = d.Shift
+		}
+		for slot := range payload.Spec.Derive {
+			shifts[slot] = firstShift(slot, payload.Spec.Derive, payload.Spec.Assert)
+		}
+		for slot, shift := range shifts {
+			fields := strings.Fields(shift)
+			if len(fields) == 0 || fields[len(fields)-1] == "year" {
+				continue
 			}
+			labels["global."+slot] = "PP"
 		}
 	}
 	if len(labels) == 0 {
@@ -215,6 +222,29 @@ func derivedCaptionEntry(docs []config.Document, locale string) *internationaliz
 		return nil
 	}
 	return &internationalization{code: locale, namespace: "_system", value: string(value)}
+}
+
+// firstShift returns the first shift of the chain that ends with slot, so a sum
+// of previous months is not "PY". A slot that the query returns starts a chain.
+// What assert says about it counts for a sum of it, but not for a shift of it,
+// which has its own name.
+func firstShift(slot string, derive map[string]reportspec.DeriveDeclaration, assert map[string]reportspec.ShiftDeclaration) string {
+	shift := ""
+	// A circle is an error of the DataSet, so it only has to end here.
+	for range derive {
+		d := derive[slot]
+		if d.Shift != "" {
+			shift = d.Shift
+		}
+		slot = d.From
+		if _, derived := derive[slot]; !derived {
+			if supplied := assert[slot].Shift; supplied != "" && d.Shift == "" {
+				shift = supplied
+			}
+			break
+		}
+	}
+	return shift
 }
 
 // scalingGroup represents a named scaling value for synchronized chart/table scaling.

@@ -10,11 +10,11 @@ import (
 	"bino.bi/bino/internal/report/period"
 )
 
-// checkPeriods returns an error for each period of a DataSet that the schema
-// takes and the period package does not: a range with "from" after "to". doc has
-// passed the schema.
-func checkPeriods(doc []byte) error {
-	if !bytes.Contains(doc, []byte(`"period`)) {
+// checkDataSets returns an error for each fault in a DataSet that the schema
+// does not see and that is known without data: a period with "from" after "to",
+// and those of CheckDerive. doc has passed the schema.
+func checkDataSets(doc []byte) error {
+	if !bytes.Contains(doc, []byte(`"period`)) && !bytes.Contains(doc, []byte(`"derive"`)) {
 		return nil
 	}
 	var root struct {
@@ -51,6 +51,7 @@ func checkPeriods(doc []byte) error {
 			for _, name := range slices.Sorted(maps.Keys(names)) {
 				check(path+".periods."+name, names[name])
 			}
+			found = append(found, deriveFaults(path+".derive", v["derive"])...)
 		}
 	}
 	walk("spec", root.Spec, root.Kind == "DataSet")
@@ -58,4 +59,25 @@ func checkPeriods(doc []byte) error {
 		return nil
 	}
 	return &SchemaValidationError{Errors: found}
+}
+
+// deriveFaults returns the faults of CheckDerive in the derive at path.
+func deriveFaults(path string, value any) []SchemaError {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	var derive map[string]DeriveDeclaration
+	if json.Unmarshal(raw, &derive) != nil {
+		return nil
+	}
+	var found []SchemaError
+	for _, fault := range CheckDerive(derive) {
+		field := path + "." + fault.Slot
+		if fault.Field != "" {
+			field += "." + fault.Field
+		}
+		found = append(found, SchemaError{Field: field, Description: fault.Message, Context: field})
+	}
+	return found
 }

@@ -155,3 +155,17 @@ func TestDatasetDeriveWithoutPeriod(t *testing.T) {
 		})
 	}
 }
+
+// A hint about a running total says something else than the one about a prior
+// period: the earlier months are in it already.
+func TestDatasetDeriveWithoutPeriod_Sums(t *testing.T) {
+	docs := []Document{
+		{File: "ds.yaml", Kind: "DataSet", Name: "sales", Raw: rawDoc("DataSet", "sales", map[string]any{"query": "SELECT 1",
+			"derive": map[string]any{"ac2": map[string]any{"from": "ac1", "cumulate": "year", "grain": "quarter"}}})},
+		{File: "t.yaml", Kind: "Table", Name: "t", Raw: rawDoc("Table", "t", map[string]any{"dataset": "sales"})},
+	}
+	findings := datasetDeriveWithoutPeriod.Check(context.Background(), docs)
+	if len(findings) != 1 || !strings.Contains(findings[0].Message, "a table adds up the sums of all periods") {
+		t.Errorf("findings = %+v", findings)
+	}
+}

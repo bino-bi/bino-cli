@@ -354,7 +354,7 @@ func TestDatasetRef_RoundTrip(t *testing.T) {
 		}},
 		{Inline: &DataSetSpec{
 			Query:  &QueryField{Inline: "SELECT * FROM sales"},
-			Derive: map[string]ShiftDeclaration{"pp1": {From: "ac1", Shift: "1 month", Grain: "month"}},
+			Derive: map[string]DeriveDeclaration{"pp1": {From: "ac1", Shift: "1 month", Grain: "month"}},
 		}},
 	}
 

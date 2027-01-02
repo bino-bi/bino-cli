@@ -504,6 +504,9 @@ func (b *builder) buildSmallMultiple(parentName string, effectiveSpec json.RawMe
 		}
 		if baseNode := b.nodes[baseID]; baseNode != nil {
 			baseNode.Filters = baseFilters(effectiveSpec, baseNode.Filters)
+			if baseNode.Draws, err = panelDraws(effectiveSpec, baseNode.Draws, anc); err != nil {
+				return "", fmt.Errorf("small multiple panels: %w", err)
+			}
 		}
 		if baseNode := b.nodes[baseID]; baseNode != nil && len(sm.Panels.Items) > 0 {
 			baseSpec, _, err := b.resolveChildSpec(parentName, base)
@@ -606,6 +609,7 @@ func (b *builder) buildComponentNode(kind string, raw json.RawMessage, file, lab
 		baseDigest: hashBytes(raw),
 		Columns:    columnRefs(kind, raw, datasets, anc),
 		Filters:    Filters(kind, raw),
+		Draws:      draws(kind, raw, anc),
 	}
 	if len(datasets) > 0 {
 		node.Attributes["dataset"] = strings.Join(datasets, ",")

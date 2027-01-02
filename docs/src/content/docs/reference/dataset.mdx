@@ -372,7 +372,7 @@ A lambda with two parameters becomes `lambda x, i: x + i`. A query that still us
 - `X'...'` literals are `BLOB` values.
 - S3 parameters in a URL (for example `s3://bucket/file.csv?s3_region=...`) are ignored by default. Set credentials and region through a DuckDB secret instead.
 - DuckDB has a new SQL parser. Some unusual syntax that the old parser accepted can now be a syntax error.
-- A table macro over a view whose query itself calls the same macro fails with "infinite recursion detected". This is so for `bino_shift`, `bino_cum` and `bino_rolling`. A CTE in place of the view works. `derive` and `assert` are not affected. To combine two shifts, declare both slots in `derive` (see [Deriving previous period](#deriving-previous-period)).
+- A table macro over a view whose query itself calls the same macro fails with "infinite recursion detected". This is so for `bino_shift`, `bino_cum` and `bino_rolling`. A CTE in place of the view works. `derive` and `assert` are not affected. To combine two of them, declare both slots in `derive` (see [Running totals and rolling sums](#running-totals-and-rolling-sums)).
 
 The full list is in the [DuckDB 2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration).
 
@@ -462,6 +462,8 @@ Prefer `derive` on the DataSet unless you need the shifted value inside a larger
 
 `bino_cum` returns every row and column of `src` plus one column named `cum`: the sum of `source` from the last restart up to and including the period of the row. Use it in place of a window function. A window function adds up the rows that are there, so a region without a row in February is missing in the year to date for February.
 
+Prefer [`derive` with `cumulate`](#running-totals-and-rolling-sums) on the DataSet unless a later step of the same query needs the total.
+
 | Parameter | Value                                                                                                                                                    |
 | :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src`     | Name of a DataSource or of a CTE in the same query, as a text. A DataSet name and a subquery do not work. It needs the columns `date` and `source`.      |
@@ -486,6 +488,7 @@ These rules are the same for `bino_cum` and `bino_rolling`:
 - **After the last value.** When `source` has no more values for any identity, for example in the months after the last actual, the result is empty and not the last total.
 - **Several rows in one period.** Each of them has the total for the whole period. Aggregate to the grain first, otherwise a component adds up the same total twice.
 - **Decimals.** Values are added with 6 decimals, so twelve times 1/3 is 3.999996, and 0.0000004 counts as 0.
+- **Time zone.** The day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC, even on a machine in another time zone.
 - **Nesting.** `src` can be a CTE that was made with the same function. It cannot be a view that was made with it: DuckDB 2.0 then fails with "infinite recursion detected".
 - **Do not add up the result.** A year to date or a rolling value already has the earlier periods in it. Show one month in a Table, for example with [`period: latest month`](#reporting-period).
 
@@ -495,7 +498,7 @@ The year of a row comes from its `date`. With `grain: week`, a week that starts 
 
 ### `bino_rolling(src, source, span, grain)` - rolling sum
 
-`bino_rolling` returns every row and column of `src` plus one column named `rolled`: the sum of `source` over a window that ends with the period of the row. The window counts periods and not rows, so it is right when a row is missing. `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW` counts rows.
+`bino_rolling` returns every row and column of `src` plus one column named `rolled`: the sum of `source` over a window that ends with the period of the row. The window counts periods and not rows, so it is right when a row is missing. `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW` counts rows. Prefer [`derive` with `rolling`](#running-totals-and-rolling-sums) here, too.
 
 `src`, `source` and `grain` are those of [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total), and the rules there are the same. The third argument is the window:
 
@@ -562,7 +565,7 @@ FROM planning
 
 ## Deriving previous period
 
-A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes bino produce the column, `assert` checks a column the query already returns. Both take the same shape, keyed by the slot (`pp1` to `pp4`):
+A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes bino produce the column, `assert` checks a column the query already returns. Both take the same shape, keyed by the slot (`pp1` to `pp4`). `derive` can also make a [year to date or a rolling sum](#running-totals-and-rolling-sums).
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -582,7 +585,7 @@ spec:
     pp3: { from: pl1, shift: 1 year, grain: month } # pp3 comes from the query; bino checks it
 ```
 
-Each declaration has three attributes, all required:
+A declaration of a previous period has three attributes, all required:
 
 | Attribute | Value                                                                   | Meaning                                                                                      |
 | :-------- | :---------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
@@ -592,7 +595,7 @@ Each declaration has three attributes, all required:
 
 Grain says what a row is, shift says which earlier row to compare against: on a monthly table, `shift: 1 month` is the previous month and `shift: 1 year` the same month last year.
 
-The declarations work with `query`, `prql` and `source` alike. A slot may appear in `derive` or in `assert`, not both ([`dataset-derive-conflict`](/appendix/lint-rules/#dataset-derive-conflict)), and a derived slot must not be returned by the query. Two declared slots are independent of each other.
+The declarations work with `query`, `prql` and `source` alike. A slot may appear in `derive` or in `assert`, not both ([`dataset-derive-conflict`](/appendix/lint-rules/#dataset-derive-conflict)), and a derived slot must not be returned by the query. In `derive`, `from` can be another derived slot, and the order of the entries does not matter.
 
 ### How a row is matched
 
@@ -623,21 +626,146 @@ What follows from the rule:
 - An identity that is new in this period keeps its row with an empty slot.
 - An identity that existed one shift earlier but has no row in this period **gets a row**: the dimension columns of the earlier row, every measure `NULL`, the slot filled, and the `date` the data uses for that period. So a region that stopped selling still shows `ac1 = NULL, pp1 = 563` and the drop stays visible. Rows are only added for periods the data covers; nothing is created after the last period. `assert` never adds rows, it checks the rows the query supplied.
 
-**Caption.** The engine captions `pp1` as `PY` and `pp2` to `pp4` as `PY2` to `PY4` by default. That is right for a year shift; for any other unit bino emits an [`Internationalization`](/reference/internationalization/) bundle for the artefact's language that captions the slot `PP`. It is placed before your own manifests, so a project override of `global.pp1` still wins.
+**Caption.** The engine captions `pp1` as `PY` and `pp2` to `pp4` as `PY2` to `PY4` by default. That is right for a year shift; for any other unit bino emits an [`Internationalization`](/reference/internationalization/) bundle for the artefact's language that captions the slot `PP`. A slot that reads another derived slot takes its caption from the first shift of the chain, so a year to date of previous months is `PP`, even when a later entry shifts it by a year. A sum of a slot in `assert` takes the shift from there. A shift of a slot that the query returns always has the caption of its own unit. The bundle is placed before your own manifests, so a project override of `global.pp1` still wins.
+
+### Running totals and rolling sums
+
+`derive` can also add up a slot over time, for example to a year to date or to the last 12 months. It needs no SQL. An entry has `from`, `grain` and exactly one of these:
+
+| Attribute  | Value                                                                                    | Meaning                                                                                                                                       | Slots that it fills |
+| :--------- | :--------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- | :------------------ |
+| `shift`    | `<n> <unit>`                                                                             | The value of an earlier period, see above.                                                                                                    | `pp1` to `pp4`      |
+| `cumulate` | `year`, `quarter`, `month` or `none`                                                     | A running total, and where it starts again. `year` gives the year to date. With `none` it never starts again.                                 | all                 |
+| `rolling`  | `<n> <unit>`, unit `day`, `week`, `month`, `quarter` or `year`, also as plural           | The sum of the last periods, for example `12 months`. It must be a whole number of periods of the `grain`: `30 days` on the grain `month` is an error. | all                 |
+
+This DataSet has the month, its year to date and the last 3 months, and the first two also one year ago:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: revenue
+spec:
+  type: inline
+  inline:
+    content:
+      - { region: North, date: 2025-01-31, amount: 100 }
+      - { region: North, date: 2025-02-28, amount: 110 }
+      - { region: North, date: 2025-03-31, amount: 105 }
+      - { region: North, date: 2025-04-30, amount: 115 }
+      - { region: North, date: 2026-01-31, amount: 120 }
+      - { region: North, date: 2026-02-28, amount: 130 }
+      - { region: North, date: 2026-03-31, amount: 125 }
+      - { region: North, date: 2026-04-30, amount: 140 }
+      - { region: South, date: 2025-01-31, amount: 50 }
+      - { region: South, date: 2025-02-28, amount: 60 }
+      - { region: South, date: 2025-03-31, amount: 55 }
+      - { region: South, date: 2025-04-30, amount: 65 }
+      - { region: South, date: 2026-01-31, amount: 30 }
+      - { region: South, date: 2026-02-28, amount: 40 }
+      - { region: South, date: 2026-03-31, amount: 35 } # no row for April
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: revenue_sums
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South'], region) AS categoryIndex,
+      date,
+      sum(amount) AS ac1
+    FROM revenue
+    GROUP BY ALL
+  dependencies:
+    - revenue
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month } # the month one year ago
+    ac2: { from: ac1, cumulate: year, grain: month } # year to date
+    pp2: { from: ac2, shift: 1 year, grain: month } # year to date one year ago
+    ac3: { from: ac1, rolling: 3 months, grain: month } # the last 3 months
+  period: latest month
+```
+
+Result:
+
+| category | date         | ac1 | pp1 | ac2 | pp2 | ac3 |
+| :------- | :----------- | --: | --: | --: | --: | --: |
+| North    | `2026-04-30` | 140 | 115 | 515 | 430 | 395 |
+| South    | `2026-04-30` |     |  65 | 105 | 230 |  75 |
+
+One row has the month and its year to date, so one `period` is enough, and a Table shows both next to each other. `period` runs after `derive`: the year to date is right, although the rows of January to March are gone.
+
+- **Never add up a sum over periods.** April already has January to March in it. A Table, a ChartStructure and a ChartBullet add up all rows, so keep one month: `period: latest month`, not `ytd` and not `latest year`. For a ChartTime with the year to date of every month, make a second DataSet with `period: latest year` and use `dateInterval: month`. `bino build` and `bino lint --with-data` warn about a wrong sum with [`sum-added-up`](/appendix/lint-rules/#sum-added-up).
+- **Family.** `cumulate` and `rolling` stay in the family of `from`: a sum of `ac1` is an actual and goes to another `ac` slot, a sum of `pl1` goes to a `pl` slot.
+- **Slots that read each other.** `from` can be another derived slot, as in `pp2` above. Bino finds the order itself. A circle is an error.
+- **A month without a row** counts as nothing, and the total goes on. South has no row for April 2026, so it gets one: `ac1` is empty, and the year to date is still 105. This works only when another row of the data has this month. When all rows miss it, [build a calendar](/recipes/common-calculations/#calendar-without-gaps).
+- **Empty is not 0.** A slot without any value since the last start stays empty, and so does every month after the last one that has a value in `from` for any identity. A plan that goes on until December has its own total until December.
+- **A rolling sum is empty until the window is full**, counted from the first month with a value for any identity. For `rolling: 12 months` and the same window one year ago, the query must return 24 months.
+- **Only for amounts.** A ratio, a share or a closing balance must not be added up. For the ratio of a year to date, make both sums in the query with [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total) and divide them there.
+- **One row per identity and period**, as for `shift`. So aggregate in the query first. The name `cum` is reserved for `cumulate`, `rolled` for `rolling` and `shifted` for `shift`: the query must not return a column with this name, also not in capital letters.
+- **One grain.** When an entry adds up a slot or reads another derived slot, all entries of `derive` must have the same `grain`.
+- **Dates with a time zone.** When `derive` has a sum, the day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC for all its entries, on every machine.
+
+The other rules are those of [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total) and [`bino_rolling`](#bino_rollingsrc-source-span-grain---rolling-sum). You need these functions only when a later step of the same query reads the sum.
+
+**`cumulate` or `period: ytd`?** For one total from January to now, [`period: ytd`](#reporting-period) on monthly rows is enough, because a Table adds them up. Use `cumulate: year` when the month stands next to it, or when each month needs its own year to date.
+
+**Caption and title.** `ac2` stays `AC2`, and `pp2` is `PY2`, as above. An [`Internationalization`](/reference/internationalization/) document gives them a better name. IBCS writes `_` in front of a year to date and `~` in front of a moving total. In the title of a page or a card, `titleDateLink: ytd` writes `_Apr 2026`, and `titleDateLink: mat` writes `~Apr 2026`. Both are only this sign and calculate nothing. `ytd` shows the month of `titleDateEnd` and `mat` the month of `titleDateStart`. Without this date, the title has the current month. The numbers come from `derive`, so use both together:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: Internationalization
+metadata:
+  name: names
+spec:
+  code: en
+  content:
+    global.ac2: "_AC"
+    global.pp2: "_PY"
+---
+apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: revenue_page
+spec:
+  titleBusinessUnit: "Sales"
+  titleDateEnd: "2026-04-30"
+  titleDateFormat: month
+  titleDateLink: ytd # only the sign: _Apr 2026
+  children:
+    - kind: Table
+      spec:
+        dataset: revenue_sums
+        scenarios: [ac1, pp1, ac2, pp2]
+        variances: [dac1_pp1_pos, dac2_pp2_pos]
+```
 
 ### Checks and diagnostics
 
-After the query runs, bino checks **every row** - not the [validation sample](#sample-size) - and reports through the same channel as data validation. Four of the checks are errors that fail `bino build` regardless of `--data-validation`, because a declared expectation is not a sampled type check:
+A mistake in `derive` that is clear without the data is an error when Bino reads the manifest. `bino lint`, `bino build` and the editor show it on its line, and `[lint]` cannot lower it:
+
+| Mistake                            | Message                                                                                                 |
+| :--------------------------------- | :------------------------------------------------------------------------------------------------------ |
+| A sum in another family            | `derive pl2: a sum of ac1 is an actual and not a plan, use one of the slots ac1 to ac4`                 |
+| A window that does not fit         | `derive ac2: rolling "30 days" does not fit grain month, use months, quarters or years`                 |
+| Slots that read each other         | `derive: these slots read each other in a circle: ac2 from ac3, ac3 from ac2`                           |
+| Different grains in a chain          | `derive pp2: has the grain month, but ac2 has the grain day. All entries need the same grain when one of them adds up a slot or reads another derived one` |
+| `shift` in an `ac`, `fc` or `pl` slot | `'shift' fills only pp1 to pp4. Use 'cumulate' for a running total or 'rolling' for a rolling sum`   |
+
+After the query runs, bino checks **every row** - not the [validation sample](#sample-size) - and reports through the same channel as data validation. All checks but the last are errors that fail `bino build` regardless of `--data-validation`, because a declared expectation is not a sampled type check:
 
 | Check                        | Message                                                                                                                                                               | Outcome                                                    |
 | :--------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------- |
-| Derived slot supplied        | `slot pp2 is already in the query result; use assert: for a supplied slot`                                                                                            | error, fails the build even under `--data-validation warn` |
+| Derived slot supplied        | `slot pp2 is already in the query result; use assert: for a supplied slot`, `slot ac2 is already in the query result; take it out of the query, or fill another slot` | error, fails the build even under `--data-validation warn` |
 | Source column missing        | `slot ac1 (from of pp2) is missing from the query result`, `column "date" is missing from the query result`, `slot pp3 is asserted but missing from the query result` | error, fails the build even under `--data-validation warn` |
 | Duplicate identity in period | `duplicate rows for identity region=North in period 2024-03-01 (grain month)`                                                                                         | error, fails the build even under `--data-validation warn` |
 | Assert mismatch              | `assert pp3: 4 row(s) differ from pl1 shifted by 1 year (grain month); first at identity region=North, period 2024-03-01`                                             | error, fails the build even under `--data-validation warn` |
-| Derived slot empty           | `pp2 derived from ac1 is null on every row - the query window has no prior period`                                                                                    | warning                                                    |
+| Reserved name is taken       | `column cum is in the query result; cumulate needs the name cum, so give the column another one`                                                                      | error, fails the build even under `--data-validation warn` |
+| Derived slot empty           | `pp2 derived from ac1 is null on every row - the query window has no prior period`, `ac3 derived from ac1 is null on every row - the query does not go back far enough to fill the window of 12 months`, `pp2 derived from ac3 is null on every row - the query does not go back far enough to fill the window of 12 months in the earlier period`, `ac2 derived from ac1 is null on every row - there is no ac1 value to add up, or these rows come after the last one` | warning |
 
-The assert comparison tolerates relative noise below `1e-9`; rows whose shifted value is `NULL` have nothing to compare and are skipped. `--warn-on-query-errors` downgrades the four errors like any other query failure, so preview and `bino lint --execute-queries` show them as warnings.
+The assert comparison tolerates relative noise below `1e-9`; rows whose shifted value is `NULL` have nothing to compare and are skipped. `--warn-on-query-errors` downgrades these errors like any other query failure, so preview and `bino lint --execute-queries` show them as warnings. The MCP tools `get_rows`, `query_data` and `profile_data` and the row preview of the editor make the same checks and return the error instead of rows.
 
 ## Reporting period
 
@@ -709,8 +837,8 @@ The last date of the data is in December, but December has no actual yet. So the
 - **Spelling.** Write the words in small letters and with one space, for example `latest month` and not `Latest Month`.
 - **Calendar years only.** A fiscal year that starts in July is a range: `{ from: 2025-07, to: 2026-06 }`.
 - **This year against last year.** Use `ytd`: it ends with the month of the last actual, so both years have the same months. `latest year` also has the later months when the data has a plan for them. A total then compares, for example, 11 months of this year with 12 months of last year.
-- **Totals that are already year to date.** `period: ytd` keeps one row per month, and a Table adds them up. When the query makes the year to date with [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total), use `period: latest month`.
-- **One period per DataSet.** A Table of the month and a ChartTime of the year need two DataSets. For two periods in one Table, use `periods`.
+- **Totals that are already year to date.** `period: ytd` keeps one row per month, and a Table adds them up. When each row already has the year to date, from [`cumulate`](#running-totals-and-rolling-sums) or `bino_cum`, use `period: latest month`.
+- **One period per DataSet.** A Table of the month and a ChartTime of the year need two DataSets. A month next to its year to date needs only one period, because [`cumulate`](#running-totals-and-rolling-sums) puts both in one row. For a Table with one block per period, use `periods`.
 
 Use `period` and not a `WHERE` on the date in the query: the `WHERE` also takes the rows away that `derive` needs. A query that reads only one month and has no `date` in its result is fine with a `WHERE`.
 
@@ -752,6 +880,8 @@ Result:
 | South    | `2026-11-30` |  45 |  50 | YTD     |
 
 November is in both periods, so its rows come twice. Every component that reads this DataSet must show the names apart, otherwise it adds up both.
+
+`periods` is for a Table with one block of columns per period and a name over each block, for example for two quarters. For a month next to its year to date in one row, or in a chart, use [`cumulate`](#running-totals-and-rolling-sums) and one `period` instead. A slot with `cumulate` or `rolling` needs one month in each entry of `periods`.
 
 The blocks have the order of their names, and not the order in the manifest: numbers first, then capital letters, then small ones. The query must not return a column `setname`. `period` and `periods` cannot be used together.
 
@@ -797,7 +927,7 @@ bino can validate query results against the standard schema at build time. This 
 | Date format        | `date` must be ISO 8601 (`YYYY-MM-DD`, or `YYYY-MM-DDThh:mm:ss` with an optional `Z` or `±hh:mm` offset)                                                                                                             |
 | Dependent required | Dimension pairs must appear together in both directions: `rowGroup` requires `rowGroupIndex` and `rowGroupIndex` requires `rowGroup`, and likewise for `category`, `subCategory`, `columnGroup` and `columnSubGroup`. `setnameIndex` requires a non-empty `setname`, but `setname` works without an index |
 
-The [`derive`/`assert` checks](#checks-and-diagnostics) are not part of this sampled validation: they run on every row, and their four error cases fail the build in every validation mode.
+The [`derive`/`assert` checks](#checks-and-diagnostics) are not part of this sampled validation: they run on every row, and their errors fail the build in every validation mode.
 
 ### Enabling validation
 
@@ -1237,11 +1367,13 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.source`            | string or object | conditional | -       | Direct DataSource pass-through, equivalent to `SELECT * FROM <name>`. A string name or an inline DataSource definition. Required if `query` and `prql` are not set. See [Direct source pass-through](#direct-source-pass-through).                                                      | `source: sales_csv`                                                   |
 | `spec.dependencies`      | array            | no          | -       | List of DataSource dependencies. Feeds the dependency graph and the cache digest, so a changed input file invalidates the dataset.                                                                                                                                                      | see below                                                             |
 | `spec.dependencies[]`    | string or object | no          | -       | Either the `metadata.name` of a DataSource, or an inline DataSource definition referenced in the query as `@inline(N)` with `N` the zero-based index.                                                                                                                                   | `- sales_csv`                                                         |
-| `spec.derive`            | object           | no          | -       | Previous-period slots bino produces from another slot shifted back in time, keyed by `pp1`…`pp4`. The query must not return the slot. See [Deriving previous period](#deriving-previous-period).                                                                                        | `derive: { pp2: { from: ac1, shift: 1 year, grain: month } }`         |
-| `spec.derive.<pp>.from`  | string           | yes         | -       | Slot the earlier row is read from: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`.                                                                                                                                                                                           | `from: ac1`                                                           |
-| `spec.derive.<pp>.shift` | string           | yes         | -       | How far back, `<n> <unit>` with the unit `day`, `week`, `month`, `quarter` or `year`. A year shift keeps the `PY` caption, any other unit is captioned `PP`.                                                                                                                            | `shift: 1 month`                                                      |
-| `spec.derive.<pp>.grain` | string           | yes         | -       | The period one row stands for: `day`, `week`, `month`, `quarter` or `year`. Never inferred.                                                                                                                                                                                             | `grain: month`                                                        |
-| `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, same shape as `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
+| `spec.derive`            | object           | no          | -       | Slots Bino fills from another slot, keyed by the slot: a previous period, a running total or a rolling sum. The query must not return the slot. See [Deriving previous period](#deriving-previous-period) and [Running totals and rolling sums](#running-totals-and-rolling-sums).                 | `derive: { pp2: { from: ac1, shift: 1 year, grain: month } }`         |
+| `spec.derive.<slot>.from`  | string           | yes         | -       | Slot that is read: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`. It can be another derived slot. With `cumulate` and `rolling` it must be of the same family as the slot.                                                                                                | `from: ac1`                                                           |
+| `spec.derive.<slot>.shift` | string           | one of three | -       | Only for `pp1`…`pp4`. How far back, `<n> <unit>` with the unit `day`, `week`, `month`, `quarter` or `year`. A year shift keeps the `PY` caption, any other unit is captioned `PP`. In a chain the first shift counts, see [Caption](#how-a-row-is-matched).                                                                                                                            | `shift: 1 month`                                                      |
+| `spec.derive.<slot>.cumulate` | string        | one of three | -       | Running total, and where it starts again: `year`, `quarter`, `month` or `none`.                                                                                                                                                                                                         | `cumulate: year`                                                      |
+| `spec.derive.<slot>.rolling` | string         | one of three | -       | Rolling sum over `<n> <unit>`, singular or plural, a whole number of periods of the `grain`. Empty until the window is full.                                                                                                                                                            | `rolling: 12 months`                                                  |
+| `spec.derive.<slot>.grain` | string           | yes         | -       | The period one row stands for: `day`, `week`, `month`, `quarter` or `year`. Never inferred.                                                                                                                                                                                             | `grain: month`                                                        |
+| `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, with `from`, `shift` and `grain` as in `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
 | `spec.period`            | string, integer, object or array | no          | -       | The reporting period: only its rows stay in the result. Runs after `derive`. See [Reporting period](#reporting-period) for all forms.                                                                                                                                                   | `period: latest month`                                                |
 | `spec.periods`           | object           | no          | -       | Periods with names, each in a form of `period`. The name of a period is in the column `setname` of its rows. Cannot be used together with `period`. See [Several periods side by side](#several-periods-side-by-side).                                                                  | `periods: { Month: latest month, YTD: ytd }`                          |
 | `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row after the query has run. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |

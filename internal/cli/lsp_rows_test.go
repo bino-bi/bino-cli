@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/internal/report/config"
@@ -254,5 +255,22 @@ spec:
 		`{"d":null,"id":4,"ts":null,"tstz":null}]`
 	if string(got) != want {
 		t.Errorf("rows =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestExecuteRowsPreview_RefusesWhatTheBuildRefuses(t *testing.T) {
+	docs := writeRowsPreviewProject(t, `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  query: SELECT category, "date", "ac1"::DOUBLE AS ac1, 7 AS ac2 FROM sales_csv
+  derive:
+    ac2: { from: ac1, cumulate: year, grain: month }
+`, nil)
+	_, rows, _, err := executeRowsPreview(context.Background(), findDoc(t, docs, "sales"), docs, 10)
+	if err == nil || !strings.Contains(err.Error(), "check: slot ac2 is already in the query result") {
+		t.Errorf("err = %v, rows = %v", err, rows)
 	}
 }

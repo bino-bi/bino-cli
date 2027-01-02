@@ -75,12 +75,11 @@ type Deps struct {
 const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests + SQL.
 
 Resources:
-  bino://schema          JSON Schema (built-in + plugin kinds)
-  bino://schema/{kind}   spec schema for one kind (with $defs)
+  bino://schema          JSON Schema
+  bino://schema/{kind}   spec schema for one kind
   bino://kinds           every manifest kind + its capability category
   bino://documents       project index: every document -> {kind, name, file, position}
-  skill://{name}/SKILL.md  the bino/IBCS knowledge skills (skills/list, skills/get), e.g.
-    skill://bino-ibcs/SKILL.md and its references/; also served as prompts of the same name
+  skill://{name}/SKILL.md  the bino/IBCS skills (skills/list, skills/get), also prompts
 
 Schema tools:
   outline_kind(kind)     compact per-field outline of a kind's spec (start here)
@@ -91,19 +90,21 @@ Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets 
 name (no table functions, no file access); profile_data(name) gives column statistics, top
 values and date gaps.
 
-DataSet fields: derive fills pp1 from an earlier period. With it set period, the reporting
-period (latest month, ytd), or a Table adds both years. Only a chart of both years has none.
-No WHERE on the date.
-
-Table functions for a DataSet query, not query_data: bino_cum(src, source, reset, grain) is a
-running total (year to date), bino_rolling(src, source, span, grain) a rolling sum (12 months).
-No window function by hand: it is wrong when a row is missing.
-src is a DataSource or CTE in quotes, with date and source (a slot like ac1). Other columns
-identify the row: aggregate to one row per period first:
-  WITH m AS (SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1
-    FROM sales GROUP BY ALL)
-  SELECT * EXCLUDE (cum) REPLACE (cum AS ac1) FROM bino_cum('m', 'ac1', 'year', 'month')
-Never add these up over months: period: latest month for a Table, dateInterval: month in a ChartTime.
+DataSet fields: derive fills a slot from another one: shift is an earlier period, cumulate a
+running total (year to date), rolling a rolling sum (12 months). Set period (latest month, ytd)
+with it, or a Table adds up all periods. Only a chart of several periods has none. No WHERE on
+the date. A month and its year to date against last year are ONE DataSet, not two:
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+    ac2: { from: ac1, cumulate: year, grain: month }
+    pp2: { from: ac2, shift: 1 year, grain: month }
+  period: latest month
+Table: scenarios: [pp1, ac1, pp2, ac2]. Rename AC2 and PY2 in an Internationalization:
+code: <report language>, content: { global.ac2: "_AC", global.pp2: "_PY" }.
+The query returns one row per month and identity (columns but date and slots). Never add up
+ac2 over months: dateInterval: month in a ChartTime, no period: ytd.
+No window function: a missing row makes it wrong. In SQL, not in query_data:
+bino_cum('cte', 'ac1', 'year', 'month'), bino_rolling('cte', 'ac1', '12 months', 'month').
 bino_num(text) reads a German number, bino_month(text) a month name. German CSV: locale: de.
 
 Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to

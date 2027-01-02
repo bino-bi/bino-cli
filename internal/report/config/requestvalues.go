@@ -1023,6 +1023,7 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 				out[filledKey] = f.fill(child, at.field(key, v), below)
 				if at.at == placeDataSet {
 					f.checkPeriod(key, out[filledKey], below)
+					f.checkDerive(key, out[filledKey], below)
 				}
 				if entries, ok := out[filledKey].(flowEntries); ok { // an alias of an entry
 					out[filledKey] = nil
@@ -1076,6 +1077,30 @@ func (f *filler) checkPeriod(key string, filled any, path string) {
 			}
 		}
 	default:
+	}
+}
+
+// checkDerive refuses the request values in an entry of the filled derive of a
+// DataSet with a fault that the schema does not see, such as a window that does
+// not fit the grain.
+func (f *filler) checkDerive(key string, filled any, path string) {
+	if key != "derive" || len(f.usedAt(path)) == 0 || f.values.Lists != nil {
+		return
+	}
+	raw, err := json.Marshal(filled)
+	if err != nil {
+		return
+	}
+	var derive map[string]spec.DeriveDeclaration
+	if json.Unmarshal(raw, &derive) != nil {
+		return // the schema reports it
+	}
+	for _, fault := range spec.CheckDerive(derive) {
+		used := f.usedAt(path + "." + fault.Slot)
+		if len(used) == 0 { // another slot of a circle has the value
+			used = f.usedAt(path)
+		}
+		f.refuse(used...)
 	}
 }
 

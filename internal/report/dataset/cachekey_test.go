@@ -200,6 +200,8 @@ func TestComputeDigestWithDeps_MacroRevision(t *testing.T) {
 	writeTestFile(t, dir, "plain.sql", "SELECT 1 AS ac1")
 
 	derive := map[string]any{"pp1": map[string]any{"from": "ac1", "shift": "1 year", "grain": "month"}}
+	year := map[string]any{"from": "ac1", "cumulate": "year", "grain": "month"}
+	rolling := map[string]any{"from": "ac1", "rolling": "12 months", "grain": "month"}
 	tests := []struct {
 		name  string
 		spec  map[string]any
@@ -212,6 +214,11 @@ func TestComputeDigestWithDeps_MacroRevision(t *testing.T) {
 		{"two macros", map[string]any{"query": "SELECT bino_num(a) AS ac1, bino_month(b) AS m FROM t"}, []string{duckdb.NumMacroName, duckdb.MonthMacroName}},
 		{"derive", map[string]any{"query": "SELECT 1 AS ac1", "derive": derive}, []string{duckdb.ShiftMacroName}},
 		{"derive over cum", map[string]any{"query": map[string]any{"$file": "cum.sql"}, "derive": derive}, []string{duckdb.ShiftMacroName, duckdb.CumMacroName}},
+		{"cumulate", map[string]any{"query": "SELECT 1 AS ac1", "derive": map[string]any{"ac2": year}}, []string{duckdb.CumMacroName}},
+		{"rolling", map[string]any{"query": "SELECT 1 AS ac1", "derive": map[string]any{"ac2": rolling}}, []string{duckdb.RollingMacroName}},
+		{"all forms of derive", map[string]any{"query": "SELECT 1 AS ac1", "derive": map[string]any{"ac2": year, "ac3": rolling, "pp1": derive["pp1"]}},
+			[]string{duckdb.ShiftMacroName, duckdb.CumMacroName, duckdb.RollingMacroName}},
+		{"assert", map[string]any{"query": "SELECT 1 AS ac1", "assert": derive}, []string{duckdb.ShiftMacroName}},
 		{"period", map[string]any{"source": "t", "period": 2026}, []string{duckdb.PeriodMacroName}},
 		{"periods over derive", map[string]any{"query": "SELECT 1 AS ac1", "derive": derive, "periods": map[string]any{"A": "ytd"}}, []string{duckdb.ShiftMacroName, duckdb.PeriodMacroName}},
 		{"period in the query", map[string]any{"query": "SELECT * FROM bino_period('t', 'ytd')"}, []string{duckdb.PeriodMacroName}},

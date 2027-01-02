@@ -113,8 +113,8 @@ type dataSetSpec struct {
 	Source       string                `json:"source"` // Direct DataSource pass-through (mutually exclusive with query/prql)
 	Dependencies []string              `json:"dependencies"`
 
-	Derive map[string]reportspec.ShiftDeclaration `json:"derive"`
-	Assert map[string]reportspec.ShiftDeclaration `json:"assert"`
+	Derive map[string]DeriveDeclaration `json:"derive"`
+	Assert map[string]ShiftDeclaration  `json:"assert"`
 
 	// Period and Periods keep the rows of one or several reporting periods, after
 	// derive. The period package reads their values.
@@ -125,9 +125,27 @@ type dataSetSpec struct {
 	Constants map[string]any `json:"constants"`
 }
 
-// declares reports whether the dataset declares any derived or asserted slot.
-func (s dataSetSpec) declares() bool {
-	return len(s.Derive) > 0 || len(s.Assert) > 0
+// declares reports whether derive, assert, period or periods use the macro.
+func (s dataSetSpec) declares(macro string) bool {
+	uses := func(form func(DeriveDeclaration) string) bool {
+		for _, d := range s.Derive {
+			if form(d) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	switch macro {
+	case duckdb.ShiftMacroName:
+		return len(s.Assert) > 0 || uses(func(d DeriveDeclaration) string { return d.Shift })
+	case duckdb.CumMacroName:
+		return uses(func(d DeriveDeclaration) string { return d.Cumulate })
+	case duckdb.RollingMacroName:
+		return uses(func(d DeriveDeclaration) string { return d.Rolling })
+	case duckdb.PeriodMacroName:
+		return s.Period != nil || s.Periods != nil
+	}
+	return false
 }
 
 // effectiveDependencies returns the DataSource names the dataset's cache
@@ -402,9 +420,9 @@ func computeDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// calledMacros returns the Bino macros that the dataset uses, sorted: bino_shift
-// with derive or assert, bino_period with period or periods, and every macro
-// whose name is in the query text. It does not parse the query. A name in a
+// calledMacros returns the Bino macros that the dataset uses, sorted: those
+// that its derive, assert, period and periods need, and every macro whose name
+// is in the query text. It does not parse the query. A name in a
 // comment counts too, which only costs one more run after a macro change.
 func calledMacros(doc config.Document, spec dataSetSpec) []string {
 	var text strings.Builder
@@ -416,8 +434,7 @@ func calledMacros(doc config.Document, spec dataSetSpec) []string {
 	}
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(macroRevisions)) {
-		if strings.Contains(text.String(), name) || name == duckdb.ShiftMacroName && spec.declares() ||
-			name == duckdb.PeriodMacroName && (spec.Period != nil || spec.Periods != nil) {
+		if strings.Contains(text.String(), name) || spec.declares(name) {
 			names = append(names, name)
 		}
 	}

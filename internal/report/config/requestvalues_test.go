@@ -536,3 +536,34 @@ func TestRequestTemplates_Period(t *testing.T) {
 		})
 	}
 }
+
+// Only the whole entry shows that a window does not fit the grain, or that a sum
+// is in the wrong slot. That is a fault of the value too.
+func TestRequestTemplates_Derive(t *testing.T) {
+	inline := "apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata: {name: a}\nspec:\n  dataset:\n    query: SELECT 1\n    "
+	named := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: {name: a}\nspec:\n  query: SELECT 1\n  "
+	for entry, values := range map[string]struct{ takes, not []string }{
+		"derive: {ac2: {from: ac1, cumulate: \"${X:year}\", grain: month}}":                                                 {[]string{"quarter", "none"}, []string{"week", "year') --", "0"}},
+		"derive: {ac2: {from: ac1, rolling: \"${X:12} months\", grain: month}}":                                             {[]string{"3", "24"}, []string{"0", "a", "1 year 2"}},
+		"derive: {ac2: {from: ac1, rolling: \"${X:12} months\", grain: quarter}}":                                           {[]string{"6"}, []string{"5"}},
+		"derive: {ac2: {from: \"${X:ac1}\", cumulate: year, grain: month}}":                                                 {[]string{"ac3"}, []string{"pl1", "ac2", "revenue"}},
+		"derive: {pp1: {from: ac1, shift: \"${X:1 year}\", grain: month}}":                                                  {[]string{"2 quarter"}, []string{"1 years", "1 year'); --"}},
+		"derive: {ac3: {from: ac2, cumulate: year, grain: month}, ac2: {from: \"${X:ac1}\", cumulate: year, grain: month}}": {[]string{"ac4"}, []string{"ac3"}},
+	} {
+		for _, head := range []string{named, inline} {
+			templates := newTestTemplates(t, head+entry+"\n", "X")
+			fill := func(text string) error {
+				_, err := templates.Fill(t.Context(), QueryValues{Sent: map[string]QueryValue{"X": {Text: text, Limited: true}}}, "", "")
+				return err
+			}
+			for _, text := range values.takes {
+				if err := fill(text); err != nil {
+					t.Errorf("%s: %q: %v", entry, text, err)
+				}
+			}
+			for _, text := range values.not {
+				assertRefused(t, fill(text), "X")
+			}
+		}
+	}
+}
