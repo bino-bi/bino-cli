@@ -441,6 +441,36 @@ func TestMapping_ReadsTheSourceOnce(t *testing.T) {
 	check(map[string]any{"source": "shuffled", "mapping": mapping, "derive": derive}, 8)
 }
 
+// A session of serve or of the preview runs for long, and an inline DataSet has
+// another name for each value of a request. So its rows must not stay.
+func TestMapping_LeavesNoTable(t *testing.T) {
+	ctx := context.Background()
+	s, err := duckdb.OpenSession(ctx, duckdb.Options{CacheDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	for _, tt := range []struct{ steps, fault string }{
+		{"  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n", ""},
+		{"  period: latest month\n", ""},
+		{"  period: 2031\n", "has no rows"},
+		{"  assert: { pp2: { from: ac1, shift: 1 month, grain: month } }\n", "assert pp2"},
+	} {
+		workdir, docs := mappingProject(t, "M;N\n2026-01;1\n2026-02;2\n", "  source: sales_csv\n  mapping: { date: M, ac1: N, pp2: N }\n"+tt.steps)
+		_, _, err := Execute(ctx, workdir, docs, &ExecuteOptions{Session: s, NoCache: true})
+		if tt.fault == "" && err != nil || tt.fault != "" && (err == nil || !strings.Contains(err.Error(), tt.fault)) {
+			t.Errorf("%serror %v, want %q", tt.steps, err, tt.fault)
+		}
+		var tables int
+		if err := s.DB().QueryRowContext(ctx, "SELECT count(*) FROM duckdb_tables() WHERE starts_with(table_name, '"+ViewPrefix+"')").Scan(&tables); err != nil {
+			t.Fatal(err)
+		}
+		if tables != 0 {
+			t.Errorf("%s%d tables are left", tt.steps, tables)
+		}
+	}
+}
+
 // The rows of a file are in the order of the file, so the first appearance is
 // the same in each read.
 func TestMapping_FileSources(t *testing.T) {

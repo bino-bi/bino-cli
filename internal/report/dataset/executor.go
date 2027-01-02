@@ -764,6 +764,15 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 		}
 	}
 
+	if compiled.table != "" {
+		defer func() {
+			_, dropErr := db.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("DROP TABLE IF EXISTS %q", compiled.table))
+			if err == nil {
+				err = dropErr
+			}
+		}()
+	}
+
 	// Setup: the view(s) a PRQL or derive/assert dataset is built on.
 	for _, stmt := range compiled.Setup {
 		session.LogQuery(stmt)

@@ -49,6 +49,9 @@ type Compiled struct {
 	Constants []Constant
 	// mapping is set when Bino writes the query, see mappingcheck.go.
 	mapping *mappingSQL
+	// table has the rows of a mapping when Setup makes one. Drop it after the
+	// query in a session that stays.
+	table string
 }
 
 // Texts returns the SQL of the DataSet without the macros that Bino adds.
@@ -182,9 +185,9 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		// Every layer reads the rows again, and a database can give them in another
 		// order then, so a category could get two numbers. A document name has no
 		// space, so no other view has the name of the table.
-		table := c.View + " mapping"
-		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", table, query))
-		query = fmt.Sprintf("SELECT * FROM %q", table)
+		c.table = c.View + " mapping"
+		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", c.table, query))
+		query = fmt.Sprintf("SELECT * FROM %q", c.table)
 	}
 	if prql {
 		body := strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")

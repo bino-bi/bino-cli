@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"bino.bi/bino/internal/report/serve"
+	"bino.bi/bino/pkg/duckdb"
 )
 
 // A visitor can choose a value in the where of a mapping. It is one value of the
@@ -94,5 +95,34 @@ func TestServeServer_MappingConditions(t *testing.T) {
 	}
 	if lines := strings.Join(log.take(), "\n"); !strings.Contains(lines, `does not fit the column`) || !strings.Contains(lines, "main.yaml:") {
 		t.Errorf("log %q", lines)
+	}
+}
+
+// An inline DataSet has another name for each request value. The table with the
+// rows of its mapping must not stay in the session.
+func TestServeServer_MappingLeavesNoTable(t *testing.T) {
+	unsetServeValueEnv(t)
+	source := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: typed }\nspec:\n  type: inline\n  content:\n" +
+		"    - { d: 2025-01-31, v: 5 }\n    - { d: 2026-01-31, v: 7 }\n---\n"
+	inline := serveValueDoc("LayoutPage", "main", "  children:\n    - kind: Table\n      spec:\n        dataset:\n          source: typed\n"+
+		"          where: { v: { from: \"${V:0}\" } }\n          mapping: { date: d, ac1: v }\n          derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n")
+	session, err := duckdb.OpenSession(t.Context(), duckdb.Options{CacheDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	srv, _ := startServeProject(t, writeServeValueProject(t, `[{name: V, default: "0"}]`, "main", source+inline),
+		func(cfg *serveRouteConfig) { cfg.Session = session })
+	for _, v := range []string{"1", "2", "3"} {
+		if got := serveGet(t, srv, "/?V="+v); got.status != http.StatusOK {
+			t.Fatalf("status %d", got.status)
+		}
+	}
+	var views, tables int
+	if err := session.DB().QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM duckdb_views() WHERE starts_with(view_name, '_bino_ds_')), (SELECT count(*) FROM duckdb_tables())").Scan(&views, &tables); err != nil {
+		t.Fatal(err)
+	}
+	if views < 3 || tables != 0 {
+		t.Errorf("%d views and %d tables", views, tables)
 	}
 }
