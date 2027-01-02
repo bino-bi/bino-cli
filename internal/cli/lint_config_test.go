@@ -495,8 +495,8 @@ spec: { dataset: sales, scenarios: [ac1] }
 // lint show the hint too.
 func TestSchemaErrorHint(t *testing.T) {
 	for spec, want := range map[string]string{
-		"period: 2026-09-01":                "Write 2026, 2026-Q3, 2026-09, latest month",
-		"period: last month":                "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: 2026-09-01":                 "Write 2026, 2026-Q3, 2026-09, latest month",
+		"period: last month":                 "Write 2026, 2026-Q3, 2026-09, latest month",
 		"period: 2026\n  periods: {A: 2026}": "Use 'period' or 'periods', not both",
 	} {
 		dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{

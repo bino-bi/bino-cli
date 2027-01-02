@@ -19,6 +19,7 @@ import (
 	"bino.bi/bino/internal/plugin"
 	"bino.bi/bino/internal/report/dataset"
 	"bino.bi/bino/internal/report/datasource"
+	"bino.bi/bino/internal/report/diagnostics"
 )
 
 // connCounter wraps an http.Handler and tracks the number of in-flight requests,
@@ -222,7 +223,7 @@ func newDaemonCommand() *cobra.Command { //nolint:gocognit // grandfathered comp
 				})
 				diags := st.Diagnostics()
 				server.BroadcastEvent("diagnostics", map[string]any{
-					"valid":       len(diags) == 0,
+					"valid":       diagnostics.Valid(diags),
 					"diagnostics": diags,
 				})
 				if daemon.RegistryReason(reasons) {

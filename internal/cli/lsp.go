@@ -273,7 +273,7 @@ func runLSPValidate(ctx context.Context, dir string, executeQueries bool, out io
 	diags := validateDirectory(ctx, absDir, executeQueries)
 
 	result.Diagnostics = diags
-	result.Valid = len(diags) == 0
+	result.Valid = diagnostics.Valid(diags)
 
 	return outputJSON(out, result)
 }

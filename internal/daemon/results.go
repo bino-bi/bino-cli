@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"bino.bi/bino/internal/report/diagnostics"
 	"bino.bi/bino/internal/report/graph"
 )
 
@@ -107,7 +108,7 @@ func (s *State) Validate(ctx context.Context, execQueries bool) ValidateResult {
 	} else {
 		diags = s.Diagnostics()
 	}
-	return ValidateResult{Valid: len(diags) == 0, Diagnostics: diags}
+	return ValidateResult{Valid: diagnostics.Valid(diags), Diagnostics: diags}
 }
 
 // Columns wraps IntrospectColumns into the canonical result shape; errors are
