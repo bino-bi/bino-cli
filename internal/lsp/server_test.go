@@ -479,6 +479,38 @@ func TestCompletion_ChildKeys(t *testing.T) {
 	}
 }
 
+// shift fills only the previous-period slots, so the other slots do not offer it.
+func TestCompletion_DeriveKeys(t *testing.T) {
+	s := newRealSchemaServer(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  query: SELECT 1\n  derive:\n"
+	for _, tt := range []struct {
+		below     string
+		line, col uint32
+		has, lack []string
+	}{
+		{"    \n", 7, 4, []string{"ac1", "ac2", "pp2", "fc4", "pl1"}, []string{"from", "dc1"}},
+		{"    ac2:\n      \n", 8, 6, []string{"from", "cumulate", "rolling", "grain"}, []string{"shift"}},
+		{"    pp2:\n      \n", 8, 6, []string{"from", "shift", "cumulate", "rolling", "grain"}, nil},
+	} {
+		u := openDoc(t, s, head+tt.below)
+		res, err := s.Completion(context.Background(), completionParams(u, tt.line, tt.col))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := completionLabels(t, res)
+		for _, want := range tt.has {
+			if !contains(labels, want) {
+				t.Errorf("%q: no %q in %v", tt.below, want, labels)
+			}
+		}
+		for _, no := range tt.lack {
+			if contains(labels, no) {
+				t.Errorf("%q: %q in %v", tt.below, no, labels)
+			}
+		}
+	}
+}
+
 // TestCompletion_RootAndMetadataKeys: key completion is depth-aware - the
 // document root offers apiVersion/metadata/spec, and metadata offers its own
 // fields, never the component's spec fields.
@@ -1086,6 +1118,11 @@ func TestHover_PreviousPeriodExplainsDerive(t *testing.T) {
 	mc, ok := h.Contents.(*protocol.MarkupContent)
 	if !ok || !strings.Contains(mc.Value, "derive:") || !strings.Contains(mc.Value, "PY") {
 		t.Errorf("pp hover should point at derive:/assert: and the PY default (got %+v)", h.Contents)
+	}
+	for _, slot := range []string{"ac2", "fc1", "pl2"} {
+		if doc := scenarioMeaning(slot); !strings.Contains(doc, "cumulate") || !strings.Contains(doc, "rolling") {
+			t.Errorf("%s: %q does not name the sums of derive", slot, doc)
+		}
 	}
 }
 

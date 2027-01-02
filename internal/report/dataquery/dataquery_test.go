@@ -475,3 +475,20 @@ func TestQueryCapsColumns(t *testing.T) {
 		t.Fatalf("columns=%d cells=%d notes=%v", len(res.Columns), len(res.Rows[0]), res.Notes)
 	}
 }
+
+func TestQueryRefusesWhatTheBuildRefuses(t *testing.T) {
+	root, _, _ := writeProject(t)
+	doc := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: twice }\nspec:\n  query: SELECT region, \"date\", ac1 FROM sales_csv UNION ALL SELECT region, \"date\", ac1 FROM sales_csv\n  derive: { ac2: { from: ac1, cumulate: year, grain: month } }\n"
+	if err := os.WriteFile(filepath.Join(root, "twice.yaml"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	res, err := Query(context.Background(), docs, amb, `SELECT sum(ac2) FROM twice`, 10)
+	if err == nil || !strings.Contains(err.Error(), "DataSet twice: check: duplicate rows for identity") {
+		t.Errorf("err = %v, result = %v", err, res)
+	}
+}

@@ -15,7 +15,8 @@ import (
 	"bino.bi/bino/internal/report/spec"
 )
 
-// LintFilters is the check of the filters that a build makes, for bino lint. It
+// LintFilters is the check of the filters, and of the sums that are added up
+// again, that a build makes, for bino lint. It
 // reads the rows of results, and those of a DataSource only when a filter on it
 // can be wrong. docs is one set of datacheck.Variants.
 func LintFilters(ctx context.Context, docs []config.Document, results []dataset.Result, kinds config.KindProvider) []lint.Finding {

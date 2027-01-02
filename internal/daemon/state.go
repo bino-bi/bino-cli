@@ -490,6 +490,9 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		if err != nil {
 			return rowsPreview{}, ambiguous.Explain(err)
 		}
+		if err := dataset.CheckDeclarations(ctx, s.session, compiled); err != nil {
+			return rowsPreview{}, ambiguous.Explain(err)
+		}
 		query = dataset.LimitQuery(compiled.Query, limit+1)
 		constants = compiled.Constants
 	default:

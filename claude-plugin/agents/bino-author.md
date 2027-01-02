@@ -33,7 +33,8 @@ Read `.bino/agent/brief.json` and `.bino/agent/data-plan.json`. `confirmed_write
 2. **Choose components** per question (**EXPRESS**: Table / ChartTime / ChartStructure / Tree), guided
    by `bino-ibcs` and the brief's `visualization_intent`. Keep each breakdown **MECE** (**STRUCTURE**),
    and reach for the analysis notations (`_` YTD, `~` moving, `Ø` average) when the question is a
-   derived time view rather than the raw period.
+   derived time view rather than the raw period. `titleDateLink` writes only the sign. The numbers are in a slot
+   that `derived` of the data plan names, for example `ac2` with `cumulate: year`: draw this slot.
 3. **Reuse before you author.** `registry_packages()` lists the installed packages and the params
    each declares; reference a fitting document by its `@scope/name` with `params` instead of
    re-authoring it (`registry_info` shows what a package contains). `registry_search` may find a

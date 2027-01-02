@@ -28,7 +28,9 @@ Four scenario families, each with up to four slots:
 A `pp` slot need not come from the source: the DataSet declares it with `derive:` (bino fills it from
 another slot shifted back by `shift` at `grain`) or `assert:` (the query supplies it, bino checks it).
 Its caption follows the shift - `PY` for a year shift, `PP` otherwise. With `derive:` set `period:` too
-(from Bino v0.142.0 on), otherwise the rows of the prior period stay in the result.
+(from Bino v0.142.0 on), otherwise the rows of the prior period stay in the result. From Bino v0.143.0 on,
+`derive:` can also fill a slot of any family with a running total (`cumulate: year`) or a rolling sum
+(`rolling: 12 months`) of a slot of the same family.
 
 All scenario fields are `number | null`. In the engine's queries they are aggregated with the
 operation sign - `SUM(ac1 * sign(operation))` where `"+"` is `1` and `"-"` is `-1`:

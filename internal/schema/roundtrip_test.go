@@ -51,8 +51,12 @@ func TestDocumentRoundTrip(t *testing.T) {
 					Name: "sales_pp",
 				},
 				Spec: &DataSetSpec{
-					Query:  &QueryField{Inline: "SELECT * FROM sales"},
-					Derive: map[string]ShiftDeclaration{"pp2": {From: "ac1", Shift: "1 year", Grain: "month"}},
+					Query: &QueryField{Inline: "SELECT * FROM sales"},
+					Derive: map[string]DeriveDeclaration{
+						"ac2": {From: "ac1", Cumulate: "year", Grain: "month"},
+						"ac3": {From: "ac1", Rolling: "12 months", Grain: "month"},
+						"pp2": {From: "ac2", Shift: "1 year", Grain: "month"},
+					},
 					Constants: map[string]any{
 						"unit": "kEUR",
 						"spec": map[string]any{"table": map[string]any{"barColumns": "ac1,pl1"}},

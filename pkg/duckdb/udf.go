@@ -93,7 +93,7 @@ func (s *Session) registerBuiltinUDFs(ctx context.Context) error {
 	// A plain (not TEMP) macro lands in the shared catalog and is visible on
 	// every pooled connection; a TEMP macro would be connection-local.
 	for _, name := range shiftMacroNames {
-		if _, err := conn.ExecContext(ctx, shiftMacroSQL(name)); err != nil {
+		if _, err := conn.ExecContext(ctx, shiftMacroSQL(name, localDaySQL)); err != nil {
 			return fmt.Errorf("register table macro %q: %w", name, err)
 		}
 	}

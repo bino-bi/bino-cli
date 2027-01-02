@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -223,5 +224,21 @@ spec:
 	}
 	if row := data[0].(map[string]any); row["date"] != "2020-02-29" || row["ac1"] != 120.0 || row["pp2"] != 20.0 {
 		t.Errorf("row = %v", row)
+	}
+}
+
+func TestRows_RefuseWhatTheBuildRefuses(t *testing.T) {
+	root := writeDerivedProject(t)
+	doc := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: hidden }\nspec:\n  query: SELECT *, 7 AS cum FROM sales_csv\n  derive: { ac2: { from: ac1, cumulate: year, grain: month } }\n"
+	if err := os.WriteFile(filepath.Join(root, "hidden.yaml"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := newWizardTestServer(t, root)
+	if err := srv.state.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	rows := getJSON(t, srv.handleRows, "/rows?name=hidden&limit=10")
+	if e, _ := rows["error"].(string); !strings.Contains(e, "check: column cum is in the query result") {
+		t.Errorf("error = %q, rows = %v", e, rows["rows"])
 	}
 }

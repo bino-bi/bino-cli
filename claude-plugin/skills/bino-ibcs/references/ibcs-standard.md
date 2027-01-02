@@ -179,8 +179,9 @@ Lightweight notations layered onto period/element names:
 > → in bino: these are **real, renderable features** - the engine's date-link format rules
 > define `ytd: "_[DATE]"`, `ytg: "[DATE]_"`, `mat: "~[DATE]"`, `avg: "Ø[DATE]"`, `interval`
 > (`[DATE]..[DATE]`), `start`/`end` (`.[DATE]` / `[DATE].`), `cum` (`[DATE]_[DATE]`). When the question
-> is a YTD / year-to-go / moving / average view, reach for them. Confirm the component's support via
-> `outline_kind` before authoring.
+> is a YTD / year-to-go / moving / average view, reach for them. They write only the sign: the numbers of a
+> YTD or moving total come from `derive:` of the DataSet (`cumulate: year`, `rolling: 12 months`). Confirm the
+> component's support via `outline_kind` before authoring.
 
 ### 2.6 Highlighting & scaling indicators (UN 5.1 / 5.2 / 5.3)
 

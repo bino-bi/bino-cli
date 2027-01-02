@@ -53,6 +53,9 @@ func (c *checker) checkComponentColumns(ctx context.Context, g *graph.Graph) {
 		for _, f := range node.Filters {
 			c.checkFilter(f, func(r read) (*config.Document, string, string) { return c.locate(node, r, -1) })
 		}
+		for _, d := range node.Draws {
+			c.checkAddedSums(d, func(r read) (*config.Document, string, string) { return c.locate(node, r, d.Item) })
+		}
 	}
 }
 

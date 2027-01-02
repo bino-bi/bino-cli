@@ -378,14 +378,15 @@ Validation modes:
 
 ### Checks that ignore the mode
 
-A DataSet with [`derive` or `assert`](/reference/dataset/#deriving-previous-period) is checked on every row, not the sample, and four of those checks fail the build in every mode, including the default `warn`:
+A DataSet with [`derive` or `assert`](/reference/dataset/#deriving-previous-period) is checked on every row, not the sample, and these checks fail the build in every mode, including the default `warn`:
 
 - a derived slot that the query already returns (`slot pp2 is already in the query result; use assert: for a supplied slot`),
+- a column `cum` next to `cumulate` in `derive`, a column `rolled` next to `rolling`, or a column `shifted` next to `shift`,
 - a missing `from` slot or `date` column,
 - duplicate rows for one identity in a period,
 - an `assert` mismatch against the shifted value.
 
-A derived slot that is `NULL` on every row is a normal warning. `--warn-on-query-errors` downgrades the four errors like any other query failure.
+A derived slot that is `NULL` on every row is a normal warning. `--warn-on-query-errors` downgrades these errors like any other query failure.
 
 A DataSet with a [`period` or `periods`](/reference/dataset/#reporting-period) also fails the build in every mode when a period has no rows. The message names the first and the last date of the data:
 
@@ -425,6 +426,7 @@ A mistake in a name or a column can leave a component without data, and the page
 | A scenario or variance needs a column that the rows do not have | A build warning, [`scenario-column`](/appendix/lint-rules/#scenario-column) | `[lint]` in `bino.toml`: disable the rule |
 | A measure of ChartScatter, ChartBubble or ChartBullet names a scenario slot (`ac1` to `pl4`) that the rows do not have | A build warning, [`dataset-column`](/appendix/lint-rules/#dataset-column) | `[lint]` in `bino.toml`: disable the rule |
 | A `filter` compares a plain day with a column whose dates have a time, or the other way round | A build warning, [`filter-day-time`](/appendix/lint-rules/#filter-day-time) | `[lint]` in `bino.toml`: disable the rule |
+| A component adds up a year to date or a rolling sum over several periods, so the number is wrong | A build warning, [`sum-added-up`](/appendix/lint-rules/#sum-added-up) | `[lint]` in `bino.toml`: disable the rule |
 
 The build does not check every column, see [`scenario-column`](/appendix/lint-rules/#scenario-column), and not the names in the placeholders of a `Text`. The message has the file, line and column. A build that fails writes it to the terminal, and with `--log-format json` as a JSON line with `file`, `line` and `column`. A build that goes on lists it in the warnings of the build log, and in `lint` of the JSON build log.
 

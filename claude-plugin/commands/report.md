@@ -22,7 +22,12 @@ component choice, narrative). Confirm direction at each major step instead of ru
    the message needs (`d_`/`dr_`, correct direction). Ask if a favorable sign is ambiguous. A comparison
    with an earlier period is `derive:` on the DataSet, and with it `period:` for the reporting period (from
    Bino v0.142.0 on), never a `WHERE` on the date. Only a chart that shows both periods on purpose has no
-   `period:`.
+   `period:`. A year to date or a rolling sum is `derive:` too, with `cumulate: year` or `rolling: 12 months`
+   (from Bino v0.143.0 on), and not a window function. **A month and its year to date are one DataSet, not
+   two**: `ac2: { from: ac1, cumulate: year, grain: month }` and `pp2: { from: ac2, shift: 1 year, grain: month }`
+   next to `pp1`, with one `period: latest month`. Draw `scenarios: [pp1, ac1, pp2, ac2]`. The engine names
+   them `AC2` and `PY2`, so write an `Internationalization` document with the `code` of the report language
+   and `content: { global.ac2: "_AC", global.pp2: "_PY" }`. `bino-data-modeling` has the rules.
 4. **Embeddables.** Choose the component per question (Table / ChartTime / ChartStructure), draft
    with `outline_kind` / `scaffold_kind`, `validate_draft`, then write. Add data-aware `Text`
    narrative tied to the primary message, grounding every number with `get_rows`.

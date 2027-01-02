@@ -21,6 +21,7 @@ var (
 	docFence       = regexp.MustCompile("(?s)```([^\n]*)\n(.*?)```")
 	docCommands    = regexp.MustCompile("(?s)```bash\n.*?```\n")
 	docDataSetName = regexp.MustCompile(`(?m)^kind: DataSet\nmetadata:\n  name: (\S+)$`)
+	docHeading     = regexp.MustCompile(`\n###? `)
 	docFileName    = regexp.MustCompile(`^# (manifests/\S+)\n`)
 )
 
@@ -34,7 +35,7 @@ func readDoc(t *testing.T, page string) string {
 }
 
 func TestCalculationsRecipe(t *testing.T) {
-	testDocExamples(t, strings.Split(readDoc(t, "recipes/common-calculations.mdx"), "\n## "), 10)
+	testDocExamples(t, docHeading.Split(readDoc(t, "recipes/common-calculations.mdx"), -1), 12)
 }
 
 func TestPeriodReference(t *testing.T) {
@@ -42,6 +43,12 @@ func TestPeriodReference(t *testing.T) {
 	section, _, _ = strings.Cut(section, "\n## ")
 	section = docCommands.ReplaceAllString(section, "")
 	testDocExamples(t, strings.Split(section, "\n### "), 2)
+}
+
+func TestRunningTotalReference(t *testing.T) {
+	_, section, _ := strings.Cut(readDoc(t, "reference/dataset.mdx"), "\n### Running totals and rolling sums\n")
+	section, _, _ = strings.Cut(section, "\n### ")
+	testDocExamples(t, []string{section}, 1)
 }
 
 // TestPreviousPeriodRecipe runs the manifests of the page with two years of

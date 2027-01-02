@@ -599,3 +599,29 @@ func TestRunningMacros_RowWithoutDate(t *testing.T) {
 	wantLines(ctx, t, s, `SELECT * FROM bino_cum('t', 'ac1', 'year', 'month')`, "A|2024-01-31|1|1", "A|-|2|-", "B|-|4|-")
 	wantLines(ctx, t, s, `SELECT * FROM bino_rolling('t', 'ac1', '1 month', 'month')`, "A|2024-01-31|1|1", "A|-|2|-", "B|-|4|-")
 }
+
+// The rows go out with their time in UTC, so the month and the year of a row are
+// those in UTC too, whatever the time zone of the machine is.
+func TestRunningMacros_TimeZone(t *testing.T) {
+	for _, zone := range []string{"UTC", "Europe/Berlin", "America/New_York"} {
+		ctx, s := openTestSession(t)
+		s.DB().SetMaxOpenConns(1) // the zone is set on one connection
+		mustExec(ctx, t, s, "SET TimeZone = '"+zone+"'")
+		for kind, date := range map[string]string{
+			"first moment": "(d || ' 00:00:00+00')::TIMESTAMPTZ",
+			"last moment":  "(last_day(d::DATE) || ' 23:59:59+00')::TIMESTAMPTZ",
+			"date in UTC":  "d::DATE AT TIME ZONE 'UTC'",
+		} {
+			mustExec(ctx, t, s, "CREATE OR REPLACE TABLE t AS SELECT "+date+" AS date, region, ac1 FROM (VALUES"+
+				" ('2025-12-01', 'N', 5), ('2026-01-01', 'N', 1), ('2026-02-01', 'N', 2), ('2025-12-01', 'S', 7), ('2026-02-01', 'S', 3)) v(d, region, ac1)")
+			month := "strftime(date::TIMESTAMPTZ AT TIME ZONE 'UTC', '%Y-%m')"
+			wantLines(ctx, t, s, "SELECT region, "+month+", cum FROM bino_cum('t', 'ac1', 'year', 'month')",
+				"N|2025-12|5", "N|2026-01|1", "N|2026-02|3", "S|2025-12|7", "S|2026-01|-", "S|2026-02|3")
+			wantLines(ctx, t, s, "SELECT region, "+month+", rolled FROM bino_rolling('t', 'ac1', '2 months', 'month')",
+				"N|2025-12|-", "N|2026-01|6", "N|2026-02|3", "S|2025-12|-", "S|2026-01|7", "S|2026-02|3")
+			if t.Failed() {
+				t.Fatalf("zone %s, %s", zone, kind)
+			}
+		}
+	}
+}

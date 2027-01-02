@@ -37,8 +37,12 @@ inline in your prompt.
    The reporting period is `period:` on the DataSet (from Bino v0.142.0 on), for example `latest month` or
    `ytd`, and not a `WHERE` on the date. Set it whenever the DataSet has `derive:`. Leave it out only
    for a chart that shows both periods on purpose.
-   A year to date for every month is `bino_cum`, a rolling sum is `bino_rolling`, German numbers and month
-   names as text are `bino_num` and `bino_month`. Do not write a running or rolling sum with a window function by hand.
+   A year to date is `derive:` with `cumulate: year`, and a rolling sum `derive:` with `rolling: 12 months` (from
+   Bino v0.143.0 on). A month and its year to date are this `derive:` in one DataSet with one `period: latest month`, no
+   `periods` and no second DataSet. `ac2` and `pp2` get their names (`_AC`, `_PY`) from an Internationalization
+   document. Only when a later step of the query needs the sum, use `bino_cum` or `bino_rolling` in SQL. Never
+   write a running or rolling sum with a window function. German numbers and month names as text are `bino_num` and
+   `bino_month`.
    A German CSV file gets `locale: de`.
 4. **Author** the data manifests: `get_columns` to confirm names → draft typed `DataSet` SQL →
    `validate_draft` → write (`scaffold_source` for the source + starter dataset; `create_manifest` /
@@ -83,7 +87,8 @@ Write `.bino/agent/data-plan.json`:
       "columns": ["region", "ac1", "pl1", "dac1_pl1_pos"],
       "grain": "month × region",
       "derived": {
-        "pp1": { "from": "ac1", "shift": "1 month", "grain": "month" }
+        "pp1": { "from": "ac1", "shift": "1 month", "grain": "month" },
+        "ac2": { "from": "ac1", "cumulate": "year", "grain": "month" }
       },
       "period": "latest month"
     }

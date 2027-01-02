@@ -40,6 +40,8 @@ type Node struct {
 	Panels []Panel
 	// Filters are the filters that a component applies to the rows. Not hashed.
 	Filters []Filter
+	// Draws are what a component draws from its datasets. Not hashed.
+	Draws []Draw
 
 	baseDigest []byte
 }

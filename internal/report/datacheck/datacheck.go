@@ -277,14 +277,17 @@ type Loaded struct {
 	Rows func(binding string) []byte
 	// forms has what the date columns in Rows look like, once they are read.
 	forms map[[2]string]dateForm
+	// derived has the DataSets that checkAddedSums looked at.
+	derived map[string]*derived
 }
 
 // CheckLoaded returns the findings about the scenario slots and the filters of
 // the pages in docs, of what the Markdown of a DocumentArtefact in docs draws,
 // and of the components in more, as warnings. A slot of a measure is a
 // dataset-column finding, the others are scenario-column, and those of a filter
-// are filter-day-time. It runs no query. A child that constraintCtx leaves out
-// is not checked.
+// are filter-day-time. A sum over several periods of a running total or a rolling
+// sum is a sum-added-up finding. It runs no query. A child that constraintCtx
+// leaves out is not checked.
 func CheckLoaded(ctx context.Context, docs []config.Document, data *Loaded, constraintCtx *spec.ConstraintContext, kindProvider config.KindProvider, more []Component) []lint.Finding {
 	c := &checker{docs: docs, src: newSources(docs), columns: map[string]columnSet{}, data: data, slotsOnly: true, constraintCtx: constraintCtx}
 	for binding, cols := range data.Columns {
@@ -297,6 +300,7 @@ func CheckLoaded(ctx context.Context, docs []config.Document, data *Loaded, cons
 		}
 		c.columns[binding] = set
 	}
+	c.hasSums = c.hasSumSlots()
 	pages := map[string]bool{}
 	markdown := false
 	for _, d := range docs {
@@ -328,6 +332,9 @@ func CheckLoaded(ctx context.Context, docs []config.Document, data *Loaded, cons
 		for _, f := range graph.Filters(m.Kind, m.Spec) {
 			c.checkFilter(f, func(r read) (*config.Document, string, string) { return c.locateRef(m, r) })
 		}
+		for _, d := range graph.Draws(m.Kind, m.Spec, m.Containers) {
+			c.checkAddedSums(d, func(r read) (*config.Document, string, string) { return c.locateRef(m, r) })
+		}
 	}
 	out := Dedupe(c.findings)
 	for i := range out {
@@ -355,6 +362,8 @@ type checker struct {
 	unchecked  []string
 	// data is that of CheckLoaded, else nil.
 	data *Loaded
+	// hasSums is set when a DataSet has a slot that checkAddedSums looks for.
+	hasSums bool
 	// slotsOnly limits CheckLoaded to the scenario slots, only and
 	// constraintCtx limit it to what is drawn.
 	slotsOnly     bool

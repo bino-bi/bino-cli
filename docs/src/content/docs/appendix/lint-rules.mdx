@@ -41,7 +41,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `inline-naming-conflict`          | Inline Naming Conflict                      | Warning  | Document names must not start with `_inline_` as this prefix is reserved.                                                   |
 | `ref-params`                      | Ref Params                                  | Warning  | `metadata.params` declarations and the parameter values passed to referenced documents must match.                          |
 | `dataset-derive-conflict`         | DataSet Derive Conflict                     | Warning  | A previous-period slot may be declared in `derive` or `assert`, not both.                                                   |
-| `dataset-derive-without-period`   | DataSet Derive Without Period               | Info     | `derive` reads the prior period from the data and leaves its rows in the result. `period` takes them out.                   |
+| `dataset-derive-without-period`   | DataSet Derive Without Period               | Info     | `derive` reads the earlier periods from the data and leaves their rows in the result. `period` takes them out.              |
 | `reserved-name-prefix`            | Reserved Name Prefix                        | Warning  | DataSource and DataSet names must not start with `bino_`, `_bino_`, or the macro prefix of a plugin.                        |
 | `dataset-dependency-undeclared`   | DataSet Dependency Undeclared               | Warning  | A DataSource that a DataSet query reads must be listed in `spec.dependencies`.                                              |
 | `dataset-dependency-unused`       | DataSet Dependency Unused                   | Info     | A DataSource listed in `spec.dependencies` should be read by the DataSet query.                                             |
@@ -82,6 +82,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. `bino build` reports a missing scenario slot of a measure as a warning. |
 | `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
 | `filter-day-time` | Filter Day And Time | Warning | A component filter must not compare a plain day with a column whose dates have a time, or a day and a time with a column of plain days. Needs `--with-data`. `bino build` reports it too. |
+| `sum-added-up` | Sum Added Up | Warning | A component must not add up a running total or a rolling sum over several periods. Needs `--with-data`. `bino build` reports it too. |
 | `datasource-unreadable` | DataSource Unreadable | Error | A DataSource that a component binds must be readable. Needs `--with-data`. |
 | `csv-format` | CSV Format | Warning | A local CSV file must match the declared header, delimiter and `dateFormat`. Needs `--with-data`. |
 | `data-timeout` | Data Timeout | Info | The `--with-data` checks stopped at `--data-timeout`; the message names what was not checked. |
@@ -843,7 +844,7 @@ spec:
 
 ### dataset-derive-without-period
 
-`derive` needs the rows of the prior period, and they stay in the result. A Table adds them to the rows of the current period, so its total has both years.
+`derive` needs the rows of the prior period, and they stay in the result. A Table adds them to the rows of the current period, so its total has both years. For a [running total or a rolling sum](/reference/dataset/#running-totals-and-rolling-sums), the rows of all earlier periods stay, and a Table adds up the sums of all of them.
 
 **Example problem:**
 
@@ -1509,6 +1510,58 @@ Not checked are:
   - a parameter of a ScreenshotArtefact or of a request to `bino serve`;
   - a component that a ScreenshotArtefact names in `refs` and that is on no page;
   - when a document has [constraints](/concepts/constraints-and-scoped-names/): a page that no report and no route selects, the Markdown of a DocumentArtefact, and the `layoutPages` of a route when the constraints leave out a document there.
+
+### sum-added-up
+
+A slot with [`cumulate` or `rolling`](/reference/dataset/#running-totals-and-rolling-sums) in `derive` already has the earlier periods in it. So does a slot that shifts such a slot with `shift`. A component that adds up two months of it counts months twice and shows a wrong number. Only the rows say how many periods there are, so the rule needs the data.
+
+```yaml
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  query: SELECT ... AS ac1, ... AS date FROM sales_csv
+  dependencies:
+    - sales_csv
+  derive:
+    ac2: { from: ac1, cumulate: year, grain: month }
+  period: ytd # January to now: several months
+---
+kind: Table
+metadata:
+  name: regions
+spec:
+  dataset: sales
+  scenarios: [ac2] # reported here: adds up the year to date of each month
+```
+
+The message names the slot, the component and the way out:
+
+```
+Table "regions" adds up several months of ac2 from DataSet "sales", but these are running totals, so the result is wrong; keep one month with 'period', for example 'period: latest month'
+```
+
+The rule reports:
+
+- a Table, a ChartStructure or a ChartBullet that gets more than one period of the slot for the same `category`, `rowGroup` and so on, also in a SmallMultiple or a Tree;
+- a Table with an `interval` that is longer than the `grain`, and one with `interval: setname` when a period in `periods` has several months;
+- a ChartTime with a `dateInterval` that is longer than the `grain`, also when the chart chooses it, and one with `totals` that add up the periods. All slots of the total column count: the scenario that it shows, the one it is compared with, and those from `variances`, `totals.scenarios` and `totals.dataset`;
+- the total of a ChartStructure from `sumDataset` or `sumScenarios`.
+
+**Fix:** keep one period in the DataSet, for example with `period: latest month`. In a ChartTime, set `dateInterval` to the `grain`, and `aggregation: last` in `totals`.
+
+ChartScatter and ChartBubble draw each row, so they are not reported. The check knows the `filter` of a component when it consists of comparisons, `IN` and `BETWEEN`, joined with `AND`. Not checked are:
+
+- a component with another `filter`, for example one with `OR` or with a function;
+- a running total that the query makes, for example with `bino_cum`, and a slot that is only in `assert`;
+- two entries of `periods` with the same month in a component that does not use `interval: setname`;
+- a sum in the `expression` of a Table attribute, for example `sum(ac2)`;
+- a component in a LayoutCard that a Tree draws as a node;
+- a chart without `scenarios` when the rows have more than four slots;
+- the `totals` of a ChartTime with the name of a ScalingGroup in `unitScaling`, or with `chartMode: auto` when the number of periods is near `maxBars` or higher;
+- the `totals` of a ChartTime in a project where a RuleSet sets `sortIndex`.
+
+Only `bino build` checks a node of a Tree that uses `ref`. `bino lint` does not see it.
 
 ### datasource-unreadable
 

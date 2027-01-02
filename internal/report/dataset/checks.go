@@ -18,7 +18,8 @@ import (
 // sampled type check, so these fail the build regardless of --data-validation.
 //
 //   - a derived slot must not already be in the query result
-//   - an asserted slot, every from slot and "date" must be in the result
+//   - an asserted slot, every from slot that is not derived itself and "date"
+//     must be in the result
 //   - no two rows may share an identity within one period (per declared grain)
 //   - a supplied (asserted) slot must equal the shifted value wherever one exists
 func runDeclarationChecks(ctx context.Context, db *sql.DB, c Compiled) error {
@@ -30,11 +31,22 @@ func runDeclarationChecks(ctx context.Context, db *sql.DB, c Compiled) error {
 		return fmt.Errorf(`column "date" is missing from the query result`)
 	}
 	for _, slot := range sortedSlots(c.Derive) {
-		if columns[slot] {
+		d := c.Derive[slot]
+		if columns[slot] && d.Shift != "" {
 			return fmt.Errorf("slot %s is already in the query result; use assert: for a supplied slot", slot)
 		}
-		if from := c.Derive[slot].From; !columns[from] {
-			return fmt.Errorf("slot %s (from of %s) is missing from the query result", from, slot)
+		if name := sameName(columns, slot); name != "" && d.Shift == "" {
+			return fmt.Errorf("slot %s is already in the query result; take it out of the query, or fill another slot", name)
+		}
+		if _, derived := c.Derive[d.From]; !derived && !columns[d.From] {
+			return fmt.Errorf("slot %s (from of %s) is missing from the query result", d.From, slot)
+		}
+		// The macro adds a column with this name, and with two of them the layer
+		// would read the wrong one.
+		for _, form := range [][3]string{{"shift", d.Shift, shiftColumn}, {"cumulate", d.Cumulate, cumColumn}, {"rolling", d.Rolling, rollingColumn}} {
+			if name := sameName(columns, form[2]); name != "" && form[1] != "" {
+				return fmt.Errorf("column %s is in the query result; %s needs the name %s, so give the column another one", name, form[0], form[2])
+			}
 		}
 	}
 	for _, slot := range sortedSlots(c.Assert) {
@@ -46,18 +58,29 @@ func runDeclarationChecks(ctx context.Context, db *sql.DB, c Compiled) error {
 		}
 	}
 
-	for _, grain := range declaredGrains(c) {
-		if err := checkDuplicates(ctx, db, c.View, grain); err != nil {
+	for _, grain := range declaredGrains(c.Derive, c.Assert) {
+		if err := checkDuplicates(ctx, db, c, grain); err != nil {
 			return err
 		}
 	}
 
 	for _, slot := range sortedSlots(c.Assert) {
-		if err := checkAssert(ctx, db, c.View, slot, c.Assert[slot]); err != nil {
+		if err := checkAssert(ctx, db, c, slot); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sameName returns the column that has this name for DuckDB, which does not look
+// at upper and lower case, or nothing.
+func sameName(columns map[string]bool, name string) string {
+	for column := range columns {
+		if strings.EqualFold(column, name) {
+			return column
+		}
+	}
+	return ""
 }
 
 func viewColumns(ctx context.Context, db *sql.DB, view string) (map[string]bool, error) {
@@ -77,27 +100,23 @@ func viewColumns(ctx context.Context, db *sql.DB, view string) (map[string]bool,
 	return columns, nil
 }
 
-func declaredGrains(c Compiled) []string {
+func declaredGrains(derive map[string]DeriveDeclaration, assert map[string]ShiftDeclaration) []string {
 	seen := map[string]bool{}
-	for _, m := range []map[string]ShiftDeclaration{c.Derive, c.Assert} {
-		for _, d := range m {
-			seen[d.Grain] = true
-		}
+	for _, d := range derive {
+		seen[d.Grain] = true
 	}
-	grains := make([]string, 0, len(seen))
-	for g := range seen {
-		grains = append(grains, g)
+	for _, d := range assert {
+		seen[d.Grain] = true
 	}
-	sort.Strings(grains)
-	return grains
+	return sortedSlots(seen)
 }
 
 // checkDuplicates reports the first pair of rows sharing an identity within a period.
-func checkDuplicates(ctx context.Context, db *sql.DB, view, grain string) error {
+func checkDuplicates(ctx context.Context, db *sql.DB, c Compiled, grain string) error {
 	query := fmt.Sprintf(`WITH _bino_b AS (SELECT *, 1 AS %s FROM %q),
-_bino_k AS (SELECT *, row(*COLUMNS(lambda c: NOT regexp_matches(c, '%s'))) AS _bino_key, date_trunc('%s', "date"::DATE) AS _bino_period FROM _bino_b)
+_bino_k AS (SELECT *, row(*COLUMNS(lambda c: NOT regexp_matches(c, '%s'))) AS _bino_key, date_trunc('%s', %s) AS _bino_period FROM _bino_b)
 SELECT * EXCLUDE (_bino_key) FROM _bino_k QUALIFY count(*) OVER (PARTITION BY _bino_key, _bino_period) > 1 ORDER BY ALL LIMIT 1`,
-		duckdb.IdentityHelperColumn, view, duckdb.IdentityColumnPattern, grain)
+		duckdb.IdentityHelperColumn, c.View, duckdb.IdentityColumnPattern, grain, c.day())
 	row, err := firstRow(ctx, db, query)
 	if err != nil {
 		return fmt.Errorf("duplicate check (grain %s): %w", grain, err)
@@ -112,10 +131,12 @@ SELECT * EXCLUDE (_bino_key) FROM _bino_k QUALIFY count(*) OVER (PARTITION BY _b
 // checkAssert compares a supplied slot to the shifted value on every row
 // where a shifted value exists. Tolerance is 1e-9 relative to the larger
 // magnitude (at least 1); a NULL on exactly one side is a mismatch.
-func checkAssert(ctx context.Context, db *sql.DB, view, slot string, d ShiftDeclaration) error {
+func checkAssert(ctx context.Context, db *sql.DB, c Compiled, slot string) error {
+	d := c.Assert[slot]
+	macro, _ := c.shiftMacro(slot)
 	// fill := false: assert compares the rows the query supplied; a row added
 	// for an identity that exists only in the prior period has nothing to compare.
-	source := fmt.Sprintf("%s('%s', '%s', '%s', '%s', fill := false)", duckdb.SlotShiftMacro(slot), view, d.From, d.Shift, d.Grain)
+	source := fmt.Sprintf("%s('%s', '%s', '%s', '%s', fill := false)", macro, c.View, d.From, d.Shift, d.Grain)
 	mismatch := fmt.Sprintf(`shifted IS NOT NULL AND (%q::DOUBLE IS NULL OR abs(%q::DOUBLE - shifted::DOUBLE) > 1e-9 * greatest(abs(%q::DOUBLE), abs(shifted::DOUBLE), 1))`,
 		slot, slot, slot)
 
@@ -126,7 +147,7 @@ func checkAssert(ctx context.Context, db *sql.DB, view, slot string, d ShiftDecl
 	if count == 0 {
 		return nil
 	}
-	row, err := firstRow(ctx, db, fmt.Sprintf(`SELECT *, date_trunc('%s', "date"::DATE) AS _bino_period FROM %s WHERE %s ORDER BY ALL LIMIT 1`, d.Grain, source, mismatch))
+	row, err := firstRow(ctx, db, fmt.Sprintf(`SELECT *, date_trunc('%s', %s) AS _bino_period FROM %s WHERE %s ORDER BY ALL LIMIT 1`, d.Grain, c.day(), source, mismatch))
 	if err != nil {
 		return fmt.Errorf("assert %s: %w", slot, err)
 	}
@@ -189,10 +210,22 @@ func renderPeriod(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
+// CheckDeclarations runs the checks of the build for a preview of the rows, so
+// that it does not show values where the build stops. Call it after RunSetup.
+func CheckDeclarations(ctx context.Context, session *duckdb.Session, c Compiled) error {
+	if !c.Declares() {
+		return nil
+	}
+	if err := runDeclarationChecks(ctx, session.DB(), c); err != nil {
+		return fmt.Errorf("check: %w", err)
+	}
+	return nil
+}
+
 // allNullDerivedSlots warns for every derived slot that is NULL on all rows of
-// a non-empty result: the query window has no prior period to read from. It
-// works on the serialized rows, so it applies to cached results as well.
-func allNullDerivedSlots(name string, data json.RawMessage, derive map[string]ShiftDeclaration) []Warning {
+// a non-empty result: there was nothing to read. It works on the serialized
+// rows, so it applies to cached results as well.
+func allNullDerivedSlots(name string, data json.RawMessage, derive map[string]DeriveDeclaration) []Warning {
 	if len(derive) == 0 {
 		return nil
 	}
@@ -200,21 +233,46 @@ func allNullDerivedSlots(name string, data json.RawMessage, derive map[string]Sh
 	if err := json.Unmarshal(data, &rows); err != nil || len(rows) == 0 {
 		return nil
 	}
-	var warnings []Warning
-	for _, slot := range sortedSlots(derive) {
-		allNull := true
+	allNull := func(slot string) bool {
 		for _, row := range rows {
 			if v, ok := row[slot]; ok && string(v) != "null" {
-				allNull = false
-				break
+				return false
 			}
 		}
-		if allNull {
-			warnings = append(warnings, Warning{
-				DataSet: name,
-				Message: fmt.Sprintf("%s derived from %s is null on every row - the query window has no prior period", slot, derive[slot].From),
-			})
+		return true
+	}
+	var warnings []Warning
+	for _, slot := range sortedSlots(derive) {
+		if !allNull(slot) {
+			continue
 		}
+		d := derive[slot]
+		const noWindow = "the query does not go back far enough to fill the window of "
+		reason := "the query window has no prior period"
+		switch window := rollingBefore(d.From, derive); {
+		case d.Shift != "" && window != "":
+			reason = noWindow + window + " in the earlier period"
+		case d.Shift != "":
+		case d.Rolling != "" && !allNull(d.From):
+			reason = noWindow + d.Rolling
+		default:
+			reason = fmt.Sprintf("there is no %s value to add up, or these rows come after the last one", d.From)
+		}
+		warnings = append(warnings, Warning{
+			DataSet: name,
+			Message: fmt.Sprintf("%s derived from %s is null on every row - %s", slot, d.From, reason),
+		})
 	}
 	return warnings
+}
+
+// rollingBefore returns the window of the last rolling sum in the chain that
+// ends with slot, or "".
+func rollingBefore(slot string, derive map[string]DeriveDeclaration) string {
+	for d, ok := derive[slot]; ok; d, ok = derive[d.From] {
+		if d.Rolling != "" {
+			return d.Rolling
+		}
+	}
+	return ""
 }

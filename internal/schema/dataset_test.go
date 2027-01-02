@@ -12,6 +12,8 @@ import (
 func TestDataSetSpec_HasEveryField(t *testing.T) {
 	schematest.CheckFields(t, "dataSetSpec", schema.DataSetSpec{})
 	schematest.CheckFields(t, "inlineDataSetSpec", schema.DataSetSpec{})
+	schematest.CheckFields(t, "shiftDeclaration", schema.ShiftDeclaration{})
+	schematest.CheckFields(t, "deriveDeclaration", schema.DeriveDeclaration{})
 }
 
 // The schema takes the same texts for a period as the code that reads them.

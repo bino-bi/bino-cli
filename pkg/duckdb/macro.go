@@ -18,6 +18,30 @@ func SlotShiftMacro(slot string) string {
 	return "_bino_shift_" + slot
 }
 
+// SlotUTCShiftMacro is SlotShiftMacro for a DataSet that also adds up a slot,
+// with the statement that creates the copy. It cuts the periods in UTC, as
+// bino_cum and bino_rolling do: a row that they add must be in the same period
+// for the shift.
+func SlotUTCShiftMacro(slot string) (name, create string) {
+	name = "_bino_utc_shift_" + slot
+	return name, shiftMacroSQL(name, UTCDaySQL(`"date"`))
+}
+
+// SlotCumMacro returns the copy of bino_cum that a DataSet uses to derive slot,
+// for the reason that SlotShiftMacro has, and the statement that creates it. A
+// session has only the copies that its DataSets create: each of them costs time
+// at the start.
+func SlotCumMacro(slot string) (name, create string) {
+	name = "_bino_cum_" + slot
+	return name, cumMacroSQL(name)
+}
+
+// SlotRollingMacro is SlotCumMacro for bino_rolling.
+func SlotRollingMacro(slot string) (name, create string) {
+	name = "_bino_rolling_" + slot
+	return name, rollingMacroSQL(name)
+}
+
 // shiftMacroNames are the names the shift macro is registered under.
 var shiftMacroNames = []string{
 	ShiftMacroName, SlotShiftMacro("pp1"), SlotShiftMacro("pp2"), SlotShiftMacro("pp3"), SlotShiftMacro("pp4"),
@@ -38,7 +62,11 @@ const IdentityColumnPattern = `^(date|(ac|pp|fc|pl)[1-4])$`
 // built, so a dataset with no dimension columns still has a (constant) key.
 const IdentityHelperColumn = "_bino_one"
 
+// localDaySQL is the day of a row in the zone of the machine.
+const localDaySQL = `"date"::DATE`
+
 // shiftMacroSQL is the definition of bino_shift(src, source, shift, grain, fill).
+// day is the SQL for the day of a row.
 //
 //	src    VARCHAR  name of a view or table in the session (read via query_table)
 //	source VARCHAR  the slot to read, e.g. 'ac1'
@@ -62,14 +90,14 @@ const IdentityHelperColumn = "_bino_one"
 // period (so only periods present in the data are ever created), and
 // shifted filled from the earlier row. assert passes fill := false, because
 // it compares supplied rows only.
-func shiftMacroSQL(name string) string {
+func shiftMacroSQL(name, day string) string {
 	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, source, shift, grain, fill := true) AS TABLE
 WITH base AS (
   SELECT *, 1 AS %[2]s FROM query_table(src)
 ), keyed AS (
   SELECT *,
          row(*COLUMNS(lambda c: NOT regexp_matches(c, '%[3]s'))) AS _bino_key,
-         date_trunc(grain, "date"::DATE) AS _bino_period
+         date_trunc(grain, %[4]s) AS _bino_period
   FROM base
 ), periods AS (
   SELECT _bino_period, min("date") AS _bino_date FROM keyed GROUP BY 1
@@ -97,7 +125,7 @@ LEFT JOIN prior _bino_p
   ON _bino_p._bino_key = _bino_a._bino_key
  AND _bino_p._bino_period = (_bino_a._bino_period - shift::INTERVAL)::DATE
  AND (_bino_p._bino_period + shift::INTERVAL)::DATE = _bino_a._bino_period`,
-		name, IdentityHelperColumn, IdentityColumnPattern)
+		name, IdentityHelperColumn, IdentityColumnPattern, day)
 }
 
 const (
@@ -124,11 +152,11 @@ const (
 // the revision in its cache digest.
 var MacroRevisions = map[string]int{
 	ShiftMacroName:   ShiftMacroRevision,
-	CumMacroName:     1,
-	RollingMacroName: 1,
+	CumMacroName:     2,
+	RollingMacroName: 2,
 	NumMacroName:     1,
 	MonthMacroName:   1,
-	PeriodMacroName:  1,
+	PeriodMacroName:  2,
 }
 
 // runningMacroCTEs are the common table expressions that bino_cum and
@@ -158,7 +186,7 @@ WITH _bino_base AS (
 ), _bino_keyed AS (
   SELECT *,
          row(*COLUMNS(lambda c: NOT regexp_matches(c, '%[3]s', 'i'))) AS _bino_k,
-         date_trunc(CASE WHEN grain IN (%[4]s) THEN grain ELSE 'day' END, "date"::DATE)::DATE AS _bino_p,
+         date_trunc(CASE WHEN grain IN (%[4]s) THEN grain ELSE 'day' END, %[10]s)::DATE AS _bino_p,
          coalesce(*COLUMNS(lambda c: c IN (source, '%[2]s'))) AS _bino_v
   FROM _bino_base
 ), _bino_periods AS (
@@ -191,7 +219,16 @@ WITH _bino_base AS (
   FROM _bino_cols
 )`, fn, IdentityHelperColumn, IdentityColumnPattern,
 		sqlTexts(macroGrains), sqlTexts(scenarioSlots), quotedArg("source"), strings.Join(scenarioSlots, ", "),
-		quotedArg("grain"), strings.Join(macroGrains, ", "))
+		quotedArg("grain"), strings.Join(macroGrains, ", "), UTCDaySQL(`"date"`))
+}
+
+// UTCDaySQL is the day of a date. For a date with a time zone it is the day in
+// UTC, because the rows go out in UTC. A plain cast takes the zone of the
+// machine. The cast through VARCHAR is there because this branch must also bind
+// for the other types.
+func UTCDaySQL(date string) string {
+	return fmt.Sprintf(`CASE WHEN typeof(%[1]s) IN ('TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ_NS')
+              THEN (%[1]s::VARCHAR::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE ELSE %[1]s::DATE END`, date)
 }
 
 var (
@@ -235,11 +272,11 @@ SELECT _bino_c.* EXCLUDE (%[5]s, _bino_k, _bino_p, _bino_v),
        CASE WHEN _bino_p <= _bino_last THEN
          sum(_bino_v::DECIMAL(38,6)) OVER (
            PARTITION BY _bino_k, CASE WHEN reset IN ('year', 'quarter', 'month')
-             THEN date_trunc(CASE WHEN reset IN ('year', 'quarter', 'month') THEN reset ELSE 'year' END, "date"::DATE) END
+             THEN date_trunc(CASE WHEN reset IN ('year', 'quarter', 'month') THEN reset ELSE 'year' END, %[6]s) END
            ORDER BY _bino_p)::DOUBLE
        END AS cum
 FROM _bino_cur _bino_c, _bino_lim, _bino_args
-WHERE _bino_ok`, name, runningMacroCTEs(CumMacroName), CumMacroName, quotedArg("reset"), IdentityHelperColumn)
+WHERE _bino_ok`, name, runningMacroCTEs(CumMacroName), CumMacroName, quotedArg("reset"), IdentityHelperColumn, UTCDaySQL(`"date"`))
 }
 
 // rollingMacroSQL is the definition of bino_rolling(src, source, span, grain).
@@ -336,10 +373,6 @@ func periodFieldMacroSQL() string {
 //
 // NULL AS _bino_one stands in for a column that src does not have, and
 // _bino_cols counts the columns that were found, as in runningMacroCTEs.
-//
-// The day of a date with a time zone is its day in UTC, because the rows go out
-// in UTC. A plain cast takes the zone of the machine. The cast through VARCHAR
-// is there because this branch must also bind for the other types.
 func periodMacroBody(prefix, ask, name, bad, noDate string) string {
 	return fmt.Sprintf(`
 WITH _bino_base AS (
@@ -347,8 +380,7 @@ WITH _bino_base AS (
 ), _bino_rows AS (
   SELECT *,
          coalesce(*COLUMNS(lambda c: lower(c) IN ('date', '%[1]s'))) AS _bino_date,
-         CASE WHEN typeof(_bino_date) IN ('TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ_NS')
-              THEN (_bino_date::VARCHAR::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE ELSE _bino_date::DATE END AS _bino_d,
+         %[11]s AS _bino_d,
          coalesce(*COLUMNS(lambda c: c IN ('ac1', '%[1]s'))) AS _bino_v
   FROM _bino_base
 ), _bino_lim AS (
@@ -386,7 +418,7 @@ WITH _bino_base AS (
 SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_date', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[6]s <> '' AND lower(c) = 'setname'))
 FROM _bino_rows, _bino_args
 WHERE len(list_filter(_bino_spans, lambda s: _bino_d >= s.lo AND _bino_d < s.hi)) > 0`,
-		IdentityHelperColumn, ask, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, name, bad, noDate, periodEmpty, periodNoActual)
+		IdentityHelperColumn, ask, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, name, bad, noDate, periodEmpty, periodNoActual, UTCDaySQL("_bino_date"))
 }
 
 const (

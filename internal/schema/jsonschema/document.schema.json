@@ -1244,8 +1244,8 @@
           "description": "List of DataSource dependencies. Each item can be a string reference to a named DataSource or an inline DataSource definition. Inline DataSources are referenced in queries via @inline(N) syntax where N is the zero-based index."
         },
         "derive": {
-          "$ref": "#/$defs/shiftDeclarationMap",
-          "description": "pp slots (pp1..pp4) the CLI produces from another slot shifted back in time, keyed by target slot; the query must not return the slot itself. Rows of one identity (all columns except date and the scenario slots) match on the date truncated to the grain; without a prior period the value is NULL, and an identity that exists only in the prior period gets a row with the slot filled and every other measure NULL. The caption follows the shift: a year shift keeps PY, any other unit is captioned PP. Example: { pp2: { from: ac1, shift: \"1 year\", grain: month } }."
+          "allOf": [{ "$ref": "#/$defs/deriveDeclarationMap" }],
+          "description": "Slots the CLI fills from another slot, without SQL, keyed by the slot to fill; the query must not return it. An entry has from, grain and exactly one of shift, cumulate and rolling. Prior period, only in pp1..pp4: { pp1: { from: ac1, shift: 1 year, grain: month } }. Running total, cumulate is year (year to date), quarter, month or none: { ac2: { from: ac1, cumulate: year, grain: month } }. Rolling sum: { ac3: { from: ac1, rolling: 12 months, grain: month } }. A sum stays in the family of from: ac from ac, pl from pl. from can be another derived slot: { pp2: { from: ac2, shift: 1 year, grain: month } } is the year to date one year ago. Set period: latest month with it. It runs after derive, so one row then has a month and its year to date: both, and the same one year ago, are one DataSet and one Table, not two DataSets. Never add up a cumulate or rolling slot over months, so no period: ytd for it. Every column except date and the scenario slots identifies a row: return one row per identity and period of the grain. A missing month counts as nothing, an empty value stays NULL and is never 0. Captions: a year shift keeps PY, any other unit is PP, and ac2 stays AC2: name it in an Internationalization document, code is the language of the report, content: { global.ac2: '_AC', global.pp2: '_PY' }."
         },
         "assert": {
           "$ref": "#/$defs/shiftDeclarationMap",
@@ -1318,6 +1318,90 @@
       },
       "additionalProperties": false
     },
+    "deriveDeclaration": {
+      "type": "object",
+      "description": "How a previous-period slot is made: the slot it reads, exactly one of shift, cumulate and rolling, and the period one row stands for.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/scenarioSlotName",
+          "description": "Slot to read: a column of the query result or another derived slot."
+        },
+        "shift": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]* (day|week|month|quarter|year)$",
+          "description": "The value '<n> <unit>' back, e.g. '1 year'."
+        },
+        "cumulate": {
+          "type": "string",
+          "enum": ["year", "quarter", "month", "none"],
+          "description": "Running total, and where it starts again: year is the year to date, none never starts again."
+        },
+        "rolling": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3} (day|week|month|quarter|year)s?$",
+          "description": "Rolling sum over the last '<n> <unit>', e.g. '12 months'. It must be a whole number of periods of the grain. Empty until the data fills the window."
+        },
+        "grain": {
+          "type": "string",
+          "enum": ["day", "week", "month", "quarter", "year"],
+          "description": "Period one row stands for; always declared."
+        }
+      },
+      "required": ["from", "grain"],
+      "oneOf": [{ "required": ["shift"] }, { "required": ["cumulate"] }, { "required": ["rolling"] }],
+      "additionalProperties": false
+    },
+    "sumDeclaration": {
+      "type": "object",
+      "description": "A running total (cumulate) or a rolling sum (rolling) of a slot of the same family. shift fills only pp1..pp4.",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/scenarioSlotName",
+          "description": "Slot to read: a column of the query result or another derived slot."
+        },
+        "cumulate": {
+          "type": "string",
+          "enum": ["year", "quarter", "month", "none"],
+          "description": "Running total, and where it starts again: year is the year to date, none never starts again."
+        },
+        "rolling": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3} (day|week|month|quarter|year)s?$",
+          "description": "Rolling sum over the last '<n> <unit>', e.g. '12 months'. It must be a whole number of periods of the grain. Empty until the data fills the window."
+        },
+        "grain": {
+          "type": "string",
+          "enum": ["day", "week", "month", "quarter", "year"],
+          "description": "Period one row stands for; always declared."
+        }
+      },
+      "required": ["from", "grain"],
+      "oneOf": [{ "required": ["cumulate"] }, { "required": ["rolling"] }],
+      "additionalProperties": false
+    },
+    "deriveDeclarationMap": {
+      "type": "object",
+      "properties": {
+        "ac1": { "$ref": "#/$defs/sumDeclaration", "description": "Slot ac1." },
+        "ac2": { "$ref": "#/$defs/sumDeclaration", "description": "Slot ac2." },
+        "ac3": { "$ref": "#/$defs/sumDeclaration", "description": "Slot ac3." },
+        "ac4": { "$ref": "#/$defs/sumDeclaration", "description": "Slot ac4." },
+        "pp1": { "$ref": "#/$defs/deriveDeclaration", "description": "Slot pp1." },
+        "pp2": { "$ref": "#/$defs/deriveDeclaration", "description": "Slot pp2." },
+        "pp3": { "$ref": "#/$defs/deriveDeclaration", "description": "Slot pp3." },
+        "pp4": { "$ref": "#/$defs/deriveDeclaration", "description": "Slot pp4." },
+        "fc1": { "$ref": "#/$defs/sumDeclaration", "description": "Slot fc1." },
+        "fc2": { "$ref": "#/$defs/sumDeclaration", "description": "Slot fc2." },
+        "fc3": { "$ref": "#/$defs/sumDeclaration", "description": "Slot fc3." },
+        "fc4": { "$ref": "#/$defs/sumDeclaration", "description": "Slot fc4." },
+        "pl1": { "$ref": "#/$defs/sumDeclaration", "description": "Slot pl1." },
+        "pl2": { "$ref": "#/$defs/sumDeclaration", "description": "Slot pl2." },
+        "pl3": { "$ref": "#/$defs/sumDeclaration", "description": "Slot pl3." },
+        "pl4": { "$ref": "#/$defs/sumDeclaration", "description": "Slot pl4." }
+      },
+      "$comment": "Refuses every other key, as false does. An object marks this as a map, so that an outline does not list the same fields 16 times.",
+      "additionalProperties": { "not": {} }
+    },
     "reportingPeriod": {
       "description": "The reporting period: only its rows stay. Runs after derive; assert checks all rows. Forms: 2026, 2026-Q3, 2026-09, latest month, latest quarter, latest year, latest 3 months, ytd (January to the latest month), { ytd: 2026-09 }, { from: 2026-01, to: 2026-09 }, or a list like [2025, 2026-Q1]. latest and ytd count from the last row with an ac1 value, not from today. Calendar years only. A period without rows is an error. Set it whenever derive is set, unless a chart shows both periods.",
       "type": ["string", "integer", "object", "array"],
@@ -1337,7 +1421,7 @@
       "examples": ["latest month", "latest 3 months", "latest quarter", "latest year", "ytd"]
     },
     "reportingPeriodMap": {
-      "description": "Periods with names, for example { Month: latest month, YTD: ytd }: one copy of the rows per name, with the name in the column setname, which the dataset must not have. A Table needs interval: setname, or it adds up the copies. Not together with period.",
+      "description": "Several periods, each as a block with a name, for example { Q1: 2026-Q1, Q2: 2026-Q2 }: one copy of the rows per name, with the name in the column setname, which the dataset must not have. A Table needs interval: setname, or it adds up the copies. Not together with period. A month and its year to date need no periods: use cumulate in derive.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "minLength": 1 },
@@ -1565,8 +1649,8 @@
           "description": "DataSource dependencies. Inline DataSources are referenced via @inline(N) syntax."
         },
         "derive": {
-          "$ref": "#/$defs/shiftDeclarationMap",
-          "description": "pp slots (pp1..pp4) the CLI produces from another slot shifted back in time, keyed by target slot; the query must not return the slot itself. Rows of one identity (all columns except date and the scenario slots) match on the date truncated to the grain; without a prior period the value is NULL, and an identity that exists only in the prior period gets a row with the slot filled and every other measure NULL. The caption follows the shift: a year shift keeps PY, any other unit is captioned PP. Example: { pp2: { from: ac1, shift: \"1 year\", grain: month } }."
+          "allOf": [{ "$ref": "#/$defs/deriveDeclarationMap" }],
+          "description": "Slots the CLI fills from another slot, without SQL; the query must not return them. Prior period, only in pp1..pp4: { pp1: { from: ac1, shift: 1 year, grain: month } }. Running total (year, quarter, month or none): { ac2: { from: ac1, cumulate: year, grain: month } }. Rolling sum: { ac3: { from: ac1, rolling: 12 months, grain: month } }. A sum stays in the family of from: ac from ac. from can be another derived slot. Set period: latest month with it, and never add up a cumulate or rolling slot over months. See the DataSet spec."
         },
         "assert": {
           "$ref": "#/$defs/shiftDeclarationMap",
@@ -3911,7 +3995,7 @@
           "type": "string",
           "enum": ["avg", "interval", "cum", "start", "end", "ytd", "ytg", "mat", "none"],
           "default": "none",
-          "description": "Format in which the start and end date are linked. If empty the date row is omitted. avg: 'Ø[DATE]', interval: '[DATE]..[DATE2]', start: '.[DATE]', end: '[DATE].', ytd: '_[DATE]', ytg: '[DATE]_', cum: '[DATE]_[DATE2]', mat: '~[DATE]', none: '[DATE]'."
+          "description": "Format in which the start and end date are linked. If empty the date row is omitted. avg: 'Ø[DATE]', interval: '[DATE]..[DATE2]', start: '.[DATE]', end: '[DATE].', ytd: '_[DATE]', ytg: '[DATE]_', cum: '[DATE]_[DATE2]', mat: '~[DATE]', none: '[DATE]'. This is only the sign: the sums for ytd and mat come from derive of the DataSet. ytd takes titleDateEnd, mat takes titleDateStart; a missing one is today."
         },
         "titleMeasures": {
           "description": "Array of measure objects with name and unit. If all units are the same, redundant units will be reduced and names concatenated. If unit is empty, the row is omitted. Can be a YAML array or a JSON string. Example: [{\"name\": \"Bruttoumsatz\", \"unit\": \"mEUR\"}]",
@@ -4120,7 +4204,7 @@
           "type": "string",
           "enum": ["avg", "interval", "cum", "start", "end", "ytd", "ytg", "mat", "none"],
           "default": "none",
-          "description": "Format in which the start and end date are linked. avg: 'Ø[DATE]', interval: '[DATE]..[DATE2]', start: '.[DATE]', end: '[DATE].', ytd: '_[DATE]', ytg: '[DATE]_', cum: '[DATE]_[DATE2]', mat: '~[DATE]', none: '[DATE]'."
+          "description": "Format in which the start and end date are linked. avg: 'Ø[DATE]', interval: '[DATE]..[DATE2]', start: '.[DATE]', end: '[DATE].', ytd: '_[DATE]', ytg: '[DATE]_', cum: '[DATE]_[DATE2]', mat: '~[DATE]', none: '[DATE]'. This is only the sign: the sums for ytd and mat come from derive of the DataSet. ytd takes titleDateEnd, mat takes titleDateStart; a missing one is today."
         },
         "titleNamespace": {
           "type": "string",

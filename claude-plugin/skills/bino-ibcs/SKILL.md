@@ -55,6 +55,7 @@ Aliases: `bu` (budget) → `pl`, `py` (prior year) → `pp`.
 
 What a `pp` slot compares against is declared on the DataSet (`derive:` or `assert:` with `shift`
 and `grain`), and its caption follows the shift: a year shift is captioned `PY`, anything else `PP`.
+`derive:` can also fill a slot with a year to date or a rolling sum of another one.
 
 **Column display order** follows IBCS: `pp` < `pl` < `fc` < `ac`. When you model a dataset, name the
 measure columns with these prefixes so bino applies the right notation automatically.
@@ -102,8 +103,10 @@ ask - don't assume. (And these are _impact_ colours, **not** traffic lights - IB
 ## Analysis notations (time & structure)
 
 When the question is a _derived_ time view - year-to-date, year-to-go, a moving total, an average -
-bino renders the IBCS analysis notation on the period label automatically. These are real features
-(the engine's date-link rule set renders them), not decoration:
+bino renders the IBCS analysis notation on the period label, with `titleDateLink` (`ytd`, `ytg`, `mat`, `avg`)
+of a page or card. This is only the sign and calculates nothing. The numbers of a year to date or a moving total
+come from `derive:` of the DataSet with `cumulate: year` or `rolling: 12 months` (from Bino v0.143.0 on, see
+`bino-data-modeling`). Use both together:
 
 | Analysis            | Notation               | Example                |
 | ------------------- | ---------------------- | ---------------------- |

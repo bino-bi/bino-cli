@@ -78,10 +78,10 @@ func wantNull(t *testing.T, got map[string]*float64, date string) {
 }
 
 func TestShiftMacroSQLUsesIdentityConstants(t *testing.T) {
-	if !strings.Contains(shiftMacroSQL(ShiftMacroName), IdentityColumnPattern) {
+	if !strings.Contains(shiftMacroSQL(ShiftMacroName, localDaySQL), IdentityColumnPattern) {
 		t.Errorf("macro SQL does not contain IdentityColumnPattern %q", IdentityColumnPattern)
 	}
-	if !strings.Contains(shiftMacroSQL(ShiftMacroName), IdentityHelperColumn) {
+	if !strings.Contains(shiftMacroSQL(ShiftMacroName, localDaySQL), IdentityHelperColumn) {
 		t.Errorf("macro SQL does not contain IdentityHelperColumn %q", IdentityHelperColumn)
 	}
 }

@@ -9,26 +9,25 @@ import { Aside } from "@astrojs/starlight/components";
 
 Most reports need one of these calculations. Each example is a complete DataSet with a few rows of data and its result, so you can copy it and put in your own columns. A `category` needs a `categoryIndex` for its order. The result tables leave it out, and [Your own order](#your-own-order) explains it.
 
-For a comparison with an earlier period, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills `pp1` to `pp4` with the value of the last month or the last year, see [Previous period from actuals](/recipes/previous-period-from-actuals/). [`period`](/reference/dataset/#reporting-period) then takes the rows of the earlier period out of the result. `derive` does not do the calculations on this page, but it can add the comparison to some of them:
+For some of them, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills a scenario slot from another one, with the value of the last month or the last year (`shift`), a year to date (`cumulate`) or a rolling sum (`rolling`). [`period`](/reference/dataset/#reporting-period) then keeps the rows of the reporting period. The others need a query, and `derive` adds a comparison to some of them:
 
-| Calculation                                             | In the query        | What `derive` adds without SQL     |
-| :------------------------------------------------------ | :------------------ | :--------------------------------- |
-| [Year to date](#year-to-date)                           | `bino_cum`          | the year to date of last year      |
-| [Rolling 12 months](#rolling-12-months)                 | `bino_rolling`      | the same window one year earlier   |
-| [Your own order](#your-own-order)                       | `list_position`     | -                                  |
-| [Rows to scenario columns](#rows-to-scenario-columns)   | `FILTER`            | a previous period that is missing  |
-| [Months as columns](#months-as-columns)                 | `UNPIVOT`           | a previous period of the new rows  |
-| [Closing balance](#closing-balance)                     | `arg_max`           | the closing balance before         |
-| [Currency rate by date](#currency-rate-by-date)         | `ASOF JOIN`         | -                                  |
-| [Ratio](#ratio)                                         | `nullif`            | the ratio of an earlier period     |
-| [Share of total](#share-of-total)                       | `sum(...) OVER ()`  | the share of an earlier period     |
-| [Calendar without gaps](#calendar-without-gaps)         | `generate_series`   | -                                  |
+| Calculation                                             | Without SQL                                      | In the query                     |
+| :------------------------------------------------------ | :----------------------------------------------- | :------------------------------- |
+| [Previous month or year](/recipes/previous-period-from-actuals/) | `derive` with `shift: 1 year`           | `bino_shift`                     |
+| [Year to date](#year-to-date)                           | `derive` with `cumulate: year`                   | `bino_cum`                       |
+| [Rolling 12 months](#rolling-12-months)                 | `derive` with `rolling: 12 months`               | `bino_rolling`                   |
+| [Your own order](#your-own-order)                       | -                                                | `list_position`                  |
+| [Rows to scenario columns](#rows-to-scenario-columns)   | `derive` adds a previous period that is missing  | `FILTER`                         |
+| [Months as columns](#months-as-columns)                 | `derive` adds a previous period of the new rows  | `UNPIVOT`                        |
+| [Closing balance](#closing-balance)                     | `derive` adds the closing balance before         | `arg_max`                        |
+| [Currency rate by date](#currency-rate-by-date)         | -                                                | `ASOF JOIN`                      |
+| [Ratio](#ratio)                                         | `derive` adds the ratio of an earlier period     | `nullif`                         |
+| [Share of total](#share-of-total)                       | `derive` adds the share of an earlier period     | `sum(...) OVER ()`               |
+| [Calendar without gaps](#calendar-without-gaps)         | -                                                | `generate_series`                |
 
 ## Year to date
 
-`derive` has no running total. `bino_cum` in the query makes it, and `derive` then adds the year to date of last year as `pp1`. `period` keeps the latest month.
-
-For one total from January to now, for example in a Table, you do not need `bino_cum`: [`period: ytd`](/reference/dataset/#reporting-period) on monthly rows is enough, because the Table adds them up. Use `bino_cum` when every month needs its own year to date, or when the rows must already have the total.
+`cumulate: year` in `derive` makes the year to date. `shift` adds the same value one year ago, and `period` keeps the latest month. So one row has the month and its year to date, each with the value of last year.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -51,6 +50,57 @@ apiVersion: bino.bi/v1alpha1
 kind: DataSet
 metadata:
   name: sales_ytd
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South'], region) AS categoryIndex,
+      date,
+      sum(revenue) AS ac1
+    FROM sales
+    GROUP BY ALL
+  dependencies:
+    - sales
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month } # the month one year ago
+    ac2: { from: ac1, cumulate: year, grain: month } # year to date
+    pp2: { from: ac2, shift: 1 year, grain: month } # year to date one year ago
+  period: latest month
+```
+
+Result:
+
+| category | date         | ac1 | pp1 | ac2 | pp2 |
+| :------- | :----------- | --: | --: | --: | --: |
+| North    | `2026-02-28` | 130 | 110 | 250 | 210 |
+| South    | `2026-02-28` |     |  60 |  30 | 110 |
+
+A Table shows all four with `scenarios: [ac1, pp1, ac2, pp2]` and the variances `dac1_pp1_pos` and `dac2_pp2_pos`. For the captions and the sign `_` in the title, see [Running totals and rolling sums](/reference/dataset/#running-totals-and-rolling-sums).
+
+South has no row for February 2026. `derive` adds one, because its year to date is still 30. Its `ac1` stays empty and does not become 0.
+
+<Aside type="caution">
+  A year-to-date value already has the months before it. Never add it up over
+  months. A Table adds all rows of a category, so it needs one month: `period:
+  latest month`, and not `period: ytd`, which keeps January too. For a ChartTime,
+  make a second DataSet with `period: latest year`, and use `dateInterval:
+  month`, not `quarter` or `year`, which add up the months. `bino build` warns
+  about it with [`sum-added-up`](/appendix/lint-rules/#sum-added-up).
+</Aside>
+
+`cumulate: quarter` gives quarter to date, and `cumulate: none` never starts again. Columns other than `date` and the scenario slots say which rows belong together, so select only the columns that you need.
+
+For one total from January to now, for example in a Table without the month, you do not need `cumulate`: [`period: ytd`](/reference/dataset/#reporting-period) on monthly rows is enough, because the Table adds them up.
+
+### Year to date in SQL
+
+Use `bino_cum` only when a later step of the same query needs the total, for example for a [ratio](#ratio) of two years to date, or when `ac1` itself must have it. This DataSet reads the `sales` from above:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_ytd_sql
 spec:
   query: |
     WITH monthly AS (
@@ -78,21 +128,11 @@ Result:
 | North    | `2026-02-28` | 250 | 210 |
 | South    | `2026-02-28` |  30 | 110 |
 
-South has no row for February 2026. `bino_cum` adds one, because its year to date is still 30. With `sum(...) OVER (... ORDER BY date)`, this row is missing, and the total of all regions is 30 too low.
-
-<Aside type="caution">
-  A year-to-date value already has the months before it. Never add it up over
-  months. A Table adds all rows of a category, so it needs one month: `period:
-  latest month`, and not `period: ytd`, which keeps January too. For a ChartTime,
-  make a second DataSet with `period: latest year`, and use `dateInterval:
-  month`, not `quarter` or `year`, which add up the months.
-</Aside>
-
-`reset` is the third argument: `'quarter'` gives quarter to date, and `'none'` never starts again. Columns other than `date` and the scenario slots say which rows belong together, so select only the columns that you need. See [`bino_cum`](/reference/dataset/#bino_cumsrc-source-reset-grain---running-total).
+With `sum(...) OVER (... ORDER BY date)`, the row for South is missing, and the total of all regions is 30 too low. The third argument says where the total starts again: `'year'`, `'quarter'`, `'month'` or `'none'`. See [`bino_cum`](/reference/dataset/#bino_cumsrc-source-reset-grain---running-total). [`sum-added-up`](/appendix/lint-rules/#sum-added-up) does not know a sum from a query, so here nothing warns when a Table adds up two months.
 
 ## Rolling 12 months
 
-`derive` has no rolling sum. `bino_rolling` in the query makes it, and a `derive` like the one above can add the same window one year earlier.
+`rolling: 12 months` in `derive` adds up each month and the 11 months before it.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -123,6 +163,43 @@ metadata:
   name: orders_rolling
 spec:
   query: |
+    SELECT
+      product AS category,
+      1 AS categoryIndex,
+      date,
+      sum(amount) AS ac1
+    FROM orders
+    GROUP BY ALL
+  dependencies:
+    - orders
+  derive:
+    ac2: { from: ac1, rolling: 12 months, grain: month }
+  period: latest 3 months
+```
+
+Result:
+
+| category | date         | ac1 | ac2 |
+| :------- | :----------- | --: | --: |
+| Bikes    | `2025-11-30` | 110 |     |
+| Bikes    | `2025-12-31` | 120 | 780 |
+| Bikes    | `2026-01-31` |  15 | 785 |
+
+The first 11 months stay empty because there are no 12 months to add up. As with the year to date, do not add up these values over months: for a Table, write `period: latest month`. For the same window one year ago, add `pp2: { from: ac2, shift: 1 year, grain: month }`. The data then needs 24 months.
+
+In the title of a page or a card, `titleDateLink: mat` writes `~` in front of the month, the sign for a moving total. It is only the sign and calculates nothing. The month comes from `titleDateStart`: with `titleDateStart: "2026-01-31"` and `titleDateFormat: month`, the title is `~Jan 2026`.
+
+### Rolling 12 months in SQL
+
+Use `bino_rolling` only when a later step of the same query needs the sum. This DataSet reads the `orders` from above:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: orders_rolling_sql
+spec:
+  query: |
     WITH monthly AS (
       SELECT
         product AS category,
@@ -148,7 +225,7 @@ Result:
 | Bikes    | `2025-12-31` | 780 |
 | Bikes    | `2026-01-31` | 785 |
 
-The first 11 months stay empty because there are no 12 months to add up. Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that counts 12 rows, and a product without a row in one month then gets 13 months. As with the year to date, do not add up these values over months: for a Table, add `period: latest month`.
+Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that counts 12 rows, and a product without a row in one month then gets 13 months.
 
 ## Your own order
 

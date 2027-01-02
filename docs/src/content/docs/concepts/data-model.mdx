@@ -39,6 +39,8 @@ Key ideas:
 
 A dataset can also declare what a previous-period slot means instead of supplying it: `spec.derive` names the slot bino fills from another slot shifted back in time (`pp1: { from: ac1, shift: 1 month, grain: month }`), and `spec.assert` checks a slot the query already returns. `grain` is the period one row stands for, `shift` how far back the compared row lies; rows are matched by their dimension values and by the date truncated to the grain, and the caption follows the shift (`PY` for a year, `PP` otherwise). See [Deriving previous period](/reference/dataset/#deriving-previous-period).
 
+`spec.derive` also adds up a slot over time: `ac2: { from: ac1, cumulate: year, grain: month }` is the year to date, and `rolling: 12 months` is a rolling sum. Such a value already has the earlier months in it, so do not add it up over months. See [Running totals and rolling sums](/reference/dataset/#running-totals-and-rolling-sums).
+
 `spec.period` sets the reporting period, for example `2026-Q3`, `latest month` or `ytd`. It runs after `derive` and keeps only the rows of this period, so a table does not add up two years. `latest` counts from the last row with an actual and never from today, so the same data gives the same report. See [Reporting period](/reference/dataset/#reporting-period).
 
 See the [DataSet reference](/reference/dataset/) for examples.

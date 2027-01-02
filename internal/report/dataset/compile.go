@@ -3,9 +3,10 @@ package dataset
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"bino.bi/bino/internal/report/config"
@@ -19,15 +20,20 @@ import (
 // reserved-name-prefix lint rule and the check in executeDataSets).
 const ViewPrefix = "_bino_ds_"
 
-// ShiftDeclaration is the derive/assert entry of a DataSet spec.
-type ShiftDeclaration = reportspec.ShiftDeclaration
+// DeriveDeclaration and ShiftDeclaration are the derive and the assert entry of
+// a DataSet spec.
+type (
+	DeriveDeclaration = reportspec.DeriveDeclaration
+	ShiftDeclaration  = reportspec.ShiftDeclaration
+)
 
 // Compiled is the executable form of a DataSet: the statements to run first
 // and the final SELECT. Setup is empty for SQL and source datasets without
 // derive/assert, so their query text is exactly what runs today.
 type Compiled struct {
 	// Setup holds statements to run before Query, in order: the view that
-	// materializes the author's query and one view per intermediate derive layer.
+	// materializes the author's query, one view per intermediate derive layer and
+	// the macros that the layers call.
 	Setup []string
 	// Query is the final SELECT.
 	Query string
@@ -35,12 +41,23 @@ type Compiled struct {
 	Prql bool
 	// View is the name of the base view when Setup is non-empty.
 	View string
-	// Derive and Assert are the validated declarations, keyed by pp slot.
-	Derive map[string]reportspec.ShiftDeclaration
-	Assert map[string]reportspec.ShiftDeclaration
+	// Derive and Assert are the validated declarations, keyed by slot.
+	Derive map[string]DeriveDeclaration
+	Assert map[string]ShiftDeclaration
 	// Constants are the columns spec.constants adds to every row after the
 	// query has run (see StampConstants).
 	Constants []Constant
+}
+
+// Texts returns the SQL of the DataSet without the macros that Bino adds.
+func (c Compiled) Texts() []string {
+	texts := []string{c.Query}
+	for _, stmt := range c.Setup {
+		if !strings.HasPrefix(stmt, "CREATE OR REPLACE MACRO ") {
+			texts = append(texts, stmt)
+		}
+	}
+	return texts
 }
 
 // Declares reports whether the dataset declares any derived or asserted slot.
@@ -70,7 +87,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return append([]string{c.Query}, c.Setup...), nil
+		return c.Texts(), nil
 	}
 }
 
@@ -83,10 +100,10 @@ func init() {
 // PRQL is always materialized as a view in the prql extension's delimited form,
 // CREATE OR REPLACE VIEW ... AS (| <prql> |), because bare PRQL cannot be used
 // as a subquery. With derive/assert declared the author's query becomes a view
-// too, and the final query wraps it in one bino_shift call per derived slot. A
-// period is the last layer, so derive and assert see every row.
+// too, and the final query wraps it in one call per derived slot: bino_shift,
+// bino_cum or bino_rolling. A period is the last layer, so derive and assert see every row.
 // Nothing the author typed is interpolated into generated text: slot names come
-// from a closed set, shift, grain and period are validated against fixed
+// from a closed set, shift, cumulate, rolling, grain and period are validated against fixed
 // patterns, the name of a period is a quoted text, and the view name is chosen
 // here.
 func Compile(doc config.Document) (Compiled, error) {
@@ -163,15 +180,21 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	}
 	c.Query = fmt.Sprintf("SELECT * FROM %q", c.View)
 
-	// One bino_shift layer per derived slot, in slot order. Every layer but the
+	// One layer per derived slot, after the slot it reads. Every layer but the
 	// last becomes a view (a macro argument must be a name); the last is the query,
 	// unless a period reads it.
 	prev := c.View
-	slots := sortedSlots(c.Derive)
+	for _, slot := range sortedSlots(c.Assert) {
+		if _, macro := c.shiftMacro(slot); macro != "" {
+			c.Setup = append(c.Setup, macro)
+		}
+	}
+	slots, _ := reportspec.DeriveOrder(c.Derive)
 	for i, slot := range slots {
-		d := c.Derive[slot]
-		layer := fmt.Sprintf("SELECT * EXCLUDE (shifted), shifted AS %s FROM %s('%s', '%s', '%s', '%s')",
-			slot, duckdb.SlotShiftMacro(slot), prev, d.From, d.Shift, d.Grain)
+		macro, layer := c.deriveLayer(slot, prev)
+		if macro != "" {
+			c.Setup = append(c.Setup, macro)
+		}
 		if i == len(slots)-1 && len(copies) == 0 {
 			c.Query = layer
 			break
@@ -186,25 +209,66 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	return c, nil
 }
 
-func validateDeclarations(derive, assert map[string]reportspec.ShiftDeclaration) error {
-	for _, kind := range []struct {
-		name string
-		m    map[string]reportspec.ShiftDeclaration
-	}{{"derive", derive}, {"assert", assert}} {
-		for _, slot := range sortedSlots(kind.m) {
-			d := kind.m[slot]
-			if !strings.HasPrefix(slot, "pp") || !slotNames[slot] {
-				return fmt.Errorf("%s: %q is not a previous-period slot (pp1..pp4)", kind.name, slot)
-			}
-			if !slotNames[d.From] {
-				return fmt.Errorf("%s %s: from %q is not a scenario slot", kind.name, slot, d.From)
-			}
-			if !shiftPattern.MatchString(d.Shift) {
-				return fmt.Errorf("%s %s: shift %q must be '<n> <day|week|month|quarter|year>'", kind.name, slot, d.Shift)
-			}
-			if !grains[d.Grain] {
-				return fmt.Errorf("%s %s: grain %q must be one of day, week, month, quarter, year", kind.name, slot, d.Grain)
-			}
+// deriveLayer returns the query that adds slot to the rows of the view prev, and
+// the statement for the macro it calls, which is empty when each session has it.
+func (c Compiled) deriveLayer(slot, prev string) (macro, layer string) {
+	d := c.Derive[slot]
+	name, macro := c.shiftMacro(slot)
+	column, length := shiftColumn, d.Shift
+	switch {
+	case d.Cumulate != "":
+		name, macro = duckdb.SlotCumMacro(slot)
+		column, length = cumColumn, d.Cumulate
+	case d.Rolling != "":
+		name, macro = duckdb.SlotRollingMacro(slot)
+		column, length = rollingColumn, d.Rolling
+	}
+	return macro, fmt.Sprintf("SELECT * EXCLUDE (%[1]s), %[1]s AS %[2]s FROM %[3]s('%[4]s', '%[5]s', '%[6]s', '%[7]s')",
+		column, slot, name, prev, d.From, length, d.Grain)
+}
+
+// shiftMacro returns the copy of bino_shift for slot, and the statement for it
+// when the session does not have it. Without a sum, the periods are those in
+// the zone of the machine, as they always were.
+func (c Compiled) shiftMacro(slot string) (name, create string) {
+	if reportspec.AddsUp(c.Derive) {
+		return duckdb.SlotUTCShiftMacro(slot)
+	}
+	return duckdb.SlotShiftMacro(slot), ""
+}
+
+// day is the SQL for the day of a row in the checks, as the macros cut it.
+func (c Compiled) day() string {
+	if reportspec.AddsUp(c.Derive) {
+		return duckdb.UTCDaySQL(`"date"`)
+	}
+	return `"date"::DATE`
+}
+
+// The columns that bino_shift, bino_cum and bino_rolling add.
+const (
+	shiftColumn   = "shifted"
+	cumColumn     = "cum"
+	rollingColumn = "rolled"
+)
+
+func validateDeclarations(derive map[string]DeriveDeclaration, assert map[string]ShiftDeclaration) error {
+	if errs := reportspec.CheckDerive(derive); len(errs) > 0 {
+		return errs[0]
+	}
+	for _, slot := range sortedSlots(assert) {
+		d := assert[slot]
+		if !strings.HasPrefix(slot, "pp") || !slotNames[slot] {
+			return fmt.Errorf("assert: %q is not a previous-period slot (pp1..pp4)", slot)
+		}
+		if !slotNames[d.From] {
+			return fmt.Errorf("assert %s: from %q is not a scenario slot", slot, d.From)
+		}
+		if !shiftPattern.MatchString(d.Shift) {
+			return fmt.Errorf("assert %s: shift %q must be '<n> <day|week|month|quarter|year>'", slot, d.Shift)
+		}
+		if !grains[d.Grain] {
+			return fmt.Errorf("assert %s: grain %q must be one of day, week, month, quarter, year", slot, d.Grain)
 		}
 	}
 	for _, slot := range sortedSlots(derive) {
@@ -215,13 +279,8 @@ func validateDeclarations(derive, assert map[string]reportspec.ShiftDeclaration)
 	return nil
 }
 
-func sortedSlots(m map[string]reportspec.ShiftDeclaration) []string {
-	slots := make([]string, 0, len(m))
-	for s := range m {
-		slots = append(slots, s)
-	}
-	sort.Strings(slots)
-	return slots
+func sortedSlots[D any](m map[string]D) []string {
+	return slices.Sorted(maps.Keys(m))
 }
 
 // LimitQuery wraps a compiled query so that at most limit rows are returned.

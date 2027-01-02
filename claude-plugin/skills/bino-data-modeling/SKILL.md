@@ -83,8 +83,10 @@ _impact_, not sign - a cost decrease is `pos`. If the favorable sign is genuinel
    data-validation warnings: a null scenario fill or a missing column is a **blocker**, not a nuance.
    The `derive:`/`assert:` checks are hard errors even under `--data-validation warn`: a duplicate
    identity in a period, an `assert` mismatch, a slot both supplied and derived, a missing `from` or
-   `date` column. A derived slot that is NULL on every row is a warning: the query window has no
-   prior period - widen the window or drop the slot.
+   `date` column. A derived slot that is NULL on every row is a warning: the query returns no prior
+   period, or less data than the window of `rolling` - widen the query or drop the slot.
+   The warning `sum-added-up` means that a component adds up a year to date over several months, and the
+   number is wrong: set `period: latest month`.
 
 ## Previous period - derive, don't fabricate
 
@@ -108,12 +110,53 @@ earlier and fills the slot; rows without a prior period get NULL. Record it in t
 `datasets[].derived` as "derived, not supplied" with its `shift` and `grain`. If the source already
 carries the column, keep it in the query and declare the same shape under `assert:` so the build
 checks it. The caption follows the shift: a year shift keeps `PY` for `pp1` and `PY2` for
-`pp2`, anything else is captioned `PP`.
+`pp2`, anything else is captioned `PP`. When slots read each other, the first shift counts.
 
 One trap: the index twins (`categoryIndex`, `rowGroupIndex`, …) are part of the identity, so compute
 them from a stable attribute, never as a per-period rank. An identity that exists only in the prior
 period is kept: `derive` adds its row with an empty actual and the slot filled, so the drop stays
 visible.
+
+## Year to date and rolling sums - `derive`, not SQL
+
+From Bino v0.143.0 on, `derive` also adds up a slot over time. Use this first, and never a window function:
+
+```yaml
+spec:
+  query: SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1 FROM sales GROUP BY ALL
+  dependencies:
+    - sales
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month } # the month one year ago
+    ac2: { from: ac1, cumulate: year, grain: month } # year to date
+    pp2: { from: ac2, shift: 1 year, grain: month } # year to date one year ago
+    ac3: { from: ac1, rolling: 12 months, grain: month } # the last 12 months
+  period: latest month
+```
+
+- **One month and its year to date next to each other** is this `derive` with **one** `period: latest month`.
+  One row has both, so the Table takes `scenarios: [ac1, pp1, ac2, pp2]` and
+  `variances: [dac1_pp1_pos, dac2_pp2_pos]`. Two Tables, one with `ac1` and one with `ac2`, read the same
+  DataSet. Do not use `periods` or two DataSets for it.
+- An entry has `from`, `grain` and exactly one of `shift`, `cumulate` and `rolling`. `cumulate` is `year`,
+  `quarter`, `month` or `none` (never starts again). `shift` fills only `pp1` to `pp4`.
+- A sum stays in the family of `from`: a sum of `ac1` goes to `ac2`, a sum of `pl1` to `pl2`.
+- `from` can be another derived slot, and the order of the entries does not matter.
+- Only for amounts. A ratio, a share, a headcount or a closing balance must not be added up.
+- **Never add up a `cumulate` or `rolling` slot over months.** A Table, a ChartStructure and a ChartBullet need
+  `period: latest month`, not `ytd` and not `latest year`. A ChartTime of the year to date per month needs its own
+  DataSet with `period: latest year` and `dateInterval: month`.
+- A region without a row in a month gets one when any other row has this month, and its total goes on. Do not
+  fill the month with 0. A rolling sum is empty until the data fills the window, so bring at least 12 months, and
+  24 for a comparison with last year.
+- `ac2` has the caption `AC2` and `pp2` the caption `PY2`. To name them, write an Internationalization document
+  with `code` (the language of the report) and `content: { global.ac2: "_AC", global.pp2: "_PY" }`. `_` is the
+  sign for a year to date. A caption is no reason for a second DataSet.
+- `titleDateLink: ytd` or `mat` on a page or card writes only the sign in the title (`_Nov 2026`, `~Nov 2026`).
+  The numbers come from `derive`. `ytd` takes the month of `titleDateEnd`, `mat` that of `titleDateStart`: set it,
+  or the title has the current month.
+
+When `outline_kind` shows no `cumulate` at `derive`, the Bino is older: use `bino_cum` and `bino_rolling` below.
 
 ## Reporting period - `period`, not a WHERE
 
@@ -136,11 +179,13 @@ From Bino v0.142.0 on, `period` on the DataSet keeps only the rows of the report
   the months after the last actual when the data has a plan for them, and the total compares 9 months with 12.
 - `latest` and `ytd` count from the last row with a value in `ac1`, never from today. Without an `ac1`
   value, use a fixed period.
-- `period: ytd` keeps one row per month, and a Table adds them to one total: for that you need no
-  `bino_cum`. When `bino_cum` made the values, use `latest month`, otherwise the total counts months twice.
-- One DataSet has one period: a Table of the month and a ChartTime of the year need two DataSets. For the
-  month next to the year to date in one Table, use `periods: { Month: latest month, YTD: ytd }` and
-  `interval: setname` on the Table. `periods` fills the column `setname`, so the query must not return it.
+- `period: ytd` keeps one row per month, and a Table adds them to one total: for only the year to date, without
+  the month next to it, `period: ytd` and `pp1` are enough. With a `cumulate` slot use `latest month`, otherwise
+  the total counts months twice.
+- One DataSet has one period: a Table of the month and a ChartTime of the year need two DataSets.
+- `periods` is for a Table with one block of columns per period and a name over each block, such as
+  `periods: { Q1: 2026-Q1, Q2: 2026-Q2 }` with `interval: setname` on the Table. It fills the column `setname`,
+  so the query must not return it. A month next to its year to date needs no `periods`, see above.
 - For a report that runs on a schedule, write `period: ${REPORT_PERIOD:latest month}`.
 - A period without rows fails the build, and the message names the first and last date of the data.
 - In a query, `bino_period(src, period)` gives the rows of one period, with the period as a text like
@@ -149,11 +194,12 @@ From Bino v0.142.0 on, `period` on the DataSet keeps only the rows of the report
 When `outline_kind` shows no `period` on the DataSet, the Bino is older and refuses the key. Then give
 every Table and chart a `filter: "date >= '2024-01-01'"` instead.
 
-## SQL functions for year to date, rolling sums and German texts
+## SQL functions, when `derive` is not enough
 
 **Do not write a running or rolling sum with a window function by hand.** `SUM(...) OVER (... ORDER BY
 date)` misses an identity without a row in a period, and `ROWS BETWEEN 11 PRECEDING` counts rows, not
-months. The numbers are then wrong without a message. Bino has SQL functions for it (from v0.141.0 on):
+months. The numbers are then wrong without a message. Take `cumulate` or `rolling` in `derive`. Only when a later
+step of the same query needs the sum, use the SQL functions of Bino (from v0.141.0 on):
 
 - `bino_cum(src, source, reset, grain)`: running total in the column `cum`. `reset` is `'year'` (year to
   date), `'quarter'`, `'month'` or `'none'`.
