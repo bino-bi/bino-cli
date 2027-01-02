@@ -429,6 +429,7 @@ func TestCompletion_Period(t *testing.T) {
 		"  period: \"l|\"":            words,
 		"  period: [2025, |]":         words,
 		"  period:\n    - |":          words + "," + keys,
+		"  period: [2025, l|]":        words + "," + keys,
 		"  periods:\n    A: |":        words,
 		"  period:\n    |":            keys,
 		"  period: { f| }":            keys,
