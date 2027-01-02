@@ -133,7 +133,8 @@ A column with a leading `_` is for everything else that the report needs, for ex
 | `Region: { not: [Test, null] }`      | all but this value and the empty cells                  |
 
 - **Days** are written as `2026-01-31`: `Day: { from: 2026-01-01, to: 2026-03-31 }`. In a column with a time, a day is the whole day. A time zone counts as UTC.
-- **Days that are a text.** For `from` and `to`, every cell must be a day such as `2026-01-31`, otherwise Bino stops. For another form, set [`dateFormat`](/reference/datasource/) in the DataSource. When the column is also the `date` of the mapping, its `format` counts for the conditions too.
+- **Days that are a text.** For `from` and `to`, every cell must be empty or a day such as `2026-01-31`, otherwise Bino stops. For another form, set [`dateFormat`](/reference/datasource/) in the DataSource, the message names it. When the column is also the `date` of the mapping, its `format` counts for the conditions too.
+- **Years with two digits** need `%y`, as in `%d.%m.%y`. A day before the year 1000 is never a day of a report, so `%d.%m.%Y` for `05.01.26` is an error, and a column that the DataSource has read this way gives a warning.
 - **A condition is not SQL.** For more than 100 rows, write `{ from: 100 }` and not `"> 100"`.
 - **Quotes.** YAML reads `0400`, `1.10` or `True` without quotes as something other than this text. In a project, Bino takes what you have written. In a [registry package](/guides/publishing-packages/), such a value needs quotes, `"0400"`, otherwise `bino publish` refuses the package.
 - **Request values** of a [live artefact](/reference/live-report-artefact/) can be a value in `where` and `negate`: `where: { Region: "${REGION}" }`. They cannot be the name of a column.
@@ -202,7 +203,11 @@ Bino always works in this order, and not in the order of the lines in the manife
 5. [`period`](#reporting-period) or `periods` keeps the rows of the reporting period.
 6. [`constants`](#constant-columns) adds its columns.
 
-So do not limit the date with `where` when you use `derive`: the earlier rows would be gone. Use `period`. A slot is in `mapping` or in `derive`, not in both, and `derive`, `assert` and `period` need `date` in the mapping:
+So do not limit the date with `where` when you use `derive`: the earlier rows would be gone. Use `period`.
+
+`derive` and `assert` need one row per period. When the source has a row for each day, give `date` the same grain: `date: { column: Day, grain: month }` for `grain: month` in `derive`.
+
+A slot is in `mapping` or in `derive`, not in both, and `derive`, `assert` and `period` need `date` in the mapping:
 
 ```yaml
 spec:
@@ -259,9 +264,12 @@ Mistakes that are clear without the data are errors when Bino reads the manifest
 | A text in a slot                    | `mapping.ac1: the column "Umsatz" has a cell that is no number: "1.234,56" in data row 1, and 1 more. It looks like a German number: if "verkauf" is a CSV file, set locale: de there` | error   |
 | A month name in `date`              | `mapping.date: the column "Month" has a cell that is no date: "Jan" in data row 1, and 2 more. Write format when the cells have another form, or year when they are months` | error   |
 | The dates are already read          | `mapping.date.format: the source "days" has read the column "Day" as dates already, with the format "%d/%m/%Y" and not "%m/%d/%Y". Set dateFormat: "%m/%d/%Y" in the DataSource, or keep the text there with columns: { Day: VARCHAR }` | error   |
+| Days in another form                | `where.Day: the column "Day" has a cell that is no date: "05.01.26" in data row 1, and 2 more. Set dateFormat: "%d.%m.%y" and columns: { Day: DATE } in the DataSource` | error   |
+| Daily rows and `derive`             | `mapping.date: duplicate rows for identity {category=North, categoryIndex=1} in period 2025-01-01 (grain month). Add grain: month, for example date: { column: Day, grain: month }, so that they become one row` | error   |
 | SQL in a condition                  | `mapping.ac1.where.Sales: "> 100" does not fit the column "Sales", which has the type BIGINT. A condition is no SQL: write { from: 100 } for 100 and more, …`         | error   |
 | Rows in no slot                     | `1 row with Version = Forecast is in no slot. Give it a slot, or leave it out with where next to mapping`                                                            | warning |
 | A value that is not in the data     | `where: no row has Version = Aktual, did you mean "Actual"?`                                                                                                         | warning |
+| Years with two digits               | `source: the column "Day" has a day in the year 26: "0026-01-05" in data row 1, and 2 more. Write the years with four digits in the file, or set dateFormat: "%d.%m.%y" in the DataSource when all of them have two` | warning |
 | No rows left                        | `where keeps none of the 8 rows`                                                                                                                                     | warning |
 
 A warning does not stop the build, but read it: the numbers of these rows are missing in the report. The MCP tools `get_rows`, `query_data` and `profile_data` return the warnings together with the rows.
@@ -847,7 +855,7 @@ What follows from the rule:
 
 - Periods are compared, not dates, so month ends line up (`2024-03-31` finds `2024-02-29`) and the day within the period does not matter.
 - Choose a shift that is a whole number of grains. A shift shorter than the grain (`1 week` on grain `month`) never matches. A month shift on grain `day` matches by day of month, and the round-trip condition leaves the 31st empty when the prior month is shorter.
-- Every identity must have at most one row per period; duplicates are an error (see below).
+- Every identity must have at most one row per period; duplicates are an error (see below). For a source with days, write `date: { column: Day, grain: month }` in the mapping.
 - Rows before the first shifted period have no prior row: the first month of a table has no `pp1`, its first year no `pp2`. If that is every row, the build warns.
 - The rows of that first year stay in the result, because the second year needs them. So set the [reporting period](#reporting-period) too, for example `period: 2024` or `period: latest month`. Without it a Table adds the actuals of both years and compares them with only one prior year.
 - Index twins and control columns are part of the identity: `categoryIndex`, `rowGroupIndex`, `operation` and `setname` must be the same in both periods. An index computed per period (a rank by value) changes the identity and breaks the match; compute indexes from a stable attribute.
@@ -927,7 +935,7 @@ One row has the month and its year to date, so one `period` is enough, and a Tab
 - **Empty is not 0.** A slot without any value since the last start stays empty, and so does every month after the last one that has a value in `from` for any identity. A plan that goes on until December has its own total until December.
 - **A rolling sum is empty until the window is full**, counted from the first month with a value for any identity. For `rolling: 12 months` and the same window one year ago, the data must have 24 months.
 - **Only for amounts.** A ratio, a share or a closing balance must not be added up. For the ratio of a year to date, make both sums in the query with [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total) and divide them there.
-- **One row per identity and period**, as for `shift`. A mapping does this, a query must aggregate first. The name `cum` is reserved for `cumulate`, `rolled` for `rolling` and `shifted` for `shift`: the query must not return a column with this name, also not in capital letters.
+- **One row per identity and period**, as for `shift`. A mapping does this when `date` has the same grain, for example `date: { column: Day, grain: month }`. A query must aggregate first. The name `cum` is reserved for `cumulate`, `rolled` for `rolling` and `shifted` for `shift`: the query must not return a column with this name, also not in capital letters.
 - **One grain.** When an entry adds up a slot or reads another derived slot, all entries of `derive` must have the same `grain`.
 - **Dates with a time zone.** When `derive` has a sum, the day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC for all its entries, on every machine.
 

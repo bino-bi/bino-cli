@@ -72,6 +72,10 @@ Create a new DataSet manifest. In most cases it is a [`mapping`](/reference/data
 
 **Mapping (no SQL)** is the first answer. You pick a DataSource, and Bino reads it and shows its columns, with the values of a column that has only a few. Then it asks for each part of the mapping: category, date, actual, plan and so on. For an amount, you can say that only the rows with one value count, for example the rows with `Plan` in `Version`. Bino does not guess which column or value is the plan.
 
+When the date column is a text or a number, the wizard also asks how the cells look: days such as `2026-01-31`, another form such as `31.01.2026` or `202601`, or only months. For months, it asks for the column with the year, or for one year for all rows.
+
+A mapping needs a DataSource that exists. When the project has none, the wizard says so and asks again how you want to define the data. Run `bino add datasource` first.
+
 At the end, Bino checks the mapping with your data. When something is wrong, it says what, and you can answer the questions again. Rows that are in no slot give a warning.
 
 The wizard does not ask for everything that a mapping can do. Add `where`, `order`, `count` and `negate` in the file, or use the flags.
