@@ -307,6 +307,24 @@ func TestPeriod_EveryKindOfQuery(t *testing.T) {
 	}
 }
 
+// A query that ends with a semicolon works as it does without a period. The
+// white space of a query without one stays, so its view does not change.
+func TestPeriod_QueryWithSemicolon(t *testing.T) {
+	for _, spec := range []string{"  period: 2020-07\n", "  derive: { pp1: { from: ac1, shift: 1 month, grain: month } }\n"} {
+		for _, end := range []string{";", " ; ", ";;\n\n"} {
+			workdir, docs := writeProject(t, datasetYAML("  query: { $file: q.sql }\n"+spec))
+			writeTestFile(t, workdir, "q.sql", "SELECT date, sum(ac1) AS ac1 FROM sales_csv GROUP BY ALL"+end)
+			if rows, _ := executeRows(t, workdir, docs); len(rows) == 0 {
+				t.Errorf("%q: no rows", end)
+			}
+		}
+	}
+	c := compileDoc(t, "sales", map[string]any{"query": "SELECT 1 \n", "period": 2026}, "")
+	if want := `CREATE OR REPLACE VIEW "_bino_ds_sales" AS (SELECT 1 `+"\n)"; c.Setup[0] != want {
+		t.Errorf("view %q, want %q", c.Setup[0], want)
+	}
+}
+
 // The line and the warnings are the same for rows from the cache.
 func TestPeriod_LogsWhatLatestIs(t *testing.T) {
 	for name, tt := range map[string]struct{ spec, log, warning string }{
