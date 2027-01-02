@@ -53,6 +53,9 @@ func CSVViewOf(session *duckdb.Session, name string) (CSVView, bool) {
 	return view, ok
 }
 
+// DateFormat is the one of the manifest. Without it DuckDB finds one on its own.
+func (v CSVView) DateFormat() string { return v.spec.DateFormat }
+
 // DateFormats returns the formats with which DuckDB reads the dates and the
 // times of the view. There is more than one when it looks at each file alone.
 func (v CSVView) DateFormats(ctx context.Context, session *duckdb.Session) (dates, times []string, err error) {

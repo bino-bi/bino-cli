@@ -58,7 +58,7 @@ func mapped(t *testing.T, csv, spec string, columns ...string) []string {
 	workdir, docs := mappingProject(t, csv, spec)
 	rows, warnings := executeRows(t, workdir, docs)
 	for _, w := range warnings {
-		if !strings.Contains(w.Message, " in no slot") && !strings.Contains(w.Message, "where: no row has ") && !strings.Contains(w.Message, "where keeps none ") && !strings.Contains(w.Message, " does not match a cell that is no number") {
+		if !strings.Contains(w.Message, " in no slot") && !strings.Contains(w.Message, "where: no row has ") && !strings.Contains(w.Message, "where keeps none ") {
 			t.Errorf("warning %v", w)
 		}
 	}

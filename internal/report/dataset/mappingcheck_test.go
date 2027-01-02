@@ -237,14 +237,14 @@ func TestMappingCheck_RangeOverTexts(t *testing.T) {
 	for _, tt := range []struct{ options, spec, want, warning string }{
 		{"", "  where: { Umsatz: { from: 100 } }\n  mapping: { ac1: Umsatz }\n", "200", `where: the range of Umsatz does not match a cell that is no number: "1.500,00" in data row 1, and 1 more. It looks like a German number: if "days" is a CSV file, set locale: de there`},
 		{", locale: de", "  where: { Umsatz: { from: 100 } }\n  mapping: { ac1: Umsatz }\n", "1700", ""},
-		{"", "  where: { Konto: { from: 4000, to: 4999 } }\n  mapping: { ac1: { count: true } }\n", "2", `where: the range of Konto does not match a cell that is no number: "A1" in data row 2`},
+		{"", "  where: { Konto: { from: 4000, to: 4999 } }\n  mapping: { ac1: { count: true } }\n", "2", ""},
 		{"", "  mapping: { ac1: { count: true, where: { Umsatz: { from: 1000 } } }, ac2: { count: true } }\n", "null", "mapping.ac1.where: the range of Umsatz does not match a cell that is no number: \"1.500,00\" in data row 1, and 1 more."},
 		{"", "  mapping: { ac1: { count: true, negate: { Umsatz: { to: 1000 } } } }\n", "2", "mapping.ac1.negate: the range of Umsatz does not match a cell that is no number: \"1.500,00\" in data row 1, and 1 more."},
 		// Only the rows that the other conditions keep.
 		{"", "  where: { Umsatz: { from: 100 }, Region: Nord, Konto: 4000 }\n  mapping: { ac1: { count: true } }\n", "null", "where keeps none of the 4 rows|where: the range of Umsatz does not match a cell that is no number: \"1.500,00\"" + german},
 		{"", "  where: { Umsatz: { from: 100 }, Region: Süd }\n  mapping: { ac1: { count: true } }\n", "1", ""},
 		{"", "  where: { Region: Süd }\n  mapping: { ac1: { count: true, where: { Umsatz: { from: 100 } } } }\n", "1", ""},
-		{"", "  where: { Konto: { from: 4000 }, Umsatz: { from: 100 } }\n  mapping: { ac1: { count: true } }\n", "1", "where: the range of Konto does not match a cell that is no number: \"A1\" in data row 2|where: the range of Umsatz does not match a cell that is no number: \"1.500,00\"" + german},
+		{"", "  where: { Konto: { from: 4000 }, Umsatz: { from: 100 } }\n  mapping: { ac1: { count: true } }\n", "1", "where: the range of Umsatz does not match a cell that is no number: \"1.500,00\"" + german},
 		// A range of texts compares texts.
 		{"", "  where: { Konto: { from: A, to: B } }\n  mapping: { ac1: { count: true } }\n", "1", ""},
 	} {

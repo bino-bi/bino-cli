@@ -3,6 +3,7 @@ package dataset
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -130,7 +131,7 @@ func TestMapping_CellsThatAreNoDay(t *testing.T) {
 		csv     = "Region;Tag;N\nNord;;5\nNord;05.01.26;10\nNord;15.02.26;20\nSüd;25.02.26;40\nSüd;30.12.25;1000\n"
 		text    = ", columns: { Tag: VARCHAR }"
 		typed   = `, dateFormat: "%d.%m.%y", columns: { Tag: DATE }`
-		message = `: the column "Tag" has a cell that is no date: "05.01.26" in data row 2, and 3 more. Set dateFormat in the DataSource to the form of the days, for example "%d.%m.%Y", and columns: { Tag: DATE }`
+		message = `: the column "Tag" has a cell that is no date: "05.01.26" in data row 2, and 3 more. Set dateFormat: "%d.%m.%y" and columns: { Tag: DATE } in the DataSource`
 	)
 	for _, tt := range []struct{ spec, path, typed string }{
 		{"  where: { Tag: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", "where.Tag", "70"},
@@ -153,10 +154,10 @@ func TestMapping_CellsThatAreNoDay(t *testing.T) {
 		{"another slot row", csv, text, "  mapping: { ac1: { column: N, where: { Region: West, Tag: { from: 2026-01-01 } } } }\n", "null"},
 		{"row without the slot", csv, text, "  mapping: { ac1: { column: N, where: { Region: West }, negate: { Tag: { from: 2026-01-01 } } } }\n", "null"},
 		{"row out of the DataSet", csv, text, "  where: { Region: West }\n  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } } }\n", "null"},
-		{"two columns", "A;B;N\n2026-01-01;x;1\n2025-01-01;y;2\n", "", "  where: { A: { from: 2026-01-01 }, B: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", `where.B: the column "B" has a cell that is no date: "x" in data row 1.`},
+		{"two columns", "A;B;N\n2026-01-01;x;1\n2025-01-01;y;2\n", "", "  where: { A: { from: 2026-01-01 }, B: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", `where.B: the column "B" has a cell that is no date: "x" in data row 1. Only days`},
 		{"year with two digits", "A;N\n05-01-26;1\n", ", columns: { A: VARCHAR }", "  where: { A: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", `is no date: "05-01-26" in data row 1.`},
-		{"date of a year with two digits", "A;N\n05-01-26;1\n", ", columns: { A: VARCHAR }", "  mapping: { date: A, ac1: N }\n", `mapping.date: the column "A" has a cell that is no date: "05-01-26" in data row 1. Write format`},
-		{"date without format", csv, text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: Tag, ac1: N }\n", `Write format in mapping.date, or set dateFormat in the DataSource`},
+		{"date of a year with two digits", "A;N\n05-01-26;1\n", ", columns: { A: VARCHAR }", "  mapping: { date: A, ac1: N }\n", `mapping.date: the column "A" has a cell that is no date: "05-01-26" in data row 1. Write format: "%d-%m-%y" or "%y-%m-%d"`},
+		{"date without format", csv, text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: Tag, ac1: N }\n", `Write format: "%d.%m.%y" in mapping.date, or set dateFormat: "%d.%m.%y" and columns: { Tag: DATE } in the DataSource`},
 		{"no derive", csv, text, "  mapping: { date: { column: Tag, format: '%d.%m.%y' }, ac1: { column: N, where: { Region: { from: 2026-01-01 } } } }\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n", `mapping.ac1.where.Region: the column "Region" has a cell that is no date: "Nord" in data row 1, and 4 more`},
 		// Both sides are days.
 		{"day and year", csv, text, "  where: { Tag: { from: 2026-01-01, to: 2026 } }\n  mapping: { ac1: N }\n", `where.Tag: "2026" is no day, and the other side of the range is one. Write { from: 2026-01-01, to: 2026-12-31 } for a year`},
@@ -175,20 +176,26 @@ func TestMapping_DayThatNoCellHas(t *testing.T) {
 	const (
 		csv  = "Tag;N\n05.01.26;10\n15.02.26;20\n"
 		text = ", columns: { Tag: VARCHAR }"
-		way  = ` in data row 1, and 1 more. Set dateFormat in the DataSource to the form of the days, for example "%d.%m.%Y", and columns: { Tag: DATE }`
-		hint = `no row has Tag = 2026-01-05, and the column has a cell that is no date: "05.01.26"` + way
-		some = `Tag = 2026-01-05 does not match a cell that is no date: "05.01.26"` + way
+		set  = `. Set dateFormat: "%d.%m.%y" and columns: { Tag: DATE } in the DataSource`
+		mix  = `. Write all days of this column in the same form in the source, for example 2026-01-31`
+		way  = ` in data row 1, and 1 more`
+		hint = `no row has Tag = 2026-01-05, and the column has a cell that is no date: "05.01.26"`
+		some = `Tag = 2026-01-05 does not match a cell that is no date: "05.01.26"`
 	)
 	for _, tt := range []struct{ csv, spec, want string }{
-		{csv, "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + hint},
-		{csv, "  where: { Tag: [2026-01-05, 15.02.26] }\n  mapping: { ac1: N }\n", "where: " + hint},
-		{csv, "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05] } } } }\n", "mapping.ac1.where: " + hint},
-		{csv, "  mapping: { ac1: { column: N, negate: { Tag: { not: 2026-01-05 } } } }\n", "mapping.ac1.negate: " + hint},
+		{csv, "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + hint + way + set},
+		// The author knows the cells that are a value of the condition.
+		{csv, "  where: { Tag: [2026-01-05, 15.02.26] }\n  mapping: { ac1: N }\n", "where: " + hint + " in data row 1" + set},
+		{csv, "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05] } } } }\n", "mapping.ac1.where: " + hint + way + set},
+		{csv, "  mapping: { ac1: { column: N, negate: { Tag: { not: 2026-01-05 } } } }\n", "mapping.ac1.negate: " + hint + way + set},
 		{csv, "  where: { Tag: { not: nobody } }\n  mapping: { ac1: N }\n", ""},
-		{csv + "2026-01-05;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + some},
-		{csv + "2026-01-05;5\n", "  where: { Tag: 2026-01-05 }\n  mapping: { ac1: N }\n", "where: " + some},
-		{csv + "2026-01-05;5\n", "  mapping: { ac1: { column: N, negate: { Tag: [2026-01-05, 05.01.26] } } }\n", "mapping.ac1.negate: " + some},
-		{csv + "2026-01-05;5\n2026-01-06;5\n", "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05, 2026-01-06] } } }, pl1: N }\n", "mapping.ac1.where: " + some},
+		{csv + "2026-01-05;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + some + way + mix},
+		{csv + "2026-01-05;5\n", "  where: { Tag: 2026-01-05 }\n  mapping: { ac1: N }\n", "where: " + some + way + mix},
+		{csv + "2026-01-05;5\n", "  mapping: { ac1: { column: N, negate: { Tag: [2026-01-05, 05.01.26, 15.02.26] } } }\n", ""},
+		{csv + "2026-01-05;5\n2026-01-06;5\n", "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05, 2026-01-06] } } }, pl1: N }\n", "mapping.ac1.where: " + some + way + mix},
+		// A cell that is no day at all is no other form of one.
+		{"Tag;N\n2026-01-05;5\noffen;6\n2025-10-13;7\n", "  where: { Tag: [2026-01-05, offen] }\n  mapping: { ac1: N }\n", ""},
+		{"Tag;N\n2026-01-05;5\noffen;6\n", "  where: { Tag: 2026-01-05 }\n  mapping: { ac1: N }\n", ""},
 		{"Tag;N\n2026-01-05;5\n;6\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", ""},
 		{"Tag;N\n2026-01-06;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", ""},
 	} {
@@ -242,7 +249,7 @@ func TestMapping_DaysInTheSQL(t *testing.T) {
 			if _, err := s.DB().ExecContext(ctx, "UPDATE t SET Typ = 'a'"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := CheckMapping(ctx, s, c); err == nil || !strings.Contains(err.Error(), `has a cell that is no date: "x" in data row 4. Write the days there as 2026-01-31, or read the column with date: { column: Tag, format: '%d.%m.%Y' }`) {
+			if _, err := CheckMapping(ctx, s, c); err == nil || !strings.Contains(err.Error(), `has a cell that is no date: "x" in data row 4. Only days and empty cells go with from and to`) {
 				t.Errorf("%s %s: check %v", name, kind, err)
 			}
 			if err := s.DB().QueryRowContext(ctx, c.Query).Scan(&got); err == nil || !strings.Contains(err.Error(), `mapping: the column "Tag" has a cell that is no date: "x"`) {
@@ -257,4 +264,107 @@ func TestMapping_DaysInTheSQL(t *testing.T) {
 func TestMapping_DaysInTextOfExcel(t *testing.T) {
 	const query = "SELECT * FROM (VALUES ('05.01.26', 1), ('30.12.25', 2)) AS v(Tag, n)"
 	wantLines(t, "excel", typedRows(t, "excel", query, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: { column: Tag, format: '%d.%m.%y' }, ac1: n }\n", "date", "ac1"), "2026-01-05 1")
+}
+
+// The way out in a message has the form of the cells and works as it is written.
+func TestMapping_FormOfTheDays(t *testing.T) {
+	const text = ", columns: { Tag: VARCHAR }"
+	option := regexp.MustCompile(`dateFormat: "[^"]+" and columns: \{ Tag: DATE \}`)
+	for _, tt := range []struct{ cells, options, want string }{
+		{"05.01.26 25.02.26 13.10.25", text, "50 100"},
+		{"5.1.26 25.2.26 13.10.25", text, "50 100"},
+		{"05.01.2026 25.02.2026 13.10.2025", text, "50 100"},
+		{"01/05/2026 02/25/2026 10/13/2025", text, "50 100"},
+		{"01/05/26 02/25/26 10/13/25", text, "50 100"},
+		{"25/02/26 05/01/26 13/10/25", text, "50 100"},
+		{"2026/01/05 2026/02/25 2025/10/13", text + ", delimiter: ';'", "50 100"},
+		{"20260105 20260225 20251013", text, "50 100"},
+		{"05.01.2026T10:30 25.02.2026T23:59 13.10.2025T00:00", text, "50 100"},
+		{"05.01.2026T10:30:00 25.02.2026T23:59:59 13.10.2025T00:00:00", text, "50 100"},
+	} {
+		cells := strings.Fields(tt.cells)
+		for i := range cells {
+			cells[i] = strings.Replace(cells[i], "T", " ", 1)
+		}
+		csv := "Tag;N\n" + cells[0] + ";10\n" + cells[1] + ";40\n" + cells[2] + ";100\n"
+		const spec = "  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } }, pp1: { column: N, where: { Tag: { to: 2025-12-31 } } } }\n"
+		got, _ := fromCSV(t, csv, tt.options, spec, "ac1", "pp1")
+		way := option.FindString(got)
+		if way == "" {
+			if got != tt.want { // 2026/01/05 is a day for DuckDB already
+				t.Errorf("%s: no way out in %s", tt.cells, got)
+			}
+			continue
+		}
+		got, warned := fromCSV(t, csv, ", "+strings.Replace(way, " and", ",", 1), spec, "ac1", "pp1")
+		if got != tt.want || warned != "" {
+			t.Errorf("%s with %s: %s, want %s; warnings %s", tt.cells, way, got, tt.want, warned)
+		}
+	}
+	for _, tt := range []struct{ name, csv, options, spec, want string }{
+		{"a word", "Tag;N\n2026-01-05;1\noffen;2\n2025-10-13;4\n", "", "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n",
+			`where.Tag: the column "Tag" has a cell that is no date: "offen" in data row 2. Only days and empty cells go with from and to. Change the cell in the source, leave its row out with a condition on another column, or write a query`},
+		{"two forms", "Tag;N\n05.01.26;1\n2026-01-05;2\n", text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n",
+			`"05.01.26" in data row 1. Write all days of this column in the same form in the source, for example 2026-01-31`},
+		{"day or month", "Tag;N\n01/02/2026;1\n", text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n",
+			`Set dateFormat: "%d/%m/%Y" or "%m/%d/%Y" and columns: { Tag: DATE } in the DataSource`},
+		{"four digits in format", "Tag;N\n05.01.26;1\n", text, "  mapping: { date: { column: Tag, format: '%d.%m.%Y' }, ac1: N }\n",
+			`mapping.date: the column "Tag" has a cell that is no date: "05.01.26" in data row 1. Write format: "%d.%m.%y"`},
+		{"four digits in format and a range", "Tag;N\n05.01.26;1\n", text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: { column: Tag, format: '%d.%m.%Y' }, ac1: N }\n",
+			`where.Tag: the column "Tag" has a cell that is no date: "05.01.26" in data row 1. Write format: "%d.%m.%y" in mapping.date`},
+		{"month as a number", "Tag;N\n202601;1\n202602;2\n", "", "  mapping: { date: Tag, ac1: N }\n", `Write format: "%Y%m"`},
+	} {
+		if got, _ := fromCSV(t, tt.csv, tt.options, tt.spec, "ac1"); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: %s\nwant %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// DuckDB takes a year with two digits for the year 26, or for a day when it finds
+// the form on its own. The column has dates then, so this is a warning.
+func TestMapping_YearsWithTwoDigits(t *testing.T) {
+	const (
+		short = "Region;Tag;N\nNord;05.01.26;10\nNord;25.02.26;40\nNord;13.10.25;100\n"
+		split = "  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } }, pp1: { column: N, where: { Tag: { to: 2025-12-31 } } } }\n"
+		early = `source: the column "Tag" has a day in the year 26: "0026-01-05" in data row 1, and 2 more. Write the years with four digits in the file, or set dateFormat: "%d.%m.%y" in the DataSource when all of them have two`
+		found = `source: the column "Tag" has dates that DuckDB has read with the format "%y.%m.%d", which it has found on its own. The year has two digits, so the days can be wrong. Set dateFormat in the DataSource, for example "%d.%m.%y"`
+	)
+	for _, tt := range []struct{ name, csv, options, spec, rows, warned string }{
+		{"typed", short, `, dateFormat: "%d.%m.%Y", columns: { Tag: DATE }`, split, "null 150", early},
+		{"locale", short, ", locale: de", split, "null 150", early},
+		{"locale as date", short, ", locale: de", "  mapping: { date: Tag, ac1: N, pp1: N }\n", "10 10|40 40|100 100", early},
+		{"found", short, "", split, "null 150", found},
+		{"found as date", short, "", "  mapping: { date: Tag, ac1: N, pp1: N }\n", "10 10|40 40|100 100", found},
+		{"one value", short, "", "  where: { Tag: 2005-01-26 }\n  mapping: { ac1: N, pp1: N }\n", "10 10", found},
+		{"right", short, `, dateFormat: "%d.%m.%y"`, split, "50 100", ""},
+		{"mixed", "Region;Tag;N\nNord;05.01.2026;10\nNord;25.02.26;40\n", "", split, "10 40", strings.NewReplacer("0026-01-05", "0026-02-25", "data row 1, and 2 more", "data row 2").Replace(early)},
+		{"not read as a day", short, "", "  mapping: { category: Tag, ac1: N, pp1: N }\n", "10 10|40 40|100 100", ""},
+		// The first day of the year 1 stands for no day in many databases.
+		{"no day", "Region;Tag;N\nNord;0001-01-01;1\nNord;2026-01-05;2\n", "", split, "2 1", ""},
+	} {
+		if got, warned := fromCSV(t, tt.csv, tt.options, tt.spec, "ac1", "pp1"); got != tt.rows || warned != tt.warned {
+			t.Errorf("%s: %s, want %s\nwarnings %s\nwant %s", tt.name, got, tt.rows, warned, tt.warned)
+		}
+	}
+}
+
+// A time zone counts as UTC, also when it is in a text. The zone of the machine
+// does not matter.
+func TestMapping_ZoneInText(t *testing.T) {
+	t.Setenv("TZ", "America/New_York")
+	const csv = "Tag;N\n2026-02-01T00:30:00+01:00;1\n2026-02-01T02:30:00+01:00;2\n2026-01-31T23:59:00+00:00;4\n"
+	for _, tt := range []struct{ options, date, where, want string }{
+		{"", "Tag", "{ to: 2026-01-31 }", "5"},
+		{", columns: { Tag: VARCHAR }", "Tag", "{ to: 2026-01-31 }", "5"},
+		{", columns: { Tag: VARCHAR }", "Tag", "{ to: '2026-01-31 23:45' }", "1"},
+		{", columns: { Tag: VARCHAR }", "Tag", "2026-01-31", "5"},
+		{", columns: { Tag: VARCHAR }", "{ column: Tag, format: '%Y-%m-%dT%H:%M:%S%z' }", "{ to: 2026-01-31 }", "5"},
+	} {
+		if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { ac1: N }\n", "ac1"); tt.date == "Tag" && got != tt.want {
+			t.Errorf("%s %s: %s, want %s", tt.options, tt.where, got, tt.want)
+		}
+		if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { date: "+tt.date+", ac1: N }\n", "date", "ac1"); got != "2026-01-31T00:00:00Z "+tt.want && got != "2026-01-31 "+tt.want {
+			t.Errorf("%s %s as date: %s, want %s", tt.options, tt.where, got, tt.want)
+		}
+	}
 }

@@ -62,7 +62,87 @@ func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQ
 	if err != nil && isCSV && !view.Inline {
 		err = q.csvFault(err)
 	}
-	return notes, err
+	if err != nil || !isCSV {
+		return notes, err
+	}
+	found, err := foundYears(ctx, session, q, columns, view)
+	return append(notes, found...), err
+}
+
+// foundYears warns about a year with two digits in a CSV file without a date
+// format. DuckDB takes the first format that fits, and reads 05.01.26 as the 26th
+// of January 2005.
+func foundYears(ctx context.Context, session *duckdb.Session, q *mappingSQL, columns map[string]sourceColumn, view datasource.CSVView) ([]mappingNote, error) {
+	if view.DateFormat() != "" {
+		return nil, nil
+	}
+	var notes []mappingNote
+	for _, use := range q.typedDays(columns) {
+		if q.dayColumn(use.name).Format != "" {
+			continue // checkReadDates has compared it
+		}
+		dates, formats, err := view.DateFormats(ctx, session)
+		if err != nil {
+			return nil, ctx.Err() // the query reads the same files
+		}
+		column := columns[reportspec.FoldColumn(use.name)]
+		if column.kind == "DATE" {
+			formats = dates
+		}
+		i := slices.IndexFunc(formats, func(format string) bool { return strings.Contains(format, "%y") })
+		if i < 0 {
+			continue
+		}
+		// Most files have the day first.
+		hint := fmt.Sprintf("Set dateFormat in the DataSource, for example %q", yearFirst.ReplaceAllString(formats[i], "%d$1%m$1%y"))
+		if view.Inline {
+			hint = "Write the days as 2026-01-31"
+		}
+		notes = append(notes, mappingNote{Path: "source", Text: fmt.Sprintf("source: the column %q has dates that DuckDB has read with the format %q, which it has found on its own. The year has two digits, so the days can be wrong. %s", column.name, formats[i], hint)})
+	}
+	return notes, nil
+}
+
+// yearFirst matches the day, the month and the year of a format such as %y.%m.%d.
+var yearFirst = regexp.MustCompile(`%y(\W)%m\W%d`)
+
+type dayUse struct {
+	name string
+	// where is the condition for the rows that are read.
+	where []reportspec.Condition
+}
+
+// typedDays returns the columns of the source with dates that the mapping reads as
+// days, each once.
+func (q mappingSQL) typedDays(columns map[string]sourceColumn) []dayUse {
+	var uses []dayUse
+	add := func(name string, where []reportspec.Condition) {
+		kind := columns[reportspec.FoldColumn(name)].kind
+		if kind != "DATE" && !strings.HasPrefix(kind, "TIMESTAMP") ||
+			slices.ContainsFunc(uses, func(u dayUse) bool { return reportspec.FoldColumn(u.name) == reportspec.FoldColumn(name) }) {
+			return
+		}
+		uses = append(uses, dayUse{name, where})
+	}
+	for _, column := range q.mapping.Columns {
+		if column.Name == "date" && column.Year == "" {
+			add(column.Column, q.mapping.Where)
+		}
+	}
+	for _, use := range q.conditions() {
+		if isDayRange(use.Condition) || slices.ContainsFunc(use.Values, isDayOrTime) {
+			add(use.Column, q.rowsBefore(use))
+		}
+	}
+	return uses
+}
+
+// rowsBefore is the condition for the rows that use reads.
+func (q mappingSQL) rowsBefore(use conditionUse) []reportspec.Condition {
+	if use.place == "where" {
+		return use.before
+	}
+	return slices.Concat(q.mapping.Where, use.before)
 }
 
 // CheckMapping checks the cells that a mapping reads, when RunSetup has not done
@@ -388,6 +468,8 @@ type cellCheck struct {
 	format  string
 	// warns is set when such a cell is no fault.
 	warns *conditionUse
+	// early is set for dates of the first years. They are no fault either.
+	early bool
 	// where is the condition for the rows that are read, bad the one for the cell.
 	where []reportspec.Condition
 	bad   string
@@ -431,15 +513,18 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 			check.forDays = true
 		case isNumberRange(use.Condition):
 			cell := q.column(use.Column)
-			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: "trim(" + cell + "::VARCHAR) <> '' AND " + doubleSQL(cell) + " IS NULL"}
+			// An account such as A1 is right, and no number in another form.
+			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: fmt.Sprintf("regexp_full_match(trim(%s::VARCHAR), '%s') AND %s IS NULL", cell, otherNumber, doubleSQL(cell))}
 		default:
 			continue
 		}
-		check.where = use.before
-		if use.place != "where" {
-			check.where = slices.Concat(q.mapping.Where, use.before)
-		}
+		check.where = q.rowsBefore(use)
 		checks = append(checks, check)
+	}
+	for _, use := range q.typedDays(columns) {
+		// 0001-01-01 stands for no day in many databases.
+		bad := fmt.Sprintf("%[1]s < '%[2]s' AND %[1]s <> '0001-01-01'", duckdb.UTCDaySQL(q.column(use.name)), firstDay)
+		checks = append(checks, cellCheck{path: "source", column: use.name, early: true, where: use.where, bad: bad})
 	}
 	for _, column := range q.mapping.Columns {
 		path := "mapping." + column.Name + ".column"
@@ -459,6 +544,19 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 		number("mapping."+slot.Name+".column", slot.Column, slot.Where)
 	}
 	return checks
+}
+
+// otherNumber matches a number that DuckDB does not read, such as 1.500,00 or 1 500.
+const otherNumber = `[-+]?[€$£]? ?(\d{1,3}([., \x{a0}]\d{3})+|\d+)([.,]\d+)?-? ?([€$£%]|EUR)?`
+
+// otherDay matches the start of a text that looks like a day.
+const otherDay = `^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{8}$)`
+
+// otherDaySQL is the condition for a cell that can be the day of v in another form.
+// Bino cannot read it, and it is no value of the same condition.
+func (q mappingSQL) otherDaySQL(v whereValue) string {
+	text := "trim(" + q.column(v.Column) + "::VARCHAR)"
+	return fmt.Sprintf("%s AND regexp_matches(%s, '%s') AND %[2]s NOT IN (%[4]s)", q.dayCheck("", q.dayColumn(v.Column)).bad, text, otherDay, sqlTexts(v.Values))
 }
 
 // slotFilters returns the columns that the conditions of the slots read and the
@@ -527,7 +625,7 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 		add(fmt.Sprintf("hits%d", i), "count_if("+q.equalSQL(v.Column, v.value)+")")
 		others := "0"
 		if isDayOrTime(v.value) && isText(columns[reportspec.FoldColumn(v.Column)].kind) {
-			others = "count_if(" + q.dayCheck("", q.dayColumn(v.Column)).bad + ")"
+			others = "count_if(" + q.otherDaySQL(v) + ")"
 		}
 		add(fmt.Sprintf("others%d", i), others)
 	}
@@ -578,7 +676,7 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 			return nil, err
 		}
 		for i, check := range checks {
-			if bad[i] > 0 && check.warns == nil {
+			if bad[i] > 0 && check.warns == nil && !check.early {
 				rows.Close()
 				return nil, q.badCell(ctx, db, csv, check, bad[i])
 			}
@@ -609,6 +707,10 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 			return nil, err
 		}
 		if text == "" {
+			continue
+		}
+		if check.early {
+			notes = append(notes, mappingNote{Path: check.path, Text: fmt.Sprintf("%s: the column %q has %s", check.path, check.column, text)})
 			continue
 		}
 		use := check.warns
@@ -704,7 +806,7 @@ func (q mappingSQL) valueNotes(ctx context.Context, db *sql.DB, csv *datasource.
 // is one.
 func (q mappingSQL) notADay(ctx context.Context, db *sql.DB, csv *datasource.CSVView, v whereValue, count int64) (string, error) {
 	check := q.dayCheck(v.path, q.dayColumn(v.Column))
-	check.forDays = true
+	check.forDays, check.bad = true, q.otherDaySQL(v)
 	text, err := q.firstBad(ctx, db, csv, check, count)
 	return cmp.Or(text, "a cell that is no date"), err
 }
@@ -843,13 +945,27 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 	if err != nil {
 		return "", err
 	}
-	what, hint := "number", ""
+	what, hint := "a cell that is no number", ""
 	switch {
-	case check.forDays:
-		what, hint = "date", ". "+q.dayHint(csv, check.column)
+	case check.early:
+		year, _, _ := strings.Cut(cell, "-")
+		what = "a day in the year " + cmp.Or(strings.TrimLeft(year, "0"), "0")
+		if csv != nil {
+			hint = ". " + earlyHint(csv)
+		}
 	case check.isDate:
-		what = "date"
-		if check.year == "" && check.format == "" {
+		what = "a cell that is no date"
+		forms, isDay, err := q.dayForms(ctx, db, check.column, cell)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case check.forDays:
+			hint = ". " + q.dayHint(csv, check.column, forms, isDay)
+		case check.year != "" || q.dayColumn(check.column).Year != "":
+		case forms != "":
+			hint = ". Write format: " + forms
+		case check.format == "":
 			hint = ". Write format when the cells have another form, or year when they are months"
 		}
 	default:
@@ -865,24 +981,108 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 	if count > 1 {
 		place += fmt.Sprintf(", and %d more", count-1)
 	}
-	return fmt.Sprintf("a cell that is no %s: %q%s%s", what, shortText(cell), place, hint), nil
+	return fmt.Sprintf("%s: %q%s%s", what, shortText(cell), place, hint), nil
 }
 
-// dayHint says how the cells of a column with texts become days. DuckDB reads a
-// column as dates only when all its cells are in the same form, so the type is
-// in the hint too.
-func (q mappingSQL) dayHint(csv *datasource.CSVView, name string) string {
+// earlyHint says how the years of a CSV file get four digits.
+func earlyHint(csv *datasource.CSVView) string {
+	if csv.Inline {
+		return "Write the years with four digits"
+	}
+	format := "%d.%m.%Y"
+	if declared := csv.DateFormat(); strings.Contains(declared, "%Y") {
+		format = declared
+	}
+	return fmt.Sprintf("Write the years with four digits in the file, or set dateFormat: %q in the DataSource when all of them have two", strings.Replace(format, "%Y", "%y", 1))
+}
+
+// dayParts matches a day with digits, and the time behind it.
+var dayParts = regexp.MustCompile(`^(\d{1,4})([./-])\d{1,2}[./-](\d{1,4})( \d{1,2}:\d{2}(:\d{2})?)?$`)
+
+// dayForms returns the formats with which Bino reads all cells of a column as days,
+// as the end of a sentence. They come from the text of one cell, and isDay says if
+// this looks like a day. 01/02/2026 has two formats.
+func (q mappingSQL) dayForms(ctx context.Context, db *sql.DB, name, cell string) (forms string, isDay bool, err error) {
+	var formats []string
+	cell = strings.TrimSpace(cell)
+	parts := dayParts.FindStringSubmatch(cell)
+	switch {
+	case parts != nil:
+		orders := []string{"%d.%m.%y"}
+		switch {
+		case len(parts[1]) == 4:
+			orders = []string{"%Y.%m.%d"}
+		case parts[2] == "/":
+			orders = []string{"%d.%m.%y", "%m.%d.%y"}
+		case parts[2] == "-" && len(parts[3]) == 2:
+			orders = []string{"%d.%m.%y", "%y.%m.%d"}
+		}
+		for _, format := range orders {
+			if len(parts[3]) == 4 {
+				format = strings.Replace(format, "%y", "%Y", 1)
+			}
+			format = strings.ReplaceAll(format, ".", parts[2])
+			switch {
+			case parts[5] != "":
+				format += " %H:%M:%S"
+			case parts[4] != "":
+				format += " %H:%M"
+			}
+			formats = append(formats, format)
+		}
+	case len(cell) == 8 && onlyDigits.MatchString(cell):
+		formats = []string{"%Y%m%d"}
+	case len(cell) == 6 && onlyDigits.MatchString(cell):
+		formats = []string{"%Y%m"}
+	default:
+		return "", startsAsDay.MatchString(cell), nil
+	}
+	counts, others, into := make([]string, len(formats)), make([]int64, len(formats)), make([]any, len(formats))
+	column := q.column(name)
+	for i, format := range formats {
+		counts[i] = fmt.Sprintf("count_if(trim(%s::VARCHAR) <> '' AND (%s) IS NULL)", column, formatSQL(column, format))
+		into[i] = &others[i]
+	}
+	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s AS %ss", strings.Join(counts, ", "), quoteIdent(q.source), q.prefix)).Scan(into...); err != nil {
+		return "", true, err
+	}
+	var fit []string
+	for i, format := range formats {
+		if others[i] == 0 {
+			fit = append(fit, fmt.Sprintf("%q", format))
+		}
+	}
+	return strings.Join(fit, " or "), true, nil
+}
+
+var (
+	onlyDigits  = regexp.MustCompile(`^\d+$`)
+	startsAsDay = regexp.MustCompile(otherDay)
+)
+
+// dayHint says how the cells of a column with texts become days. forms and isDay
+// are those of dayForms. DuckDB reads a column as dates only when all its cells
+// have the same form, so the type is in the hint too.
+func (q mappingSQL) dayHint(csv *datasource.CSVView, name, forms string, isDay bool) string {
+	date := q.dayColumn(name)
+	switch {
+	case !isDay:
+		return "Only days and empty cells go with from and to. Change the cell in the source, leave its row out with a condition on another column, or write a query"
+	case forms == "" || date.Year != "":
+		return "Write all days of this column in the same form in the source, for example 2026-01-31"
+	case date.Format != "":
+		return "Write format: " + forms + " in mapping.date"
+	}
 	hint := "write the days there as 2026-01-31"
 	isFile := csv != nil && !csv.Inline
 	if isFile {
-		hint = fmt.Sprintf("set dateFormat in the DataSource to the form of the days, for example %q, and columns: { %s: DATE }", "%d.%m.%Y", name)
+		hint = fmt.Sprintf("set dateFormat: %s and columns: { %s: DATE } in the DataSource", forms, name)
 	}
-	date := q.dayColumn(name)
 	switch {
-	case date.Name != "" && date.Format == "" && date.Year == "":
-		hint = "write format in mapping.date, or " + hint
+	case date.Name != "":
+		hint = "write format: " + forms + " in mapping.date, or " + hint
 	case !isFile && !slices.ContainsFunc(q.mapping.Columns, func(c reportspec.ColumnMapping) bool { return c.Name == "date" }):
-		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: '%%d.%%m.%%Y' }", name)
+		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: %s }", name, forms)
 	}
 	return sentence(hint)
 }

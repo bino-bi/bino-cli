@@ -314,9 +314,23 @@ func (q mappingSQL) daySQL(column reportspec.ColumnMapping) (day, filled string)
 		cell, duckdb.UTCDaySQL(cell), fromText), filled
 }
 
+// firstDay is the first day that a text can be. %Y also reads 26, as the year 26.
+const firstDay = "1000-01-01"
+
+// formatSQL reads a cell with a format, as a time without a zone. A time zone in
+// the cell counts.
+func formatSQL(cell, format string) string {
+	moment := fmt.Sprintf("try_strptime(trim(%s), %s)", textSQL(cell), sqlText(format))
+	if strings.Contains(strings.ToLower(format), "%z") {
+		moment = "(" + moment + "::TIMESTAMPTZ AT TIME ZONE 'UTC')"
+	}
+	return fmt.Sprintf("CASE WHEN %[1]s >= '%[2]s' THEN %[1]s END", moment, firstDay)
+}
+
 // textDaySQL is daySQL for a column with texts. kind is DATE, or TIMESTAMP for
 // the day with its time. DuckDB takes 05-01-26 for a day of the year 5, so a
-// text without format must start with four digits.
+// text without format must start with four digits. It drops a time zone, so that
+// of a text goes through TIMESTAMPTZ.
 func (q mappingSQL) textDaySQL(column reportspec.ColumnMapping, kind string) (day, filled string) {
 	cell := q.column(column.Column)
 	text := "trim(" + cell + "::VARCHAR)"
@@ -334,9 +348,11 @@ func (q mappingSQL) textDaySQL(column reportspec.ColumnMapping, kind string) (da
 		name := fmt.Sprintf(`CASE WHEN regexp_extract(%[1]s, '(\d{2})$', 1) IN ('', %[2]s) THEN %[3]s(%[1]s) END`, text, end, duckdb.MonthMacroName)
 		return fmt.Sprintf("make_date(%s, coalesce(%s, %s), 1)", wholeSQL(year, 1000, 9999), wholeSQL(text, 1, 12), name), filled
 	case column.Format != "":
-		return fmt.Sprintf("try_strptime(trim(%s), %s)::%s", textSQL(cell), sqlText(column.Format), kind), filled
+		return "(" + formatSQL(cell, column.Format) + ")::" + kind, filled
 	}
-	return fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS %[2]s) WHEN regexp_matches(%[1]s, '^\d{4}\D') THEN TRY_CAST(%[1]s AS %[2]s) END`, text, kind), filled
+	return fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS %[2]s)
+      WHEN regexp_matches(%[1]s, '^\d{4}\D.*:\d{2}(\.\d+)?(Z|[+-]\d{2}(:\d{2})?)$') THEN (TRY_CAST(%[1]s AS TIMESTAMPTZ) AT TIME ZONE 'UTC')::%[2]s
+      WHEN regexp_matches(%[1]s, '^\d{4}\D') THEN TRY_CAST(%[1]s AS %[2]s) END`, text, kind), filled
 }
 
 // dayColumn says how the cells of a source column are read as days: as those of
