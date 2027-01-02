@@ -1,0 +1,50 @@
+---
+title: bino dataset
+description: Print the SQL that Bino writes for the mapping of a DataSet.
+---
+
+`bino dataset sql` prints the SQL that Bino writes for a DataSet with a [`mapping`](/reference/dataset/#mapping). From Bino v0.144.0 on.
+
+## Usage
+
+```bash
+bino dataset sql <name> [flags]
+```
+
+Flags:
+
+- `--work-dir`, `-w` - report bundle directory.
+
+## From a mapping to your own query
+
+Use the command when a mapping is almost enough, for example when one more column needs a calculation:
+
+```bash
+bino dataset sql sales_against_plan > queries/sales_against_plan.sql
+```
+
+Put the SQL into `query`, in place of `source`, `mapping` and `where`, and list the source in `dependencies`:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_against_plan
+spec:
+  query:
+    $file: ./queries/sales_against_plan.sql
+  dependencies:
+    - sales_csv
+```
+
+The rows stay the same. Change the SQL from there. `derive`, `period` and `constants` are not in the SQL: leave them in the manifest.
+
+## Limits
+
+- It works for a DataSet document with a `mapping`. A DataSet inside a component has no name to call it by.
+- A reference such as `${REGION:North}` has its own default, `North`, in the SQL. The `default` of the parameter in a live artefact is not used: for `${REGION}` the SQL has an empty text.
+
+## See also
+
+- [Mapping](/reference/dataset/#mapping)
+- [bino add dataset](/cli/add/)
