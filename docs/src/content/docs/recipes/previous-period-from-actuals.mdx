@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside } from "@astrojs/starlight/components";
 
-Most warehouses hold actuals with history and no "previous period" column. This recipe takes a CSV of monthly actuals per region and lets bino derive both comparisons: `pp1` as the previous month and `pp2` as the same month last year. A ChartTime shows actuals against last year, a Table shows all three, and the column captions come out as `PP` and `PY2` without any translation manifest.
+Most warehouses hold actuals with history and no "previous period" column. This recipe takes a CSV of monthly actuals per region and lets bino derive both comparisons: `pp1` as the previous month and `pp2` as the same month last year. `period` then keeps only the rows of the reporting year. A ChartTime shows actuals against last year, a Table shows all three, and the column captions come out as `PP` and `PY2` without any translation manifest.
 
 ## Project structure
 
@@ -18,7 +18,7 @@ regional-actuals/
     actuals.csv
   manifests/
     source.yaml        # DataSource
-    dataset.yaml       # DataSet with derive
+    dataset.yaml       # DataSet with derive and period
     page.yaml          # LayoutPage with ChartTime and Table
     report.yaml        # ReportArtefact
 ```
@@ -72,9 +72,14 @@ spec:
   derive:
     pp1: { from: ac1, shift: 1 month, grain: month }
     pp2: { from: ac1, shift: 1 year, grain: month }
+  period: 2024
 ```
 
 `grain: month` says one row stands for a month. bino matches rows of the same identity - here `category` and `categoryIndex` - whose month is one shift earlier, so `2024-03-31` finds `2024-02-29` for `pp1` and `2023-03-31` for `pp2`. Rows without a prior period stay empty: January 2023 has no `pp1`, and all of 2023 has no `pp2`.
+
+`period: 2024` runs after `derive` and keeps only the rows of 2024. 2024 needs the rows of 2023 for its previous periods, but they must not appear in the report. Without `period`, the Table adds the actuals of both years and compares them with only one prior year, and `bino lint` gives the hint [`dataset-derive-without-period`](/appendix/lint-rules/#dataset-derive-without-period). Do not take out 2023 with a `WHERE` in the query: then `pp2` is empty.
+
+For a report that always shows the newest data, write `period: latest month` or `period: latest year`. See [Reporting period](/reference/dataset/#reporting-period) for all forms.
 
 <Aside type="tip">
   If the source already carried a previous-year column, you would keep it in the
@@ -86,9 +91,7 @@ spec:
 
 ## Page
 
-The chart compares the year; the table shows both comparisons and the absolute variance to last year.
-
-Both have a date `filter`: the rows of 2023 stay in the DataSet, because 2024 needs them for its previous periods, but they must not appear in the report. Without the filter the table adds the actuals of both years and compares them with only one prior year.
+The chart compares the year; the table shows both comparisons and the absolute variance to last year. They need no date filter, because the DataSet has only the rows of 2024.
 
 ```yaml
 # manifests/page.yaml
@@ -111,7 +114,6 @@ spec:
     - kind: ChartTime
       spec:
         dataset: actuals_monthly
-        filter: "date >= '2024-01-01'"
         chartTitle: "Revenue vs. last year"
         dateInterval: month
         scenarios: ["ac1", "pp2"]
@@ -120,7 +122,6 @@ spec:
     - kind: Table
       spec:
         dataset: actuals_monthly
-        filter: "date >= '2024-01-01'"
         scenarios: ["ac1", "pp1", "pp2"]
         variances: ["dac1_pp2_pos"]
         measureType: currency
@@ -177,6 +178,7 @@ spec:
 
 ## Checks you will see
 
+- If the data has no row in 2024, the build fails and names the first and the last date of the data.
 - If the data starts in 2024 and you ask for `pp2` only, the build warns that `pp2` is null on every row: the window has no prior year.
 - If two rows share `category`, `categoryIndex` and a month, the build fails with `duplicate rows for identity …` regardless of `--data-validation`. Aggregate to the grain in the query.
 - If you later add a `pp1` column to the `SELECT` but leave `derive.pp1` in place, the build fails: use `assert` for a supplied slot.

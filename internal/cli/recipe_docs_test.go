@@ -9,29 +9,94 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
 )
 
-const calculationsRecipe = "../../docs/src/content/docs/recipes/common-calculations.mdx"
+const docsDir = "../../docs/src/content/docs/"
 
 var (
 	docFence       = regexp.MustCompile("(?s)```([^\n]*)\n(.*?)```")
+	docCommands    = regexp.MustCompile("(?s)```bash\n.*?```\n")
 	docDataSetName = regexp.MustCompile(`(?m)^kind: DataSet\nmetadata:\n  name: (\S+)$`)
+	docFileName    = regexp.MustCompile(`^# (manifests/\S+)\n`)
 )
 
-// TestCalculationsRecipe runs every example of the page and compares the rows
-// with the result table that stands below it. A table row with "..." in the
-// first cell stands for rows that the page leaves out.
-func TestCalculationsRecipe(t *testing.T) {
-	raw, err := os.ReadFile(calculationsRecipe)
+func readDoc(t *testing.T, page string) string {
+	t.Helper()
+	raw, err := os.ReadFile(docsDir + page)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(raw)
+}
+
+func TestCalculationsRecipe(t *testing.T) {
+	testDocExamples(t, strings.Split(readDoc(t, "recipes/common-calculations.mdx"), "\n## "), 10)
+}
+
+func TestPeriodReference(t *testing.T) {
+	_, section, _ := strings.Cut(readDoc(t, "reference/dataset.mdx"), "\n## Reporting period\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	section = docCommands.ReplaceAllString(section, "")
+	testDocExamples(t, strings.Split(section, "\n### "), 2)
+}
+
+// TestPreviousPeriodRecipe runs the manifests of the page with two years of
+// data. The lint run finds a derive that leaves the prior year in the result.
+func TestPreviousPeriodRecipe(t *testing.T) {
+	files := map[string]string{"bino.toml": "report-id = \"recipe\"\n"}
+	for _, fence := range docFence.FindAllStringSubmatch(readDoc(t, "recipes/previous-period-from-actuals.mdx"), -1) {
+		if name := docFileName.FindStringSubmatch(fence[2]); name != nil {
+			files[name[1]] = fence[2]
+		}
+	}
+	csv := "date,region,regionIndex,ac1\n"
+	for year := 2023; year <= 2024; year++ {
+		for month := time.January; month <= time.December; month++ {
+			day := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+			csv += fmt.Sprintf("%s,North,1,%d.5\n%[1]s,South,2,%[2]d.25\n", day, year+int(month))
+		}
+	}
+	files["data/actuals.csv"] = csv
+
+	workdir := t.TempDir()
+	writeFiles(t, workdir, files)
+	if out, err := runLintCommand(t, workdir, "--execute-queries"); err != nil || !strings.Contains(out, "No lint warnings found") {
+		t.Errorf("bino lint: %v\n%s", err, out)
+	}
+	docs, err := config.LoadDir(context.Background(), workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, warnings, err := dataset.Execute(context.Background(), workdir, docs, nil)
+	if err != nil || len(warnings) != 0 || len(results) != 1 {
+		t.Fatalf("%d results, warnings %v, error %v", len(results), warnings, err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(results[0].Data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 24 {
+		t.Errorf("%d rows, want the 24 of 2024", len(rows))
+	}
+	for _, row := range rows {
+		if date, _ := row["date"].(string); !strings.HasPrefix(date, "2024-") || row["pp1"] == nil || row["pp2"] == nil {
+			t.Errorf("row %v, want one of 2024 with both previous periods", row)
+		}
+	}
+}
+
+// testDocExamples runs every example of the sections and compares the rows with
+// the result table that stands below it. A table row with "..." in the first
+// cell stands for rows that the page leaves out.
+func testDocExamples(t *testing.T, sections []string, want int) {
+	t.Helper()
 	files := map[string]string{"bino.toml": "report-id = \"recipe\"\n[lint]\ndisable = [\"report-artefact-required\"]\n"}
 	tables := map[string][][]string{} // by DataSet
-	for i, section := range strings.Split(string(raw), "\n## ") {
+	for i, section := range sections {
 		for j, fence := range docFence.FindAllStringSubmatch(section, -1) {
 			if fence[1] != "yaml" {
 				t.Errorf("section %d has a block of the type %q, which this test does not run", i, fence[1])
@@ -49,8 +114,8 @@ func TestCalculationsRecipe(t *testing.T) {
 		}
 		tables[names[0][1]] = table
 	}
-	if len(tables) != 10 {
-		t.Errorf("%d examples on the page, want 10", len(tables))
+	if len(tables) != want {
+		t.Errorf("%d examples on the page, want %d", len(tables), want)
 	}
 
 	workdir := t.TempDir()
