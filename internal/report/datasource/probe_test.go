@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bino.bi/bino/pkg/duckdb"
@@ -68,6 +69,31 @@ func TestProbeCSV(t *testing.T) {
 	}
 	if res.DetectedCSV.HasHeader == nil || !*res.DetectedCSV.HasHeader {
 		t.Errorf("detectedCsv.HasHeader = %v, want true", res.DetectedCSV.HasHeader)
+	}
+}
+
+// An author picks the scenario by these values, so they come from the whole file
+// and not only from the sample rows.
+func TestProbeValues(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	var body strings.Builder
+	body.WriteString("Version;Year;Customer;Sales;Empty\n")
+	for i := range 50 {
+		fmt.Fprintf(&body, "Ist;2026;C%d;1,5;\n", i)
+	}
+	body.WriteString("Plan;2025;C1;1,5;\n;2026;C1;1,5;\n")
+	if err := os.WriteFile(filepath.Join(dir, "data.csv"), []byte(body.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Probe(ctx, openProbeSession(ctx, t), ProbeRequest{
+		SpecJSON: json.RawMessage(`{"type":"csv","path":"data.csv","locale":"de"}`), BaseDir: dir, Limit: 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res.Values), "map[Version:[Ist Plan] Year:[2025 2026]]"; got != want {
+		t.Errorf("values %s, want %s", got, want)
 	}
 }
 

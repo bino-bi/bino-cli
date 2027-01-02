@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
@@ -50,6 +51,10 @@ type ProbeResult struct {
 	SampleRows  []map[string]any `json:"sampleRows"`
 	Truncated   bool             `json:"truncated"`
 	DetectedCSV *DetectedCSV     `json:"detectedCsv,omitempty"`
+	// Values has the different values of each text, whole number and boolean
+	// column with few of them, over all rows. An author picks a scenario by
+	// them. Only for files, because a database would run its query again.
+	Values map[string][]string `json:"values,omitempty"`
 }
 
 // Probe introspects a draft data source described by req, returning its columns
@@ -126,6 +131,9 @@ func Probe(ctx context.Context, session *duckdb.Session, req ProbeRequest) (*Pro
 	result.Columns = cols
 	result.SampleRows = rows
 	result.Truncated = truncated
+	if spec.Path != "" && !pathutil.IsURL(spec.Path) {
+		result.Values = fewValues(ctx, db, base, cols)
+	}
 
 	if spec.Type == sourceTypeCSV {
 		if path, ok := localFilePath(spec); ok {
@@ -191,6 +199,62 @@ func sampleAndDescribe(ctx context.Context, db *sql.DB, base string, limit int) 
 		return nil, nil, false, fmt.Errorf("read rows: %w", err)
 	}
 	return cols, sample, count > limit, nil
+}
+
+const (
+	maxFewValues   = 20
+	fewValuesLimit = 10 * time.Second
+)
+
+// fewValues returns the values of the columns with at most maxFewValues of them.
+// Best-effort: a file that is too large or has a bad cell gives none.
+func fewValues(ctx context.Context, db *sql.DB, base string, cols []ProbeColumn) map[string][]string {
+	ctx, cancel := context.WithTimeout(ctx, fewValuesLimit)
+	defer cancel()
+
+	read := func(names []string, format string, values any) error {
+		if len(names) == 0 {
+			return sql.ErrNoRows
+		}
+		exprs := make([]string, len(names))
+		for i, name := range names {
+			exprs[i] = fmt.Sprintf(format, quoteIdent(name))
+		}
+		query := fmt.Sprintf("SELECT to_json([%s])::VARCHAR FROM (%s) AS _probe", strings.Join(exprs, ", "), base) //nolint:gosec // G201: base comes from buildViewSourceSQL, and the names are quoted
+		var text string
+		if err := db.QueryRowContext(ctx, query).Scan(&text); err != nil { // codeql[go/sql-injection] as in sampleAndDescribe
+			return err
+		}
+		return json.Unmarshal([]byte(text), values)
+	}
+
+	var names, few []string
+	for _, c := range cols {
+		if c.Type == "VARCHAR" || c.Type == "BOOLEAN" || strings.HasSuffix(c.Type, "INT") || c.Type == "INTEGER" {
+			names = append(names, c.Name)
+		}
+	}
+	// The estimate keeps the lists of the second read short.
+	var counts []int
+	if read(names, "approx_count_distinct(%s)", &counts) != nil {
+		return nil
+	}
+	for i, count := range counts {
+		if count > 0 && count <= 2*maxFewValues {
+			few = append(few, names[i])
+		}
+	}
+	var lists [][]string
+	if read(few, "list_sort(list(DISTINCT %[1]s::VARCHAR) FILTER (%[1]s IS NOT NULL))", &lists) != nil {
+		return nil
+	}
+	values := map[string][]string{}
+	for i, list := range lists {
+		if len(list) <= maxFewValues {
+			values[few[i]] = list
+		}
+	}
+	return values
 }
 
 // sniffCSV runs DuckDB's sniff_csv to surface auto-detected CSV options.

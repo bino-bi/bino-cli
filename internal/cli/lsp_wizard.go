@@ -34,6 +34,7 @@ type lspIntrospectResult struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty"`
 	Error       string                   `json:"error,omitempty"`
 }
 
@@ -111,6 +112,7 @@ func runLSPIntrospectDraft(ctx context.Context, dir, baseDir string, specJSON []
 	result.SampleRows = res.SampleRows
 	result.Truncated = res.Truncated
 	result.DetectedCSV = res.DetectedCSV
+	result.Values = res.Values
 	return outputJSON(out, result)
 }
 

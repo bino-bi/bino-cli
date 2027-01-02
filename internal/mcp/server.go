@@ -571,7 +571,7 @@ func (h *handlers) registerIntrospectTool(srv *mcpsdk.Server) {
 		Name:        "introspect_source",
 		Title:       "Probe a data source",
 		Annotations: readOnlyTool("Probe a data source"),
-		Description: "Probe a not-yet-registered data source (CSV/Excel/database) and return its columns, sample rows, Excel sheet names, and detected CSV options. Pass the bare DataSource spec object (no apiVersion/kind/metadata).",
+		Description: "Probe a not-yet-registered data source (CSV/Excel/database) and return its columns, sample rows, Excel sheet names, and detected CSV options. For a file, values has all values of the columns with at most 20 of them: when they name scenarios (Actual, Plan), show them to the author and ask which one goes into which slot of the mapping. Pass the bare DataSource spec object (no apiVersion/kind/metadata).",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in introspectSourceInput) (*mcpsdk.CallToolResult, introspectSourceOutput, error) {
 		st, release, err := h.draftState(ctx)
 		if err != nil {
@@ -595,6 +595,7 @@ func (h *handlers) registerIntrospectTool(srv *mcpsdk.Server) {
 		out.SampleRows = res.SampleRows
 		out.Truncated = res.Truncated
 		out.DetectedCSV = res.DetectedCSV
+		out.Values = res.Values
 		if out.Columns == nil {
 			out.Columns = []datasource.ProbeColumn{}
 		}
@@ -666,6 +667,7 @@ type introspectSourceOutput struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty" jsonschema:"all values of each column that has at most 20, by column"`
 	Error       string                   `json:"error,omitempty"`
 }
 

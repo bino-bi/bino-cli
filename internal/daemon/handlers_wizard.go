@@ -31,6 +31,7 @@ type introspectDraftResponse struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty"`
 	Error       string                   `json:"error,omitempty"`
 }
 
@@ -103,6 +104,7 @@ func (s *Server) handleIntrospectDraft(w http.ResponseWriter, r *http.Request) {
 	resp.SampleRows = res.SampleRows
 	resp.Truncated = res.Truncated
 	resp.DetectedCSV = res.DetectedCSV
+	resp.Values = res.Values
 	s.writeJSON(w, resp)
 }
 
