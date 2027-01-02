@@ -466,12 +466,14 @@ func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, check cellCheck, co
 	return mappingFault(check.path, "the column %q has a cell that is no %s: %q%s%s", check.column, what, shortText(cell), place, hint)
 }
 
-// placeFault adds the file and the line to a fault of a mapping.
+// placeFault adds the file and the line to a fault of a mapping. A value of a
+// request that does not fit is refused.
 func placeFault(workdir string, doc config.Document, err error) error {
 	var fault reportspec.MappingError
 	if !errors.As(err, &fault) {
 		return err
 	}
+	err = doc.UnfitValue("spec."+fault.Path, err)
 	place := config.PlaceOf(doc, "spec."+fault.Path)
 	if place.Line == 0 {
 		return err

@@ -536,6 +536,7 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 		}
 		return nil, err
 	}
+	passConditionValues(docs)
 	for i := range docs {
 		if doc := &docs[i]; doc.request != nil && len(doc.Params) > 0 {
 			var filled any
@@ -546,6 +547,32 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 		}
 	}
 	return docs, nil
+}
+
+// passConditionValues gives the DataSets that were inline in a document the
+// values in their conditions.
+func passConditionValues(docs []Document) {
+	for i := range docs {
+		doc := &docs[i]
+		if doc.Kind != "DataSet" || doc.Position > 0 {
+			continue
+		}
+		position, path := holderOf(*doc)
+		for _, holder := range docs {
+			if holder.File != doc.File || holder.Position != position {
+				continue
+			}
+			// The path has an index also for the one DataSet that is no list.
+			for _, at := range []string{path, strings.TrimSuffix(path, ".0")} {
+				for _, value := range holder.conditionValues {
+					if field, ok := strings.CutPrefix(value.path, at+"."); ok {
+						value.path = "spec." + field
+						doc.conditionValues = append(doc.conditionValues, value)
+					}
+				}
+			}
+		}
+	}
 }
 
 // ServeConstraintContext returns what serve checks constraints against on a
@@ -648,6 +675,11 @@ func (t *RequestTemplates) fillDocument(tmpl *requestTemplate, f *filler, valida
 	}
 	if doc.Kind == "DataSet" && slices.ContainsFunc(f.used, func(u usedValue) bool { return u.at == placePeriod }) {
 		doc.periodValues = namesOf(f.used)
+	}
+	for _, u := range f.used {
+		if u.at == placeCondition || u.at == placeBound {
+			doc.conditionValues = append(doc.conditionValues, u)
+		}
 	}
 	var header documentHeader
 	headerErr := json.Unmarshal(raw, &header)
@@ -1449,6 +1481,22 @@ func (d Document) EmptyPeriod(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w: %w", refusedValues(d.periodValues), err)
+}
+
+// UnfitValue returns the error for a value that the column of a condition cannot
+// have. path is the condition, like spec.where.Region. It is a
+// *RefusedValueError when the value is from the request.
+func (d Document) UnfitValue(path string, err error) error {
+	var names []string
+	for _, value := range d.conditionValues {
+		if value.path == path || strings.HasPrefix(value.path, path+".") {
+			names = append(names, value.name)
+		}
+	}
+	if len(names) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w: %w", refusedValues(names), err)
 }
 
 // ExpandDocument returns the raw content of doc with its params expanded, and

@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"bino.bi/bino/internal/report/serve"
+)
+
+// A visitor can choose a value in the where of a mapping. It is one value of the
+// data, whatever is in it. One that the column cannot have leads back to the
+// form, and the value of the author is an error page.
+func TestServeServer_MappingConditions(t *testing.T) {
+	unsetServeValueEnv(t)
+	const (
+		source = "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: typed }\nspec:\n  type: inline\n  content:\n" +
+			"    - { k: Nord, n: 5, d: 2026-01-31, v: 501 }\n    - { k: EU, n: 7, d: 2026-02-28, v: 602 }\n---\n"
+		params = `[{name: V, default: "%s"}]`
+	)
+	attacks := []string{`Nord' OR '1'='1`, `Nord'; DROP TABLE typed; --`, `Nord"; DROP TABLE typed; --`, "Nord */ OR true /*", "Nord\x00"}
+	for column, test := range map[string]struct {
+		author, sent string // both are in the data
+		unfit        []string
+	}{
+		"k": {"Nord", "EU", nil},
+		"n": {"5", "7", []string{"x", "7.5", "0x7g"}},
+		"d": {"2026-01-31", "2026-02-28", []string{"x", "28.02.2026", "7"}},
+	} {
+		for form, condition := range map[string]string{
+			"value": "${V:%s}", "list": "[\"${V:%s}\"]", "not": "{ not: [\"${V:%s}\"] }", "range": "{ from: \"${V:%s}\", to: \"${V:%s}\" }",
+		} {
+			condition = strings.ReplaceAll(condition, "%s", test.author)
+			where := "{ " + column + ": " + condition + " }"
+			for place, spec := range map[string]string{
+				"where":  "source: typed\n%[1]swhere: " + where + "\n%[1]smapping: { category: k, ac1: v }\n",
+				"slot":   "source: typed\n%[1]smapping: { category: k, ac1: { column: v, where: " + where + " } }\n",
+				"negate": "source: typed\n%[1]smapping: { category: k, ac1: { column: v, negate: " + where + " } }\n",
+			} {
+				named := serveValueTable("  " + strings.ReplaceAll(spec, "%[1]s", "  "))
+				inline := serveValueDoc("LayoutPage", "main", "  children:\n    - kind: Table\n      spec:\n        dataset:\n          "+strings.ReplaceAll(spec, "%[1]s", "          "))
+				for where, manifests := range map[string]string{"DataSet": named, "inline DataSet": inline} {
+					if where != "DataSet" && column != "n" {
+						continue
+					}
+					what := strings.Join([]string{column, form, place, where}, " ")
+					srv, log := startServeProject(t, writeServeValueProject(t, strings.Replace(params, "%s", test.author, 1), "main", source+manifests))
+					log.take()
+					want := func(value string, status int) {
+						t.Helper()
+						got := serveGet(t, srv, "/?V="+url.QueryEscape(value))
+						var invalid []serve.InvalidParam
+						if status == http.StatusBadRequest {
+							invalid = []serve.InvalidParam{{Name: "V", Value: value, Reason: "The report cannot use this value."}}
+						}
+						if got.status != status || !slices.Equal(got.config.InvalidParams, invalid) && !strings.Contains(value, "\x00") {
+							t.Errorf("%s: %q: status %d, invalid %+v, want %d; log %v", what, value, got.status, got.config.InvalidParams, status, log.take())
+						}
+					}
+					want(test.author, http.StatusOK)
+					want(test.sent, http.StatusOK)
+					for _, value := range test.unfit {
+						status := http.StatusBadRequest
+						if value == "7.5" && form == "range" {
+							status = http.StatusOK
+						}
+						want(value, status)
+					}
+					for _, value := range attacks {
+						status := http.StatusBadRequest
+						if column == "k" && !strings.Contains(value, "\x00") {
+							status = http.StatusOK
+						}
+						want(value, status)
+					}
+					want(test.sent, http.StatusOK) // the table is still there
+					// A row that no slot takes is no failure of the request.
+					lines := slices.DeleteFunc(log.take(), func(line string) bool { return strings.Contains(line, "in no slot") })
+					if len(lines) != 0 {
+						t.Errorf("%s: a form is no failure, the log has:\n%s", what, strings.Join(lines, "\n"))
+					}
+				}
+			}
+		}
+	}
+
+	srv, log := startServeProject(t, writeServeValueProject(t, `[{name: NOTE, optional: true}]`, "main",
+		source+serveValueTable("  source: typed\n  where: { n: x }\n  mapping: { ac1: v }\n")))
+	log.take()
+	if got := serveGet(t, srv, "/"); got.status != http.StatusInternalServerError {
+		t.Errorf("status %d, want the error page", got.status)
+	}
+	if lines := strings.Join(log.take(), "\n"); !strings.Contains(lines, `does not fit the column`) || !strings.Contains(lines, "main.yaml:") {
+		t.Errorf("log %q", lines)
+	}
+}
