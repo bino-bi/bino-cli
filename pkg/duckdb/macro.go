@@ -347,7 +347,7 @@ WITH _bino_base AS (
 ), _bino_rows AS (
   SELECT *,
          coalesce(*COLUMNS(lambda c: lower(c) IN ('date', '%[1]s'))) AS _bino_date,
-         CASE WHEN typeof(_bino_date) = 'TIMESTAMP WITH TIME ZONE'
+         CASE WHEN typeof(_bino_date) IN ('TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ_NS')
               THEN (_bino_date::VARCHAR::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE ELSE _bino_date::DATE END AS _bino_d,
          coalesce(*COLUMNS(lambda c: c IN ('ac1', '%[1]s'))) AS _bino_v
   FROM _bino_base
