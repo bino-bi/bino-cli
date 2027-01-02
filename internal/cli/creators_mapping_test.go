@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -453,35 +454,12 @@ func TestAddDataSet_MapWizard(t *testing.T) {
 	answers := [][2]string{ // part of the question, start of the answer
 		{"category", "No category"}, {"date", "No date"}, {"fill", "ac1"}, {"numbers of ac1", "Region"}, {"rows count for ac1", "All"}, {"fill", "Done"},
 		{"What next", "Answer again"},
-		{"category", "Region"}, {"date", "Monat"}, {"Form of the dates", ""},
+		{"category", "Region"}, {"date", "Monat"}, {"cells of Monat", "2026-01-31"},
 		{"fill", "ac1"}, {"numbers of ac1", "Umsatz"}, {"rows count for ac1", "Only"}, {"Which column", "Version"}, {"Version of ac1", "Ist"},
 		{"fill", "pl1"}, {"numbers of pl1", "Umsatz"}, {"rows count for pl1", "Only"}, {"Which column", "Version"}, {"Version of pl1", "Plan"},
 		{"fill", "Done"},
 	}
-	answer := func(title string) string {
-		t.Helper()
-		if len(answers) == 0 || !strings.Contains(title, answers[0][0]) {
-			t.Fatalf("question %q, want one with %q", title, answers)
-		}
-		text := answers[0][1]
-		answers = answers[1:]
-		return text
-	}
-	var offered []string
-	old := mappingPrompts
-	t.Cleanup(func() { mappingPrompts = old })
-	mappingPrompts.choose = func(title string, options []SelectOption) (int, error) {
-		want := answer(title)
-		for _, option := range options {
-			offered = append(offered, option.Label)
-		}
-		i := slices.IndexFunc(options, func(o SelectOption) bool { return strings.HasPrefix(o.Label, want) })
-		if i < 0 {
-			t.Fatalf("%q does not offer %q: %v", title, want, options)
-		}
-		return i, nil
-	}
-	mappingPrompts.text = func(title string) (string, error) { return answer(title), nil }
+	offered := answerMapping(t, answers)
 
 	var out bytes.Buffer
 	warnings, err := promptMapping(t.Context(), &out, dir, "sales_csv", &data)
@@ -494,13 +472,85 @@ func TestAddDataSet_MapWizard(t *testing.T) {
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "Hochrechnung") {
 		t.Errorf("warnings %q", warnings)
 	}
-	if !slices.Contains(offered, "Hochrechnung") {
-		t.Errorf("the values of the source are not offered: %q", offered)
+	if !slices.Contains(*offered, "Hochrechnung") {
+		t.Errorf("the values of the source are not offered: %q", *offered)
 	}
 	if err := WriteSchemaDocument(buildDataSetDocument(data), dir, "sales.yaml", false, &out); err != nil {
 		t.Fatal(err)
 	}
 	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
+}
+
+// answerMapping answers the questions of the wizard. An answer is a part of the
+// question and the start of the option. It returns the labels that were offered.
+func answerMapping(t *testing.T, answers [][2]string) *[]string {
+	t.Helper()
+	answer := func(title string) string {
+		t.Helper()
+		if len(answers) == 0 || !strings.Contains(title, answers[0][0]) {
+			t.Fatalf("question %q, want one with %q", title, answers)
+		}
+		text := answers[0][1]
+		answers = answers[1:]
+		return text
+	}
+	offered := &[]string{}
+	old := mappingPrompts
+	t.Cleanup(func() { mappingPrompts = old })
+	mappingPrompts.choose = func(title string, options []SelectOption) (int, error) {
+		want := answer(title)
+		for _, option := range options {
+			*offered = append(*offered, option.Label)
+		}
+		i := slices.IndexFunc(options, func(o SelectOption) bool { return strings.HasPrefix(o.Label, want) })
+		if i < 0 {
+			t.Fatalf("%q does not offer %q: %v", title, want, options)
+		}
+		return i, nil
+	}
+	mappingPrompts.text = func(title string) (string, error) { return answer(title), nil }
+	return offered
+}
+
+// Dates that are no dates for DuckDB have a question for their form or their year.
+func TestAddDataSet_MapWizardDates(t *testing.T) {
+	for _, tt := range []struct {
+		csv     string
+		dates   [][2]string
+		mapping any
+	}{
+		{"Tag;N\n202601;1\n202602;2\n", [][2]string{{"cells of Tag", "Another"}, {"Form", " %Y%m "}}, map[string]any{"column": "Tag", "format": "%Y%m"}},
+		{"Tag;Jahr;N\nJanuar;2026;1\nFebruar;2026;2\n", [][2]string{{"cells of Tag", "Only months"}, {"year", "Jahr"}}, map[string]any{"column": "Tag", "year": "Jahr"}},
+		{"Tag;N\n1;1\n2;2\n", [][2]string{{"cells of Tag", "Only months"}, {"year", "The same year"}, {"Year", "2026"}}, map[string]any{"column": "Tag", "year": "2026"}},
+		{"Tag;N\n2026-01-01;1\n2026-02-01;2\n", nil, "Tag"},
+		{"Tag;N\n2026-01;1\n2026-02;2\n", [][2]string{{"cells of Tag", "Another"}, {"Form", ""}}, "Tag"},
+	} {
+		dir := newGermanSales(t, map[string]string{
+			"s.csv": tt.csv, "source.yaml": strings.ReplaceAll(strings.ReplaceAll(germanSalesSource, "sales_csv", "s"), "sales.csv", "s.csv"),
+		})
+		answers := append([][2]string{{"category", "No category"}, {"date", "Tag"}}, tt.dates...)
+		answerMapping(t, append(answers, [][2]string{{"fill", "ac1"}, {"numbers of ac1", "N"}, {"rows count for ac1", "All"}, {"fill", "Done"}}...))
+		data, out := DataSetManifestData{Name: "x"}, &bytes.Buffer{}
+		if warnings, err := promptMapping(t.Context(), out, dir, "s", &data); err != nil || len(warnings) > 0 {
+			t.Fatalf("%q: %v %q\n%s", tt.csv, err, warnings, out)
+		}
+		if !reflect.DeepEqual(data.Mapping["date"], tt.mapping) {
+			t.Errorf("%q: date %v, want %v", tt.csv, data.Mapping["date"], tt.mapping)
+		}
+	}
+}
+
+// A mapping needs the columns of a DataSource. Without one the wizard says so and
+// asks for another way.
+func TestAddDataSet_MapWizardWithoutSource(t *testing.T) {
+	answerMapping(t, [][2]string{{"define your data", "Mapping"}, {"define your data", "Pass-through"}, {"DataSource name", "later"}})
+	data, out := DataSetManifestData{Name: "x"}, &bytes.Buffer{}
+	if _, err := promptQueryType(t.Context(), nil, out, t.TempDir(), nil, &data); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "A mapping needs a DataSource that exists") || data.Source != "later" || data.Mapping != nil {
+		t.Errorf("data %+v, output %s", data, out)
+	}
 }
 
 // An agent or an author fills the open parts of the scaffold and keeps the rest.

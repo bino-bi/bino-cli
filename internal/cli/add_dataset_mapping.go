@@ -136,7 +136,7 @@ func mappingCheckResult(warnings []string, err error) ([]string, error) {
 	return []string{fmt.Sprintf("the mapping is not checked with the data: %v", err)}, nil
 }
 
-// mappingPrompts are the questions of promptMapping. Tests answer them, because
+// mappingPrompts are the questions of promptMapping and of the steps before it. Tests answer them, because
 // huh cannot run without a terminal.
 var mappingPrompts = struct {
 	choose func(title string, options []SelectOption) (int, error)
@@ -204,15 +204,8 @@ func (q mappingQuestions) fill(out io.Writer, mapping map[string]any) error {
 		return err
 	}
 	if date != "" {
-		mapping["date"] = date
-		if q.typeOf(date) == "VARCHAR" {
-			format, err := mappingPrompts.text("Form of the dates, for example %d/%m/%Y. Leave it empty for 2026-01-31 and 2026-01")
-			if err != nil {
-				return err
-			}
-			if format = strings.TrimSpace(format); format != "" {
-				mapping["date"] = map[string]any{"column": date, "format": format}
-			}
+		if mapping["date"], err = q.date(date); err != nil {
+			return err
 		}
 	}
 
@@ -245,6 +238,40 @@ func (q mappingQuestions) fill(out io.Writer, mapping map[string]any) error {
 		mapping[names[i]] = target
 		next[names[i][:2]]++
 	}
+}
+
+// date returns the target date. DuckDB has read a column of the type DATE or
+// TIMESTAMP already, every other column needs a form or a year.
+func (q mappingQuestions) date(column string) (any, error) {
+	if kind := q.typeOf(column); kind == "DATE" || strings.HasPrefix(kind, "TIMESTAMP") {
+		return column, nil
+	}
+	form, err := mappingPrompts.choose(fmt.Sprintf("How do the cells of %s look?", column), []SelectOption{
+		{Label: "2026-01-31 or 2026-01"},
+		{Label: "Another form of a date", Description: "for example 31.01.2026 or 202601"},
+		{Label: "Only months", Description: "a number or a name, the year is not in the cell"},
+	})
+	if err != nil || form == 0 {
+		return column, err
+	}
+	if form == 1 {
+		format, err := mappingPrompts.text("Form of the dates, for example %d.%m.%Y for 31.01.2026 or %Y%m for 202601")
+		return dateWith(column, "format", format), err
+	}
+	year, err := q.column("Which column has the year?", "The same year for all rows")
+	if err == nil && year == "" {
+		year, err = mappingPrompts.text("Year, for example 2026")
+	}
+	return dateWith(column, "year", year), err
+}
+
+// dateWith leaves out an empty answer, the check of the mapping then says what
+// is missing.
+func dateWith(column, field, value string) any {
+	if value = strings.TrimSpace(value); value == "" {
+		return column
+	}
+	return map[string]any{"column": column, field: value}
 }
 
 func (q mappingQuestions) slot(name string) (any, error) {

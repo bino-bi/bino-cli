@@ -387,9 +387,13 @@ func promptQueryType(ctx context.Context, reader *bufio.Reader, out io.Writer, w
 		{Label: "Pass-through", Description: "Use a DataSource that already has the columns of Bino"},
 	}
 
-	idx, err := addPromptSelect("How do you want to define your data?", options)
+	idx, err := mappingPrompts.choose("How do you want to define your data?", options)
 	if err != nil {
 		return nil, err
+	}
+	if idx == 0 && len(FilterByKind(manifests, "DataSource")) == 0 {
+		fmt.Fprintln(out, "A mapping needs a DataSource that exists, and this project has none. Choose another way, or cancel and run: bino add datasource")
+		return promptQueryType(ctx, reader, out, workdir, manifests, data)
 	}
 
 	switch idx {
@@ -549,7 +553,7 @@ func promptDataSource(out io.Writer, manifests []ManifestInfo) (string, error) {
 	sources := FilterByKind(manifests, "DataSource")
 	if len(sources) == 0 {
 		fmt.Fprintln(out, "No DataSources found. Enter a name manually.")
-		return addPromptString("DataSource name", "")
+		return mappingPrompts.text("DataSource name")
 	}
 
 	items := ManifestsToFuzzyItems(sources)
