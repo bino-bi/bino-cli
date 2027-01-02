@@ -1333,7 +1333,8 @@
       "dependentSchemas": { "ytd": { "maxProperties": 1 } },
       "additionalProperties": false,
       "minItems": 1,
-      "items": { "$ref": "#/$defs/reportingPeriod", "type": ["string", "integer", "object"] }
+      "items": { "$ref": "#/$defs/reportingPeriod", "type": ["string", "integer", "object"] },
+      "examples": ["latest month", "latest 3 months", "latest quarter", "latest year", "ytd"]
     },
     "reportingPeriodMap": {
       "description": "Periods with names, for example { Month: latest month, YTD: ytd }. Each name gives a copy of the rows of its period, with the name in the column setname, which the dataset must not have. A row in two periods comes twice. Not together with period.",
