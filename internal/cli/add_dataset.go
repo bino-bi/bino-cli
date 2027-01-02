@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,8 @@ func newAddDataSetCommand() *cobra.Command { //nolint:gocognit,funlen // grandfa
 		flagPRQL       string
 		flagPRQLFile   string
 		flagSource     string
+		flagMap        []string
+		flagWhere      []string
 		flagDeps       []string
 		flagConstraint []string
 		flagOutput     string
@@ -36,11 +39,19 @@ func newAddDataSetCommand() *cobra.Command { //nolint:gocognit,funlen // grandfa
 		Use:   "dataset [name]",
 		Short: "Create a DataSet manifest",
 		Long: strings.TrimSpace(`
-Create a new DataSet manifest for defining SQL or PRQL queries.
+Create a new DataSet manifest.
 
-A DataSet transforms data from DataSources using SQL or PRQL queries.
-It cannot read another DataSet.
-The wizard guides you through query definition, dependency selection, and file placement.
+A DataSet fills the columns of Bino (category, date, ac1 for actual, pp1 for the
+previous period, fc1 for the forecast, pl1 for the plan) from a DataSource. A
+mapping says which column goes where, without SQL. SQL or PRQL is for what a
+mapping cannot do. A DataSet cannot read another DataSet.
+
+The wizard shows the columns of the DataSource and asks for each part of the
+mapping. It never guesses which column or value is the plan.
+
+--map takes one entry of the mapping as in the manifest, and --where one
+condition for all rows. Both can be there several times. The mapping is checked
+with the data before the file is written.
 
 Modes:
   Interactive (default):   Step-by-step wizard for all options
@@ -53,6 +64,16 @@ Modes:
 
   # Semi-interactive (name provided, prompt for rest)
   bino add dataset sales_monthly
+
+  # Mapping: one column has the numbers, and Version says what a row is
+  bino add dataset sales_monthly \
+    --source sales_csv \
+    --map 'category: Region' \
+    --map 'date: Month' \
+    --map 'ac1: { column: Sales, where: { Version: Actual } }' \
+    --map 'pl1: { column: Sales, where: { Version: Plan } }' \
+    --output datasets/sales_monthly.yaml \
+    --no-prompt
 
   # Fully specified with SQL file
   bino add dataset sales_monthly \
@@ -67,7 +88,7 @@ Modes:
     --output datasets/quick_stats.yaml \
     --no-prompt
 
-  # Pass-through (use DataSource directly)
+  # Pass-through (a DataSource that already has the columns of Bino)
   bino add dataset raw_sales \
     --source sales_csv \
     --output datasets/raw_sales.yaml \
@@ -111,6 +132,12 @@ Modes:
 			}
 			if queryCount > 1 {
 				return ConfigError(fmt.Errorf("only one of --sql, --sql-file, --prql, --prql-file, or --source can be specified"))
+			}
+			if len(flagMap) > 0 && flagSource == "" {
+				return ConfigError(fmt.Errorf("--map needs --source, the DataSource of the mapping"))
+			}
+			if len(flagWhere) > 0 && len(flagMap) == 0 {
+				return ConfigError(fmt.Errorf("--where needs --map"))
 			}
 
 			// In non-interactive mode, validate required flags
@@ -157,6 +184,15 @@ Modes:
 			case flagSource != "":
 				data.Source = flagSource
 			}
+			var mappingWarnings []string
+			if len(flagMap) > 0 {
+				if data.Where, data.Mapping, err = mappingFlags(flagWhere, flagMap); err != nil {
+					return ConfigError(err)
+				}
+				if mappingWarnings, err = checkMappingOnSource(ctx, workdir, data); err != nil {
+					return ConfigError(err)
+				}
+			}
 
 			// Determine output path from flags
 			var outputPath string
@@ -171,6 +207,9 @@ Modes:
 
 			// If non-interactive, just write the manifest
 			if nonInteractive {
+				for _, warning := range mappingWarnings {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", warning)
+				}
 				return writeDataSetManifest(cmd, workdir, data, outputPath, appendMode)
 			}
 
@@ -214,7 +253,7 @@ Modes:
 
 			// Step 2: Query Type Selection
 			if data.Query == "" && data.QueryFile == "" && data.PRQL == "" && data.PRQLFile == "" && data.Source == "" {
-				if err := promptQueryType(reader, out, workdir, manifests, &data); err != nil {
+				if mappingWarnings, err = promptQueryType(ctx, reader, out, workdir, manifests, &data); err != nil {
 					if errors.Is(err, errAddCanceled) {
 						fmt.Fprintln(out, "\nCanceled.")
 						return nil
@@ -269,7 +308,11 @@ Modes:
 			if appendMode {
 				note = fmt.Sprintf("\nWill append to: %s", outputPath)
 			}
-			wrote, err := finishWizard(cmd, buildDataSetDocument(data), workdir, outputPath, appendMode, flagOpenEditor, []string{note}, nil)
+			notes := []string{note}
+			for _, warning := range mappingWarnings {
+				notes = append(notes, "Warning: "+warning)
+			}
+			wrote, err := finishWizard(cmd, buildDataSetDocument(data), workdir, outputPath, appendMode, flagOpenEditor, notes, nil)
 			if err != nil || !wrote {
 				return err
 			}
@@ -285,7 +328,9 @@ Modes:
 	cmd.Flags().StringVar(&flagSQLFile, "sql-file", "", "Path to SQL file")
 	cmd.Flags().StringVar(&flagPRQL, "prql", "", "PRQL query (inline)")
 	cmd.Flags().StringVar(&flagPRQLFile, "prql-file", "", "Path to PRQL file")
-	cmd.Flags().StringVar(&flagSource, "source", "", "DataSource name (pass-through mode)")
+	cmd.Flags().StringVar(&flagSource, "source", "", "DataSource name, for --map or for a pass-through")
+	cmd.Flags().StringArrayVar(&flagMap, "map", nil, "Entry of the mapping as in the manifest, for example 'category: Region' (repeatable)")
+	cmd.Flags().StringArrayVar(&flagWhere, "where", nil, "Rows that count, for example 'Version: [Actual, Plan]' (repeatable)")
 	cmd.Flags().StringSliceVar(&flagDeps, "deps", nil, "DataSources the query reads (comma-separated)")
 	cmd.Flags().StringSliceVar(&flagConstraint, "constraint", nil, "Constraints (repeatable)")
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output file path")
@@ -336,23 +381,31 @@ func promptDataSetName(manifests []ManifestInfo) (string, error) {
 	})
 }
 
-// promptQueryType prompts for query type selection.
-func promptQueryType(reader *bufio.Reader, out io.Writer, workdir string, manifests []ManifestInfo, data *DataSetManifestData) error {
+// promptQueryType prompts for query type selection. The warnings are about a mapping.
+func promptQueryType(ctx context.Context, reader *bufio.Reader, out io.Writer, workdir string, manifests []ManifestInfo, data *DataSetManifestData) ([]string, error) {
 	options := []SelectOption{
+		{Label: "Mapping (no SQL)", Description: "Pick the columns of a DataSource for category, date, actual and plan"},
 		{Label: "SQL (write inline)", Description: "Open editor to write SQL query"},
 		{Label: "SQL (from file)", Description: "Reference an external .sql file"},
 		{Label: "PRQL (write inline)", Description: "Open editor to write PRQL query"},
 		{Label: "PRQL (from file)", Description: "Reference an external .prql file"},
-		{Label: "Pass-through", Description: "Use a DataSource directly without transformation"},
+		{Label: "Pass-through", Description: "Use a DataSource that already has the columns of Bino"},
 	}
 
 	idx, err := addPromptSelect("How do you want to define your data?", options)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	switch idx {
-	case 0: // SQL inline
+	case 0: // Mapping
+		source, err := promptDataSource(out, manifests)
+		if err != nil {
+			return nil, err
+		}
+		return promptMapping(ctx, out, workdir, source, data)
+
+	case 1: // SQL inline
 		template := fmt.Sprintf("-- DataSet: %s\n-- Description: %s\n\nSELECT \n  -- Add your columns here\nFROM your_table\n-- WHERE\n-- GROUP BY\n-- ORDER BY\n", data.Name, data.Description)
 		query, err := promptWithEditor("bino-sql-", ".sql", template)
 		if err != nil {
@@ -364,14 +417,14 @@ func promptQueryType(reader *bufio.Reader, out io.Writer, workdir string, manife
 		fmt.Fprintln(out, "\nQuery preview:")
 		fmt.Fprintln(out, previewLines(data.Query, 5))
 
-	case 1: // SQL file
+	case 2: // SQL file
 		path, err := promptQueryFile(out, workdir, ".sql", data.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data.QueryFile = path
 
-	case 2: // PRQL inline
+	case 3: // PRQL inline
 		template := fmt.Sprintf("# DataSet: %s\n# Description: %s\n\nfrom your_table\n# filter condition\n# select [columns]\n# sort column\n", data.Name, data.Description)
 		query, err := promptWithEditor("bino-prql-", ".prql", template)
 		if err != nil {
@@ -383,22 +436,22 @@ func promptQueryType(reader *bufio.Reader, out io.Writer, workdir string, manife
 		fmt.Fprintln(out, "\nQuery preview:")
 		fmt.Fprintln(out, previewLines(data.PRQL, 5))
 
-	case 3: // PRQL file
+	case 4: // PRQL file
 		path, err := promptQueryFile(out, workdir, ".prql", data.Name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data.PRQLFile = path
 
-	case 4: // Pass-through
+	case 5: // Pass-through
 		source, err := promptDataSource(out, manifests)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data.Source = source
 	}
 
-	return nil
+	return nil, nil
 }
 
 // promptQueryFile prompts for an SQL or PRQL file path.

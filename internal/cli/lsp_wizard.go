@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -669,11 +668,7 @@ func checkScaffoldedMapping(ctx context.Context, absDir, dsDir string, source *s
 		}
 		return err
 	})
-	var fault spec.MappingError
-	if err == nil || errors.As(err, &fault) {
-		return warnings, err
-	}
-	return []string{fmt.Sprintf("the mapping is not checked with the data: %v", err)}, nil
+	return mappingCheckResult(warnings, err)
 }
 
 // mappingTodo says what is missing for the DataSet name, with the columns and the

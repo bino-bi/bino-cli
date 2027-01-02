@@ -13,11 +13,7 @@ import (
 // source of req, before either is written. It runs the SQL and the checks of the
 // build, so req has no SQL.
 func PreviewMapping(ctx context.Context, session *duckdb.Session, req datasource.PreviewRequest, where, mapping map[string]any) (*datasource.PreviewResult, error) {
-	raw, err := json.Marshal(map[string]any{"spec": map[string]any{"source": req.SourceName, "where": where, "mapping": mapping}})
-	if err != nil {
-		return nil, err
-	}
-	c, err := Compile(config.Document{Kind: "DataSet", Raw: raw})
+	c, err := compileDraft(req.SourceName, where, mapping)
 	if err != nil {
 		return nil, err
 	}
@@ -33,4 +29,22 @@ func PreviewMapping(ctx context.Context, session *duckdb.Session, req datasource
 	}
 	res.Warnings = noteTexts(notes)
 	return res, nil
+}
+
+// CheckDraftMapping checks a mapping that is not written yet on a source that has
+// its view on the session, and returns the warnings.
+func CheckDraftMapping(ctx context.Context, session *duckdb.Session, source string, where, mapping map[string]any) ([]string, error) {
+	c, err := compileDraft(source, where, mapping)
+	if err != nil {
+		return nil, err
+	}
+	return CheckMapping(ctx, session, c)
+}
+
+func compileDraft(source string, where, mapping map[string]any) (Compiled, error) {
+	raw, err := json.Marshal(map[string]any{"spec": map[string]any{"source": source, "where": where, "mapping": mapping}})
+	if err != nil {
+		return Compiled{}, err
+	}
+	return Compile(config.Document{Kind: "DataSet", Raw: raw})
 }

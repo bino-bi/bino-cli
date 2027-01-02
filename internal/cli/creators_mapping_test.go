@@ -277,3 +277,131 @@ func TestWizardHelpers_Mapping(t *testing.T) {
 		t.Errorf("error %s", text)
 	}
 }
+
+func runAddDataSet(t *testing.T, dir string, args ...string) (output string, err error) {
+	t.Helper()
+	t.Chdir(dir)
+	cmd := newAddDataSetCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	err = cmd.ExecuteContext(t.Context())
+	return out.String(), err
+}
+
+func TestAddDataSet_MapFlags(t *testing.T) {
+	dir := newGermanSales(t, map[string]string{"source.yaml": germanSalesSource})
+	add := func(args ...string) (string, error) {
+		_ = os.Remove(filepath.Join(dir, "sales.yaml"))
+		return runAddDataSet(t, dir, append([]string{"sales", "--output", "sales.yaml", "--no-prompt"}, args...)...)
+	}
+	for _, tc := range []struct {
+		want string
+		args []string
+	}{
+		{"--map needs --source", []string{"--map", "category: Region"}},
+		{"--where needs --map", []string{"--source", "sales_csv", "--where", "Version: Ist"}},
+		{"category=Region", []string{"--source", "sales_csv", "--map", "category=Region"}},
+		{"ac1", []string{"--source", "sales_csv", "--map", "ac1: Umsatz", "--map", "ac1: Umsatz"}},
+		{`no column "Umsätze". It has Region`, []string{"--source", "sales_csv", "--map", "ac1: Umsätze"}},
+		{"only one of --sql", []string{"--source", "sales_csv", "--map", "ac1: Umsatz", "--sql", "SELECT 1"}},
+	} {
+		if _, err := add(tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: error = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sales.yaml")); err == nil {
+		t.Fatal("a file of a wrong mapping")
+	}
+
+	args := []string{"--source", "sales_csv", "--map", "category: Region", "--map", "date: Monat",
+		"--map", "ac1: { column: Umsatz, where: { Version: Ist } }", "--map", "pl1: { column: Umsatz, where: { Version: Plan } }"}
+	out, err := add(args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Hochrechnung is in no slot") {
+		t.Errorf("output %s", out)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	if out, err = add(append(args, "--where", "Version: [Ist, Plan]")...); err != nil || strings.Contains(out, "Hochrechnung") {
+		t.Errorf("error %v, output %s", err, out)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows[:2])
+
+	// The source can come later.
+	if out, err = add("--source", "later", "--map", "ac1: Umsatz"); err != nil || !strings.Contains(out, "not checked with the data") {
+		t.Errorf("error %v, output %s", err, out)
+	}
+}
+
+// The value in the file is the one of the flag, also when YAML reads another number.
+func TestAddDataSet_MapFlagTexts(t *testing.T) {
+	dir := newGermanSales(t, map[string]string{"source.yaml": strings.Replace(germanSalesSource, "locale: de", "locale: de, columns: { Region: VARCHAR, Konto: VARCHAR, Umsatz: DOUBLE }", 1),
+		"sales.csv": "Region;Konto;Umsatz\nNord;0400;1.000,50\nNord;1.10;7\nNord;True;8\n"})
+	if out, err := runAddDataSet(t, dir, "sales", "--output", "sales.yaml", "--no-prompt", "--source", "sales_csv", "--where", "Konto: [0400, 1.10]",
+		"--map", "category: Region", "--map", "ac1: { column: Umsatz, where: { Konto: 0400 } }", "--map", "pl1: { column: Umsatz, where: { Konto: 1.10 }, negate: true }"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	wantCreated(t, dir, "sales", []string{"Nord 1 1000.5 -7"})
+	if text := readCreated(t, dir, "sales.yaml"); !strings.Contains(text, `["0400", "1.10"]`) {
+		t.Errorf("file\n%s", text)
+	}
+}
+
+func TestAddDataSet_MapWizard(t *testing.T) {
+	dir := newGermanSales(t, map[string]string{"source.yaml": germanSalesSource})
+	data := DataSetManifestData{Name: "sales"}
+	answers := [][2]string{ // part of the question, start of the answer
+		{"category", "No category"}, {"date", "No date"}, {"fill", "ac1"}, {"numbers of ac1", "Region"}, {"rows count for ac1", "All"}, {"fill", "Done"},
+		{"What next", "Answer again"},
+		{"category", "Region"}, {"date", "Monat"}, {"Form of the dates", ""},
+		{"fill", "ac1"}, {"numbers of ac1", "Umsatz"}, {"rows count for ac1", "Only"}, {"Which column", "Version"}, {"Version of ac1", "Ist"},
+		{"fill", "pl1"}, {"numbers of pl1", "Umsatz"}, {"rows count for pl1", "Only"}, {"Which column", "Version"}, {"Version of pl1", "Plan"},
+		{"fill", "Done"},
+	}
+	answer := func(title string) string {
+		t.Helper()
+		if len(answers) == 0 || !strings.Contains(title, answers[0][0]) {
+			t.Fatalf("question %q, want one with %q", title, answers)
+		}
+		text := answers[0][1]
+		answers = answers[1:]
+		return text
+	}
+	var offered []string
+	old := mappingPrompts
+	t.Cleanup(func() { mappingPrompts = old })
+	mappingPrompts.choose = func(title string, options []SelectOption) (int, error) {
+		want := answer(title)
+		for _, option := range options {
+			offered = append(offered, option.Label)
+		}
+		i := slices.IndexFunc(options, func(o SelectOption) bool { return strings.HasPrefix(o.Label, want) })
+		if i < 0 {
+			t.Fatalf("%q does not offer %q: %v", title, want, options)
+		}
+		return i, nil
+	}
+	mappingPrompts.text = func(title string) (string, error) { return answer(title), nil }
+
+	var out bytes.Buffer
+	warnings, err := promptMapping(t.Context(), &out, dir, "sales_csv", &data)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), `"Nord"`) {
+		t.Errorf("the output does not say why Region has no numbers: %s", out.String())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "Hochrechnung") {
+		t.Errorf("warnings %q", warnings)
+	}
+	if !slices.Contains(offered, "Hochrechnung") {
+		t.Errorf("the values of the source are not offered: %q", offered)
+	}
+	if err := WriteSchemaDocument(buildDataSetDocument(data), dir, "sales.yaml", false, &out); err != nil {
+		t.Fatal(err)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+}

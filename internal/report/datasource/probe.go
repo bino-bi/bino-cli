@@ -206,6 +206,17 @@ const (
 	fewValuesLimit = 10 * time.Second
 )
 
+// ViewColumns returns the columns of a source that has its view on the session.
+func ViewColumns(ctx context.Context, db *sql.DB, name string) ([]ProbeColumn, error) {
+	cols, _, _, err := sampleAndDescribe(ctx, db, "SELECT * FROM "+quoteIdent(name), 1)
+	return cols, err
+}
+
+// ViewValues returns the different values of a column when there are few of them.
+func ViewValues(ctx context.Context, db *sql.DB, name, column string) []string {
+	return fewValues(ctx, db, "SELECT * FROM "+quoteIdent(name), []ProbeColumn{{Name: column, Type: "VARCHAR"}})[column]
+}
+
 // fewValues returns the values of the columns with at most maxFewValues of them.
 // Best-effort: a file that is too large or has a bad cell gives none.
 func fewValues(ctx context.Context, db *sql.DB, base string, cols []ProbeColumn) map[string][]string {
