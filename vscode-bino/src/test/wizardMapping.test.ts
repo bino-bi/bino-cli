@@ -65,4 +65,24 @@ suite('wizard mapping', () => {
         assert.ok(script);
         assert.doesNotThrow(() => new vm.Script(script));
     });
+
+    test('create needs a column of the DataSet, in both modes', () => {
+        const create = /  function create\(\) \{[\s\S]*?\n  \}/.exec(getWizardHtml())?.[0];
+        assert.ok(create);
+        for (const [columns, rows, checked, done] of [
+            ['[]', 'undefined', true, false], ['[]', '[]', true, false], ['[]', 'undefined', false, true],
+            ['[{}]', 'undefined', true, true], ['[]', '[{}]', true, true],
+        ] as const) {
+            const result = vm.runInNewContext(`(() => {
+                let error = '', sent = false;
+                const state = { source: {}, dataSourceName: 'src', dataSetName: 'set' }, vscode = { postMessage: () => { sent = true; } };
+                const $ = () => ({ checked: ${checked}, value: '' }), showError = text => { error = text; };
+                const readSourceOptions = () => {}, mappedColumns = () => ${columns}, mappingRows = () => ${rows};
+                ${create}
+                create();
+                return sent ? 'sent' : error;
+            })()`);
+            assert.strictEqual(result, done ? 'sent' : 'Map at least one column, or switch "Create matching DataSet" off.', `${columns} ${rows} ${checked}`);
+        }
+    });
 });

@@ -623,7 +623,7 @@ function script(): string {
       rows: createDataSet ? mappingRows() : undefined,
     };
     if (!req.dataSourceName) { showError('DataSource name is required.'); return; }
-    if (req.rows && !req.rows.length) { showError('Map at least one column, or switch "Create matching DataSet" off.'); return; }
+    if (createDataSet && !(req.rows || req.columns).length) { showError('Map at least one column, or switch "Create matching DataSet" off.'); return; }
     vscode.postMessage({ type: 'create', payload: req });
   }
 `;
