@@ -723,8 +723,8 @@ func (q mappingSQL) csvFault(err error) error {
 		place += " of " + filepath.Base(file[1])
 	}
 	hint := fmt.Sprintf("To read the column as text, set columns: { %s: VARCHAR } in the DataSource", column)
-	if decimalComma.MatchString(strings.TrimSpace(text)) {
-		hint = "It looks like a German number: set locale: de in the DataSource"
+	if numbers := numberHint(text, ""); numbers != "" {
+		hint = numbers
 	}
 	return mappingFault(uses[i].path, "the column %q has %q in %s, and the rows before have the type %s. %s", column, shortText(text), place, kind, hint)
 }
@@ -761,9 +761,30 @@ func shortText(s string) string {
 	return s
 }
 
-// decimalComma matches a number with a decimal comma, and one that only has dots
-// for the thousands. 1.234 alone can be both.
-var decimalComma = regexp.MustCompile(`^-?(\d+(\.\d{3})*,\d+|\d{1,3}(\.\d{3}){2,})$`)
+var (
+	// decimalComma matches a number with a decimal comma, and one that only has
+	// dots for the thousands. 1.234 alone can be both.
+	decimalComma = regexp.MustCompile(`^-?(\d+(\.\d{3})*,\d+|\d{1,3}(\.\d{3}){2,})$`)
+	// anyComma matches a number whose comma can be for the thousands too.
+	anyComma = regexp.MustCompile(`^-?[1-9]\d{0,2},\d{3}$`)
+)
+
+// numberHint says how a CSV file with the number in cell is read, or "". source
+// is the name of a source that can be another kind of file.
+func numberHint(cell, source string) string {
+	cell = strings.TrimSpace(cell)
+	if !decimalComma.MatchString(cell) {
+		return ""
+	}
+	set, there := "set", "in the DataSource"
+	if source != "" {
+		set, there = fmt.Sprintf("if %q is a CSV file, set", source), "there"
+	}
+	if anyComma.MatchString(cell) {
+		return strings.ToUpper(set[:1]) + set[1:] + ` thousands: "," ` + there + ` when the comma is for the thousands, and decimalSeparator: "," when it is for the decimals`
+	}
+	return "It looks like a German number: " + set + " locale: de " + there
+}
 
 // badCell reads the source again for the first of the count cells that fail a
 // check, and returns the error for it.
@@ -804,8 +825,10 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 		if check.year == "" && check.format == "" {
 			hint = ". Write format when the cells have another form, or year when they are months"
 		}
-	case decimalComma.MatchString(strings.TrimSpace(cell)):
-		hint = fmt.Sprintf(". It looks like a German number: if %q is a CSV file, set locale: de there", q.source)
+	default:
+		if hint = numberHint(cell, q.source); hint != "" {
+			hint = ". " + hint
+		}
 	}
 	place := ""
 	if yearValue.Valid {

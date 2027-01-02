@@ -277,6 +277,29 @@ func TestMappingCheck_NegateOfNothing(t *testing.T) {
 	}
 }
 
+// A comma before three digits is for the thousands or for the decimals. The
+// message names both, and both ways out work in a file with commas.
+func TestMappingCheck_CommaBeforeThreeDigits(t *testing.T) {
+	const (
+		mapping = "  mapping: { ac1: N }\n"
+		hint    = `no number: "1,234" in data row 2. If "days" is a CSV file, set thousands: "," there when the comma is for the thousands, and decimalSeparator: "," when it is for the decimals`
+	)
+	for _, tt := range []struct{ csv, options, spec, want string }{
+		{"Region,N\nNord,1000\nNord,\"1,234\"\n", "", mapping, hint},
+		{"Region,N\nNord,1000\nNord,\"1,234\"\n", `, thousands: ","`, mapping, "2234"},
+		{"Region,N\nNord,1000\nNord,\"1,234\"\n", `, decimalSeparator: ","`, mapping, "1001.234"},
+		{"Region;N\nNord;1000\nNord;1.234,5\n", "", mapping, `no number: "1.234,5" in data row 2. It looks like a German number: if "days" is a CSV file, set locale: de there`},
+		{"Region;N\nNord;1000\nNord;1234,567\n", "", mapping, "It looks like a German number"},
+		{"Region;N\nNord;1000\nNord;1,5\n", "", mapping, "It looks like a German number"},
+		{"Region;N\nNord;1000\nNord;0,125\n", "", mapping, "It looks like a German number"},
+		{"Region;N\n" + strings.Repeat("Nord;5\n", 30000) + "Nord;-1,234\n", "", mapping, `has "-1,234" in line 30002 of days.csv, and the rows before have the type BIGINT. Set thousands: "," in the DataSource when the comma is for the thousands, and decimalSeparator: "," when it is for the decimals`},
+	} {
+		if got, _ := fromCSV(t, tt.csv, tt.options, tt.spec, "ac1"); !strings.Contains(got, tt.want) {
+			t.Errorf("%s: got %s\nwant %s", tt.options, got, tt.want)
+		}
+	}
+}
+
 // A source that is not there is named with its line, and not with SQL.
 func TestMappingCheck_NoSource(t *testing.T) {
 	const mapping = "\n  mapping: { ac1: Umsatz }\n"
