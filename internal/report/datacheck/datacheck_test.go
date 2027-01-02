@@ -140,8 +140,25 @@ spec:
 	set = strings.Replace(set, "ac1: ac1", "ac1: Umsatz", 1)
 	res = run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": set}))
 	got := byRule(res.Findings, lint.RuleDatasetSQL)
-	if len(got) != 1 || got[0].Path != "spec.mapping" || got[0].Line != lineOf(t, set, "category:") || !strings.Contains(got[0].Message, "Umsatz") {
+	if len(got) != 1 || got[0].Path != "spec.mapping.ac1.column" || got[0].Line != lineOf(t, set, "ac1:") || !strings.Contains(got[0].Message, "Umsatz") {
 		t.Errorf("findings %+v, want one on the mapping", res.Findings)
+	}
+}
+
+// A cell that fails the build fails lint too, with and without a derive, and
+// also for a DataSet in a component.
+func TestMappingCells(t *testing.T) {
+	const head = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_src\n  mapping:\n"
+	for _, tt := range []struct{ doc, path, line string }{
+		{head + "    ac1: category\n", "spec.mapping.ac1.column", "ac1:"},
+		{head + "    date: category\n    ac1: ac1\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n", "spec.mapping.date.column", "date:"},
+		{"apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata:\n  name: t\nspec:\n  dataset:\n    - source: sales_src\n      mapping:\n        ac1: category\n", "spec.dataset.0.mapping.ac1.column", "ac1:"},
+	} {
+		res := run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "doc.yaml": tt.doc}))
+		got := byRule(res.Findings, lint.RuleDatasetSQL)
+		if len(got) != 1 || got[0].Path != tt.path || got[0].Line != lineOf(t, tt.doc, tt.line) || got[0].DocIdx != 1 || !strings.Contains(got[0].Message, `"EU" in data row 1`) {
+			t.Errorf("findings %+v, want one at %s", res.Findings, tt.path)
+		}
 	}
 }
 

@@ -258,6 +258,22 @@ spec:
 	}
 }
 
+func TestExecuteRowsPreview_RefusesTheCellsThatTheBuildRefuses(t *testing.T) {
+	docs := writeRowsPreviewProject(t, `
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_csv
+  mapping: { ac1: category }
+`, nil)
+	_, rows, _, err := executeRowsPreview(context.Background(), findDoc(t, docs, "sales"), docs, 10)
+	if err == nil || !strings.Contains(err.Error(), `check: mapping.ac1: the column "category" has a cell that is no number`) {
+		t.Errorf("err = %v, rows = %v", err, rows)
+	}
+}
+
 func TestExecuteRowsPreview_RefusesWhatTheBuildRefuses(t *testing.T) {
 	docs := writeRowsPreviewProject(t, `
 apiVersion: bino.bi/v1alpha1

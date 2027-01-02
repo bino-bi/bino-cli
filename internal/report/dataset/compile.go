@@ -47,6 +47,8 @@ type Compiled struct {
 	// Constants are the columns spec.constants adds to every row after the
 	// query has run (see StampConstants).
 	Constants []Constant
+	// mapping is set when Bino writes the query, see mappingcheck.go.
+	mapping *mappingSQL
 }
 
 // Texts returns the SQL of the DataSet without the macros that Bino adds.
@@ -124,14 +126,18 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		return Compiled{}, err
 	}
 
-	var query string
+	var (
+		query   string
+		mapping *mappingSQL
+	)
 	prql, mapped := false, spec.maps()
 	switch {
 	case mapped:
-		query, err = mappingQuery(spec, constants)
+		q, err := mappingOf(spec)
 		if err != nil {
 			return Compiled{}, err
 		}
+		mapping, query = &q, q.statement(q.sortsByIndex(constants))
 	case spec.Source != "":
 		query = fmt.Sprintf("SELECT * FROM %q", spec.Source)
 	case !spec.Prql.IsEmpty():
@@ -166,7 +172,7 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		return Compiled{}, err
 	}
 
-	c := Compiled{Query: query, Prql: prql, Derive: spec.Derive, Assert: spec.Assert, Constants: constants}
+	c := Compiled{Query: query, Prql: prql, Derive: spec.Derive, Assert: spec.Assert, Constants: constants, mapping: mapping}
 	if !prql && !c.Declares() && len(copies) == 0 {
 		return c, nil
 	}
@@ -321,8 +327,21 @@ func NeedsPrql(docs []config.Document) bool {
 	return false
 }
 
-// RunSetup executes the compiled setup statements on the session.
+// RunSetup executes the compiled setup statements on the session. A mapping is
+// checked first: all its cells when a statement reads the rows, and else what
+// needs no row, so a question about the columns stays cheap.
 func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) error {
+	if c.mapping != nil {
+		var err error
+		if len(c.Setup) > 0 {
+			_, err = checkMappingData(ctx, session.DB(), c.mapping)
+		} else {
+			_, err = checkMappingColumns(ctx, session.DB(), c.mapping)
+		}
+		if err != nil {
+			return fmt.Errorf("check: %w", err)
+		}
+	}
 	for _, stmt := range c.Setup {
 		session.LogQuery(stmt)
 		if _, err := session.DB().ExecContext(ctx, stmt); err != nil {

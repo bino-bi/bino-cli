@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -502,6 +503,29 @@ func TestQueryCapsColumns(t *testing.T) {
 	}
 	if len(res.Columns) != maxColumns || len(res.Rows[0]) != maxColumns || len(res.Notes) == 0 {
 		t.Fatalf("columns=%d cells=%d notes=%v", len(res.Columns), len(res.Rows[0]), res.Notes)
+	}
+}
+
+func TestQueryRefusesTheCellsThatTheBuildRefuses(t *testing.T) {
+	root, _, _ := writeProject(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec:\n  source: sales_csv\n  mapping: { date: date, ac1: region }\n"
+	for _, more := range []string{"", "  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n"} {
+		if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte(head+more), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs, amb := config.ResolveForIntrospection(docs)
+		const want = `DataSet mapped: check: mapping.ac1: the column "region" has a cell that is no number`
+		if res, err := Query(context.Background(), docs, amb, `SELECT count(*) FROM mapped`, 10); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("query: err = %v, result = %v", err, res)
+		}
+		i := slices.IndexFunc(docs, func(d config.Document) bool { return d.Name == "mapped" })
+		if res, err := ProfileData(context.Background(), docs, amb, &docs[i], 0); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("profile: err = %v, result = %v", err, res)
+		}
 	}
 }
 

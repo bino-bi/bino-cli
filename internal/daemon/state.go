@@ -451,9 +451,9 @@ func (s *State) prepareDataSet(ctx context.Context, doc *config.Document) (datas
 	if len(compiled.Setup) > 0 {
 		s.setupMu.Lock()
 		defer s.setupMu.Unlock()
-		if err := dataset.RunSetup(ctx, s.session, compiled); err != nil {
-			return dataset.Compiled{}, err
-		}
+	}
+	if err := dataset.RunSetup(ctx, s.session, compiled); err != nil {
+		return dataset.Compiled{}, err
 	}
 	return compiled, nil
 }

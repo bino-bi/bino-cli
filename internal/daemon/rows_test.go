@@ -256,6 +256,33 @@ func TestRowsAndColumns_Mapping(t *testing.T) {
 	}
 }
 
+func TestRows_RefuseTheCellsThatTheBuildRefuses(t *testing.T) {
+	root := writeDerivedProject(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec:\n  source: sales_csv\n  mapping: { category: category, date: date, ac1: "
+	for doc, want := range map[string]string{
+		"category }\n": `check: mapping.ac1: the column "category" has a cell that is no number`,
+		"category }\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n": `check: mapping.ac1: the column "category" has a cell that is no number`,
+		"categry }\n": `did you mean "category"?`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte(head+doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newWizardTestServer(t, root)
+		if err := srv.state.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		rows := getJSON(t, srv.handleRows, "/rows?name=mapped&limit=10")
+		if e, _ := rows["error"].(string); !strings.Contains(e, want) {
+			t.Errorf("error = %q, want %s", e, want)
+		}
+		// A question about the columns reads no cell, but it knows the names.
+		columns := getJSON(t, srv.handleColumns, "/columns?name=mapped")
+		if e, _ := columns["error"].(string); strings.Contains(doc, "categry") != strings.Contains(e, "did you mean") {
+			t.Errorf("columns = %v", columns)
+		}
+	}
+}
+
 func TestRows_RefuseWhatTheBuildRefuses(t *testing.T) {
 	root := writeDerivedProject(t)
 	doc := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: hidden }\nspec:\n  query: SELECT *, 7 AS cum FROM sales_csv\n  derive: { ac2: { from: ac1, cumulate: year, grain: month } }\n"

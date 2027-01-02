@@ -50,13 +50,16 @@ func mappingProject(t *testing.T, csv, spec string, extra ...string) (string, []
 }
 
 // mapped runs the DataSet and returns the columns of each row, as they are in
-// JSON, one line per row.
+// JSON, one line per row. TestMappingCheck_RowsInNoSlot has the warnings for rows
+// that no slot takes.
 func mapped(t *testing.T, csv, spec string, columns ...string) []string {
 	t.Helper()
 	workdir, docs := mappingProject(t, csv, spec)
 	rows, warnings := executeRows(t, workdir, docs)
-	if len(warnings) > 0 {
-		t.Errorf("warnings %v", warnings)
+	for _, w := range warnings {
+		if !strings.Contains(w.Message, " in no slot") {
+			t.Errorf("warning %v", w)
+		}
 	}
 	return rowLines(t, rows, columns...)
 }
@@ -538,6 +541,9 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 				"negate": {"source": "t", "mapping": map[string]any{"ac1": map[string]any{"column": "n", "negate": map[string]any{"k": want.condition}}}},
 			} {
 				c := compileDoc(t, "sales", spec, "")
+				if err := CheckMapping(ctx, s, c); err != nil {
+					t.Errorf("%s as %s in %s: check: %v", attack, form, place, err)
+				}
 				var got float64
 				if err := s.DB().QueryRowContext(ctx, c.Query).Scan(&got); err != nil {
 					t.Fatalf("%s as %s in %s: %v", attack, form, place, err)
@@ -560,6 +566,9 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 		"format": {"source": "t", "mapping": map[string]any{"date": map[string]any{"column": "k", "format": "%Y'); DROP TABLE t; --"}}},
 	} {
 		c := compileDoc(t, "sales", spec, "")
+		if err := CheckMapping(ctx, s, c); err == nil {
+			t.Errorf("%s: the check has no error", name)
+		}
 		if _, err := s.DB().ExecContext(ctx, c.Query); err == nil {
 			t.Errorf("%s: no error", name)
 		}

@@ -270,6 +270,11 @@ func Execute(ctx context.Context, workdir string, docs []config.Document, opts *
 			result.warnings = append(result.warnings, depWarnings...)
 
 			result.cachePath, result.data, result.cached = readCache(cacheDir, doc.Name, digest)
+			if result.cached && spec.maps() {
+				notes, ok := readCachedWarnings(result.cachePath)
+				result.warnings = append(result.warnings, mappingWarnings(workdir, doc, notes)...)
+				result.cached = ok
+			}
 
 			send()
 		})
@@ -646,8 +651,9 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 		}
 
 		start := time.Now()
-		data, execWarnings, err := executeDataSet(ctx, session, job, opts)
+		data, mappingNotes, execWarnings, err := executeDataSet(ctx, session, job, opts)
 		if err != nil {
+			err = placeFault(workdir, job.doc, err)
 			if opts != nil && opts.ContinueOnQueryError {
 				warnings = append(warnings, Warning{DataSet: job.doc.Name, Message: fmt.Sprintf("execute: %v", err)})
 				continue
@@ -666,6 +672,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 			}
 			return results, warnings, config.WithSource(job.doc, fmt.Errorf("dataset %s: %w", job.doc.Name, err))
 		}
+		warnings = append(warnings, mappingWarnings(workdir, job.doc, mappingNotes)...)
 		warnings = append(warnings, execWarnings...)
 
 		// Validate data if enabled
@@ -689,7 +696,7 @@ func executeDataSets(ctx context.Context, workdir string, jobs []dataSetJob, all
 
 		// Write to cache (skip for ephemeral sources where cachePath is empty)
 		if job.cachePath != "" {
-			if err := writeCache(job.cachePath, data); err != nil {
+			if err := writeCachedRows(job, data, mappingNotes); err != nil {
 				warnings = append(warnings, Warning{DataSet: job.doc.Name, Message: fmt.Sprintf("cache write: %v", err)})
 			}
 		}
@@ -724,20 +731,20 @@ func inlineScratchDir(workdir string, opts *ExecuteOptions) (dir string, cleanup
 }
 
 // executeDataSet runs one dataset and returns its rows as a JSON array, with
-// spec.constants stamped onto every row. The warnings name the query columns
-// a constant has shadowed.
-func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob, _ *ExecuteOptions) (json.RawMessage, []Warning, error) {
+// spec.constants stamped onto every row. notes are the warnings about the source
+// of a mapping, and warnings name the query columns a constant has shadowed.
+func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob, _ *ExecuteOptions) (data json.RawMessage, notes []string, warnings []Warning, err error) {
 	db := session.DB()
 
 	// Resolve the dataset (source / prql / query, $file, @inline) into the
 	// statements to run. DataSources are already registered as views.
 	compiled, err := compileSpec(job.doc, job.spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if compiled.Prql {
 		if err := session.LoadPRQL(ctx); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
@@ -750,6 +757,13 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 		defer cancel()
 	}
 
+	if compiled.mapping != nil {
+		notes, err = checkMappingData(queryCtx, db, compiled.mapping)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("check: %w", datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
+		}
+	}
+
 	// Setup: the view(s) a PRQL or derive/assert dataset is built on.
 	for _, stmt := range compiled.Setup {
 		session.LogQuery(stmt)
@@ -757,7 +771,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 		if _, err := db.ExecContext(queryCtx, stmt); err != nil {
 			err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
 			logQueryExecError(session, stmt, job.doc.Name, setupStart, err)
-			return nil, nil, fmt.Errorf("setup: %w", err)
+			return nil, nil, nil, fmt.Errorf("setup: %w", err)
 		}
 		session.LogQueryExec(duckdb.QueryExecMeta{
 			Query:      stmt,
@@ -771,7 +785,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	// Declared expectations are checked on every row before the query runs.
 	if compiled.Declares() {
 		if err := runDeclarationChecks(queryCtx, db, compiled); err != nil {
-			return nil, nil, fmt.Errorf("check: %w", datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
+			return nil, nil, nil, fmt.Errorf("check: %w", datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
 		}
 	}
 
@@ -789,7 +803,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 		err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
 		// Log failed query execution if logger is available
 		logQueryExecError(session, query, job.doc.Name, startTime, err)
-		return nil, nil, fmt.Errorf("query: %w", err)
+		return nil, nil, nil, fmt.Errorf("query: %w", err)
 	}
 	defer rows.Close()
 
@@ -799,12 +813,11 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	if err != nil {
 		err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
 		logQueryExecError(session, query, job.doc.Name, startTime, err)
-		return nil, nil, fmt.Errorf("serialize: %w", err)
+		return nil, nil, nil, fmt.Errorf("serialize: %w", err)
 	}
 
 	// Constants go onto every row after the query has run; a constant wins
 	// over a query column of the same name.
-	var warnings []Warning
 	_, shadowed := StampConstants(scanned, columns, compiled.Constants)
 	for _, c := range shadowed {
 		warnings = append(warnings, Warning{
@@ -812,9 +825,9 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 			Message: fmt.Sprintf("constants.%s shadows query column %s", c.Path, c.Column),
 		})
 	}
-	data, err := json.Marshal(scanned)
+	data, err = json.Marshal(scanned)
 	if err != nil {
-		return nil, nil, fmt.Errorf("serialize: %w", err)
+		return nil, nil, nil, fmt.Errorf("serialize: %w", err)
 	}
 
 	// Calculate duration and emit query execution metadata
@@ -832,7 +845,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 		Rows:       rowStrings,
 	})
 
-	return data, warnings, nil
+	return data, notes, warnings, nil
 }
 
 // logQueryExecError logs a failed query execution if the logger is available.

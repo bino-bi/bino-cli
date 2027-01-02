@@ -213,6 +213,9 @@ func renderPeriod(v any) string {
 // CheckDeclarations runs the checks of the build for a preview of the rows, so
 // that it does not show values where the build stops. Call it after RunSetup.
 func CheckDeclarations(ctx context.Context, session *duckdb.Session, c Compiled) error {
+	if err := CheckMapping(ctx, session, c); err != nil {
+		return err
+	}
 	if !c.Declares() {
 		return nil
 	}

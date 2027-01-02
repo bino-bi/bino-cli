@@ -1,6 +1,15 @@
 package config
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"bino.bi/bino/internal/report/spec"
+)
 
 // DocumentError locates a loader failure in a manifest file. Editor
 // diagnostic converters unwrap it with errors.As to position squiggles
@@ -53,3 +62,57 @@ func WithSource(doc Document, err error) error {
 func (e *SourceError) Error() string { return e.Err.Error() }
 
 func (e *SourceError) Unwrap() error { return e.Err }
+
+// FieldPlace is where a field is written in a manifest file.
+type FieldPlace struct {
+	Position     int    // of the document in the file
+	Path         string // from the top of this document
+	Line, Column int    // 0 when the file does not have the document any more
+}
+
+var pathIndex = regexp.MustCompile(`\[(\d+)\]`)
+
+// holderOf returns the document that holds an inline definition, and the path
+// there, like spec.children.1.spec.dataset.0.
+func holderOf(doc Document) (position int, path string) {
+	var header struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	_ = json.Unmarshal(doc.Raw, &header)                                               //nolint:errcheck // no annotations, no place
+	position, _ = strconv.Atoi(header.Metadata.Annotations["bino.bi/source-position"]) //nolint:errcheck // 0 means unknown
+	return position, pathIndex.ReplaceAllString(header.Metadata.Annotations["bino.bi/source-path"], ".$1")
+}
+
+// PlaceOf returns where the field at path, like spec.source, is written. An inline
+// definition is in the document that holds it.
+func PlaceOf(doc Document, path string) FieldPlace {
+	place, holder := FieldPlace{Position: doc.Position, Path: path}, ""
+	if doc.Position < 1 {
+		place.Position, holder = holderOf(doc)
+	}
+	data, err := os.ReadFile(doc.File)
+	if err != nil {
+		return place
+	}
+	nodes, _ := spec.ParseYAMLNodes(string(data)) //nolint:errcheck // the documents before a parse error are enough
+	nodes = spec.ManifestNodes(nodes)
+	if place.Position < 1 || place.Position > len(nodes) {
+		return place
+	}
+	root := nodes[place.Position-1]
+	if holder != "" {
+		// The path has an index for the one DataSet that is no list, too. A field
+		// that is not there has the place of the field above.
+		if key, isFirst := strings.CutSuffix(holder, ".0"); isFirst {
+			line, column, _ := spec.ResolvePathPosition(root, key+".?")
+			if l, c, _ := spec.ResolvePathPosition(root, holder); l == line && c == column {
+				holder = key
+			}
+		}
+		place.Path = holder + strings.TrimPrefix(path, "spec")
+	}
+	place.Line, place.Column, _ = spec.ResolvePathPosition(root, place.Path)
+	return place
+}
