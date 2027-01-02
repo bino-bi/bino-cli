@@ -324,6 +324,7 @@ func loadFileWithLookup(ctx context.Context, path string, maxDocs int, lenient, 
 		var node yaml.Node // it knows the order of the keys
 		decodeErr := decoder.Decode(&node)
 		if decodeErr == nil {
+			spec.MappingTexts(&node)
 			spec.PlainDays(&node)
 			decodeErr = node.Decode(&manifest)
 		}

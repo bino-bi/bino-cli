@@ -177,3 +177,42 @@ spec:
 		}
 	}
 }
+
+// The where and the mapping of a DataSet keep the values as they are written, in
+// a build and in the documents of a request.
+func TestLoad_MappingTexts(t *testing.T) {
+	const manifest = `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: rows
+spec:
+  source: sales
+  where: {Konto: 0400, Version: [1.10, null], Tag: {from: 2026-01-05}}
+  mapping:
+    category: {column: 2024, order: [01, 02]}
+    ac1: {column: Umsatz, where: {Konto: 1e3}, negate: true}
+  constants: {konto: 0400, tag: 2026-01-05}
+`
+	want := map[string]any{
+		"source": "sales",
+		"where": map[string]any{
+			"Konto": "0400", "Version": []any{"1.10", nil}, "Tag": map[string]any{"from": "2026-01-05"},
+		},
+		"mapping": map[string]any{
+			"category": map[string]any{"column": "2024", "order": []any{"01", "02"}},
+			"ac1":      map[string]any{"column": "Umsatz", "where": map[string]any{"Konto": "1e3"}, "negate": true},
+		},
+		"constants": map[string]any{"konto": 256.0, "tag": "2026-01-05"},
+	}
+	templates := newTestTemplates(t, manifest, "X")
+	if got := specOf(t, []Document{templates.docs[0].doc}); !reflect.DeepEqual(got, want) {
+		t.Errorf("loaded %v\nwant   %v", got, want)
+	}
+	docs, err := templates.Fill(t.Context(), QueryValues{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := specOf(t, docs); !reflect.DeepEqual(got, want) {
+		t.Errorf("filled %v\nwant   %v", got, want)
+	}
+}

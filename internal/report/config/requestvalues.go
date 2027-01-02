@@ -306,6 +306,7 @@ func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
 		return nil, err
 	}
 	markScalars(&node, false)
+	spec.MappingTexts(&node)
 	spec.PlainDays(&node)
 	err = node.Decode(&tree)
 	return tree, err
