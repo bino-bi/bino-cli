@@ -526,7 +526,7 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 
 	// --- DataSource ---
 	dsPattern := DetectFilePattern(manifests, schema.KindDataSource)
-	dsPath := SuggestOutputPath(dsPattern, payload.DataSource.Name, schema.KindDataSource)
+	dsPath := belowRoot(absDir, SuggestOutputPath(dsPattern, payload.DataSource.Name, schema.KindDataSource))
 	dsAppended := dsPattern.Mode == "multi-document"
 	if contain {
 		if _, err := pathutil.ResolveInRoot(absDir, dsPath); err != nil {
@@ -565,7 +565,7 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 	// --- DataSet (optional) ---
 	if dsetDoc != nil {
 		dsetPattern := DetectFilePattern(manifests, schema.KindDataSet)
-		dsetPath := SuggestOutputPath(dsetPattern, payload.DataSet.Name, schema.KindDataSet)
+		dsetPath := belowRoot(absDir, SuggestOutputPath(dsetPattern, payload.DataSet.Name, schema.KindDataSet))
 		dsetAppended := dsetPattern.Mode == "multi-document"
 		if contain {
 			if _, err := pathutil.ResolveInRoot(absDir, dsetPath); err != nil {
@@ -583,6 +583,15 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 
 	result.OK = true
 	return result
+}
+
+// belowRoot returns path from absDir on. The path of a new manifest is absolute
+// when it goes next to one that is there.
+func belowRoot(absDir, path string) string {
+	if rel, err := filepath.Rel(absDir, path); err == nil {
+		return rel
+	}
+	return path
 }
 
 // scaffoldedDataSet returns the DataSet of a payload, or nil when the payload

@@ -225,7 +225,13 @@ func TestScaffoldSource_Mapping(t *testing.T) {
 	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 	scaffold("other_csv", map[string]any{"name": "other"})
 	if !out.OK || len(out.Files) != 1 || !strings.Contains(out.Todo, "Version (Hochrechnung, Ist, Plan)") {
-		t.Errorf("result %+v", out)
+		t.Fatalf("result %+v", out)
+	}
+	// Next to a DataSource that is there, the path of the file is right too.
+	if file := out.Files[0].Path; file != filepath.Join("datasources", "other_csv.yaml") {
+		t.Errorf("file %s", file)
+	} else if text := readCreated(t, dir, file); !strings.Contains(text, "path: ../sales.csv") {
+		t.Errorf("DataSource\n%s", text)
 	}
 }
 
