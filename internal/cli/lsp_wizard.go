@@ -722,8 +722,9 @@ func mappingTodo(ctx context.Context, absDir, dsDir string, source *schema.Docum
 // fromProjectRoot returns path as an absolute path when it counts from the project
 // root and names no file next to the manifest. An agent that has probed the source
 // with a path from the root sends the same path here, and the file can come later.
+// A variable at the start can have an absolute path as its value.
 func fromProjectRoot(absDir, manifestDir, path string) string {
-	if path == "" || filepath.IsAbs(path) || pathutil.IsURL(path) {
+	if path == "" || filepath.IsAbs(path) || pathutil.IsURL(path) || strings.HasPrefix(path, "${") {
 		return path
 	}
 	exists := func(dir string) bool {

@@ -316,9 +316,16 @@ func TestScaffold_OtherFields(t *testing.T) {
 // that is there.
 func TestScaffold_LaterFile(t *testing.T) {
 	dir := newGermanSales(t, nil)
-	for path, want := range map[string]string{"data/later.csv": "path: ../data/later.csv", "../data/other.csv": "path: ../data/other.csv"} {
+	for path, want := range map[string]string{
+		"data/later.csv":    "../data/later.csv",
+		"../data/other.csv": "../data/other.csv",
+		// The value can be an absolute path.
+		"${DATA_DIR}/sales.csv":         "${DATA_DIR}/sales.csv",
+		"${DATA_DIR:/mnt/data}/all.csv": "${DATA_DIR:/mnt/data}/all.csv",
+		"https://example.com/all.csv":   "https://example.com/all.csv",
+	} {
 		res := runScaffold(t, dir, `{"dataSource": {"name": "s`+fmt.Sprint(len(path))+`", "type": "csv", "path": "`+path+`"}}`)
-		if text := readCreated(t, dir, res.Files[0].Path); !strings.Contains(text, want) {
+		if text := readCreated(t, dir, res.Files[0].Path); !strings.Contains(text, "path: "+want) && !strings.Contains(text, `path: "`+want) {
 			t.Errorf("%s\n%s", path, text)
 		}
 	}
