@@ -628,8 +628,8 @@ func scaffoldedDataSet(source string, ds scaffoldDataSet) (*schema.Document, err
 		data.Query, data.Dependencies = query, []string{source}
 	}
 	doc := buildDataSetDocument(data)
-	if spec, ok := doc.Spec.(*schema.DataSetSpec); ok {
-		spec.Derive, spec.Assert, spec.Period, spec.Periods, spec.Constants = ds.Derive, ds.Assert, ds.Period, ds.Periods, ds.Constants
+	if set, ok := doc.Spec.(*schema.DataSetSpec); ok {
+		set.Derive, set.Assert, set.Period, set.Periods, set.Constants = ds.Derive, ds.Assert, ds.Period, ds.Periods, ds.Constants
 	}
 	_, err := renderValidDocument(doc)
 	return doc, err
