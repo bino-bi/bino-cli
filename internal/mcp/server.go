@@ -72,7 +72,7 @@ type Deps struct {
 	ReadOnly bool
 }
 
-const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests + SQL.
+const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests.
 
 Resources:
   bino://schema          JSON Schema
@@ -83,17 +83,23 @@ Resources:
 
 Schema tools:
   outline_kind(kind)     compact per-field outline of a kind's spec (start here)
-  scaffold_kind(kind)    minimal YAML document for a kind, required fields pre-filled
+  scaffold_kind(kind)    minimal YAML document for a kind, a DataSet with a mapping
   describe_kind(kind)    full JSON Schema (large; only when the outline is unclear)
 
-Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
-name (no table functions, no file access); profile_data(name) gives column statistics, top
-values and date gaps.
-
-DataSet fields: derive fills a slot from another one: shift is an earlier period, cumulate a
-running total (year to date), rolling a rolling sum (12 months). Set period (latest month, ytd)
-with it, or a Table adds up all periods. Only a chart of several periods has none. No WHERE on
-the date. A month and its year to date against last year are ONE DataSet, not two:
+DataSet fields: write source and mapping, not SQL. Left is a column of Bino, right one of the source:
+  source: sales_csv
+  mapping:
+    category: Region
+    date: Month
+    ac1: { column: Sales, where: { Version: Actual } }
+    pl1: { column: Sales, where: { Version: Plan } }
+Bino sums the slots and groups by the rest. If the request and the values do not say which one is the
+plan or last year, ask, never guess. query only for averages, ratios, distinct counts, arithmetic
+between columns, joins, months as columns, two sources. German CSV: locale: de in the DataSource.
+derive fills a slot from another: shift is an earlier period, cumulate a running total, rolling a
+rolling sum. Set period (latest month, ytd) with it, or a Table adds up all periods; only a chart of
+several periods has none. A month and its
+year to date against last year are ONE DataSet:
   derive:
     pp1: { from: ac1, shift: 1 year, grain: month }
     ac2: { from: ac1, cumulate: year, grain: month }
@@ -101,15 +107,22 @@ the date. A month and its year to date against last year are ONE DataSet, not tw
   period: latest month
 Table: scenarios: [pp1, ac1, pp2, ac2]. Rename AC2 and PY2 in an Internationalization:
 code: <report language>, content: { global.ac2: "_AC", global.pp2: "_PY" }.
-The query returns one row per month and identity (columns but date and slots). Never add up
-ac2 over months: dateInterval: month in a ChartTime, no period: ytd.
-No window function: a missing row makes it wrong. In SQL, not in query_data:
-bino_cum('cte', 'ac1', 'year', 'month'), bino_rolling('cte', 'ac1', '12 months', 'month').
-bino_num(text) reads a German number, bino_month(text) a month name. German CSV: locale: de.
+Never add up ac2 over months: dateInterval: month in a ChartTime, no period: ytd.
 
 Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
 learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
-validation are your guardrails.
+validation are your guardrails. profile_data on the DataSource shows the values to pick for a
+mapping. get_rows on the DataSet shows its warnings: they name the rows that no slot takes.
+
+Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
+name (no table functions, no file access); profile_data(name) gives column statistics, top
+values and date gaps.
+
+In a query: one row per month and identity (columns but date and slots) for derive, no WHERE
+on the date with derive, and no window function for a running sum: a missing row makes it
+wrong. Use bino_cum('cte', 'ac1', 'year', 'month'), bino_rolling('cte', 'ac1', '12 months', 'month').
+Both do not work in query_data. bino_num(text) reads a German number, bino_month(text) a
+month name.
 
 Annotations: an Annotation document points at a component or one data point of it
 (target.point holds raw dataset values) and prints a marker, a frame or an arrow.
@@ -121,6 +134,8 @@ annotations.`
 const writeInstructions = `
 
 A draft that is valid is written with create_manifest or write_manifest, then build.
+New data: introspect_source shows the columns of a file and their values, then
+scaffold_source writes the DataSource and a DataSet with a mapping. Its todo says what to ask.
 
 Packages: published predefs live in a registry. Before authoring a component from
 scratch, registry_search for one; registry_info(spec) describes it;

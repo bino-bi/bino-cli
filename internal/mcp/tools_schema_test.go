@@ -320,7 +320,7 @@ func TestInstructionsDataSetPartIsNotCut(t *testing.T) {
 	if start < 0 || end < start || end > 2048 {
 		t.Fatalf("the part goes from %d to %d", start, end)
 	}
-	for _, want := range []string{"cumulate: year", "ONE DataSet", "Internationalization", "global.ac2"} {
+	for _, want := range []string{"source and mapping, not SQL", "where: { Version: Plan }", "ask", "averages", "cumulate: year", "ONE DataSet", "Internationalization", "global.ac2"} {
 		if !strings.Contains(text[start:end], want) {
 			t.Errorf("the part does not say %q", want)
 		}
