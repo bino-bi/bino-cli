@@ -10,8 +10,8 @@ import (
 // scaffoldSourceInput is the scaffold_source tool input. Its JSON shape matches
 // the scaffold payload the CLI consumes ({dataSource, dataSet}).
 type scaffoldSourceInput struct {
-	DataSource map[string]any `json:"dataSource" jsonschema:"DataSource fields: name (required), type (csv/excel/parquet/json/postgres_query/gateway/...), path, connection or gateway and query, plus options"`
-	DataSet    map[string]any `json:"dataSet,omitempty" jsonschema:"optional DataSet: name, mapping (by column of Bino, e.g. {category: Region, date: Month, ac1: {column: Sales, where: {Version: Actual}}, pl1: {column: Sales, where: {Version: Plan}}}), where next to mapping to leave out rows. Write values as strings. Ask the author which column or value is plan or a previous period, never guess it. sql (verbatim) only for what a mapping cannot do"`
+	DataSource map[string]any `json:"dataSource" jsonschema:"DataSource fields: name (required), type (csv/excel/parquet/json/postgres_query/gateway/...), path (from the project root), connection or gateway and query, plus options"`
+	DataSet    map[string]any `json:"dataSet,omitempty" jsonschema:"optional DataSet: name, mapping (by column of Bino, e.g. {category: Region, date: Month, ac1: {column: Sales, where: {Version: Actual}}, pl1: {column: Sales, where: {Version: Plan}}}), where next to mapping to leave out rows, and derive, assert, period, periods and constants as in a manifest. Write values as strings. Ask the author which column or value is plan or a previous period, never guess it. sql (verbatim) only for what a mapping cannot do"`
 }
 
 func (h *handlers) registerAuthoringTools(srv *mcpsdk.Server) {

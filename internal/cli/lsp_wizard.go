@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -453,6 +454,23 @@ type scaffoldDataSet struct {
 	// Where and Mapping are those of the DataSet. They go without SQL and Columns.
 	Where   map[string]any `json:"where"`
 	Mapping map[string]any `json:"mapping"`
+	// The other fields of a DataSet are written as they are.
+	Derive    map[string]schema.DeriveDeclaration `json:"derive"`
+	Assert    map[string]schema.ShiftDeclaration  `json:"assert"`
+	Period    any                                 `json:"period"`
+	Periods   map[string]any                      `json:"periods"`
+	Constants map[string]any                      `json:"constants"`
+}
+
+// UnmarshalJSON refuses a field that nothing writes, so it is not lost in silence.
+func (ds *scaffoldDataSet) UnmarshalJSON(data []byte) error {
+	type fields scaffoldDataSet
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode((*fields)(ds)); err != nil {
+		return fmt.Errorf("dataSet: %w. Write a DataSet with other fields with create_manifest", err)
+	}
+	return nil
 }
 
 type scaffoldPayload struct {
@@ -548,7 +566,7 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 		}
 		if dsetDoc == nil {
 			result.Todo = mappingTodo(ctx, absDir, dsDir, dsDoc, payload.DataSet.Name)
-		} else if payload.DataSet.Mapping != nil {
+		} else if len(payload.DataSet.Mapping) > 0 {
 			if result.Warnings, err = checkScaffoldedMapping(ctx, absDir, dsDir, dsDoc, *payload.DataSet); err != nil {
 				result.Error = err.Error()
 				return result
@@ -591,7 +609,7 @@ func scaffoldedDataSet(source string, ds scaffoldDataSet) (*schema.Document, err
 	data := DataSetManifestData{Name: ds.Name, Description: ds.Description}
 	query := strings.TrimSpace(ds.SQL)
 	switch {
-	case ds.Mapping != nil || ds.Where != nil:
+	case len(ds.Mapping) > 0 || ds.Where != nil:
 		if query != "" || len(ds.Columns) > 0 {
 			return nil, fmt.Errorf("dataSet: use either mapping or sql and columns, not both")
 		}
@@ -610,6 +628,9 @@ func scaffoldedDataSet(source string, ds scaffoldDataSet) (*schema.Document, err
 		data.Query, data.Dependencies = query, []string{source}
 	}
 	doc := buildDataSetDocument(data)
+	if spec, ok := doc.Spec.(*schema.DataSetSpec); ok {
+		spec.Derive, spec.Assert, spec.Period, spec.Periods, spec.Constants = ds.Derive, ds.Assert, ds.Period, ds.Periods, ds.Constants
+	}
 	_, err := renderValidDocument(doc)
 	return doc, err
 }
@@ -698,9 +719,9 @@ func mappingTodo(ctx context.Context, absDir, dsDir string, source *schema.Docum
 		"Do not guess it from a name. Then write it with create_manifest: kind DataSet, spec: { source: %s, mapping: { category: <column>, date: <column>, ac1: { column: <column>, where: { <column>: <value> } } } }.", name, columns, source.Metadata.Name)
 }
 
-// fromProjectRoot returns path as an absolute path when it names a file below
-// the project root and none next to the manifest. An agent that has probed the
-// source with a path from the root sends the same path here.
+// fromProjectRoot returns path as an absolute path when it counts from the project
+// root and names no file next to the manifest. An agent that has probed the source
+// with a path from the root sends the same path here, and the file can come later.
 func fromProjectRoot(absDir, manifestDir, path string) string {
 	if path == "" || filepath.IsAbs(path) || pathutil.IsURL(path) {
 		return path
@@ -709,7 +730,7 @@ func fromProjectRoot(absDir, manifestDir, path string) string {
 		found, err := filepath.Glob(filepath.Join(dir, filepath.FromSlash(path)))
 		return err == nil && len(found) > 0
 	}
-	if !exists(manifestDir) && exists(absDir) {
+	if !exists(manifestDir) && (exists(absDir) || !strings.HasPrefix(path, "..")) {
 		return filepath.Join(absDir, filepath.FromSlash(path))
 	}
 	return path

@@ -269,6 +269,60 @@ func TestCreators_OtherWorkingDirectory(t *testing.T) {
 	}
 }
 
+// The fields next to a mapping are written too, and one that is none of a DataSet
+// is not dropped in silence.
+func TestScaffold_OtherFields(t *testing.T) {
+	scaffold := func(dataSet string) (lspScaffoldResult, string) {
+		t.Helper()
+		dir := newGermanSales(t, nil)
+		payload := `{"dataSource": {"name": "sales_csv", "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": {"name": "sales", ` + dataSet + `}}`
+		res := runScaffold(t, dir, payload)
+		if len(res.Files) < 2 {
+			return res, ""
+		}
+		return res, readCreated(t, dir, res.Files[1].Path)
+	}
+	mapping := `"mapping": ` + germanSalesMapping
+	res, text := scaffold(mapping + `, "derive": {"pp1": {"from": "ac1", "shift": "1 year", "grain": "month"}, "ac2": {"from": "ac1", "cumulate": "year", "grain": "month"}}, "period": "latest month", "constants": {"unit": "EUR"}`)
+	for _, want := range []string{"shift: 1 year", "cumulate: year", "period: latest month", "unit: EUR"} {
+		if !res.OK || !strings.Contains(text, want) {
+			t.Errorf("%+v, file without %q:\n%s", res, want, text)
+		}
+	}
+	if res, text = scaffold(mapping + `, "periods": {"now": "2026-01"}, "assert": {"pp1": {"from": "ac1", "shift": "1 year", "grain": "month"}}`); res.OK || !strings.Contains(res.Error, "assert") {
+		t.Errorf("assert of a slot that is not in the mapping: %+v\n%s", res, text)
+	}
+	if res, text = scaffold(`"sql": "SELECT 1 AS ac1, DATE '2026-01-01' AS date", "period": 2026`); !res.OK || !strings.Contains(text, "period: 2026") {
+		t.Errorf("%+v, file\n%s", res, text)
+	}
+	for dataSet, want := range map[string]string{
+		mapping + `, "filter": "x"`: `"filter"`,
+		mapping + `, "derive": {"pp1": {"from": "ac1", "shift": "1 year", "grain": "month", "by": "x"}}`: `"by"`,
+		`"mapping": {"ac1": "Umsatz"}, "period": "latest month"`:                                         "date",
+	} {
+		if res, _ := scaffold(dataSet); res.OK || len(res.Files) > 0 || !strings.Contains(res.Error, want) {
+			t.Errorf("%s: %+v, want an error with %s", dataSet, res, want)
+		}
+	}
+
+	// A mapping without an entry says nothing.
+	if res, _ = scaffold(`"mapping": {}`); !res.OK || len(res.Files) != 1 || !strings.Contains(res.Todo, "sales is not written") {
+		t.Errorf("empty mapping: %+v", res)
+	}
+}
+
+// A path of a file that comes later counts from the project root, as for a file
+// that is there.
+func TestScaffold_LaterFile(t *testing.T) {
+	dir := newGermanSales(t, nil)
+	for path, want := range map[string]string{"data/later.csv": "path: ../data/later.csv", "../data/other.csv": "path: ../data/other.csv"} {
+		res := runScaffold(t, dir, `{"dataSource": {"name": "s`+fmt.Sprint(len(path))+`", "type": "csv", "path": "`+path+`"}}`)
+		if text := readCreated(t, dir, res.Files[0].Path); !strings.Contains(text, want) {
+			t.Errorf("%s\n%s", path, text)
+		}
+	}
+}
+
 // The form of the editor shows this text, so it is the text that scaffold writes.
 func TestWizardHelpers_Mapping(t *testing.T) {
 	dir := newGermanSales(t, nil)
@@ -315,6 +369,9 @@ func TestWizardHelpers_Mapping(t *testing.T) {
 	}
 	if text := fmt.Sprint(preview(`{"ac1": "Umsätze"}`)["error"]); !strings.Contains(text, `no column "Umsätze"`) {
 		t.Errorf("error %s", text)
+	}
+	if text := fmt.Sprint(preview(`{}`)["error"]); !strings.Contains(text, "mapping has no entry") {
+		t.Errorf("error of an empty mapping %s", text)
 	}
 }
 

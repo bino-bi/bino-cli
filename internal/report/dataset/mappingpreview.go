@@ -6,6 +6,7 @@ import (
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -42,6 +43,9 @@ func CheckDraftMapping(ctx context.Context, session *duckdb.Session, source stri
 }
 
 func compileDraft(source string, where, mapping map[string]any) (Compiled, error) {
+	if len(mapping) == 0 {
+		return Compiled{}, reportspec.MappingError{Path: "mapping", Message: "mapping has no entry. Write for example category: Region"}
+	}
 	raw, err := json.Marshal(map[string]any{"spec": map[string]any{"source": source, "where": where, "mapping": mapping}})
 	if err != nil {
 		return Compiled{}, err
