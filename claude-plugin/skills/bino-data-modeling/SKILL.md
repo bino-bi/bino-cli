@@ -154,8 +154,9 @@ No reason for a query, because a mapping and the components can do it:
 - Leave out the months after the last actual: `period: ytd`, or a range for more years.
 - Compare only the months that have an actual: `filter: "ac1 IS NOT NULL"` on the Table or chart. A month without an
   actual in the middle is a gap in the data. Keep it in the DataSet, and say it to the author and in the report.
-- One column per month in a Table: `interval: month`. One month per row: `category` from a column with its name, or
-  the bars of a ChartTime.
+- Actual against plan per region and month: a ChartTime per region with the variance, or a Table of the regions with
+  `interval: month`, in parts of a few months when it is too wide. Do not write a query only to get month names such as
+  `Jan` as the rows of a Table. Do that only when the author asks for a Table with the months as rows.
 - One region per chart: a `filter` on the component, or a `SmallMultiple`.
 
 One average in a report is no reason to write the other DataSets of the report in SQL. When a mapping is almost

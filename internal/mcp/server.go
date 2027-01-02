@@ -88,10 +88,11 @@ DataSet fields: write source and mapping, not SQL. Left is a column of Bino, rig
     pl1: { column: Sales, where: { Version: Plan } }
 Bino sums the slots and groups by the rest. If the request and the values do not say which one is the
 plan or last year, ask, never guess. query only for averages, ratios, distinct counts, arithmetic
-between columns, joins, months as columns of the source, two sources. No query to leave rows out or to
-turn a table: period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a Table
-or chart the rows without an actual, interval: month on a Table makes one column per month. An empty cell
-in the middle is a gap: keep it and say it. German CSV: locale: de in the DataSource.
+between columns, joins, months as columns of the source, two sources. Never query to leave rows out or
+for month names: period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a
+component the rows without an actual. Show months in a ChartTime, one per region with filter, or as
+columns of a Table with interval: month, not as its rows unless asked. An empty cell in the middle is a gap: keep
+it and say it. German CSV: locale: de in the DataSource.
 derive fills a slot from another: shift is an earlier period, cumulate a running total, rolling a
 rolling sum. Set period (latest month, ytd) with it, or a Table adds up all periods; only a chart of
 several periods has none. A month and its
