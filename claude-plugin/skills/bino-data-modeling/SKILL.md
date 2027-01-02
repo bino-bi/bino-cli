@@ -84,7 +84,9 @@ spec:
   column of the source.
 - A slot without a matching row is empty and not 0. Never fill it.
 - `negate` changes the numbers, `operation` how a component adds the row. Costs that are negative in the file
-  need both, `negate: true` and `operation: { value: "-" }`.
+  add up right as they are. To show them as positive numbers, write both, `negate: true` and
+  `operation: { value: "-" }`. A `value` is for all rows: when revenue and costs are in one DataSet, `operation`
+  needs a column with `+` and `-`, and `negate` a condition.
 - A value needs quotes when YAML changes it: `"0400"`, `"1.10"`. In a registry package it must have them.
 - In a live artefact a request value can only be a value in `where` or `negate`, never a column:
   `where: { Region: "${REGION}" }`.
@@ -147,7 +149,16 @@ Write `query` in place of `source` and `mapping` only for:
 - a number or a day that is a text and that the DataSource cannot read, with `bino_num` or a cast
 - a closing balance, a currency rate or another step between the source and the slots
 
-One such number is no reason to write the other DataSets of the report in SQL. When a mapping is almost
+No reason for a query, because a mapping and the components can do it:
+
+- Leave out the months after the last actual: `period: ytd`, or a range for more years.
+- Compare only the months that have an actual: `filter: "ac1 IS NOT NULL"` on the Table or chart. A month without an
+  actual in the middle is a gap in the data. Keep it in the DataSet, and say it to the author and in the report.
+- One column per month in a Table: `interval: month`. One month per row: `category` from a column with its name, or
+  the bars of a ChartTime.
+- One region per chart: a `filter` on the component, or a `SmallMultiple`.
+
+One average in a report is no reason to write the other DataSets of the report in SQL. When a mapping is almost
 enough, `bino dataset sql <name>` prints its SQL: put it in `query`, and the source in `dependencies`, and go on
 from there.
 

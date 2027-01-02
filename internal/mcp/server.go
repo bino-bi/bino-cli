@@ -74,13 +74,6 @@ type Deps struct {
 
 const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests.
 
-Resources:
-  bino://schema          JSON Schema
-  bino://schema/{kind}   spec schema for one kind
-  bino://kinds           every manifest kind + its capability category
-  bino://documents       project index: every document -> {kind, name, file, position}
-  skill://{name}/SKILL.md  the bino/IBCS skills (skills/list, skills/get), also prompts
-
 Schema tools:
   outline_kind(kind)     compact per-field outline of a kind's spec (start here)
   scaffold_kind(kind)    minimal YAML document for a kind, a DataSet with a mapping
@@ -95,7 +88,10 @@ DataSet fields: write source and mapping, not SQL. Left is a column of Bino, rig
     pl1: { column: Sales, where: { Version: Plan } }
 Bino sums the slots and groups by the rest. If the request and the values do not say which one is the
 plan or last year, ask, never guess. query only for averages, ratios, distinct counts, arithmetic
-between columns, joins, months as columns, two sources. German CSV: locale: de in the DataSource.
+between columns, joins, months as columns of the source, two sources. No query to leave rows out or to
+turn a table: period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a Table
+or chart the rows without an actual, interval: month on a Table makes one column per month. An empty cell
+in the middle is a gap: keep it and say it. German CSV: locale: de in the DataSource.
 derive fills a slot from another: shift is an earlier period, cumulate a running total, rolling a
 rolling sum. Set period (latest month, ytd) with it, or a Table adds up all periods; only a chart of
 several periods has none. A month and its
@@ -117,6 +113,13 @@ mapping. get_rows on the DataSet shows its warnings: they name the rows that no 
 Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
 name (no table functions, no file access); profile_data(name) gives column statistics, top
 values and date gaps.
+
+Resources:
+  bino://schema          JSON Schema
+  bino://schema/{kind}   spec schema for one kind
+  bino://kinds           every manifest kind + its capability category
+  bino://documents       project index: every document -> {kind, name, file, position}
+  skill://{name}/SKILL.md  the bino/IBCS skills (skills/list, skills/get), also prompts
 
 In a query: one row per month and identity (columns but date and slots) for derive, no WHERE
 on the date with derive, and no window function for a running sum: a missing row makes it
