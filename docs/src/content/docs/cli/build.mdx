@@ -401,7 +401,11 @@ The build prints what `latest` and `ytd` are for the data, once for each DataSet
 DataSet sales: period latest month is 2026-11
 ```
 
-When the `latest quarter` has actuals for only one or two months, the build gives a warning.
+When the `latest quarter` has actuals for only one or two months, the build prints a message and goes on. The line has the level `ERR`, like every dataset warning:
+
+```
+✗ ERR build/report/datasource: sales (dataset): period latest quarter is 2026-Q4, which has actuals for 2 of its 3 months
+```
 
 For efficiency, only the first rows are validated (default: 10). Configure via `BNR_DATA_VALIDATION_SAMPLE_SIZE`:
 

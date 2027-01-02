@@ -539,7 +539,7 @@ Write the default in the DataSet too (`${PERIOD:latest month}`), because the par
 
 A text that is not a period answers with HTTP 400 and shows the parameter form. The same happens when the data has no rows in the period of the viewer, or no actual for `latest` or `ytd`. The form then marks every parameter that the viewer has set in this DataSet, because another one can be the reason, for example a region in the `WHERE`.
 
-In these cases the viewer gets the error page with HTTP 500 and not the form:
+In these cases, the viewer gets the error page with HTTP 500 and not the form:
 
 - The period is fixed or has its default, and there are no rows or no actuals for it. This also happens when another parameter leaves no rows, for example `/?REGION=XX`. Use a `select` for such a parameter, so that the viewer can only send values that exist.
 - The DataSet is written inside a component and has no name.

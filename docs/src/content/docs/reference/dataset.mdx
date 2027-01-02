@@ -705,7 +705,7 @@ The last date of the data is in December, but December has no actual yet. So the
 
 - **The last actual** is the last row with a value in `ac1`. `latest` and `ytd` never count from today or from the last date of the data, so the same data gives the same report.
 - **Order.** `period` runs after `derive`. [`assert`](#deriving-previous-period) still checks all rows. It works with `query`, `prql` and `source`, and the columns do not change.
-- **Columns.** The dataset needs a `date`, and `latest` and `ytd` also need `ac1`. A row without a date is in no period.
+- **Columns.** The dataset needs a `date`, and `latest` and `ytd` also need `ac1`. A row without a date is in no period. The day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC, even on a machine in another time zone.
 - **Spelling.** Write the words in small letters and with one space, for example `latest month` and not `Latest Month`.
 - **Calendar years only.** A fiscal year that starts in July is a range: `{ from: 2025-07, to: 2026-06 }`.
 - **This year against last year.** Use `ytd`: it ends with the month of the last actual, so both years have the same months. `latest year` also has the later months when the data has a plan for them. A total then compares, for example, 11 months of this year with 12 months of last year.
@@ -761,11 +761,11 @@ Write the period as a variable with a default. On a laptop, you then get the lat
 
 ```bash
 bino build
-REPORT_PERIOD=2026-09 bino build
-REPORT_PERIOD="ytd 2026-09" bino build
+REPORT_PERIOD=2026-10 bino build
+REPORT_PERIOD="ytd 2026-10" bino build
 ```
 
-A variable that is set but empty is an error and not the default. In a live report, the viewer can choose the period, see [A reporting period as a parameter](/reference/live-report-artefact/#a-reporting-period-as-a-parameter).
+A variable that is set but empty is an error and not the default. A parameter that a page or a component declares in `metadata.params` does not work here: it does not reach a DataSet, not even one that is written inside the component. Use an environment variable. In a live report, the viewer can choose the period, see [A reporting period as a parameter](/reference/live-report-artefact/#a-reporting-period-as-a-parameter).
 
 ### Messages about the period
 
@@ -779,7 +779,9 @@ A variable that is set but empty is an error and not the default. In a live repo
 | `latest quarter`, and not every month has an actual | `period latest quarter is 2026-Q4, which has actuals for 2 of its 3 months`                                                                 | warning                       |
 | `derive` without `period`                           | [`dataset-derive-without-period`](/appendix/lint-rules/#dataset-derive-without-period)                                                      | hint of `bino lint`           |
 
-The warning for `latest quarter` never fails the build. Only `bino lint --with-data --fail-on-warnings` counts it. It does not come when a [`grain`](#deriving-previous-period) of the DataSet is `quarter` or `year`. The first three are errors in any `--data-validation` mode. `bino build --warn-on-query-errors` and `bino lint --with-data` show them as warnings. In `bino preview`, the log has the error, and the component shows that it has no data.
+A range with `from` after `to` is an error too. `bino lint` and the editor already show it without the data.
+
+The warning for `latest quarter` never fails the build, but the log shows it with the level `ERR`, like every dataset warning. Only `bino lint --with-data --fail-on-warnings` counts it. It does not come when a [`grain`](#deriving-previous-period) of the DataSet is `quarter` or `year`. The first three are errors in any `--data-validation` mode. `bino build --warn-on-query-errors` and `bino lint --with-data` show them as warnings. In `bino preview`, the log has the error, and the component shows that it has no data.
 
 ## Data Validation
 

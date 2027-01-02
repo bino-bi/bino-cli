@@ -871,7 +871,7 @@ spec:
   period: latest month
 ```
 
-Sometimes both periods belong in the report, for example in a ChartTime over two years. So this is a hint and not a warning: it never counts for `bino lint --fail-on-warnings`, and `bino build` does not print it. There is no hint when no component reads the DataSet, or when a component that reads it has a `filter` on `date`. To get a real warning, set a severity:
+Sometimes both periods belong in the report, for example in a ChartTime over two years. So this is a hint and not a warning: it never counts for `bino lint --fail-on-warnings`, `bino build` does not print it, and `validate_project` of the [MCP server](/cli/mcp/) calls the project valid. There is no hint when no component reads the DataSet, or when a component that reads it has a `filter` on `date`. To get a real warning, set a severity:
 
 ```toml
 [lint.severity]
