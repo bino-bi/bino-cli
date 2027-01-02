@@ -141,6 +141,14 @@ func checkReadDates(ctx context.Context, session *duckdb.Session, q *mappingSQL,
 			continue
 		}
 		hint := fmt.Sprintf("Set dateFormat: %q in the DataSource, or keep the text there with columns: { %s: VARCHAR }", column.Format, cells.name)
+		if isTime && !hasTime.MatchString(column.Format) {
+			// The format of the cells must have their time too.
+			if time := timePart(format); time != "" {
+				hint = fmt.Sprintf("Set dateFormat: %q in the DataSource, or keep the text there with columns: { %s: VARCHAR } and write this format here", column.Format+time, cells.name)
+			} else {
+				hint = fmt.Sprintf("Keep the text there with columns: { %s: VARCHAR }, and write a format with the time here, such as %q", cells.name, column.Format+" %H:%M:%S")
+			}
+		}
 		if view.Inline {
 			hint = "Write the days there as 2026-01-31"
 		}
@@ -159,7 +167,20 @@ func dateParts(format string) string {
 	return parts.String()
 }
 
-var datePart = regexp.MustCompile(`%-?([a-zA-Z])`)
+var (
+	datePart = regexp.MustCompile(`%-?([a-zA-Z])`)
+	hasTime  = regexp.MustCompile(`%-?[HITXc]`)
+)
+
+// timePart returns what stands behind the day, the month and the year in format,
+// for example " %H:%M:%S".
+func timePart(format string) string {
+	parts := datePart.FindAllStringIndex(format, 3)
+	if len(parts) < 3 || hasTime.MatchString(format[:parts[2][1]]) {
+		return ""
+	}
+	return format[parts[2][1]:]
+}
 
 func mappingFault(path, format string, args ...any) reportspec.MappingError {
 	return reportspec.MappingError{Path: path, Message: strings.TrimSuffix(path, ".column") + ": " + fmt.Sprintf(format, args...)}

@@ -394,6 +394,33 @@ func TestMappingCheck_DatesAlreadyRead(t *testing.T) {
 	}
 }
 
+// In a column with times the format of the way out has the time too, also when
+// the format of the mapping has only the day.
+func TestMappingCheck_TimesAlreadyRead(t *testing.T) {
+	const (
+		us, iso = "Tag;N\n01/02/2026 10:00:00;1\n02/02/2026 11:00:00;2\n", "Tag;N\n2026-02-01 10:00;1\n2026-03-01 11:00;2\n"
+		hint    = `and not "%m/%d/%Y". Set dateFormat: "%m/%d/%Y %H:%M:%S" in the DataSource, or keep the text there with columns: { Tag: VARCHAR } and write this format here`
+	)
+	spec := func(format string) string {
+		return "  mapping: { date: { column: Tag, format: '" + format + "' }, ac1: N }\n"
+	}
+	for _, tt := range []struct{ csv, options, format, want string }{
+		{us, "", "%m/%d/%Y", hint},
+		{us, `, dateFormat: "%m/%d/%Y"`, "%m/%d/%Y", hint},
+		{us, "", "%m/%d/%Y %H:%M:%S", `and not "%m/%d/%Y %H:%M:%S". Set dateFormat: "%m/%d/%Y %H:%M:%S" in the DataSource`},
+		{us, `, dateFormat: "%m/%d/%Y %H:%M:%S"`, "%m/%d/%Y", "2026-01-02|2026-02-02"},
+		{us, `, dateFormat: "%m/%d/%Y %H:%M:%S"`, "%m/%d/%Y %H:%M:%S", "2026-01-02|2026-02-02"},
+		{us, ", columns: { Tag: VARCHAR }", "%m/%d/%Y %H:%M:%S", "2026-01-02|2026-02-02"},
+		{strings.ReplaceAll(us, ":00;", ":00 AM;"), "", "%d/%m/%Y", `Set dateFormat: "%d/%m/%Y %I:%M:%S %p" in the DataSource`},
+		{iso, "", "%Y-%d-%m", `with the format "%Y-%m-%d" and not "%Y-%d-%m". Keep the text there with columns: { Tag: VARCHAR }, and write a format with the time here, such as "%Y-%d-%m %H:%M:%S"`},
+		{strings.ReplaceAll(iso, ":00;", ":00:00;"), ", columns: { Tag: VARCHAR }", "%Y-%d-%m %H:%M:%S", "2026-01-02|2026-01-03"},
+	} {
+		if got, _ := fromCSV(t, tt.csv, tt.options, spec(tt.format), "date"); !strings.Contains(got, tt.want) {
+			t.Errorf("%s with %s: got %s\nwant %s", tt.format, tt.options, got, tt.want)
+		}
+	}
+}
+
 // The first file of a folder says how all are read.
 func TestMappingCheck_DatesOfAFolder(t *testing.T) {
 	workdir := t.TempDir()
