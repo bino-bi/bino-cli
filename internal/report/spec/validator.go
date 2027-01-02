@@ -103,6 +103,10 @@ func Hint(err SchemaError) string { return getSuggestion(err) }
 // a value inside.
 var periodField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.period(s?)(\..+)?$`)
 
+// inlineFieldRE matches the lower case path of a field that takes a name or an
+// inline definition.
+var inlineFieldRE = regexp.MustCompile(`(?:^|\.)(?:dataset|sumdataset|source|query|prql|dependencies)(?:\.\d+)?$`)
+
 // getSuggestion returns a helpful hint for common schema errors.
 func getSuggestion(err SchemaError) string {
 	desc := strings.ToLower(err.Description)
@@ -156,7 +160,7 @@ func getSuggestion(err SchemaError) string {
 	}
 
 	// An inline definition with a mistake inside, which has an error of its own.
-	if strings.HasSuffix(field, "dataset") && strings.HasPrefix(desc, "got object") {
+	if inlineFieldRE.MatchString(field) && (strings.HasPrefix(desc, "got object") || strings.HasPrefix(desc, "got array")) {
 		return ""
 	}
 

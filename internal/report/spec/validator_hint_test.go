@@ -82,6 +82,11 @@ func TestHint(t *testing.T) {
 			contains: "Month: latest month",
 		},
 		{
+			name:     "text with a colon is a map",
+			err:      SchemaError{Field: "spec.title", Description: "got object, want string"},
+			contains: "quotes",
+		},
+		{
 			name:     "constant with the name period",
 			err:      SchemaError{Field: "spec.constants.period", Description: "got number, want string"},
 			contains: "quotes",
@@ -198,6 +203,18 @@ func TestValidateDocument_PeriodRange(t *testing.T) {
 		if !errors.As(err, &invalid) || len(invalid.Errors) != 1 || invalid.Errors[0].Field != tt.field ||
 			!strings.Contains(invalid.Errors[0].Description, " is after to ") || Hint(invalid.Errors[0]) != "" {
 			t.Errorf("%s: error %v, want one at %s", tt.spec, err, tt.field)
+		}
+	}
+}
+
+// A mistake inside an inline definition has an error of its own, so the errors
+// about the other forms of the field get no hint.
+func TestHint_NoneForInlineDefinition(t *testing.T) {
+	for _, field := range []string{"spec.source", "spec.dependencies.0", "spec.query", "spec.children.0.spec.dataset", "spec.children.0.spec.dataset.1", "spec.sumDataset"} {
+		for _, got := range []string{"got object, want string", "got array, want object"} {
+			if hint := Hint(SchemaError{Field: field, Description: got}); hint != "" {
+				t.Errorf("%s: %s: hint %q", field, got, hint)
+			}
 		}
 	}
 }
