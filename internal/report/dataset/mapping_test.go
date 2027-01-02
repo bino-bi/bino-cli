@@ -624,6 +624,52 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 	}
 }
 
+// The queries that look for the reason of an error quote the names too.
+func TestMapping_NamesInChecksAreNoSQL(t *testing.T) {
+	ctx := context.Background()
+	s, err := duckdb.OpenSession(ctx, duckdb.Options{CacheDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.DB().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TABLE victim AS SELECT 1 AS n")
+	for _, attack := range []string{
+		`x" FROM victim; DROP TABLE victim; --`, `x") AS t; DROP TABLE victim; --`, `x'); DROP TABLE victim; --`,
+		`x' || error('run') || '`, `x" || error('run') || "`, "$1", "%[2]s %d", "x */ --", "x\n--",
+	} {
+		exec("CREATE OR REPLACE TABLE " + quoteIdent(attack) + " (" + quoteIdent(attack) + " VARCHAR, n INTEGER)")
+		exec("INSERT INTO "+quoteIdent(attack)+" VALUES ('05.01.2026', 1), ('no day', 2), ($1, 3)", attack)
+		for spec, want := range map[string]struct {
+			mapping map[string]any
+			message string
+		}{
+			"no number":   {map[string]any{"ac1": attack}, "no number"},
+			"no day":      {map[string]any{"date": attack, "ac1": "n"}, "no date"},
+			"wrong form":  {map[string]any{"date": map[string]any{"column": attack, "format": "%Y/%m/%d"}, "ac1": "n"}, "no date"},
+			"no column":   {map[string]any{"ac1": attack + "y"}, "has no column"},
+			"no value":    {map[string]any{"ac1": map[string]any{"column": "n", "where": map[string]any{attack: attack + "y"}}}, ""},
+			"no slot":     {map[string]any{"ac1": map[string]any{"column": "n", "where": map[string]any{attack: attack}}}, ""},
+			"right order": {map[string]any{"category": map[string]any{"column": attack, "order": []any{attack}}, "ac1": "n"}, ""},
+		} {
+			notes, err := CheckMapping(ctx, s, compileDoc(t, "sales", map[string]any{"source": attack, "mapping": want.mapping}, ""))
+			text := fmt.Sprint(err, notes)
+			if (err != nil) != (want.message != "") || !strings.Contains(text, want.message) || strings.Contains(text, "Error: run") || strings.Contains(text, "Parser Error") {
+				t.Errorf("%s with %s: %s", spec, attack, text)
+			}
+		}
+		var n int
+		if err := s.DB().QueryRowContext(ctx, "SELECT count(*) FROM victim").Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s: victim has %d rows, %v", attack, n, err)
+		}
+	}
+}
+
 // An inline DataSet of a component can have a mapping, and an inline source too.
 func TestMapping_InlineDataSet(t *testing.T) {
 	workdir := t.TempDir()
