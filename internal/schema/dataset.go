@@ -51,11 +51,11 @@ type DataSetSpec struct {
 	Dependencies []DataSourceRef `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
 
 	// Where keeps the rows of Source that match, by column. Only next to Mapping.
-	Where map[string]any `yaml:"where,omitempty" json:"where,omitempty"`
+	Where Conditions `yaml:"where,omitempty" json:"where,omitempty"`
 
 	// Mapping says which column of Source fills which column of Bino, by target.
 	// Needs Source, excludes Query and Prql.
-	Mapping map[string]any `yaml:"mapping,omitempty" json:"mapping,omitempty"`
+	Mapping Mapping `yaml:"mapping,omitempty" json:"mapping,omitempty"`
 
 	// Derive declares scenario slots the CLI produces from another slot: shifted
 	// back in time, as a running total or as a rolling sum. The slot must not be

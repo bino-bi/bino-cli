@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -50,7 +51,7 @@ func (a *cliAuthoring) CreateManifest(ctx context.Context, in mcp.CreateManifest
 		APIVersion: schema.APIVersion,
 		Kind:       in.Kind,
 		Metadata:   schema.Metadata{Name: in.Name, Description: in.Description},
-		Spec:       in.Spec,
+		Spec:       dataSetTexts(in.Kind, in.Spec),
 	}
 
 	outputPath := in.File
@@ -80,6 +81,22 @@ func (a *cliAuthoring) CreateManifest(ctx context.Context, in mcp.CreateManifest
 		outputPath = in.File
 	}
 	return mcp.WriteResult{File: outputPath, Action: actionFor(appendMode)}, nil
+}
+
+// dataSetTexts returns the spec of a new manifest, with the mapping and the where
+// of a DataSet as the types that write names and values as texts.
+func dataSetTexts(kind string, spec map[string]any) map[string]any {
+	if kind != schema.KindDataSet {
+		return spec
+	}
+	spec = maps.Clone(spec)
+	if mapping, ok := spec["mapping"].(map[string]any); ok {
+		spec["mapping"] = schema.Mapping(mapping)
+	}
+	if where, ok := spec["where"].(map[string]any); ok {
+		spec["where"] = schema.Conditions(where)
+	}
+	return spec
 }
 
 // WriteManifest persists a full manifest document verbatim after validating it.

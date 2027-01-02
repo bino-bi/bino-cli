@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/projectlayout"
 	"bino.bi/bino/internal/report/config"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/schema"
 )
 
@@ -299,8 +301,27 @@ func WriteSchemaDocument(doc *schema.Document, workdir, outputPath string, appen
 	if err := schema.Validate(manifestBytes); err != nil {
 		return ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
 	}
+	if doc.Kind == schema.KindDataSet {
+		if err := checkDataSet(manifestBytes); err != nil {
+			return ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
+		}
+	}
 
 	return writeManifestBytes(manifestBytes, workdir, outputPath, appendMode, out)
+}
+
+// checkDataSet returns the faults of a DataSet that the schema does not see, as
+// bino lint does.
+func checkDataSet(manifestBytes []byte) error {
+	var doc any
+	if err := yaml.Unmarshal(manifestBytes, &doc); err != nil {
+		return err
+	}
+	docJSON, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return reportspec.ValidateDocument(docJSON)
 }
 
 // WriteRawDocument validates and writes a map-based manifest document. It is
