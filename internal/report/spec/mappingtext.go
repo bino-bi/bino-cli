@@ -14,21 +14,18 @@ func MappingTexts(root *yaml.Node, isSource func(kind string) bool) {
 	textWalk{copies: map[*yaml.Node]*yaml.Node{}, done: map[textStep]bool{}}.document(root, isSource)
 }
 
-func (w textWalk) document(root *yaml.Node, isSource func(kind string) bool) {
-	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
-		root = root.Content[0]
-	}
-	kind := ""
-	if node := mappingChild(root, "kind"); node != nil {
-		kind = node.Value
-	}
-	switch {
-	case isSource(kind):
-	case kind == "DataSet":
-		w.fields(root, textDocument)
-	default:
-		w.inline(root)
-	}
+// AmbiguousTexts returns the values that MappingTexts makes a text of and that are
+// not written as their number or boolean is, such as 1.10 or True. Only the
+// quotes tell such a value from 1.1 or true for a reader that takes it as a
+// number or a boolean. canonical returns the JSON of a value.
+func AmbiguousTexts(root *yaml.Node, isSource func(kind string) bool, canonical func(value string) string) []yaml.Node {
+	var found []yaml.Node
+	textWalk{copies: map[*yaml.Node]*yaml.Node{}, done: map[textStep]bool{}, retyped: func(node yaml.Node) {
+		if node.Value != canonical(node.Value) {
+			found = append(found, node)
+		}
+	}}.document(root, isSource)
+	return found
 }
 
 // ScalarTexts makes a text of each scalar in node, as MappingTexts does.
@@ -58,6 +55,25 @@ type textStep struct {
 type textWalk struct {
 	copies map[*yaml.Node]*yaml.Node
 	done   map[textStep]bool
+	// retyped gets each value before it becomes a text. It can be nil.
+	retyped func(yaml.Node)
+}
+
+func (w textWalk) document(root *yaml.Node, isSource func(kind string) bool) {
+	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
+		root = root.Content[0]
+	}
+	kind := ""
+	if node := mappingChild(root, "kind"); node != nil {
+		kind = node.Value
+	}
+	switch {
+	case isSource(kind):
+	case kind == "DataSet":
+		w.fields(root, textDocument)
+	default:
+		w.inline(root)
+	}
 }
 
 // inline looks for the DataSets that are written in a component.
@@ -157,6 +173,9 @@ func (w textWalk) fields(node *yaml.Node, level textLevel) {
 func (w textWalk) texts(node *yaml.Node) {
 	if node.Kind == yaml.ScalarNode {
 		if tag := node.ShortTag(); tag != "!!str" && tag != "!!null" && tag != "!!binary" && tag != "!!merge" {
+			if w.retyped != nil {
+				w.retyped(*node)
+			}
 			node.SetString(node.Value)
 		}
 		return
@@ -166,6 +185,10 @@ func (w textWalk) texts(node *yaml.Node) {
 	}
 	w.done[textStep{node, textAll}] = true
 	for i := range node.Content {
-		w.texts(w.own(node, i))
+		of := w
+		if node.Kind == yaml.MappingNode && i%2 == 0 {
+			of.retyped = nil // a key is a text for everyone
+		}
+		of.texts(w.own(node, i))
 	}
 }

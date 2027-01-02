@@ -15,6 +15,9 @@ import (
 
 	"github.com/bino-bi/bino-plugin-sdk/registrydigest"
 	"gopkg.in/yaml.v3"
+
+	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/spec"
 )
 
 // Package-format discriminators. A v2 version is a file tree; a v1 version is
@@ -49,6 +52,7 @@ var (
 	ErrUnsupportedType  = errors.New("unsupported resource type")
 	ErrEmptyDocument    = errors.New("file carries no YAML document")
 	ErrNotCanonical     = errors.New("document is not canonicalizable")
+	ErrAmbiguousValue   = errors.New("the digest of a package reads it as another value")
 	ErrUnknownFormat    = errors.New("unknown package format")
 	ErrTooManyTreeFiles = errors.New("package has too many files")
 	ErrTreeFileTooLarge = errors.New("package file is too large")
@@ -251,7 +255,36 @@ func VerifyFile(format, fileType string, body []byte, want string) error {
 	if actual != want {
 		return fmt.Errorf("content digest %s does not match expected %s", actual, want)
 	}
-	return nil
+	if fileType == FileResource {
+		return nil
+	}
+	return CheckMappingValues(body)
+}
+
+// CheckMappingValues refuses a document file with a value in a mapping that the
+// digest reads as another one. The digest takes 1.10 as the number 1.1, and the
+// mapping compares with the text 1.10. So a package could change its rows and
+// keep its digest.
+func CheckMappingValues(raw []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	isSource := func(kind string) bool { return config.IsDataSourceKind(kind, nil) }
+	canonical := func(value string) string {
+		out, err := registrydigest.Canonicalize([]byte(value))
+		if err != nil {
+			return value // the digest has refused it
+		}
+		return string(out)
+	}
+	for {
+		var node yaml.Node
+		if err := dec.Decode(&node); err != nil {
+			return nil //nolint:nilerr // the end, or the digest has refused the file
+		}
+		if found := spec.AmbiguousTexts(&node, isSource, canonical); len(found) > 0 {
+			value := found[0]
+			return fmt.Errorf("line %d: write '%s' in quotes: %w: %s", value.Line, value.Value, ErrAmbiguousValue, canonical(value.Value))
+		}
+	}
 }
 
 // CheckTreeQuotas enforces the server's per-version limits on a file set

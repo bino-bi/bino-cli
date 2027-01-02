@@ -165,6 +165,9 @@ func collectOneFile(abs, slashRel string) (collectedFile, error) {
 	if err != nil {
 		return collectedFile{}, fmt.Errorf("%s: %w", slashRel, err)
 	}
+	if err := registry.CheckMappingValues(body); err != nil {
+		return collectedFile{}, fmt.Errorf("%s: %w", slashRel, err)
+	}
 	f.Digest = digest
 	f.Kinds = documentKinds(docs)
 	for _, k := range f.Kinds {
