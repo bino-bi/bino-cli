@@ -227,6 +227,34 @@ func TestMappingCheck_Where(t *testing.T) {
 	}
 }
 
+// A range of numbers does not match a text. Such a cell can be right there, as an
+// account A1, or a number in another form.
+func TestMappingCheck_RangeOverTexts(t *testing.T) {
+	const (
+		csv    = "Region;Umsatz;Konto\nNord;1.500,00;4000\nNord;50,50;A1\nSüd;200;4999\n;;\n"
+		german = ` in data row 1. It looks like a German number: if "days" is a CSV file, set locale: de there`
+	)
+	for _, tt := range []struct{ options, spec, want, warning string }{
+		{"", "  where: { Umsatz: { from: 100 } }\n  mapping: { ac1: Umsatz }\n", "200", `where: the range of Umsatz does not match a cell that is no number: "1.500,00" in data row 1, and 1 more. It looks like a German number: if "days" is a CSV file, set locale: de there`},
+		{", locale: de", "  where: { Umsatz: { from: 100 } }\n  mapping: { ac1: Umsatz }\n", "1700", ""},
+		{"", "  where: { Konto: { from: 4000, to: 4999 } }\n  mapping: { ac1: { count: true } }\n", "2", `where: the range of Konto does not match a cell that is no number: "A1" in data row 2`},
+		{"", "  mapping: { ac1: { count: true, where: { Umsatz: { from: 1000 } } }, ac2: { count: true } }\n", "null", "mapping.ac1.where: the range of Umsatz does not match a cell that is no number: \"1.500,00\" in data row 1, and 1 more."},
+		{"", "  mapping: { ac1: { count: true, negate: { Umsatz: { to: 1000 } } } }\n", "2", "mapping.ac1.negate: the range of Umsatz does not match a cell that is no number: \"1.500,00\" in data row 1, and 1 more."},
+		// Only the rows that the other conditions keep.
+		{"", "  where: { Umsatz: { from: 100 }, Region: Nord, Konto: 4000 }\n  mapping: { ac1: { count: true } }\n", "null", "where keeps none of the 4 rows|where: the range of Umsatz does not match a cell that is no number: \"1.500,00\"" + german},
+		{"", "  where: { Umsatz: { from: 100 }, Region: Süd }\n  mapping: { ac1: { count: true } }\n", "1", ""},
+		{"", "  where: { Region: Süd }\n  mapping: { ac1: { count: true, where: { Umsatz: { from: 100 } } } }\n", "1", ""},
+		{"", "  where: { Konto: { from: 4000 }, Umsatz: { from: 100 } }\n  mapping: { ac1: { count: true } }\n", "1", "where: the range of Konto does not match a cell that is no number: \"A1\" in data row 2|where: the range of Umsatz does not match a cell that is no number: \"1.500,00\"" + german},
+		// A range of texts compares texts.
+		{"", "  where: { Konto: { from: A, to: B } }\n  mapping: { ac1: { count: true } }\n", "1", ""},
+	} {
+		got, warning := fromCSV(t, csv, tt.options, tt.spec, "ac1")
+		if got != tt.want || warning != tt.warning && (!strings.HasSuffix(tt.warning, "more.") || !strings.HasPrefix(warning, tt.warning)) {
+			t.Errorf("%s%s: %s, warnings %s\nwant %s, %s", tt.spec, tt.options, got, warning, tt.want, tt.warning)
+		}
+	}
+}
+
 // A source that is not there is named with its line, and not with SQL.
 func TestMappingCheck_NoSource(t *testing.T) {
 	const mapping = "\n  mapping: { ac1: Umsatz }\n"

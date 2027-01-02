@@ -244,6 +244,9 @@ type conditionUse struct {
 	reportspec.Condition
 }
 
+// place is the field with the condition, without the column.
+func (u conditionUse) place() string { return strings.TrimSuffix(u.path, "."+u.Column) }
+
 func (q mappingSQL) conditions() []conditionUse {
 	var uses []conditionUse
 	add := func(path string, where, before []reportspec.Condition) {
@@ -364,6 +367,8 @@ type cellCheck struct {
 	// inRange is set for a range of days, which has no format of its own.
 	inRange bool
 	format  string
+	// warns is set when such a cell is no fault.
+	warns *conditionUse
 	// where is the condition for the rows that are read, bad the one for the cell.
 	where []reportspec.Condition
 	bad   string
@@ -398,11 +403,20 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 		checks = append(checks, cellCheck{path: path, column: name, where: where, bad: text + " <> '' AND TRY_CAST(" + text + " AS DECIMAL(38,6)) IS NULL"})
 	}
 	for _, use := range q.conditions() {
-		if !isDayRange(use.Condition) || !isText(kind(use.Column)) {
+		var check cellCheck
+		switch {
+		case !isText(kind(use.Column)):
+			continue
+		case isDayRange(use.Condition):
+			check = q.dayCheck(use.path, q.dayColumn(use.Column))
+			check.inRange = true
+		case isNumberRange(use.Condition):
+			cell := q.column(use.Column)
+			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: "trim(" + cell + "::VARCHAR) <> '' AND " + doubleSQL(cell) + " IS NULL"}
+		default:
 			continue
 		}
-		check := q.dayCheck(use.path, q.dayColumn(use.Column))
-		check.inRange, check.where = true, use.before
+		check.where = use.before
 		if !use.inWhere {
 			check.where = slices.Concat(q.mapping.Where, use.before)
 		}
@@ -523,12 +537,12 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 		freeRows, freeSets, named int64
 		all, keptRows, typedCells int64
 		hits, others              = make([]int64, len(values)), make([]int64, len(values))
+		bad                       = make([]int64, len(checks))
 	)
 	for rows.Next() {
 		var (
 			noSlot bool
 			n      int64
-			bad    = make([]int64, len(checks))
 			cells  = make([]sql.NullString, len(names))
 			into   = []any{&noSlot, &n, &freeRows, &freeSets, &all, &keptRows, &typedCells}
 		)
@@ -544,9 +558,11 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 		if err := rows.Scan(into...); err != nil {
 			return nil, err
 		}
-		if i := slices.IndexFunc(bad, func(n int64) bool { return n > 0 }); i >= 0 {
-			rows.Close()
-			return nil, q.badCell(ctx, db, csv, checks[i], bad[i])
+		for i, check := range checks {
+			if bad[i] > 0 && check.warns == nil {
+				rows.Close()
+				return nil, q.badCell(ctx, db, csv, check, bad[i])
+			}
 		}
 		if noSlot {
 			named += n
@@ -575,6 +591,20 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 	}
 	if more := len(missed) - mostShown; more > 0 {
 		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where: no row has %d other %s", more, plural(int64(more), "value")), Values: missed[mostShown:]})
+	}
+	for i, check := range checks {
+		if bad[i] == 0 {
+			continue
+		}
+		text, err := q.firstBad(ctx, db, csv, check, bad[i])
+		if err != nil {
+			return nil, err
+		}
+		if text == "" {
+			continue
+		}
+		use := check.warns
+		notes = append(notes, mappingNote{Path: use.path, Text: fmt.Sprintf("%s: the range of %s does not match %s", use.place(), use.Column, text), Values: []string{use.From, use.To}})
 	}
 	if len(shown) > 0 {
 		notes = append(notes, mappingNote{Path: "mapping", Text: freeRowsText(shown, freeRows, freeSets, named)})
@@ -607,9 +637,6 @@ type whereValue struct {
 	onlyDay bool
 }
 
-// place is the field with the condition, without the column.
-func (v whereValue) place() string { return strings.TrimSuffix(v.path, "."+v.Column) }
-
 // whereValues returns the values that the where of the DataSet keeps. One in not
 // can be there before the data has it, and the rows that a slot misses have their
 // own warning.
@@ -639,7 +666,9 @@ func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, csv *datasource
 		if err != nil {
 			return mappingNote{}, err
 		}
-		hint = ", and the column has " + text
+		if text != "" {
+			hint = ", and the column has " + text
+		}
 	case hint == "" && column.kind == "VARCHAR":
 		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.Column), quoteIdent(q.source)), v.value)
 	}

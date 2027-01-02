@@ -51,13 +51,14 @@ func mappingProject(t *testing.T, csv, spec string, extra ...string) (string, []
 
 // mapped runs the DataSet and returns the columns of each row, as they are in
 // JSON, one line per row. TestMappingCheck_RowsInNoSlot and TestMappingCheck_Where
-// have the warnings for rows that no slot takes and for a where that takes none.
+// have the warnings for rows that no slot takes and for a where that takes none,
+// and TestMappingCheck_RangeOverTexts that for a text in a range of numbers.
 func mapped(t *testing.T, csv, spec string, columns ...string) []string {
 	t.Helper()
 	workdir, docs := mappingProject(t, csv, spec)
 	rows, warnings := executeRows(t, workdir, docs)
 	for _, w := range warnings {
-		if !strings.Contains(w.Message, " in no slot") && !strings.Contains(w.Message, "where: no row has ") && !strings.Contains(w.Message, "where keeps none ") {
+		if !strings.Contains(w.Message, " in no slot") && !strings.Contains(w.Message, "where: no row has ") && !strings.Contains(w.Message, "where keeps none ") && !strings.Contains(w.Message, " does not match a cell that is no number") {
 			t.Errorf("warning %v", w)
 		}
 	}
