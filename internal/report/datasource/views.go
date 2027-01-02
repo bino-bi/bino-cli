@@ -411,6 +411,7 @@ func createGatewayViews(ctx context.Context, session *duckdb.Session, defs []gat
 			continue
 		}
 		files = appendRowsFile(files, g.rowsPath(meta))
+		recordView(session, d.spec.Name, d.spec, false)
 		if execErr := execGatewayView(ctx, session, d.spec.Name, viewSQL); execErr != nil {
 			if fetch {
 				return files, fmt.Errorf("DataSource %s: create view: %w", d.spec.Name, execErr)
@@ -575,6 +576,7 @@ func createInlineView(ctx context.Context, db *sql.DB, session *duckdb.Session, 
 	if execErr != nil {
 		return fmt.Errorf("execute CREATE VIEW: %w", execErr)
 	}
+	recordView(session, iv.name, sourceSpec{Type: sourceTypeCSV, Path: inlineCSVPath(iv.name, tempDir, iv.payload), Header: new(true)}, true)
 
 	return nil
 }
@@ -618,6 +620,7 @@ func createView(ctx context.Context, db *sql.DB, session *duckdb.Session, v view
 	if execErr != nil {
 		return fmt.Errorf("execute CREATE VIEW: %w", explainCSVError(execErr))
 	}
+	recordView(session, v.name, v.spec, false)
 
 	return nil
 }

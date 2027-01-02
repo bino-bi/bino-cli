@@ -337,9 +337,9 @@ func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) error {
 	if c.mapping != nil {
 		var err error
 		if len(c.Setup) > 0 {
-			_, err = checkMappingData(ctx, session.DB(), c.mapping)
+			_, err = checkMappingData(ctx, session, c.mapping)
 		} else {
-			_, err = checkMappingColumns(ctx, session.DB(), c.mapping)
+			_, err = checkMappingColumns(ctx, session, c.mapping)
 		}
 		if err != nil {
 			return fmt.Errorf("check: %w", err)

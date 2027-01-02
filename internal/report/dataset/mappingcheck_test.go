@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -209,5 +210,80 @@ func TestMappingCheck_WarningsFile(t *testing.T) {
 	executeRows(t, workdir, docs)
 	if got := files(); len(got) != 1 {
 		t.Errorf("cache files %v", got)
+	}
+}
+
+// DuckDB reads the dates of a CSV file on its own, before the format of the
+// mapping. When it has read them in another way, the days are wrong.
+func TestMappingCheck_DatesAlreadyRead(t *testing.T) {
+	const source = "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: days }\nspec: "
+	const csv = "{ type: csv, path: ./days.csv"
+	short, us := []string{"31.01.26", "28.02.26"}, []string{"01/01/2026", "02/01/2026"}
+	for _, tt := range []struct {
+		name, source, format string
+		cells                []string
+		want                 string // the error, or the days
+	}{
+		{"year with two digits", csv + " }", "%d.%m.%y", short, `mapping.date.format: the source "days" has read the column "Tag" as dates already, with the format "%y.%m.%d" and not "%d.%m.%y". Set dateFormat: "%d.%m.%y" in the DataSource, or keep the text there with columns: { Tag: VARCHAR }`},
+		{"locale", csv + ", locale: de }", "%d.%m.%y", short, `with the format "%d.%m.%Y" and not "%d.%m.%y"`},
+		{"month first", csv + " }", "%m/%d/%Y", us, `with the format "%d/%m/%Y" and not "%m/%d/%Y"`},
+		{"day first", csv + " }", "%Y-%d-%m", []string{"2026-02-01", "2026-03-01"}, `with the format "%Y-%m-%d" and not "%Y-%d-%m"`},
+		{"declared", csv + ", dateFormat: '%d.%m.%y' }", "%m.%d.%y", short, `with the format "%d.%m.%y" and not "%m.%d.%y"`},
+		{"no format", csv + " }", "dd.MM.yyyy", us, `"dd.MM.yyyy" is no date format. Write one like '%d.%m.%Y'`},
+		{"inline", "{ type: inline, content: [{ Tag: 01/01/2026 }, { Tag: 02/01/2026 }] }", "%m/%d/%Y", nil, `and not "%m/%d/%Y". Write the days there as 2026-01-31`},
+		{"same format", csv + " }", "%d.%m.%Y", []string{"31.01.2026", "01.02.2026"}, "2026-01-31 2026-02-01"},
+		{"same without zeros", csv + " }", "%-d.%-m.%Y", []string{"31.1.2026", "1.2.2026"}, "2026-01-31 2026-02-01"},
+		{"way out with dateFormat", csv + ", dateFormat: '%d.%m.%y' }", "%d.%m.%y", short, "2026-01-31 2026-02-28"},
+		{"way out with locale and dateFormat", csv + ", locale: de, dateFormat: '%d.%m.%y' }", "%d.%m.%y", short, "2026-01-31 2026-02-28"},
+		{"way out with columns", csv + ", columns: { Tag: VARCHAR } }", "%m/%d/%Y", us, "2026-01-01 2026-02-01"},
+		{"still a text", csv + " }", "%d. %B %Y", []string{"1. January 2026", "31. March 2026"}, "2026-01-01 2026-03-31"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			workdir := t.TempDir()
+			writeTestFile(t, workdir, "days.csv", "Tag;N\n"+strings.Join(tt.cells, ";1\n")+";1\n")
+			writeTestFile(t, workdir, "source.yaml", source+tt.source+"\n")
+			writeTestFile(t, workdir, "dataset.yaml", datasetYAML("  source: days\n  mapping: { date: { column: Tag, format: '"+tt.format+"' }, ac1: { count: true } }\n"))
+			docs, err := config.LoadDir(context.Background(), workdir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			results, _, err := Execute(context.Background(), workdir, docs, nil)
+			var got string
+			if err != nil {
+				got = err.Error()
+			} else {
+				var rows []map[string]any
+				if err := json.Unmarshal(results[0].Data, &rows); err != nil {
+					t.Fatal(err)
+				}
+				got = strings.Join(rowLines(t, rows, "date"), " ")
+			}
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("got %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// The first file of a folder says how all are read.
+func TestMappingCheck_DatesOfAFolder(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(workdir, "days"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(workdir, "days"), "a.csv", "Tag,N\n01/01/2026,1\n")
+	writeTestFile(t, filepath.Join(workdir, "days"), "b.csv", "Tag,N\n02/01/2026,1\n")
+	for _, options := range []string{"", ", columns: { N: DOUBLE }"} {
+		writeTestFile(t, workdir, "source.yaml", "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: days }\nspec: { type: csv, path: ./days"+options+" }\n")
+		for format, want := range map[string]string{"%m/%d/%Y": `has read the column "Tag" as dates already, with the format "%d/%m/%Y"`, "%d/%m/%Y": "<nil>"} {
+			writeTestFile(t, workdir, "dataset.yaml", datasetYAML("  source: days\n  mapping: { date: { column: Tag, format: '"+format+"' }, ac1: N }\n"))
+			docs, err := config.LoadDir(context.Background(), workdir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := Execute(context.Background(), workdir, docs, nil); !strings.Contains(fmt.Sprint(err), want) {
+				t.Errorf("%s%s: %v, want %s", format, options, err, want)
+			}
+		}
 	}
 }

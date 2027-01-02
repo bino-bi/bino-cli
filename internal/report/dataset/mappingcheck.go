@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/report/config"
+	"bino.bi/bino/internal/report/datasource"
 	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
@@ -28,12 +30,12 @@ type sourceColumn struct{ name, kind string }
 var wholeNumbers = []string{"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"}
 
 // checkMappingData runs all checks and returns the warnings.
-func checkMappingData(ctx context.Context, db *sql.DB, q *mappingSQL) ([]string, error) {
-	columns, err := checkMappingColumns(ctx, db, q)
+func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQL) ([]string, error) {
+	columns, err := checkMappingColumns(ctx, session, q)
 	if err != nil || columns == nil {
 		return nil, err
 	}
-	return checkMappingCells(ctx, db, q, columns)
+	return checkMappingCells(ctx, session.DB(), q, columns)
 }
 
 // CheckMapping checks the cells that a mapping reads, when RunSetup has not done
@@ -42,7 +44,7 @@ func CheckMapping(ctx context.Context, session *duckdb.Session, c Compiled) erro
 	if c.mapping == nil || len(c.Setup) > 0 {
 		return nil
 	}
-	if _, err := checkMappingData(ctx, session.DB(), c.mapping); err != nil {
+	if _, err := checkMappingData(ctx, session, c.mapping); err != nil {
 		return fmt.Errorf("check: %w", err)
 	}
 	return nil
@@ -51,7 +53,8 @@ func CheckMapping(ctx context.Context, session *duckdb.Session, c Compiled) erro
 // checkMappingColumns checks what needs no row: the names of the source columns,
 // the values of the conditions and the format of the date. It returns no columns
 // when the source cannot be read, and the query reports that.
-func checkMappingColumns(ctx context.Context, db *sql.DB, q *mappingSQL) (map[string]sourceColumn, error) {
+func checkMappingColumns(ctx context.Context, session *duckdb.Session, q *mappingSQL) (map[string]sourceColumn, error) {
+	db := session.DB()
 	list, err := describeSource(ctx, db, q.source)
 	if err != nil {
 		return nil, ctx.Err()
@@ -70,15 +73,61 @@ func checkMappingColumns(ctx context.Context, db *sql.DB, q *mappingSQL) (map[st
 			continue
 		}
 		var day any
-		if err := db.QueryRowContext(ctx, "SELECT try_strptime('', "+sqlText(column.Format)+")").Scan(&day); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, mappingFault("mapping."+column.Name+".format", "%q is no date format", column.Format)
+		err := db.QueryRowContext(ctx, "SELECT try_strptime('', "+sqlText(column.Format)+")").Scan(&day)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil || !strings.Contains(column.Format, "%") {
+			return nil, mappingFault("mapping."+column.Name+".format", "%q is no date format. Write one like '%%d.%%m.%%Y'", column.Format)
+		}
+		if err := checkReadDates(ctx, session, q, column, columns[reportspec.FoldColumn(column.Column)]); err != nil {
+			return nil, err
 		}
 	}
 	return columns, checkConditionValues(ctx, db, q, columns)
 }
+
+// checkReadDates checks the format for a column of a CSV file that DuckDB has
+// read as dates already. It finds their form on its own, and takes 31.01.26 for
+// a day of 2031 and 02/01/2026 for the second of January.
+func checkReadDates(ctx context.Context, session *duckdb.Session, q *mappingSQL, column reportspec.ColumnMapping, cells sourceColumn) error {
+	isTime := strings.HasPrefix(cells.kind, "TIMESTAMP")
+	view, ok := datasource.CSVViewOf(session, q.source)
+	if !ok || cells.kind != "DATE" && !isTime {
+		return nil
+	}
+	formats, times, err := view.DateFormats(ctx, session)
+	if err != nil {
+		return ctx.Err() // the query reads the same files
+	}
+	if isTime {
+		formats = times
+	}
+	for _, format := range formats {
+		format = cmp.Or(format, "%Y-%m-%d")
+		if dateParts(format) == dateParts(column.Format) {
+			continue
+		}
+		hint := fmt.Sprintf("Set dateFormat: %q in the DataSource, or keep the text there with columns: { %s: VARCHAR }", column.Format, cells.name)
+		if view.Inline {
+			hint = "Write the days there as 2026-01-31"
+		}
+		return mappingFault("mapping."+column.Name+".format", "the source %q has read the column %q as dates already, with the format %q and not %q. %s", q.source, cells.name, format, column.Format, hint)
+	}
+	return nil
+}
+
+// dateParts returns dmY for %d.%m.%Y: the order of the day, the month and the
+// year, and if the year has two or four digits.
+func dateParts(format string) string {
+	var parts strings.Builder
+	for _, part := range datePart.FindAllStringSubmatch(format, 3) {
+		parts.WriteString(part[1])
+	}
+	return parts.String()
+}
+
+var datePart = regexp.MustCompile(`%-?([a-zA-Z])`)
 
 func mappingFault(path, format string, args ...any) error {
 	return reportspec.MappingError{Path: path, Message: strings.TrimSuffix(path, ".column") + ": " + fmt.Sprintf(format, args...)}

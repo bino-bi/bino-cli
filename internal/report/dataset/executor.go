@@ -758,7 +758,7 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	}
 
 	if compiled.mapping != nil {
-		notes, err = checkMappingData(queryCtx, db, compiled.mapping)
+		notes, err = checkMappingData(queryCtx, session, compiled.mapping)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("check: %w", datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
 		}
