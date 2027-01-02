@@ -228,3 +228,52 @@ func TestScaffoldSource_Mapping(t *testing.T) {
 		t.Errorf("result %+v", out)
 	}
 }
+
+// The form of the editor shows this text, so it is the text that scaffold writes.
+func TestWizardHelpers_Mapping(t *testing.T) {
+	dir := newGermanSales(t, nil)
+	run := func(payload string, args ...string) (out map[string]any) {
+		t.Helper()
+		cmd := newLSPCommand()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetArgs(args)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := run("", "dataset-schema"); out["mapping"] != true {
+		t.Errorf("dataset-schema %v", out)
+	}
+	yamlText, _ := run(`{"source": "sales_csv", "where": {"Region": ["Nord", "Süd"]}, "mapping": `+germanSalesMapping+`}`, "typed-select")["yaml"].(string)
+	res := runScaffold(t, dir, `{"dataSource": {"name": "sales_csv", "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": {"name": "sales", "where": {"Region": ["Nord", "Süd"]}, "mapping": `+germanSalesMapping+`}}`)
+	if !res.OK {
+		t.Fatalf("result %+v", res)
+	}
+	written := strings.ReplaceAll(readCreated(t, dir, res.Files[1].Path), "\n    ", "\n")
+	if yamlText == "" || !strings.HasSuffix(written, "spec:\n"+yamlText) && !strings.HasSuffix(written, yamlText) {
+		t.Errorf("text\n%s\nfile\n%s", yamlText, written)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows[:2])
+
+	preview := func(mapping string) map[string]any {
+		t.Helper()
+		return run(`{"spec": {"type": "csv", "path": "sales.csv", "locale": "de"}, "sourceName": "draft", "mapping": `+mapping+`}`, "preview-dataset", dir)
+	}
+	out := preview(germanSalesMapping)
+	rows, _ := out["rows"].([]any)
+	if len(rows) != 3 || rows[0].(map[string]any)["ac1"] != 1020.5 {
+		t.Errorf("preview %v", out)
+	}
+	if text := fmt.Sprint(out["warnings"]); !strings.Contains(text, "Hochrechnung") {
+		t.Errorf("warnings %s", text)
+	}
+	if text := fmt.Sprint(preview(`{"ac1": "Umsätze"}`)["error"]); !strings.Contains(text, `no column "Umsätze"`) {
+		t.Errorf("error %s", text)
+	}
+}

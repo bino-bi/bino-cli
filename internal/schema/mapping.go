@@ -18,6 +18,13 @@ type Mapping map[string]any
 // Conditions is the where of a DataSet: what the cell must be, by source column.
 type Conditions map[string]any
 
+// MappingYAML returns the spec of a DataSet with this source, where and mapping as
+// a creator writes it, with the comments.
+func MappingYAML(source string, where, mapping map[string]any) (string, error) {
+	text, err := yaml.Marshal(DataSetSpec{Source: &DataSourceRef{Ref: source}, Where: where, Mapping: mapping})
+	return string(text), err
+}
+
 // mappingTargets are the targets in the order of reading. The names with a
 // leading _ come next, and then the slots.
 var mappingTargets = []string{"rowGroup", "category", "subCategory", "columnGroup", "columnSubGroup", "setname", "date", "operation"}

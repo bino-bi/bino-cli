@@ -123,3 +123,48 @@ func TestHandleTypedSelect(t *testing.T) {
 		t.Error("missing version")
 	}
 }
+
+// Plan and actual are in one column here, and the numbers are German.
+func TestWizardMapping(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sales.csv"),
+		[]byte("Region;Version;Umsatz\nNord;Ist;1.000,50\nNord;Ist;20\nNord;Plan;1.100\nSüd;Hochrechnung;7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newWizardTestServer(t, dir)
+	post := func(handle http.HandlerFunc, body string) (out map[string]any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handle(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body)))
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := post(srv.handleDatasetSchema, ""); out["mapping"] != true {
+		t.Errorf("dataset-schema %v", out)
+	}
+	const mapping = `"mapping": {"category": "Region", "ac1": {"column": "Umsatz", "where": {"Version": "Ist"}}, "pl1": {"column": "Umsatz", "where": {"Version": "Plan"}}}`
+	text, _ := post(srv.handleTypedSelect, `{"source": "sales", "where": {"Region": "Nord"}, `+mapping+`}`)["yaml"].(string)
+	for _, want := range []string{"source: sales", "Region: Nord", "category: Region", "ac1: {column: Umsatz, where: {Version: Ist}}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	const source = `"spec": {"type": "csv", "path": "sales.csv", "locale": "de"}, "sourceName": "sales", `
+	out := post(srv.handlePreviewDataSet, `{`+source+mapping+`}`)
+	rows, _ := out["rows"].([]any)
+	if len(rows) != 2 || rows[0].(map[string]any)["ac1"] != 1020.5 || rows[0].(map[string]any)["pl1"] != 1100.0 {
+		t.Errorf("preview %v", out)
+	}
+	if got, _ := json.Marshal(out["warnings"]); !strings.Contains(string(got), "Hochrechnung") {
+		t.Errorf("warnings %s", got)
+	}
+	out = post(srv.handlePreviewDataSet, `{`+source+`"where": {"Region": "Nord"}, `+mapping+`}`)
+	if rows, _ := out["rows"].([]any); len(rows) != 1 || out["warnings"] != nil {
+		t.Errorf("preview with where %v", out)
+	}
+	if got, _ := post(srv.handlePreviewDataSet, `{`+source+`"mapping": {"ac1": "Umsätze"}}`)["error"].(string); !strings.Contains(got, `no column "Umsätze"`) {
+		t.Errorf("error %q", got)
+	}
+}

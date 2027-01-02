@@ -125,7 +125,9 @@ type lspTypedSelectResult struct {
 	Version string   `json:"version"`
 	SQL     string   `json:"sql"`
 	Aliases []string `json:"aliases"`
-	Error   string   `json:"error,omitempty"`
+	// YAML is the spec of the DataSet when the request has a mapping.
+	YAML  string `json:"yaml,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 func newLSPTypedSelectCommand() *cobra.Command {
@@ -133,7 +135,7 @@ func newLSPTypedSelectCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "typed-select",
 		Short: "Generate a column-aware SELECT statement",
-		Long:  "Reads a request {source, columns, pretty, castMode} (from --payload-file or stdin) and returns the generated SQL. Used by the wizard's live SQL preview as a daemon fallback.",
+		Long:  "Reads a request {source, columns, pretty, castMode} or {source, where, mapping} (from --payload-file or stdin) and returns the generated SQL, or the YAML of the mapping. Used by the wizard's live preview as a daemon fallback.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			payloadJSON, err := readFileOrStdin(cmd, payloadFile)
@@ -145,9 +147,18 @@ func newLSPTypedSelectCommand() *cobra.Command {
 				Columns  []sqlgen.Column `json:"columns"`
 				Pretty   bool            `json:"pretty"`
 				CastMode string          `json:"castMode"`
+				Where    map[string]any  `json:"where"`
+				Mapping  map[string]any  `json:"mapping"`
 			}
 			if err := json.Unmarshal(payloadJSON, &req); err != nil {
 				return outputJSON(cmd.OutOrStdout(), lspTypedSelectResult{Version: version.Version, Error: fmt.Sprintf("parse payload: %v", err)})
+			}
+			if req.Mapping != nil {
+				result := lspTypedSelectResult{Version: version.Version}
+				if result.YAML, err = schema.MappingYAML(req.Source, req.Where, req.Mapping); err != nil {
+					result.Error = err.Error()
+				}
+				return outputJSON(cmd.OutOrStdout(), result)
 			}
 			sql, aliases := sqlgen.TypedSelect(req.Source, req.Columns, sqlgen.Options{
 				Pretty:   req.Pretty,
@@ -167,6 +178,7 @@ type lspPreviewDataSetResult struct {
 	Columns   []datasource.ProbeColumn `json:"columns"`
 	Rows      []map[string]any         `json:"rows"`
 	Truncated bool                     `json:"truncated"`
+	Warnings  []string                 `json:"warnings,omitempty"`
 	Error     string                   `json:"error,omitempty"`
 }
 
@@ -174,8 +186,8 @@ func newLSPPreviewDataSetCommand() *cobra.Command {
 	var payloadFile string
 	cmd := &cobra.Command{
 		Use:   "preview-dataset <directory>",
-		Short: "Run a draft DataSet SQL against a not-yet-registered DataSource",
-		Long:  "Reads a request {spec, sourceName, sql, baseDir, sheet, limit} (from --payload-file or stdin), registers the draft DataSource as a view, runs the SQL, and returns a sample of result rows. Used by the wizard's \"Preview dataset\" action as a daemon fallback.",
+		Short: "Run a draft DataSet SQL or mapping against a not-yet-registered DataSource",
+		Long:  "Reads a request {spec, sourceName, sql, baseDir, sheet, limit}, or with where and mapping instead of sql (from --payload-file or stdin), registers the draft DataSource as a view, runs the query, and returns a sample of result rows. Used by the wizard's \"Preview dataset\" action as a daemon fallback.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payloadJSON, err := readFileOrStdin(cmd, payloadFile)
@@ -196,6 +208,8 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 		Spec       json.RawMessage `json:"spec"`
 		SourceName string          `json:"sourceName"`
 		SQL        string          `json:"sql"`
+		Where      map[string]any  `json:"where"`
+		Mapping    map[string]any  `json:"mapping"`
 		BaseDir    string          `json:"baseDir"`
 		Sheet      string          `json:"sheet"`
 		Limit      int             `json:"limit"`
@@ -235,7 +249,7 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 	}
 	defer session.Close() //nolint:errcheck // teardown of an ephemeral in-memory session
 
-	res, err := datasource.PreviewDataSet(ctx, session, datasource.PreviewRequest{
+	preview := datasource.PreviewRequest{
 		SpecJSON:   req.Spec,
 		SourceName: req.SourceName,
 		SQL:        req.SQL,
@@ -243,7 +257,13 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 		Docs:       docs,
 		Sheet:      req.Sheet,
 		Limit:      req.Limit,
-	})
+	}
+	var res *datasource.PreviewResult
+	if req.Mapping != nil {
+		res, err = dataset.PreviewMapping(ctx, session, preview, req.Where, req.Mapping)
+	} else {
+		res, err = datasource.PreviewDataSet(ctx, session, preview)
+	}
 	if err != nil {
 		result.Error = err.Error()
 		return outputJSON(out, result)
@@ -251,6 +271,7 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 	result.Columns = res.Columns
 	result.Rows = res.Rows
 	result.Truncated = res.Truncated
+	result.Warnings = res.Warnings
 	return outputJSON(out, result)
 }
 
@@ -259,6 +280,8 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 type lspDatasetSchemaResult struct {
 	Version string                   `json:"version"`
 	Columns []dataset.StandardColumn `json:"columns"`
+	// Mapping says that this build takes a mapping. Older ones know only SQL.
+	Mapping bool `json:"mapping"`
 }
 
 func newLSPDatasetSchemaCommand() *cobra.Command {
@@ -268,7 +291,7 @@ func newLSPDatasetSchemaCommand() *cobra.Command {
 		Long:  "Returns the standard dataset columns (name, kind, group, pair) the wizard maps source columns onto. Static; needs no project directory.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return outputJSON(cmd.OutOrStdout(), lspDatasetSchemaResult{Version: version.Version, Columns: dataset.StandardColumns()})
+			return outputJSON(cmd.OutOrStdout(), lspDatasetSchemaResult{Version: version.Version, Columns: dataset.StandardColumns(), Mapping: true})
 		},
 	}
 }
