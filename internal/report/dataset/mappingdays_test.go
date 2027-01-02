@@ -348,23 +348,29 @@ func TestMapping_YearsWithTwoDigits(t *testing.T) {
 	}
 }
 
-// A time zone counts as UTC, also when it is in a text. The zone of the machine
-// does not matter.
+// A time zone counts as UTC, also when it is in a text, with and without a colon.
+// The zone of the machine does not matter.
 func TestMapping_ZoneInText(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	const csv = "Tag;N\n2026-02-01T00:30:00+01:00;1\n2026-02-01T02:30:00+01:00;2\n2026-01-31T23:59:00+00:00;4\n"
-	for _, tt := range []struct{ options, date, where, want string }{
-		{"", "Tag", "{ to: 2026-01-31 }", "5"},
-		{", columns: { Tag: VARCHAR }", "Tag", "{ to: 2026-01-31 }", "5"},
-		{", columns: { Tag: VARCHAR }", "Tag", "{ to: '2026-01-31 23:45' }", "1"},
-		{", columns: { Tag: VARCHAR }", "Tag", "2026-01-31", "5"},
-		{", columns: { Tag: VARCHAR }", "{ column: Tag, format: '%Y-%m-%dT%H:%M:%S%z' }", "{ to: 2026-01-31 }", "5"},
-	} {
-		if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { ac1: N }\n", "ac1"); tt.date == "Tag" && got != tt.want {
-			t.Errorf("%s %s: %s, want %s", tt.options, tt.where, got, tt.want)
+	const colon = "Tag;N\n2026-02-01T00:30:00+01:00;1\n2026-02-01T02:30:00+01:00;2\n2026-01-31T23:59:00+00:00;4\n"
+	for _, csv := range []string{colon, strings.ReplaceAll(colon, ":00;", "00;"), strings.ReplaceAll(colon, ":00;", ";"), strings.NewReplacer("+", " +", ":00;", "00;").Replace(colon)} {
+		format := "'%Y-%m-%dT%H:%M:%S%z'"
+		if strings.Contains(csv, " +") {
+			format = strings.Replace(format, "%z", " %z", 1)
 		}
-		if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { date: "+tt.date+", ac1: N }\n", "date", "ac1"); got != "2026-01-31T00:00:00Z "+tt.want && got != "2026-01-31 "+tt.want {
-			t.Errorf("%s %s as date: %s, want %s", tt.options, tt.where, got, tt.want)
+		for _, tt := range []struct{ options, date, where, want string }{
+			{"", "Tag", "{ to: 2026-01-31 }", "5"},
+			{", columns: { Tag: VARCHAR }", "Tag", "{ to: 2026-01-31 }", "5"},
+			{", columns: { Tag: VARCHAR }", "Tag", "{ to: '2026-01-31 23:45' }", "1"},
+			{", columns: { Tag: VARCHAR }", "Tag", "2026-01-31", "5"},
+			{", columns: { Tag: VARCHAR }", "{ column: Tag, format: " + format + " }", "{ to: 2026-01-31 }", "5"},
+		} {
+			if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { ac1: N }\n", "ac1"); tt.date == "Tag" && got != tt.want {
+				t.Errorf("%s%s %s: %s, want %s", csv, tt.options, tt.where, got, tt.want)
+			}
+			if got, _ := fromCSV(t, csv, tt.options, "  where: { Tag: "+tt.where+" }\n  mapping: { date: "+tt.date+", ac1: N }\n", "date", "ac1"); got != "2026-01-31T00:00:00Z "+tt.want && got != "2026-01-31 "+tt.want {
+				t.Errorf("%s%s %s as date: %s, want %s", csv, tt.options, tt.where, got, tt.want)
+			}
 		}
 	}
 }

@@ -330,7 +330,7 @@ func formatSQL(cell, format string) string {
 // textDaySQL is daySQL for a column with texts. kind is DATE, or TIMESTAMP for
 // the day with its time. DuckDB takes 05-01-26 for a day of the year 5, so a
 // text without format must start with four digits. It drops a time zone, so that
-// of a text goes through TIMESTAMPTZ.
+// of a text goes through TIMESTAMPTZ, which takes no space before it.
 func (q mappingSQL) textDaySQL(column reportspec.ColumnMapping, kind string) (day, filled string) {
 	cell := q.column(column.Column)
 	text := "trim(" + cell + "::VARCHAR)"
@@ -351,7 +351,7 @@ func (q mappingSQL) textDaySQL(column reportspec.ColumnMapping, kind string) (da
 		return "(" + formatSQL(cell, column.Format) + ")::" + kind, filled
 	}
 	return fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS %[2]s)
-      WHEN regexp_matches(%[1]s, '^\d{4}\D.*:\d{2}(\.\d+)?(Z|[+-]\d{2}(:\d{2})?)$') THEN (TRY_CAST(%[1]s AS TIMESTAMPTZ) AT TIME ZONE 'UTC')::%[2]s
+      WHEN regexp_matches(%[1]s, '^\d{4}\D.*:\d{2}(\.\d+)? ?(Z|[+-]\d{2}(:?\d{2})?)$') THEN (TRY_CAST(regexp_replace(%[1]s, ' ([Z+-])', '\1') AS TIMESTAMPTZ) AT TIME ZONE 'UTC')::%[2]s
       WHEN regexp_matches(%[1]s, '^\d{4}\D') THEN TRY_CAST(%[1]s AS %[2]s) END`, text, kind), filled
 }
 
