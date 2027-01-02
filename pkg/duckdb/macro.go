@@ -325,13 +325,19 @@ func periodFieldMacroSQL() string {
 //
 // NULL AS _bino_one stands in for a column that src does not have, and
 // _bino_cols counts the columns that were found, as in runningMacroCTEs.
+//
+// The day of a date with a time zone is its day in UTC, because the rows go out
+// in UTC. A plain cast takes the zone of the machine. The cast through VARCHAR
+// is there because this branch must also bind for the other types.
 func periodMacroBody(prefix, from, to, named, bad, noDate string) string {
 	return fmt.Sprintf(`
 WITH _bino_base AS (
   SELECT *, NULL AS %[1]s FROM query_table(src)
 ), _bino_rows AS (
   SELECT *,
-         coalesce(*COLUMNS(lambda c: lower(c) IN ('date', '%[1]s')))::DATE AS _bino_d,
+         coalesce(*COLUMNS(lambda c: lower(c) IN ('date', '%[1]s'))) AS _bino_date,
+         CASE WHEN typeof(_bino_date) = 'TIMESTAMP WITH TIME ZONE'
+              THEN (_bino_date::VARCHAR::TIMESTAMPTZ AT TIME ZONE 'UTC')::DATE ELSE _bino_date::DATE END AS _bino_d,
          coalesce(*COLUMNS(lambda c: c IN ('ac1', '%[1]s'))) AS _bino_v
   FROM _bino_base
 ), _bino_lim AS (
@@ -363,7 +369,7 @@ WITH _bino_base AS (
   END) AS _bino_spans
   FROM _bino_span, _bino_cols
 )
-SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[7]s AND lower(c) = 'setname'))
+SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_date', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[7]s AND lower(c) = 'setname'))
 FROM _bino_rows, _bino_args
 WHERE len(list_filter(_bino_spans, lambda s: _bino_d >= s.lo AND _bino_d < s.hi)) > 0`,
 		IdentityHelperColumn, from, to, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, named, bad, noDate, periodEmpty)

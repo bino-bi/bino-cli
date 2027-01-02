@@ -105,3 +105,28 @@ func TestPeriodMacro_FieldCopy(t *testing.T) {
 	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['2030', '2031'], ['2030', '2031'], false)", "period 2030 has no rows")
 	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['2030', '2031', ''], ['2030-02', '', '2024'], false)", "period from 2030 to 2030-02 has no rows")
 }
+
+// The rows go out with their time in UTC, so a day is a day in UTC too, whatever
+// the time zone of the machine is. Every other type has no zone to look at.
+func TestPeriodMacro_TimeZone(t *testing.T) {
+	for _, zone := range []string{"UTC", "Europe/Berlin", "America/New_York"} {
+		ctx, s := openTestSession(t)
+		s.DB().SetMaxOpenConns(1) // the zone is set on one connection
+		mustExec(ctx, t, s, "SET TimeZone = '"+zone+"'")
+		for _, tt := range []struct{ kind, last, first string }{
+			{"TIMESTAMPTZ", "'2026-08-31 23:59:59+00'", "'2026-09-01 00:00:00+00'"},
+			{"TIMESTAMPTZ", "'2026-10-31 23:59:59+00'", "'2026-11-01 00:00:00+00'"},
+			{"TIMESTAMP", "'2026-08-31 23:59:59'", "'2026-09-01 00:00:00'"},
+			{"DATE", "'2026-08-31'", "'2026-09-01'"},
+			{"VARCHAR", "'2026-08-31T23:59:59Z'", "'2026-09-01T00:00:00Z'"},
+			{"VARCHAR", "'2026-08-31T23:59:59-05:00'", "'2026-09-01T00:00:00+02:00'"},
+		} {
+			month, next := tt.last[1:8], tt.first[1:8]
+			mustExec(ctx, t, s, "CREATE OR REPLACE TABLE t AS SELECT "+tt.last+"::"+tt.kind+" AS date, 1 AS ac1 UNION ALL SELECT "+tt.first+"::"+tt.kind+", 2")
+			for period, want := range map[string]string{month: "1", next: "2", "latest month": "2"} {
+				wantLines(ctx, t, s, "SELECT ac1 FROM bino_period('t', '"+period+"')", want)
+			}
+			wantQueryError(ctx, t, s, "SELECT * FROM bino_period('t', '2031')", "from "+tt.last[1:11]+" to "+tt.first[1:11])
+		}
+	}
+}
