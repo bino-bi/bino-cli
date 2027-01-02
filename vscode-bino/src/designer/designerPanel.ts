@@ -388,7 +388,7 @@ export class DesignerEditorProvider implements vscode.CustomTextEditorProvider {
         s.binding = {
             dataset,
             columns,
-            standardColumns: standard as StandardColumn[],
+            standardColumns: standard.columns as StandardColumn[],
         };
     }
 

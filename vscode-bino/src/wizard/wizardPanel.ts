@@ -2,8 +2,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { WorkspaceIndexer } from '../indexer';
 import { getWizardHtml } from './wizardHtml';
+import { mappingOf } from './mapping';
 import { fileSourceFromUri } from './sourceFromUri';
-import { CreateRequest, DbSource, HostMessage, SourceConfig, WebviewMessage } from './wizardTypes';
+import { CreateRequest, DbSource, HostMessage, MappingRow, SourceConfig, WebviewMessage } from './wizardTypes';
 
 /**
  * DataSourceWizardManager owns a single webview that walks the user from a data
@@ -71,7 +72,8 @@ export class DataSourceWizardManager {
             dataSetName: this.uniqueName(suggestNameFrom(base), 'DataSet'),
             secrets,
             sampleRowLimit,
-            datasetSchema,
+            datasetSchema: datasetSchema.columns,
+            canMap: datasetSchema.mapping,
         });
     }
 
@@ -81,10 +83,10 @@ export class DataSourceWizardManager {
                 await this.handleIntrospect(msg.source);
                 break;
             case 'generateSql':
-                await this.handleGenerateSql(msg.source, msg.dataSourceName, msg.columns, msg.castMode);
+                await this.handleGenerateSql(msg.source, msg.dataSourceName, msg.columns, msg.castMode, msg.rows);
                 break;
             case 'previewDataset':
-                await this.handlePreviewDataset(msg.source, msg.dataSourceName, msg.sql);
+                await this.handlePreviewDataset(msg.source, msg.dataSourceName, msg.sql, msg.rows);
                 break;
             case 'create':
                 await this.handleCreate(msg.payload);
@@ -110,8 +112,14 @@ export class DataSourceWizardManager {
         }
     }
 
-    private async handleGenerateSql(source: SourceConfig, dataSourceName: string, columns: CreateRequest['columns'], castMode: string): Promise<void> {
+    private async handleGenerateSql(source: SourceConfig, dataSourceName: string, columns: CreateRequest['columns'], castMode: string, rows?: MappingRow[]): Promise<void> {
         try {
+            if (rows) {
+                const { mapping, open } = mappingOf(rows);
+                const result = Object.keys(mapping).length ? await this.indexer.typedSelect({ source: dataSourceName, mapping }) : undefined;
+                this.post({ type: 'sql', sql: result?.yaml ?? '', open });
+                return;
+            }
             const result = await this.indexer.typedSelect({
                 source: dataSourceName,
                 pretty: true,
@@ -124,14 +132,14 @@ export class DataSourceWizardManager {
         }
     }
 
-    private async handlePreviewDataset(source: SourceConfig, dataSourceName: string, sql: string): Promise<void> {
+    private async handlePreviewDataset(source: SourceConfig, dataSourceName: string, sql: string, rows?: MappingRow[]): Promise<void> {
         this.post({ type: 'busy', busy: true });
         try {
             const { spec, sheet } = sourceToSpec(source);
             const result = await this.indexer.previewDataSet({
                 spec,
                 sourceName: dataSourceName,
-                sql,
+                ...(rows ? { mapping: mappingOf(rows).mapping } : { sql }),
                 baseDir: this.workspaceRoot(),
                 sheet,
                 limit: vscode.workspace.getConfiguration('bino').get<number>('wizard.sampleRowLimit') ?? 100,
@@ -141,6 +149,7 @@ export class DataSourceWizardManager {
                 columns: result.columns ?? [],
                 rows: result.rows ?? [],
                 truncated: !!result.truncated,
+                warnings: result.warnings,
                 error: result.error,
             });
         } catch (err) {
@@ -151,6 +160,11 @@ export class DataSourceWizardManager {
     }
 
     private async handleCreate(req: CreateRequest): Promise<void> {
+        const open = req.createDataSet && req.rows ? mappingOf(req.rows).open : [];
+        if (open.length) {
+            this.post({ type: 'created', files: [], error: `Still open: ${open.join(', ')}.` });
+            return;
+        }
         this.post({ type: 'busy', busy: true });
         try {
             const payload = buildScaffoldPayload(req);
@@ -163,6 +177,9 @@ export class DataSourceWizardManager {
             await this.indexer.refreshIndex();
             await this.openCreatedFiles(result.files);
             vscode.window.showInformationMessage(`Bino: created ${result.files.map((f) => f.path).join(', ')}`);
+            if (result.warnings?.length) {
+                vscode.window.showWarningMessage(`Bino: ${result.warnings.join(' ')}`);
+            }
             this.panel?.dispose();
         } catch (err) {
             this.post({ type: 'created', files: [], error: String(err) });
@@ -227,6 +244,7 @@ function sourceToSpec(s: SourceConfig): { spec: any; sheet?: string } {
             if (s.delimiter) { spec.delimiter = s.delimiter; }
             if (s.header === false) { spec.header = false; }
             if (s.skipRows) { spec.skipRows = s.skipRows; }
+            if (s.locale) { spec.locale = s.locale; }
             return { spec };
         }
         if (s.format === 'excel') {
@@ -240,7 +258,8 @@ function sourceToSpec(s: SourceConfig): { spec: any; sheet?: string } {
     return { spec: { type: s.dbType, connection: s.connection, query: s.query } };
 }
 
-function buildScaffoldPayload(req: CreateRequest): any {
+/** The payload of `bino lsp-helper scaffold`. */
+export function buildScaffoldPayload(req: CreateRequest): any {
     const s = req.source;
     const ds: any = { name: req.dataSourceName };
     if (s.kind === 'file') {
@@ -250,6 +269,7 @@ function buildScaffoldPayload(req: CreateRequest): any {
             if (s.delimiter) { ds.delimiter = s.delimiter; }
             if (s.header === false) { ds.header = false; }
             if (s.skipRows) { ds.skipRows = s.skipRows; }
+            if (s.locale) { ds.locale = s.locale; }
         } else if (s.format === 'excel' && s.sheet) {
             ds.sheet = s.sheet;
         }
@@ -265,7 +285,7 @@ function buildScaffoldPayload(req: CreateRequest): any {
 
     const payload: any = { dataSource: ds };
     if (req.createDataSet) {
-        payload.dataSet = {
+        payload.dataSet = req.rows ? { name: req.dataSetName, mapping: mappingOf(req.rows).mapping } : {
             name: req.dataSetName,
             pretty: true,
             castMode: req.castMode,

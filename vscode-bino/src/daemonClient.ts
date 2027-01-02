@@ -16,6 +16,32 @@ interface PortFile {
     token?: string;
 }
 
+/** columns gives SQL, mapping gives YAML. */
+export interface TypedSelectRequest {
+    source: string;
+    columns?: unknown[];
+    pretty?: boolean;
+    castMode?: string;
+    mapping?: Record<string, unknown>;
+}
+
+export interface TypedSelectResult {
+    sql?: string;
+    aliases?: string[];
+    yaml?: string;
+    error?: string;
+}
+
+export interface PreviewDataSetRequest {
+    spec: unknown;
+    sourceName: string;
+    sql?: string;
+    mapping?: Record<string, unknown>;
+    baseDir?: string;
+    sheet?: string;
+    limit?: number;
+}
+
 /** What a client needs to reach the connected daemon. */
 export interface DaemonConnection {
     port: number;
@@ -339,18 +365,18 @@ export class DaemonClient {
         return this.fetchJSON('/introspect-draft', 'POST', req);
     }
 
-    /** POST /sqlgen/typed-select - generate a column-aware SELECT */
-    async typedSelect(req: { source: string; columns: any[]; pretty?: boolean; castMode?: string }): Promise<{ sql: string; aliases: string[] } | undefined> {
+    /** POST /sqlgen/typed-select - generate a column-aware SELECT, or the YAML of a mapping */
+    async typedSelect(req: TypedSelectRequest): Promise<TypedSelectResult | undefined> {
         return this.fetchJSON('/sqlgen/typed-select', 'POST', req);
     }
 
-    /** POST /preview-dataset - run a draft DataSet SQL against a not-yet-registered source */
-    async previewDataSet(req: { spec: any; sourceName: string; sql: string; baseDir?: string; sheet?: string; limit?: number }): Promise<any | undefined> {
+    /** POST /preview-dataset - run a draft DataSet SQL or mapping against a not-yet-registered source */
+    async previewDataSet(req: PreviewDataSetRequest): Promise<any | undefined> {
         return this.fetchJSON('/preview-dataset', 'POST', req);
     }
 
     /** GET /dataset-schema - the canonical standard dataset columns */
-    async datasetSchema(): Promise<{ columns: any[] } | undefined> {
+    async datasetSchema(): Promise<{ columns: any[]; mapping?: boolean } | undefined> {
         return this.fetchJSON('/dataset-schema');
     }
 
