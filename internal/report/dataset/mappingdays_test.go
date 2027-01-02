@@ -155,6 +155,7 @@ func TestMapping_CellsThatAreNoDay(t *testing.T) {
 		{"row out of the DataSet", csv, text, "  where: { Region: West }\n  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } } }\n", "null"},
 		{"two columns", "A;B;N\n2026-01-01;x;1\n2025-01-01;y;2\n", "", "  where: { A: { from: 2026-01-01 }, B: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", `where.B: the column "B" has a cell that is no date: "x" in data row 1.`},
 		{"year with two digits", "A;N\n05-01-26;1\n", ", columns: { A: VARCHAR }", "  where: { A: { from: 2026-01-01 } }\n  mapping: { ac1: N }\n", `is no date: "05-01-26" in data row 1.`},
+		{"date of a year with two digits", "A;N\n05-01-26;1\n", ", columns: { A: VARCHAR }", "  mapping: { date: A, ac1: N }\n", `mapping.date: the column "A" has a cell that is no date: "05-01-26" in data row 1. Write format`},
 		{"date without format", csv, text, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: Tag, ac1: N }\n", `Write format in mapping.date, or set dateFormat in the DataSource`},
 		{"no derive", csv, text, "  mapping: { date: { column: Tag, format: '%d.%m.%y' }, ac1: { column: N, where: { Region: { from: 2026-01-01 } } } }\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n", `mapping.ac1.where.Region: the column "Region" has a cell that is no date: "Nord" in data row 1, and 4 more`},
 		// Both sides are days.

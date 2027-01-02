@@ -97,3 +97,17 @@ func TestMapping_WhereWithTimes(t *testing.T) {
 		}
 	}
 }
+
+// A FLOAT has fewer digits than a DOUBLE, so 2.1 is a little less there.
+func TestMapping_RangeOverFloats(t *testing.T) {
+	const query = "SELECT * FROM (VALUES (2.1::FLOAT, 1), (2.2::FLOAT, 2), (2.3::FLOAT, 4), (NULL, 8)) AS v(F, n)"
+	for where, want := range map[string]string{
+		"{ from: 2.1, to: 2.3 }": "7",
+		"{ from: 2.1 }":          "7",
+		"{ to: 2.2 }":            "3",
+		"{ from: 2.3 }":          "4",
+		"[2.1, 2.3]":             "5",
+	} {
+		wantLines(t, where, typedRows(t, "parquet", query, "  mapping: { ac1: n }\n  where: { F: "+where+" }\n", "ac1"), want)
+	}
+}

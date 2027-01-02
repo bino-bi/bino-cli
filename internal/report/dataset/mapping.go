@@ -398,6 +398,17 @@ func isDay(value string) bool {
 
 func isRange(c reportspec.Condition) bool { return c.From != "" || c.To != "" }
 
+// isNumberRange reports whether c is a range that goes over numbers.
+func isNumberRange(c reportspec.Condition) bool {
+	return isRange(c) && (c.From == "" || plainNumber.MatchString(c.From)) && (c.To == "" || plainNumber.MatchString(c.To))
+}
+
+// doubleSQL is a cell as a number, or NULL. A FLOAT goes through its text: 2.1 is
+// 2.0999999 as a DOUBLE.
+func doubleSQL(cell string) string {
+	return fmt.Sprintf("CASE WHEN typeof(%[1]s) = 'FLOAT' THEN TRY_CAST(%[1]s::VARCHAR AS DOUBLE) ELSE TRY_CAST(%[1]s AS DOUBLE) END", cell)
+}
+
 // isDayRange reports whether c is a range that goes over days.
 func isDayRange(c reportspec.Condition) bool { return isDayOrTime(c.From) || isDayOrTime(c.To) }
 
@@ -453,8 +464,8 @@ func (q mappingSQL) rangeSQL(c reportspec.Condition) []string {
 	if isDay(c.From) && isDay(c.To) {
 		return []string{day + " BETWEEN " + sqlText(c.From) + " AND " + sqlText(c.To)}
 	}
-	if (c.From == "" || plainNumber.MatchString(c.From)) && (c.To == "" || plainNumber.MatchString(c.To)) {
-		cell = "TRY_CAST(" + cell + " AS DOUBLE)"
+	if isNumberRange(c) {
+		cell = doubleSQL(cell)
 	}
 	var parts []string
 	for _, side := range []struct{ operator, value string }{{">=", c.From}, {"<=", c.To}} {
