@@ -41,6 +41,9 @@ type mappingSQL struct {
 	// prefix starts the names of the steps and of their own columns. It is
 	// "_bino_" when no name of the author starts with it.
 	prefix string
+	// strict makes a cell that is no day stop a range of days. The checks leave
+	// it out, because they look for such a cell.
+	strict bool
 }
 
 // mappingOf returns the mapping of a DataSet, or its first fault.
@@ -151,6 +154,7 @@ func (q mappingSQL) sourceSQL() string {
 // statement is the whole SELECT. Its rows are in the order in which the source
 // has them for the first time.
 func (q mappingSQL) statement(sortByIndex bool) string {
+	q.strict = true
 	mapped := map[string]bool{}
 	for _, column := range q.mapping.Columns {
 		mapped[column.Name] = true
@@ -285,21 +289,40 @@ func numberSQL(cell string) string {
 // an empty one gives no date.
 func (q mappingSQL) dateSQL(column reportspec.ColumnMapping) string {
 	day, filled := q.daySQL(column)
-	sql := fmt.Sprintf("coalesce(%s, CASE WHEN %s THEN error(%s || %s::VARCHAR || '\"') END)", day, filled,
-		sqlText(fmt.Sprintf("mapping date: the column %q has a cell that is no date: \"", column.Column)), q.column(column.Column))
+	sql := q.orError("mapping date", column.Column, day, filled)
 	if column.Grain != "" {
 		return fmt.Sprintf("date_trunc(%s, %s)::DATE", sqlText(column.Grain), sql)
 	}
 	return sql
 }
 
+// orError is day, and stops the query for a filled cell of name without a day.
+func (q mappingSQL) orError(what, name, day, filled string) string {
+	return fmt.Sprintf("coalesce(%s, CASE WHEN %s THEN error(%s || %s::VARCHAR || '\"') END)", day, filled,
+		sqlText(fmt.Sprintf("%s: the column %q has a cell that is no date: \"", what, name)), q.column(name))
+}
+
 // daySQL returns the day of a source row, which is NULL for a cell that is no
 // date, and the condition for a row whose cells are not empty.
 func (q mappingSQL) daySQL(column reportspec.ColumnMapping) (day, filled string) {
+	fromText, filled := q.textDaySQL(column, "DATE")
+	if column.Year != "" {
+		return fromText, filled
+	}
+	cell := q.column(column.Column)
+	return fmt.Sprintf("CASE WHEN typeof(%[1]s) = 'DATE' OR typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[2]s ELSE %[3]s END",
+		cell, duckdb.UTCDaySQL(cell), fromText), filled
+}
+
+// textDaySQL is daySQL for a column with texts. kind is DATE, or TIMESTAMP for
+// the day with its time. DuckDB takes 05-01-26 for a day of the year 5, so a
+// text without format must start with four digits.
+func (q mappingSQL) textDaySQL(column reportspec.ColumnMapping, kind string) (day, filled string) {
 	cell := q.column(column.Column)
 	text := "trim(" + cell + "::VARCHAR)"
 	filled = text + " <> ''"
-	if column.Year != "" {
+	switch {
+	case column.Year != "":
 		year := sqlText(column.Year)
 		end := "right(" + year + ", 2)"
 		if !isFixedYear(column.Year) {
@@ -310,13 +333,22 @@ func (q mappingSQL) daySQL(column reportspec.ColumnMapping) (day, filled string)
 		// A month name can have a year behind it, which must be the same one.
 		name := fmt.Sprintf(`CASE WHEN regexp_extract(%[1]s, '(\d{2})$', 1) IN ('', %[2]s) THEN %[3]s(%[1]s) END`, text, end, duckdb.MonthMacroName)
 		return fmt.Sprintf("make_date(%s, coalesce(%s, %s), 1)", wholeSQL(year, 1000, 9999), wholeSQL(text, 1, 12), name), filled
+	case column.Format != "":
+		return fmt.Sprintf("try_strptime(trim(%s), %s)::%s", textSQL(cell), sqlText(column.Format), kind), filled
 	}
-	fromText := fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS DATE) ELSE TRY_CAST(%[1]s AS DATE) END`, text)
-	if column.Format != "" {
-		fromText = fmt.Sprintf("try_strptime(trim(%s), %s)::DATE", textSQL(cell), sqlText(column.Format))
+	return fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS %[2]s) WHEN regexp_matches(%[1]s, '^\d{4}\D') THEN TRY_CAST(%[1]s AS %[2]s) END`, text, kind), filled
+}
+
+// dayColumn says how the cells of a source column are read as days: as those of
+// date when it has the same column, and else without a format.
+func (q mappingSQL) dayColumn(name string) reportspec.ColumnMapping {
+	for _, column := range q.mapping.Columns {
+		if column.Name == "date" && reportspec.FoldColumn(column.Column) == reportspec.FoldColumn(name) {
+			column.Column = name
+			return column
+		}
 	}
-	return fmt.Sprintf("CASE WHEN typeof(%[1]s) = 'DATE' OR typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[2]s ELSE %[3]s END",
-		cell, duckdb.UTCDaySQL(cell), fromText), filled
+	return reportspec.ColumnMapping{Column: name}
 }
 
 // wholeSQL reads a text as a whole number from low to high, and gives NULL for
@@ -331,13 +363,22 @@ var fixedYear = regexp.MustCompile(`^[1-9]\d{3}$`)
 func isFixedYear(year string) bool { return fixedYear.MatchString(year) }
 
 // whereSQL is the condition for the rows that match all of where. It can be NULL
-// for a row that does not match, so turn it around with IS NOT TRUE.
+// for a row that does not match, so turn it around with IS NOT TRUE. Only the
+// rows that match all the others must have a day for a range of days.
 func (q mappingSQL) whereSQL(where []reportspec.Condition) string {
-	all := make([]string, len(where))
-	for i, c := range where {
-		all[i] = q.conditionSQL(c)
+	var steps []string
+	for i, c := range rangesLast(where) {
+		if sql := q.conditionSQL(c); i == 0 || q.strict && isDayRange(c) {
+			steps = append(steps, sql)
+		} else {
+			steps[len(steps)-1] += " AND " + sql
+		}
 	}
-	return strings.Join(all, " AND ")
+	sql := steps[len(steps)-1]
+	for _, step := range slices.Backward(steps[:len(steps)-1]) {
+		sql = "CASE WHEN " + step + " THEN " + sql + " END"
+	}
+	return sql
 }
 
 var (
@@ -347,45 +388,104 @@ var (
 	dayOrTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?$`)
 )
 
-// compareSQL compares a cell with a value. In a column with a time a day is the
-// whole day. In one with a time zone, days and times are in UTC: DuckDB would
-// take the zone of the machine.
-func compareSQL(cell, operator, value string) string {
-	plain := cell + " " + operator + " " + sqlText(value)
+func isDayOrTime(value string) bool { return dayOrTime.MatchString(value) }
+
+// isDay reports whether value is a day without a time.
+func isDay(value string) bool {
 	match := dayOrTime.FindStringSubmatch(value)
-	switch {
-	case match == nil:
-		return plain
-	case match[1] == "":
-		return fmt.Sprintf("CASE WHEN typeof(%s) LIKE 'TIMESTAMP%%' THEN %s %s %s ELSE %s END", cell, duckdb.UTCDaySQL(cell), operator, sqlText(value), plain)
+	return len(match) > 1 && match[1] == ""
+}
+
+func isRange(c reportspec.Condition) bool { return c.From != "" || c.To != "" }
+
+// isDayRange reports whether c is a range that goes over days.
+func isDayRange(c reportspec.Condition) bool { return isDayOrTime(c.From) || isDayOrTime(c.To) }
+
+// rangesLast returns where with its ranges at the end, those of days last. So a
+// range meets only the rows that match the other conditions.
+func rangesLast(where []reportspec.Condition) []reportspec.Condition {
+	rank := func(c reportspec.Condition) int {
+		switch {
+		case isDayRange(c):
+			return 2
+		case isRange(c):
+			return 1
+		}
+		return 0
 	}
-	return fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ %[3]s %[4]s::TIMESTAMPTZ ELSE %[5]s END", cell, withZone, operator, sqlText(value+"+00"), plain)
+	where = slices.Clone(where)
+	slices.SortStableFunc(where, func(a, b reportspec.Condition) int { return rank(a) - rank(b) })
+	return where
+}
+
+// equalSQL compares a cell with a value. In a column with a time a day is the
+// whole day. In one with a time zone, days and times are in UTC: DuckDB would
+// take the zone of the machine. A text is equal to a day when it is the same
+// text, or when it is this day in another form.
+func (q mappingSQL) equalSQL(name, value string) string {
+	cell := q.column(name)
+	plain := cell + " = " + sqlText(value)
+	if !isDayOrTime(value) {
+		return plain
+	}
+	kind := "TIMESTAMP"
+	if isDay(value) {
+		kind = "DATE"
+	}
+	moment, _ := q.textDaySQL(q.dayColumn(name), kind)
+	plain = fmt.Sprintf("%s OR %s = TRY_CAST(%s AS %s)", plain, moment, sqlText(value), kind)
+	if isDay(value) {
+		return fmt.Sprintf("CASE WHEN typeof(%s) LIKE 'TIMESTAMP%%' THEN %s = %s ELSE %s END", cell, duckdb.UTCDaySQL(cell), sqlText(value), plain)
+	}
+	return fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ = %[3]s::TIMESTAMPTZ ELSE %[4]s END", cell, withZone, sqlText(value+"+00"), plain)
+}
+
+// rangeSQL returns the conditions for the sides of a range. Sides that are
+// numbers compare as numbers: as texts, 40000 comes before 4999. Days compare as
+// days, and a text in the column is read as one.
+func (q mappingSQL) rangeSQL(c reportspec.Condition) []string {
+	cell := q.column(c.Column)
+	day, filled := q.daySQL(q.dayColumn(c.Column))
+	moment, _ := q.textDaySQL(q.dayColumn(c.Column), "TIMESTAMP")
+	if q.strict {
+		day, moment = q.orError("mapping", c.Column, day, filled), q.orError("mapping", c.Column, moment, filled)
+	}
+	if isDay(c.From) && isDay(c.To) {
+		return []string{day + " BETWEEN " + sqlText(c.From) + " AND " + sqlText(c.To)}
+	}
+	if (c.From == "" || plainNumber.MatchString(c.From)) && (c.To == "" || plainNumber.MatchString(c.To)) {
+		cell = "TRY_CAST(" + cell + " AS DOUBLE)"
+	}
+	var parts []string
+	for _, side := range []struct{ operator, value string }{{">=", c.From}, {"<=", c.To}} {
+		switch {
+		case side.value == "":
+		case isDay(side.value):
+			parts = append(parts, fmt.Sprintf("%s %s %s", day, side.operator, sqlText(side.value)))
+		case isDayOrTime(side.value):
+			parts = append(parts, fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ %[3]s %[4]s::TIMESTAMPTZ WHEN typeof(%[1]s) = 'DATE' OR typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[1]s %[3]s %[5]s ELSE %[6]s %[3]s %[5]s::TIMESTAMP END",
+				cell, withZone, side.operator, sqlText(side.value+"+00"), sqlText(side.value), moment))
+		default:
+			parts = append(parts, cell+" "+side.operator+" "+sqlText(side.value))
+		}
+	}
+	return parts
 }
 
 // conditionSQL compares with quoted texts. DuckDB gives them the type of the
-// column. Bounds that are numbers compare as numbers: as texts, 40000 comes
-// before 4999.
+// column.
 func (q mappingSQL) conditionSQL(c reportspec.Condition) string {
 	cell := q.column(c.Column)
 	var parts []string
 	join := " OR "
-	if c.From != "" || c.To != "" {
-		join = " AND "
-		if (c.From == "" || plainNumber.MatchString(c.From)) && (c.To == "" || plainNumber.MatchString(c.To)) {
-			cell = "TRY_CAST(" + cell + " AS DOUBLE)"
-		}
-		if c.From != "" {
-			parts = append(parts, compareSQL(cell, ">=", c.From))
-		}
-		if c.To != "" {
-			parts = append(parts, compareSQL(cell, "<=", c.To))
-		}
+	if isRange(c) {
+		join, parts = " AND ", q.rangeSQL(c)
 	}
-	if len(c.Values) > 1 && !slices.ContainsFunc(c.Values, dayOrTime.MatchString) {
+	if len(c.Values) > 1 && !slices.ContainsFunc(c.Values, isDayOrTime) {
 		parts = append(parts, cell+" IN ("+sqlTexts(c.Values)+")")
 	} else {
 		for _, value := range c.Values {
-			parts = append(parts, compareSQL(cell, "=", value))
+			parts = append(parts, q.equalSQL(c.Column, value))
 		}
 	}
 	if c.Null {

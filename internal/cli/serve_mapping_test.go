@@ -3,6 +3,8 @@ package cli
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +134,36 @@ func TestServeServer_MappingBlamesTheValue(t *testing.T) {
 		lines := strings.Join(log.take(), "\n")
 		if got.status != tt.status || !slices.Equal(invalid, tt.invalid) || strings.Contains(lines, ": where.n") != (tt.status == http.StatusInternalServerError) {
 			t.Errorf("%s with %s: status %d, invalid %v, want %d and %v; log %q", tt.where, tt.query, got.status, invalid, tt.status, tt.invalid, lines)
+		}
+	}
+}
+
+// A day that a visitor chooses meets the texts of a column as a day. One that the
+// calendar does not have leads back to the form, and a cell that is no day is a
+// fault of the data.
+func TestServeServer_MappingDaysInText(t *testing.T) {
+	unsetServeValueEnv(t)
+	const where = `{ d: { from: "${V:2026-01-01}" } }`
+	for _, tt := range []struct {
+		cell, spec, query string
+		status            int
+		want              string
+	}{
+		{"28.02.2026", "  where: " + where + "\n  mapping: { date: { column: d, format: '%d.%m.%Y' }, ac1: v }\n", "2026-02-01", http.StatusOK, ""},
+		{"28.02.2026", "  where: " + where + "\n  mapping: { date: { column: d, format: '%d.%m.%Y' }, ac1: v }\n", "2026-02-30", http.StatusBadRequest, ""},
+		{"28.02.2026", "  mapping: { ac1: { column: v, where: " + where + " } }\n", "2026-02-01", http.StatusInternalServerError, `mapping.ac1.where.d: the column`},
+		{"28.02.2026", "  mapping: { ac1: { column: v, negate: " + where + " } }\n", "2026-02-01", http.StatusInternalServerError, `mapping.ac1.negate.d: the column`},
+	} {
+		source := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: typed }\nspec:\n  type: csv\n  path: ./typed.csv\n  columns: { d: VARCHAR }\n---\n"
+		dir := writeServeValueProject(t, `[{name: V, default: "2026-01-01"}]`, "main", source+serveValueTable("  source: typed\n"+tt.spec))
+		if err := os.WriteFile(filepath.Join(dir, "typed.csv"), []byte("d;v\n31.01.2026;501\n"+tt.cell+";602\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv, log := startServeProject(t, dir)
+		log.take()
+		got := serveGet(t, srv, "/?V="+tt.query)
+		if lines := strings.Join(log.take(), "\n"); got.status != tt.status || !strings.Contains(lines, tt.want) || tt.want == "" && lines != "" {
+			t.Errorf("%s with %s: status %d, want %d; log %q", tt.spec, tt.query, got.status, tt.status, lines)
 		}
 	}
 }

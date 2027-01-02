@@ -53,7 +53,11 @@ func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQ
 		return nil, err
 	}
 	view, isCSV := datasource.CSVViewOf(session, q.source)
-	notes, err := checkMappingCells(ctx, session.DB(), q, columns, isCSV)
+	var csv *datasource.CSVView
+	if isCSV {
+		csv = &view
+	}
+	notes, err := checkMappingCells(ctx, session.DB(), q, columns, csv)
 	if err != nil && isCSV && !view.Inline {
 		err = q.csvFault(err)
 	}
@@ -233,20 +237,25 @@ func (q mappingSQL) columnUses() []columnUse {
 
 type conditionUse struct {
 	path string
+	// before are the conditions that a row has passed when this one reads it, and
+	// inWhere is set for the where of the DataSet.
+	before  []reportspec.Condition
+	inWhere bool
 	reportspec.Condition
 }
 
 func (q mappingSQL) conditions() []conditionUse {
 	var uses []conditionUse
-	add := func(path string, where []reportspec.Condition) {
-		for _, c := range where {
-			uses = append(uses, conditionUse{path + "." + c.Column, c})
+	add := func(path string, where, before []reportspec.Condition) {
+		where = rangesLast(where)
+		for i, c := range where {
+			uses = append(uses, conditionUse{path + "." + c.Column, slices.Concat(before, where[:i]), path == "where", c})
 		}
 	}
-	add("where", q.mapping.Where)
+	add("where", q.mapping.Where, nil)
 	for _, slot := range q.mapping.Slots {
-		add("mapping."+slot.Name+".where", slot.Where)
-		add("mapping."+slot.Name+".negate", slot.NegateWhere)
+		add("mapping."+slot.Name+".where", slot.Where, nil)
+		add("mapping."+slot.Name+".negate", slot.NegateWhere, slot.Where)
 	}
 	return uses
 }
@@ -254,7 +263,8 @@ func (q mappingSQL) conditions() []conditionUse {
 // checkConditionValues checks that each value of a condition has the type of its
 // column. DuckDB gives an error for most of the others, and rounds 1.5 for a
 // column with whole numbers. A value can be from a request, so it is a parameter
-// and only the type is in the text.
+// and only the type is in the text. In a text column each value fits, but a side
+// of a range next to a day must be a day too.
 func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, columns map[string]sourceColumn) error {
 	type probe struct {
 		use   conditionUse
@@ -267,10 +277,15 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	)
 	for _, use := range q.conditions() {
 		kind := columns[reportspec.FoldColumn(use.Column)].kind
-		if kind == "VARCHAR" || strings.HasPrefix(kind, "ENUM(") {
+		bounds := slices.DeleteFunc([]string{use.From, use.To}, func(s string) bool { return s == "" })
+		if isText(kind) {
+			for _, value := range bounds {
+				if isDayRange(use.Condition) {
+					probes, tests, values = append(probes, probe{use, value}), append(tests, fmt.Sprintf("%t AND TRY_CAST($%d::VARCHAR AS TIMESTAMP) IS NOT NULL", isDayOrTime(value), len(values)+1)), append(values, value)
+				}
+			}
 			continue
 		}
-		bounds := slices.DeleteFunc([]string{use.From, use.To}, func(s string) bool { return s == "" })
 		asNumbers := !slices.ContainsFunc(bounds, func(s string) bool { return !plainNumber.MatchString(s) })
 		for _, value := range slices.Concat(use.Values, bounds) {
 			n := len(values) + 1
@@ -304,7 +319,7 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	}
 	column := columns[reportspec.FoldColumn(probes[i].use.Column)]
 	hint := valueHint(probes[i].value)
-	isTime := column.kind == "DATE" || strings.HasPrefix(column.kind, "TIMESTAMP")
+	isTime := isText(column.kind) || column.kind == "DATE" || strings.HasPrefix(column.kind, "TIMESTAMP")
 	switch {
 	case probes[i].value == "":
 		hint = ". Write null for an empty cell"
@@ -314,6 +329,13 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 		hint = ". Write a day as 2026-01-31"
 	}
 	fault := mappingFault(probes[i].use.path, "%q does not fit the column %q, which has the type %s%s", shortText(probes[i].value), column.name, column.kind, hint)
+	if isText(column.kind) {
+		other := ", and the other side of the range is one"
+		if isDayOrTime(probes[i].value) {
+			other = ""
+		}
+		fault = mappingFault(probes[i].use.path, "%q is no day%s%s", shortText(probes[i].value), other, hint)
+	}
 	for j, fit := range fits {
 		if !fit && probes[j].use.path == probes[i].use.path {
 			fault.Values = append(fault.Values, probes[j].value)
@@ -321,6 +343,8 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	}
 	return fault
 }
+
+func isText(kind string) bool { return kind == "VARCHAR" || strings.HasPrefix(kind, "ENUM(") }
 
 // sqlOperator matches a value that starts as a comparison in SQL.
 var sqlOperator = regexp.MustCompile(`^\s*(<|>|=|!=)`)
@@ -337,27 +361,52 @@ func valueHint(value string) string {
 type cellCheck struct {
 	path, column, year string
 	isDate             bool
-	format             string
-	// where is the condition of the slot, bad the one for the cell.
-	where, bad string
+	// inRange is set for a range of days, which has no format of its own.
+	inRange bool
+	format  string
+	// where is the condition for the rows that are read, bad the one for the cell.
+	where []reportspec.Condition
+	bad   string
 }
 
-func (c cellCheck) condition() string {
-	if c.where == "" {
+func (q mappingSQL) badSQL(c cellCheck) string {
+	if len(c.where) == 0 {
 		return c.bad
 	}
-	return c.where + " AND " + c.bad
+	return q.whereSQL(c.where) + " AND " + c.bad
+}
+
+// dayCheck finds the cells of a column that are read as days and are none.
+func (q mappingSQL) dayCheck(path string, column reportspec.ColumnMapping) cellCheck {
+	day, filled := q.daySQL(column)
+	check := cellCheck{path: path, column: column.Column, isDate: true, format: column.Format, bad: filled + " AND " + day + " IS NULL"}
+	if !isFixedYear(column.Year) {
+		check.year = column.Year
+	}
+	return check
 }
 
 func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 	var checks []cellCheck
 	kind := func(name string) string { return columns[reportspec.FoldColumn(name)].kind }
-	number := func(path, name, where string) {
+	number := func(path, name string, where []reportspec.Condition) {
 		if name == "" || slices.Contains(wholeNumbers, kind(name)) {
 			return
 		}
 		text := "trim(" + q.column(name) + "::VARCHAR)"
+		where = slices.Concat(q.mapping.Where, where)
 		checks = append(checks, cellCheck{path: path, column: name, where: where, bad: text + " <> '' AND TRY_CAST(" + text + " AS DECIMAL(38,6)) IS NULL"})
+	}
+	for _, use := range q.conditions() {
+		if !isDayRange(use.Condition) || !isText(kind(use.Column)) {
+			continue
+		}
+		check := q.dayCheck(use.path, q.dayColumn(use.Column))
+		check.inRange, check.where = true, use.before
+		if !use.inWhere {
+			check.where = slices.Concat(q.mapping.Where, use.before)
+		}
+		checks = append(checks, check)
 	}
 	for _, column := range q.mapping.Columns {
 		path := "mapping." + column.Name + ".column"
@@ -366,18 +415,15 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 			if column.Year == "" && (kind(column.Column) == "DATE" || strings.HasPrefix(kind(column.Column), "TIMESTAMP")) {
 				continue
 			}
-			day, filled := q.daySQL(column)
-			check := cellCheck{path: path, column: column.Column, isDate: true, format: column.Format, bad: filled + " AND " + day + " IS NULL"}
-			if !isFixedYear(column.Year) {
-				check.year = column.Year
-			}
+			check := q.dayCheck(path, column)
+			check.where = q.mapping.Where
 			checks = append(checks, check)
 		case strings.HasSuffix(column.Name, "Index") && column.Name[0] != '_':
-			number(path, column.Column, "")
+			number(path, column.Column, nil)
 		}
 	}
 	for _, slot := range q.mapping.Slots {
-		number("mapping."+slot.Name+".column", slot.Column, q.whereSQL(slot.Where))
+		number("mapping."+slot.Name+".column", slot.Column, slot.Where)
 	}
 	return checks
 }
@@ -413,16 +459,17 @@ const mostWhereValues = 50
 // number or no date, and returns a warning for the rows that no slot takes and for
 // a where that takes nothing. Of a CSV file it reads all columns in use: DuckDB
 // knows their types from the first rows, and a cell further down can have another.
-func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns map[string]sourceColumn, isCSV bool) ([]mappingNote, error) {
+func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns map[string]sourceColumn, csv *datasource.CSVView) ([]mappingNote, error) {
 	checks := q.cellChecks(columns)
 	names, free := q.slotFilters()
+	values := q.whereValues(columns)
 	typed := []string{"0"}
 	for _, name := range q.sourceColumns() {
-		if isCSV && columns[reportspec.FoldColumn(name)].kind != "VARCHAR" {
+		if csv != nil && columns[reportspec.FoldColumn(name)].kind != "VARCHAR" {
 			typed = append(typed, "count("+q.column(name)+")")
 		}
 	}
-	if len(checks) == 0 && free == "" && len(q.mapping.Where) == 0 && len(typed) == 1 {
+	if len(checks) == 0 && free == "" && len(q.mapping.Where) == 0 && len(values) == 0 && len(typed) == 1 {
 		return nil, nil
 	}
 	kept, isFree := "true", "false"
@@ -441,11 +488,15 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 	}
 	totals = append(totals, "coalesce(sum(n) OVER (), 0)::BIGINT", "coalesce(sum(kept) OVER (), 0)::BIGINT", "coalesce(sum(typed) OVER (), 0)::BIGINT")
 	for i, check := range checks {
-		add(fmt.Sprintf("bad%d", i), "count_if("+kept+" AND "+check.condition()+")")
+		add(fmt.Sprintf("bad%d", i), "count_if("+q.badSQL(check)+")")
 	}
-	values := q.whereValues()
 	for i, v := range values {
-		add(fmt.Sprintf("hits%d", i), "count_if("+compareSQL(q.column(v.column), "=", v.value)+")")
+		add(fmt.Sprintf("hits%d", i), "count_if("+q.equalSQL(v.Column, v.value)+")")
+		others := "0"
+		if isDayOrTime(v.value) && isText(columns[reportspec.FoldColumn(v.Column)].kind) {
+			others = "count_if(" + q.dayCheck("", q.dayColumn(v.Column)).bad + ")"
+		}
+		add(fmt.Sprintf("others%d", i), others)
 	}
 	for i, name := range names {
 		groups = append(groups, fmt.Sprintf("CASE WHEN %s THEN %s END AS value%d", isFree, textSQL(q.column(name)), i))
@@ -471,7 +522,7 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 		shown                     []string
 		freeRows, freeSets, named int64
 		all, keptRows, typedCells int64
-		hits                      = make([]int64, len(values))
+		hits, others              = make([]int64, len(values)), make([]int64, len(values))
 	)
 	for rows.Next() {
 		var (
@@ -485,7 +536,7 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 			into = append(into, &bad[i])
 		}
 		for i := range hits {
-			into = append(into, &hits[i])
+			into = append(into, &hits[i], &others[i])
 		}
 		for i := range cells {
 			into = append(into, &cells[i])
@@ -495,7 +546,7 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 		}
 		if i := slices.IndexFunc(bad, func(n int64) bool { return n > 0 }); i >= 0 {
 			rows.Close()
-			return nil, q.badCell(ctx, db, checks[i], bad[i])
+			return nil, q.badCell(ctx, db, csv, checks[i], bad[i])
 		}
 		if noSlot {
 			named += n
@@ -511,11 +562,15 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 	}
 	var missed []string
 	for i, v := range values {
-		if hits[i] > 0 {
+		if hits[i] > 0 || v.onlyDay && others[i] == 0 {
 			continue
 		}
 		if missed = append(missed, v.value); len(missed) <= mostShown {
-			notes = append(notes, q.missedValue(ctx, db, v, columns[reportspec.FoldColumn(v.column)]))
+			note, err := q.missedValue(ctx, db, csv, v, columns[reportspec.FoldColumn(v.Column)], others[i])
+			if err != nil {
+				return nil, err
+			}
+			notes = append(notes, note)
 		}
 	}
 	if more := len(missed) - mostShown; more > 0 {
@@ -544,30 +599,51 @@ func freeRowsText(shown []string, rows, sets, named int64) string {
 	return fmt.Sprintf("%d rows are in no slot: %s. Give them a slot, or leave them out with where next to mapping", rows, text)
 }
 
-type whereValue struct{ column, value string }
+type whereValue struct {
+	conditionUse
+	value string
+	// onlyDay is set for a day that can be missing. It gives a warning only when
+	// the column has texts that are no day: they can be this day in another form.
+	onlyDay bool
+}
+
+// place is the field with the condition, without the column.
+func (v whereValue) place() string { return strings.TrimSuffix(v.path, "."+v.Column) }
 
 // whereValues returns the values that the where of the DataSet keeps. One in not
-// can be there before the data has it.
-func (q mappingSQL) whereValues() []whereValue {
+// can be there before the data has it, and the rows that a slot misses have their
+// own warning.
+func (q mappingSQL) whereValues(columns map[string]sourceColumn) []whereValue {
 	var all []whereValue
-	for _, c := range q.mapping.Where {
-		for _, value := range c.Values {
-			if !c.Not && len(all) < mostWhereValues {
-				all = append(all, whereValue{c.Column, value})
+	for _, use := range q.conditions() {
+		for _, value := range use.Values {
+			v := whereValue{use, value, use.Not || !use.inWhere}
+			isDay := isDayOrTime(value) && isText(columns[reportspec.FoldColumn(use.Column)].kind)
+			if (!v.onlyDay || isDay) && len(all) < mostWhereValues {
+				all = append(all, v)
 			}
 		}
 	}
 	return all
 }
 
-// missedValue is the warning for a value in the where that no row has, with the
-// nearest text of the column.
-func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, v whereValue, column sourceColumn) mappingNote {
+// missedValue is the warning for a value that no row has, with the nearest text
+// of the column. others counts the cells that are no day, when the value is one.
+func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, csv *datasource.CSVView, v whereValue, column sourceColumn, others int64) (mappingNote, error) {
 	hint := valueHint(v.value)
-	if hint == "" && column.kind == "VARCHAR" {
-		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.column), quoteIdent(q.source)), v.value)
+	switch {
+	case others > 0:
+		check := q.dayCheck(v.path, q.dayColumn(v.Column))
+		check.inRange = true
+		text, err := q.firstBad(ctx, db, csv, check, others)
+		if err != nil {
+			return mappingNote{}, err
+		}
+		hint = ", and the column has " + text
+	case hint == "" && column.kind == "VARCHAR":
+		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.Column), quoteIdent(q.source)), v.value)
 	}
-	return mappingNote{Path: "where." + v.column, Text: fmt.Sprintf("where: no row has %s = %s%s", v.column, shortText(v.value), hint), Values: []string{v.value}}
+	return mappingNote{Path: v.path, Text: fmt.Sprintf("%s: no row has %s = %s%s", v.place(), v.Column, shortText(v.value), hint), Values: []string{v.value}}, nil
 }
 
 var (
@@ -638,11 +714,17 @@ var decimalComma = regexp.MustCompile(`^-?(\d+(\.\d{3})*,\d+|\d{1,3}(\.\d{3}){2,
 
 // badCell reads the source again for the first of the count cells that fail a
 // check, and returns the error for it.
-func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, check cellCheck, count int64) error {
-	all := check.condition()
-	if len(q.mapping.Where) > 0 {
-		all = q.whereSQL(q.mapping.Where) + " AND " + all
+func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, csv *datasource.CSVView, check cellCheck, count int64) error {
+	text, err := q.firstBad(ctx, db, csv, check, count)
+	if err != nil || text == "" {
+		return err // without a text the source has changed, and the query reads it again
 	}
+	return mappingFault(check.path, "the column %q has %s", check.column, text)
+}
+
+// firstBad describes the first of the count cells that fail a check: the value,
+// its row and the way out. It is "" when there is none.
+func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CSVView, check cellCheck, count int64) (string, error) {
 	year := "NULL"
 	if check.year != "" {
 		year = textSQL(q.column(check.year))
@@ -653,20 +735,23 @@ func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, check cellCheck, co
 		yearValue sql.NullString
 	)
 	err := db.QueryRowContext(ctx, fmt.Sprintf("WITH %[1]ss AS (%[2]s) SELECT %[1]ss.%[1]srow, %[3]s, %[4]s FROM %[1]ss WHERE %[5]s ORDER BY 1 LIMIT 1",
-		q.prefix, q.sourceSQL(), textSQL(q.column(check.column)), year, all)).Scan(&row, &cell, &yearValue)
+		q.prefix, q.sourceSQL(), textSQL(q.column(check.column)), year, q.badSQL(check))).Scan(&row, &cell, &yearValue)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil // the source has changed, and the query reads it again
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	what, hint := "number", ""
-	if check.isDate {
+	switch {
+	case check.inRange:
+		what, hint = "date", ". "+q.dayHint(csv, check.column)
+	case check.isDate:
 		what = "date"
 		if check.year == "" && check.format == "" {
 			hint = ". Write format when the cells have another form, or year when they are months"
 		}
-	} else if decimalComma.MatchString(strings.TrimSpace(cell)) {
+	case decimalComma.MatchString(strings.TrimSpace(cell)):
 		hint = fmt.Sprintf(". It looks like a German number: if %q is a CSV file, set locale: de there", q.source)
 	}
 	place := ""
@@ -677,7 +762,21 @@ func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, check cellCheck, co
 	if count > 1 {
 		place += fmt.Sprintf(", and %d more", count-1)
 	}
-	return mappingFault(check.path, "the column %q has a cell that is no %s: %q%s%s", check.column, what, shortText(cell), place, hint)
+	return fmt.Sprintf("a cell that is no %s: %q%s%s", what, shortText(cell), place, hint), nil
+}
+
+// dayHint says how the cells of a column with texts become days. DuckDB reads a
+// column as dates only when all its cells are in the same form, so the type is
+// in the hint too.
+func (q mappingSQL) dayHint(csv *datasource.CSVView, name string) string {
+	if csv == nil || csv.Inline {
+		return "Write the days there as 2026-01-31"
+	}
+	hint := fmt.Sprintf("et dateFormat in the DataSource to the form of the days, for example %q, and columns: { %s: DATE }", "%d.%m.%Y", name)
+	if date := q.dayColumn(name); date.Name != "" && date.Format == "" && date.Year == "" {
+		return "Write format in mapping.date, or s" + hint
+	}
+	return "S" + hint
 }
 
 // placeFault adds the file and the line to a fault of a mapping. A value of a

@@ -1245,7 +1245,7 @@
         },
         "where": {
           "allOf": [{ "$ref": "#/$defs/whereMap" }],
-          "description": "Keeps only the rows of source that match, before mapping. Only next to mapping. Example: { Version: [Actual, Plan], Region: { not: Test } }. All columns must match. Forms of a condition: a value, a list (one of them), null (an empty cell), { from: 2026-01-01, to: 2026-03-31 } (both included, one can be left out) and { not: x } with a value, a list or null. A bound that is a number compares as a number. In a column with a time a day is the whole day, and a time zone counts as UTC. Nothing else, no SQL."
+          "description": "Keeps only the rows of source that match, before mapping. Only next to mapping. Example: { Version: [Actual, Plan], Region: { not: Test } }. All columns must match. Forms of a condition: a value, a list (one of them), null (an empty cell), { from: 2026-01-01, to: 2026-03-31 } (both included, one can be left out) and { not: x } with a value, a list or null. A bound that is a number compares as a number, and a day as a day. A text in the column is read as in date: with its format when it is the same column, else as 2026-01-31. In a column with a time a day is the whole day, and a time zone counts as UTC. Nothing else, no SQL."
         },
         "mapping": {
           "allOf": [{ "$ref": "#/$defs/mappingTargets" }],
