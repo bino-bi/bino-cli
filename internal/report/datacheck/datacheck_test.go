@@ -162,6 +162,22 @@ func TestMappingCells(t *testing.T) {
 	}
 }
 
+// Both fail a build, so lint has an error on the field for them.
+func TestMappingSourceErrors(t *testing.T) {
+	csvSource := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: days\nspec: { type: csv, path: ./days.csv }\n"
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n"
+	for _, tt := range []struct{ doc, path, line, want string }{
+		{head + "  source: dayz\n  mapping: { ac1: n }\n", "spec.source", "source:", `did you mean "days"?`},
+		{head + "  source: days\n  mapping: { ac1: n }\n", "spec.mapping.ac1.column", "mapping:", `"n/a" in line 30002 of days.csv`},
+	} {
+		res := run(t, loadProject(t, map[string]string{"src.yaml": csvSource, "doc.yaml": tt.doc, "days.csv": "k;n\n" + strings.Repeat("a;1\n", 30000) + "a;n/a\n"}))
+		got := byRule(res.Findings, lint.RuleDatasetSQL)
+		if len(got) != 1 || got[0].Severity != "error" || got[0].Path != tt.path || got[0].Line != lineOf(t, tt.doc, tt.line) || !strings.Contains(got[0].Message, tt.want) {
+			t.Errorf("findings %+v, want one at %s", res.Findings, tt.path)
+		}
+	}
+}
+
 func TestScenarioColumnMissingSlot(t *testing.T) {
 	page := `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage

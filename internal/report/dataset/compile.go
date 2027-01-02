@@ -332,26 +332,29 @@ func NeedsPrql(docs []config.Document) bool {
 
 // RunSetup executes the compiled setup statements on the session. A mapping is
 // checked first: all its cells when a statement reads the rows, and else what
-// needs no row, so a question about the columns stays cheap.
-func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) error {
+// needs no row, so a question about the columns stays cheap. It returns the
+// warnings about the source of the mapping, and CheckDeclarations has them when it
+// has checked the cells.
+func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) (warnings []string, err error) {
 	if c.mapping != nil {
-		var err error
+		var notes []mappingNote
 		if len(c.Setup) > 0 {
-			_, err = checkMappingData(ctx, session, c.mapping)
+			notes, err = checkMappingData(ctx, session, c.mapping)
 		} else {
 			_, err = checkMappingColumns(ctx, session, c.mapping)
 		}
 		if err != nil {
-			return fmt.Errorf("check: %w", err)
+			return nil, fmt.Errorf("check: %w", err)
 		}
+		warnings = noteTexts(notes)
 	}
 	for _, stmt := range c.Setup {
 		session.LogQuery(stmt)
 		if _, err := session.DB().ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("setup: %w", err)
+			return nil, fmt.Errorf("setup: %w", err)
 		}
 	}
-	return nil
+	return warnings, nil
 }
 
 // RegisterDataSetViews compiles every DataSet document and runs its setup, so
@@ -368,7 +371,7 @@ func RegisterDataSetViews(ctx context.Context, session *duckdb.Session, docs []c
 			warnings = append(warnings, Warning{DataSet: doc.Name, Message: err.Error()})
 			continue
 		}
-		if err := RunSetup(ctx, session, c); err != nil {
+		if _, err := RunSetup(ctx, session, c); err != nil {
 			warnings = append(warnings, Warning{DataSet: doc.Name, Message: err.Error()})
 		}
 	}

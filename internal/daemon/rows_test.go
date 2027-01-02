@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -279,6 +280,30 @@ func TestRows_RefuseTheCellsThatTheBuildRefuses(t *testing.T) {
 		columns := getJSON(t, srv.handleColumns, "/columns?name=mapped")
 		if e, _ := columns["error"].(string); strings.Contains(doc, "categry") != strings.Contains(e, "did you mean") {
 			t.Errorf("columns = %v", columns)
+		}
+	}
+}
+
+// The preview names the rows that a mapping leaves out, as the build does.
+func TestRows_MappingWarnings(t *testing.T) {
+	root := writeDerivedProject(t)
+	const head = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec:\n  source: sales_csv\n"
+	for doc, want := range map[string]string{
+		"  mapping: { ac1: { column: ac1, where: { category: nobody } } }\n":                                                                            "in no slot. Give them a slot",
+		"  mapping: { date: date, ac1: { column: ac1, where: { category: nobody } } }\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n": "in no slot. Give them a slot",
+		"  where: { category: nobody }\n  mapping: { ac1: ac1 }\n":                                                                                      "where keeps none of the",
+		"  mapping: { ac1: ac1 }\n": "",
+	} {
+		if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte(head+doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newWizardTestServer(t, root)
+		if err := srv.state.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		rows := getJSON(t, srv.handleRows, "/rows?name=mapped&limit=10")
+		if got := fmt.Sprint(rows["warnings"]); (want == "") != (rows["warnings"] == nil) || !strings.Contains(got, want) || rows["error"] != nil {
+			t.Errorf("%s: warnings %s, error %v, want %q", doc, got, rows["error"], want)
 		}
 	}
 }

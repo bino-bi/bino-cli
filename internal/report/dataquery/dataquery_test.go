@@ -161,6 +161,31 @@ func TestQueryDataSetWithMapping(t *testing.T) {
 	}
 }
 
+func TestMappingWarnings(t *testing.T) {
+	root, _, _ := writeProject(t)
+	if err := os.WriteFile(filepath.Join(root, "mapping.yaml"), []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec: { source: sales_csv, mapping: { ac1: { column: ac1, where: { region: North } } } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	const want = "with region = South are in no slot"
+	res, err := Query(context.Background(), docs, amb, "SELECT m.ac1 FROM mapped AS m, sales_csv", 10)
+	if err != nil || len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0], "DataSet mapped: ") || !strings.Contains(res.Notes[0], want) {
+		t.Errorf("notes %q, %v", res.Notes, err)
+	}
+	for _, name := range []string{"mapped", "sales_csv"} {
+		i := slices.IndexFunc(docs, func(d config.Document) bool { return d.Name == name })
+		p, err := ProfileData(context.Background(), docs, amb, &docs[i], 0)
+		has := slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, want) })
+		if err != nil || has != (name == "mapped") {
+			t.Errorf("%s: warnings %q, %v", name, p.Warnings, err)
+		}
+	}
+}
+
 func TestQueryTruncates(t *testing.T) {
 	_, docs, amb := writeProject(t)
 	res, err := Query(context.Background(), docs, amb, "SELECT * FROM sales_csv ORDER BY ac1;", 2)

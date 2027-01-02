@@ -518,7 +518,7 @@ func (h *handlers) registerReadTools(srv *mcpsdk.Server) {
 		Name:        "get_rows",
 		Title:       "Get sample rows",
 		Annotations: readOnlyTool("Get sample rows"),
-		Description: "Return a sample of rows from a DataSet or DataSource (default limit 100). Prefix the name with '$' to force a DataSource lookup.",
+		Description: "Return a sample of rows from a DataSet or DataSource (default limit 100). Prefix the name with '$' to force a DataSource lookup. warnings names the rows that a mapping leaves out.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in getRowsInput) (*mcpsdk.CallToolResult, daemon.RowsResult, error) {
 		limit := in.Limit
 		if limit <= 0 {

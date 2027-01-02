@@ -211,18 +211,19 @@ func renderPeriod(v any) string {
 }
 
 // CheckDeclarations runs the checks of the build for a preview of the rows, so
-// that it does not show values where the build stops. Call it after RunSetup.
-func CheckDeclarations(ctx context.Context, session *duckdb.Session, c Compiled) error {
-	if err := CheckMapping(ctx, session, c); err != nil {
-		return err
+// that it does not show values where the build stops. It returns the warnings
+// about the source of a mapping. Call it after RunSetup.
+func CheckDeclarations(ctx context.Context, session *duckdb.Session, c Compiled) (warnings []string, err error) {
+	warnings, err = CheckMapping(ctx, session, c)
+	if err != nil {
+		return nil, err
 	}
-	if !c.Declares() {
-		return nil
+	if c.Declares() {
+		if err := runDeclarationChecks(ctx, session.DB(), c); err != nil {
+			return nil, fmt.Errorf("check: %w", err)
+		}
 	}
-	if err := runDeclarationChecks(ctx, session.DB(), c); err != nil {
-		return fmt.Errorf("check: %w", err)
-	}
-	return nil
+	return warnings, nil
 }
 
 // allNullDerivedSlots warns for every derived slot that is NULL on all rows of

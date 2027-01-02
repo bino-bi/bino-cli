@@ -1517,6 +1517,15 @@ func (d Document) UnfitValue(path string, values []string, err error) error {
 	return fmt.Errorf("%w: %w", refusedValues(names), err)
 }
 
+// IsRequested reports whether one of the values of the conditions at path and
+// below is from the request, and any of them when values is nil.
+func (d Document) IsRequested(path string, values []string) bool {
+	return slices.ContainsFunc(d.conditionValues, func(used usedValue) bool {
+		return (used.path == path || strings.HasPrefix(used.path, path+".")) &&
+			(values == nil || slices.ContainsFunc(used.texts, func(text string) bool { return slices.Contains(values, text) }))
+	})
+}
+
 // conditionField matches the fields of a condition. A column can have a dot, so
 // where.a.b is no field of the condition where.a.
 var conditionField = regexp.MustCompile(`^(\.from|\.to|(\.not)?(\.\d+)?)$`)

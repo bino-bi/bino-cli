@@ -434,7 +434,8 @@ func (c *checker) checkMapping(ctx context.Context, doc config.Document) error {
 	if err != nil {
 		return err
 	}
-	return dataset.CheckMapping(ctx, c.session, compiled)
+	_, err = dataset.CheckMapping(ctx, c.session, compiled)
+	return err
 }
 
 // sqlFinding turns a failed DataSet query into a finding on the query line

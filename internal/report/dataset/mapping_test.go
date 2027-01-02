@@ -50,14 +50,14 @@ func mappingProject(t *testing.T, csv, spec string, extra ...string) (string, []
 }
 
 // mapped runs the DataSet and returns the columns of each row, as they are in
-// JSON, one line per row. TestMappingCheck_RowsInNoSlot has the warnings for rows
-// that no slot takes.
+// JSON, one line per row. TestMappingCheck_RowsInNoSlot and TestMappingCheck_Where
+// have the warnings for rows that no slot takes and for a where that takes none.
 func mapped(t *testing.T, csv, spec string, columns ...string) []string {
 	t.Helper()
 	workdir, docs := mappingProject(t, csv, spec)
 	rows, warnings := executeRows(t, workdir, docs)
 	for _, w := range warnings {
-		if !strings.Contains(w.Message, " in no slot") {
+		if !strings.Contains(w.Message, " in no slot") && !strings.Contains(w.Message, "where: no row has ") && !strings.Contains(w.Message, "where keeps none ") {
 			t.Errorf("warning %v", w)
 		}
 	}
@@ -412,10 +412,10 @@ func TestMapping_ReadsTheSourceOnce(t *testing.T) {
 	check := func(spec map[string]any, want int) {
 		t.Helper()
 		c := compileDoc(t, "sales", spec, "")
-		if err := RunSetup(ctx, s, c); err != nil {
+		if _, err := RunSetup(ctx, s, c); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckDeclarations(ctx, s, c); err != nil {
+		if _, err := CheckDeclarations(ctx, s, c); err != nil {
 			t.Fatal(err)
 		}
 		// Each read of the base view gives a category the same number.
@@ -582,7 +582,7 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 				"negate": {"source": "t", "mapping": map[string]any{"ac1": map[string]any{"column": "n", "negate": map[string]any{"k": want.condition}}}},
 			} {
 				c := compileDoc(t, "sales", spec, "")
-				if err := CheckMapping(ctx, s, c); err != nil {
+				if _, err := CheckMapping(ctx, s, c); err != nil {
 					t.Errorf("%s as %s in %s: check: %v", attack, form, place, err)
 				}
 				var got float64
@@ -607,7 +607,7 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 		"format": {"source": "t", "mapping": map[string]any{"date": map[string]any{"column": "k", "format": "%Y'); DROP TABLE t; --"}}},
 	} {
 		c := compileDoc(t, "sales", spec, "")
-		if err := CheckMapping(ctx, s, c); err == nil {
+		if _, err := CheckMapping(ctx, s, c); err == nil {
 			t.Errorf("%s: the check has no error", name)
 		}
 		if _, err := s.DB().ExecContext(ctx, c.Query); err == nil {

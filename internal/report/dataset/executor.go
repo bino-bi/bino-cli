@@ -733,7 +733,7 @@ func inlineScratchDir(workdir string, opts *ExecuteOptions) (dir string, cleanup
 // executeDataSet runs one dataset and returns its rows as a JSON array, with
 // spec.constants stamped onto every row. notes are the warnings about the source
 // of a mapping, and warnings name the query columns a constant has shadowed.
-func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob, _ *ExecuteOptions) (data json.RawMessage, notes []string, warnings []Warning, err error) {
+func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob, _ *ExecuteOptions) (data json.RawMessage, notes []mappingNote, warnings []Warning, err error) {
 	db := session.DB()
 
 	// Resolve the dataset (source / prql / query, $file, @inline) into the

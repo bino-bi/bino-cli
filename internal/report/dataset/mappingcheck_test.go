@@ -35,12 +35,12 @@ func faultOf(t *testing.T, csv, spec string) (message, path string) {
 }
 
 func TestMappingCheck_Faults(t *testing.T) {
-	const csv = `Region;Monat;Umsatz;Text;Zahl;Tag;Ja;Dezimal;J;Ärger
-Nord;2026-01;100;1;5;2026-01-31;true;1.25;2026;a
-Süd;Januar;1.234,56;;7;2026-02-28;false;2.50;2026;a
-West;2026-03;x;3;9;2026-03-31;true;3.75;;a
-West;;;"";;;;;2026;a
-West;2026-05;y;3;9;2026-03-31;true;3.75;2026;a
+	const csv = `Region;Monat;Umsatz;Text;Zahl;Tag;Ja;Dezimal;J;Ärger;Tausender
+Nord;2026-01;100;1;5;2026-01-31;true;1.25;2026;a;1.234.567
+Süd;Januar;1.234,56;;7;2026-02-28;false;2.50;2026;a;
+West;2026-03;x;3;9;2026-03-31;true;3.75;;a;
+West;;;"";;;;;2026;a;
+West;2026-05;y;3;9;2026-03-31;true;3.75;2026;a;1.000
 `
 	const derive = "\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }"
 	for _, tt := range []struct{ mapping, path, want string }{
@@ -48,13 +48,14 @@ West;2026-05;y;3;9;2026-03-31;true;3.75;2026;a
 		{"{ ac1: Umsaz }", "mapping.ac1.column", `the source "sales_csv" has no column "Umsaz", did you mean "Umsatz"?`},
 		{"{ ac1: { column: Zahl, where: { region: Nord, Monatt: x } } }", "mapping.ac1.where.Monatt", `did you mean "Monat"?`},
 		{"{ ac1: { column: Zahl, negate: { Txt: a } } }", "mapping.ac1.negate.Txt", `did you mean "Text"?`},
-		{"{ ac1: Zahl, category: Kunde }", "mapping.category.column", `the source "sales_csv" has no column "Kunde". It has Region, Monat, Umsatz, Text, Zahl, Tag, Ja, Dezimal and 2 more`},
+		{"{ ac1: Zahl, category: Kunde }", "mapping.category.column", `the source "sales_csv" has no column "Kunde". It has Region, Monat, Umsatz, Text, Zahl, Tag, Ja, Dezimal and 3 more`},
 		{"{ ac1: Zahl, date: { column: Monat, year: Jahr } }", "mapping.date.year", `no column "Jahr"`},
 		{"{ ac1: Zahl, category: ärger }", "mapping.category.column", `no column "ärger", did you mean "Ärger"?`},
 		{"{ ac1: Zahl }\n  where: { Regio: Nord }", "where.Regio", `did you mean "Region"?`},
 		// Cells that are no number.
 		{"{ ac1: Umsatz }", "mapping.ac1.column", `the column "Umsatz" has a cell that is no number: "1.234,56" in data row 2, and 2 more. It looks like a German number: if "sales_csv" is a CSV file, set locale: de there`},
 		{"{ ac1: { column: Umsatz, where: { Region: [Nord, West] } } }", "mapping.ac1.column", `is no number: "x" in data row 3, and 1 more`},
+		{"{ ac1: Tausender }", "mapping.ac1.column", `is no number: "1.234.567" in data row 1. It looks like a German number`},
 		{"{ ac1: Umsatz }\n  where: { Monat: 2026-05 }", "mapping.ac1.column", `is no number: "y" in data row 5`},
 		{"{ ac1: Zahl, category: Region, categoryIndex: Text, rowGroup: Zahl, rowGroupIndex: Umsatz }", "mapping.rowGroupIndex.column", `is no number: "1.234,56"`},
 		// Cells that are no date.
@@ -67,7 +68,10 @@ West;2026-05;y;3;9;2026-03-31;true;3.75;2026;a
 		{"{ ac1: { column: Zahl, where: { Zahl: [5, 1.5] } } }", "mapping.ac1.where.Zahl", `"1.5" does not fit`},
 		{"{ ac1: { column: Zahl, where: { Zahl: { not: '' } } } }", "mapping.ac1.where.Zahl", `"" does not fit the column "Zahl", which has the type BIGINT. Write null for an empty cell`},
 		{"{ ac1: { column: Zahl, negate: { Ja: ja } } }", "mapping.ac1.negate.Ja", `"ja" does not fit the column "Ja", which has the type BOOLEAN`},
-		{"{ ac1: Zahl }\n  where: { Tag: 31.01.2026 }", "where.Tag", `"31.01.2026" does not fit the column "Tag", which has the type DATE`},
+		{"{ ac1: Zahl }\n  where: { Tag: 31.01.2026 }", "where.Tag", `"31.01.2026" does not fit the column "Tag", which has the type DATE. Write a day as 2026-01-31`},
+		{"{ ac1: Zahl }\n  where: { Tag: 2026 }", "where.Tag", `"2026" does not fit the column "Tag", which has the type DATE. Write { from: 2026-01-01, to: 2026-12-31 } for a year`},
+		{"{ ac1: Zahl }\n  where: { Zahl: '> 100' }", "where.Zahl", `"> 100" does not fit the column "Zahl", which has the type BIGINT. A condition is no SQL: write { from: 100 } for 100 and more`},
+		{"{ ac1: Zahl }\n  where: { Tag: '>= 2026-01-01' }", "where.Tag", `which has the type DATE. A condition is no SQL`},
 		{"{ ac1: Zahl }\n  where: { Tag: { from: 2026-01-01, to: Ende } }", "where.Tag", `"Ende" does not fit`},
 		{"{ ac1: Zahl }\n  where: { Tag: { from: 2026 } }", "where.Tag", `"2026" does not fit`},
 		{"{ ac1: Zahl }\n  where: { Zahl: { from: a } }", "where.Zahl", `"a" does not fit`},
@@ -147,19 +151,19 @@ func wantPlace(spec string) string {
 
 func TestMappingCheck_RowsInNoSlot(t *testing.T) {
 	for _, tt := range []struct{ csv, spec, want string }{
-		{versionsCSV, versionsMapping, "1 row with Version = Hochrechnung is in no slot"},
+		{versionsCSV, versionsMapping, "1 row with Version = Hochrechnung is in no slot. Give it a slot, or leave it out with where next to mapping"},
 		{versionsCSV, versionsMapping + "  where: { Version: [Ist, Plan] }\n", ""},
-		{"V;N\na;1\nb;2\nb;3\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a } } }\n", "2 rows with V = b are in no slot"},
-		{"V;N\n1.0;1\n8400.0;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: 1 } } }\n", "1 row with V = 8400 is in no slot"},
+		{"V;N\na;1\nb;2\nb;3\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a } } }\n", "2 rows with V = b are in no slot. Give them a slot, or leave them out with where next to mapping"},
+		{"V;N\n1.0;1\n8400.0;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: 1 } } }\n", "1 row with V = 8400 is in no slot. Give it a slot, or leave it out with where next to mapping"},
 		// A slot without a where takes every row.
 		{"V;N\na;1\nb;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a } }, pl1: N }\n", ""},
 		{"V;N\na;1\nb;2\n", "  source: sales_csv\n  mapping: { category: V }\n", ""},
 		{"V;A;N\na;x;1\n;x;2\nb;;3\na;y;4\nb;;5\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a, A: x } } }\n",
-			"4 rows are in no slot: 2 with A empty and V = b, 1 with A = x and V empty, 1 with A = y and V = a"},
+			"4 rows are in no slot: 2 with A empty and V = b, 1 with A = x and V empty, 1 with A = y and V = a. Give them a slot, or leave them out with where next to mapping"},
 		{"V;N\na;1\na;1\na;1\nb;2\nb;2\nc;1\nd;1\ne;1\nf;1\ng;1\n", "  source: sales_csv\n  mapping: { ac1: { count: true, where: { V: x } } }\n",
-			"10 rows are in no slot: 3 with V = a, 2 with V = b, 1 with V = c, 1 with V = d, 1 with V = e, and 2 with 2 other values"},
+			"10 rows are in no slot: 3 with V = a, 2 with V = b, 1 with V = c, 1 with V = d, 1 with V = e, and 2 with 2 other values. Give them a slot, or leave them out with where next to mapping"},
 		// The sign rule takes no row.
-		{"V;K;N\na;x;1\nb;y;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a }, negate: { K: y } } }\n", "1 row with V = b is in no slot"},
+		{"V;K;N\na;x;1\nb;y;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a }, negate: { K: y } } }\n", "1 row with V = b is in no slot. Give it a slot, or leave it out with where next to mapping"},
 	} {
 		workdir, docs := mappingProject(t, tt.csv, tt.spec)
 		// The second run reads the rows from the cache.
@@ -179,6 +183,81 @@ func TestMappingCheck_RowsInNoSlot(t *testing.T) {
 			if results[0].Cached != cached || strings.Join(got, "|") != tt.want {
 				t.Errorf("%scached %v: warnings %q, want %q", tt.spec, results[0].Cached, got, tt.want)
 			}
+		}
+	}
+}
+
+// A where of the DataSet takes rows out, and that is what it is for. But one that
+// takes nothing, or has a value that is nowhere, is a mistake most of the time.
+func TestMappingCheck_Where(t *testing.T) {
+	for _, tt := range []struct{ where, want string }{
+		{"{ Version: [Ist, Plan, Hochrechnung] }", ""},
+		{"{ Version: ist }", `where keeps none of the 5 rows|where: no row has Version = ist, did you mean "Ist"?`},
+		{"{ Version: [Ist, plan, Hochrechnung] }", `where: no row has Version = plan, did you mean "Plan"?`},
+		{"{ Version: '!= Plan' }", "where keeps none of the 5 rows|where: no row has Version = != Plan. A condition is no SQL: write { from: 100 } for 100 and more, { to: 100 } for 100 and less, and { not: Plan } for all but Plan"},
+		{"{ Region: 'N%' }", "where keeps none of the 5 rows|where: no row has Region = N%"},
+		{"{ Region: Nord, Version: Hochrechnung }", "where keeps none of the 5 rows"},
+		{"{ Umsatz: { from: 1000 } }", "where keeps none of the 5 rows"},
+		{"{ Umsatz: 101 }", "where keeps none of the 5 rows|where: no row has Umsatz = 101"},
+		{"{ Version: { not: nobody } }", ""},
+		{"{ Version: [Ist, k1, k2, k3, k4, k5, k6, k7] }", "where: no row has Version = k1|where: no row has Version = k2|where: no row has Version = k3|where: no row has Version = k4|where: no row has Version = k5|where: no row has 2 other values"},
+		{"{ Konto: null }", ""},
+	} {
+		workdir, docs := mappingProject(t, versionsCSV, "  source: sales_csv\n  mapping: { ac1: Umsatz }\n  where: "+tt.where+"\n")
+		for _, cached := range []bool{false, true} {
+			results, warnings, err := Execute(context.Background(), workdir, docs, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, w := range warnings {
+				place, text, ok := strings.Cut(w.Message, ": ")
+				if !ok || !strings.HasPrefix(place, "dataset.yaml:8:") {
+					t.Errorf("no place in %s", w.Message)
+				}
+				got = append(got, text)
+			}
+			if results[0].Cached != cached || strings.Join(got, "|") != tt.want {
+				t.Errorf("%s, cached %v:\n got %q\nwant %q", tt.where, results[0].Cached, got, tt.want)
+			}
+		}
+	}
+	if got := mapped(t, "Version;Umsatz\n", "  source: sales_csv\n  mapping: { category: Version, ac1: Umsatz }\n  where: { Version: Ist }\n", "ac1"); len(got) != 0 {
+		t.Errorf("rows %v of an empty file", got)
+	}
+}
+
+// A source that is not there is named with its line, and not with SQL.
+func TestMappingCheck_NoSource(t *testing.T) {
+	const mapping = "\n  mapping: { ac1: Umsatz }\n"
+	for source, want := range map[string]string{
+		"sales_csw":  `source: the DataSource "sales_csw" is missing or cannot be read, did you mean "sales_csv"?`,
+		"$sales_csv": `source: the DataSource "$sales_csv" is missing or cannot be read, did you mean "sales_csv"?`,
+		"Kunden":     `source: the DataSource "Kunden" is missing or cannot be read`,
+		"gone":       `source: the DataSource "gone" is missing or cannot be read` + "\n  datasource gone: ",
+	} {
+		workdir, docs := mappingProject(t, versionsCSV, "  source: "+source+mapping, "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: gone }\nspec: { type: csv, path: ./gone.csv }\n")
+		_, _, err := Execute(context.Background(), workdir, docs, nil)
+		if err == nil || !strings.Contains(err.Error(), "dataset sales: dataset.yaml:6:11: check: "+want) || strings.Contains(err.Error(), "_bino_") {
+			t.Errorf("%s: %v, want %s", source, err, want)
+		}
+	}
+}
+
+// DuckDB takes the type of a column from the first rows of a CSV file. The
+// message for another cell further down has the field and no option of DuckDB.
+func TestMappingCheck_CellFarDown(t *testing.T) {
+	rows := "Konto;Umsatz;Tag\n" + strings.Repeat("400;5;2026-01-31\n", 30000)
+	for _, tt := range []struct{ last, mapping, path, want string }{
+		{"400;n/a;2026-01-31\n", "{ ac1: Umsatz }", "mapping.ac1.column", `mapping.ac1: the column "Umsatz" has "n/a" in line 30002 of sales.csv, and the rows before have the type BIGINT. To read the column as text, set columns: { Umsatz: VARCHAR } in the DataSource`},
+		{"400;1.234,50;2026-01-31\n", "{ category: Konto, ac1: Umsatz }", "mapping.ac1.column", "It looks like a German number: set locale: de in the DataSource"},
+		{"K1;5;2026-01-31\n", "{ rowGroup: Konto, ac1: { column: Umsatz, where: { Tag: 2026-01-31 } } }", "mapping.rowGroup.column", `the column "Konto" has "K1" in line 30002`},
+		{"400;5;morgen\n", "{ date: Tag, ac1: Umsatz }", "mapping.date.column", `"morgen" in line 30002 of sales.csv, and the rows before have the type DATE`},
+		{"400;5;morgen\n", "{ ac1: Umsatz }\n  where: { Tag: { not: 2026-02-01 } }", "where.Tag", `"morgen" in line 30002`},
+	} {
+		message, path := faultOf(t, rows+tt.last, "  source: sales_csv\n  mapping: "+tt.mapping+"\n")
+		if path != tt.path || !strings.Contains(message, tt.want) || strings.Contains(message, "sample_size") {
+			t.Errorf("%s:\n got %s at %s\nwant %s at %s", tt.mapping, message, path, tt.want, tt.path)
 		}
 	}
 }

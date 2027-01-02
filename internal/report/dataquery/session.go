@@ -115,6 +115,9 @@ type session struct {
 	conn    *sql.Conn
 	access  datasource.Access // what the views read, set by prepare
 	release func()
+	// warnings are about the sources of the mappings, by the name of the DataSet,
+	// set by prepare.
+	warnings map[string][]string
 }
 
 func (s *session) Close() {
@@ -149,7 +152,7 @@ func openSession(ctx context.Context) (*session, error) {
 		release()
 		return nil, err
 	}
-	return &session{sess: sess, conn: conn, release: release}, nil
+	return &session{sess: sess, conn: conn, release: release, warnings: map[string][]string{}}, nil
 }
 
 // prepare makes the session ready to read targets: it registers the views of
@@ -235,12 +238,15 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 				return nil, err
 			}
 		}
-		if err := dataset.RunSetup(ctx, s.sess, c); err != nil {
+		setup, err := dataset.RunSetup(ctx, s.sess, c)
+		if err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
-		if err := dataset.CheckDeclarations(ctx, s.sess, c); err != nil {
+		checks, err := dataset.CheckDeclarations(ctx, s.sess, c)
+		if err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
+		s.warnings[t.Name] = append(setup, checks...)
 		out[key] = strings.TrimRight(strings.TrimSpace(c.Query), "; \t\r\n")
 	}
 	s.access = datasource.AccessFor(sources)

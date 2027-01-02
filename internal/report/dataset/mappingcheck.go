@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,28 +27,50 @@ import (
 // sourceColumn is a column of the source, as the source writes its name.
 type sourceColumn struct{ name, kind string }
 
+// mappingNote is a warning about the source of a mapping. Path is the field below
+// the spec, and Values are the values of a condition that it is about.
+type mappingNote struct {
+	Path   string   `json:"path"`
+	Text   string   `json:"text"`
+	Values []string `json:"values,omitempty"`
+}
+
+func noteTexts(notes []mappingNote) []string {
+	texts := make([]string, len(notes))
+	for i, note := range notes {
+		texts[i] = note.Text
+	}
+	return texts
+}
+
 // wholeNumbers are the types whose values always fit into the numbers of a slot.
 var wholeNumbers = []string{"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"}
 
 // checkMappingData runs all checks and returns the warnings.
-func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQL) ([]string, error) {
+func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQL) ([]mappingNote, error) {
 	columns, err := checkMappingColumns(ctx, session, q)
 	if err != nil || columns == nil {
 		return nil, err
 	}
-	return checkMappingCells(ctx, session.DB(), q, columns)
+	view, isCSV := datasource.CSVViewOf(session, q.source)
+	notes, err := checkMappingCells(ctx, session.DB(), q, columns, isCSV)
+	if err != nil && isCSV && !view.Inline {
+		err = q.csvFault(err)
+	}
+	return notes, err
 }
 
 // CheckMapping checks the cells that a mapping reads, when RunSetup has not done
 // it. Call it after RunSetup.
-func CheckMapping(ctx context.Context, session *duckdb.Session, c Compiled) error {
+func CheckMapping(ctx context.Context, session *duckdb.Session, c Compiled) (warnings []string, err error) {
 	if c.mapping == nil || len(c.Setup) > 0 {
-		return nil
+		return nil, nil
 	}
-	if _, err := checkMappingData(ctx, session, c.mapping); err != nil {
-		return fmt.Errorf("check: %w", err)
+	notes, err := checkMappingData(ctx, session, c.mapping)
+	if err != nil {
+		return nil, fmt.Errorf("check: %w", err)
 	}
-	return nil
+	return noteTexts(notes), nil
 }
 
 // checkMappingColumns checks what needs no row: the names of the source columns,
@@ -57,6 +80,10 @@ func checkMappingColumns(ctx context.Context, session *duckdb.Session, q *mappin
 	db := session.DB()
 	list, err := describeSource(ctx, db, q.source)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "Catalog Error: Table with name ") && ctx.Err() == nil {
+			return nil, mappingFault("source", "the DataSource %q is missing or cannot be read%s", q.source,
+				nearest(ctx, db, "SELECT view_name FROM duckdb_views() WHERE NOT internal AND NOT starts_with(view_name, '_')", q.source))
+		}
 		return nil, ctx.Err()
 	}
 	columns := map[string]sourceColumn{} // by reportspec.FoldColumn
@@ -153,11 +180,8 @@ func describeSource(ctx context.Context, db *sql.DB, source string) ([]sourceCol
 // otherColumns is the end of the message for a column that is missing: the
 // nearest name, or what the source has.
 func otherColumns(ctx context.Context, db *sql.DB, source, missing string, columns []sourceColumn) string {
-	var near string
-	err := db.QueryRowContext(ctx, `SELECT column_name FROM (SELECT column_name, levenshtein(lower(column_name), lower($1::VARCHAR)) AS distance FROM (DESCRIBE SELECT * FROM `+quoteIdent(source)+`))
-WHERE distance <= greatest(2, length($1::VARCHAR) // 3) AND distance * 2 < length($1::VARCHAR) ORDER BY distance LIMIT 1`, missing).Scan(&near)
-	if err == nil {
-		return fmt.Sprintf(", did you mean %q?", near)
+	if near := nearest(ctx, db, "SELECT column_name FROM (DESCRIBE SELECT * FROM "+quoteIdent(source)+")", missing); near != "" {
+		return near
 	}
 	const most = 8
 	names := make([]string, 0, most)
@@ -169,6 +193,17 @@ WHERE distance <= greatest(2, length($1::VARCHAR) // 3) AND distance * 2 < lengt
 		text += fmt.Sprintf(" and %d more", more)
 	}
 	return text
+}
+
+// nearest returns the end of a message with the name that is most like text, or
+// "". names is a SELECT with one column.
+func nearest(ctx context.Context, db *sql.DB, names, text string) string {
+	var near string
+	if db.QueryRowContext(ctx, `SELECT name FROM (SELECT name, levenshtein(lower(name), lower($1::VARCHAR)) AS distance FROM (`+names+`) AS t(name))
+WHERE distance <= greatest(2, length($1::VARCHAR) // 3) AND distance * 2 < length($1::VARCHAR) ORDER BY distance, name LIMIT 1`, text).Scan(&near) != nil {
+		return ""
+	}
+	return fmt.Sprintf(", did you mean %q?", near)
 }
 
 type columnUse struct{ path, name string }
@@ -267,9 +302,16 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	if i < 0 {
 		return nil
 	}
-	column, hint := columns[reportspec.FoldColumn(probes[i].use.Column)], ""
-	if probes[i].value == "" {
+	column := columns[reportspec.FoldColumn(probes[i].use.Column)]
+	hint := valueHint(probes[i].value)
+	isTime := column.kind == "DATE" || strings.HasPrefix(column.kind, "TIMESTAMP")
+	switch {
+	case probes[i].value == "":
 		hint = ". Write null for an empty cell"
+	case hint == "" && isTime && isFixedYear(probes[i].value):
+		hint = fmt.Sprintf(". Write { from: %[1]s-01-01, to: %[1]s-12-31 } for a year", probes[i].value)
+	case hint == "" && isTime:
+		hint = ". Write a day as 2026-01-31"
 	}
 	fault := mappingFault(probes[i].use.path, "%q does not fit the column %q, which has the type %s%s", shortText(probes[i].value), column.name, column.kind, hint)
 	for j, fit := range fits {
@@ -278,6 +320,17 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 		}
 	}
 	return fault
+}
+
+// sqlOperator matches a value that starts as a comparison in SQL.
+var sqlOperator = regexp.MustCompile(`^\s*(<|>|=|!=)`)
+
+// valueHint is the end of the message for a value that is a piece of SQL.
+func valueHint(value string) string {
+	if !sqlOperator.MatchString(value) {
+		return ""
+	}
+	return ". A condition is no SQL: write { from: 100 } for 100 and more, { to: 100 } for 100 and less, and { not: Plan } for all but Plan"
 }
 
 // cellCheck finds the cells of one target that Bino cannot read.
@@ -348,36 +401,56 @@ func (q mappingSQL) slotFilters() (names []string, free string) {
 	return names, strings.Join(parts, " AND ")
 }
 
-// mostFreeRows is how many sets of values the warning for rows in no slot names.
-const mostFreeRows = 5
+// mostShown is how many sets of values the warning for rows in no slot names, and
+// how many values of a where that no row has.
+const mostShown = 5
+
+// mostWhereValues is how many values of the where of a DataSet are looked up. A
+// request can choose many.
+const mostWhereValues = 50
 
 // checkMappingCells reads the source once. It reports the first cell that is no
-// number or no date, and returns a warning for the rows that no slot takes.
-func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns map[string]sourceColumn) ([]string, error) {
+// number or no date, and returns a warning for the rows that no slot takes and for
+// a where that takes nothing. Of a CSV file it reads all columns in use: DuckDB
+// knows their types from the first rows, and a cell further down can have another.
+func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns map[string]sourceColumn, isCSV bool) ([]mappingNote, error) {
 	checks := q.cellChecks(columns)
 	names, free := q.slotFilters()
-	if len(checks) == 0 && free == "" {
+	typed := []string{"0"}
+	for _, name := range q.sourceColumns() {
+		if isCSV && columns[reportspec.FoldColumn(name)].kind != "VARCHAR" {
+			typed = append(typed, "count("+q.column(name)+")")
+		}
+	}
+	if len(checks) == 0 && free == "" && len(q.mapping.Where) == 0 && len(typed) == 1 {
 		return nil, nil
 	}
-	isFree := free
-	if free == "" {
-		isFree = "false"
+	kept, isFree := "true", "false"
+	if len(q.mapping.Where) > 0 {
+		kept = "(" + q.whereSQL(q.mapping.Where) + ") IS TRUE"
 	}
-	groups := []string{isFree + " AS free", "count(*) AS n"}
+	if free != "" {
+		isFree = kept + " AND " + free
+	}
+	groups := []string{isFree + " AS free", "count(*) AS n", "count_if(" + kept + ") AS kept", strings.Join(typed, " + ") + " AS typed"}
 	totals := []string{"free", "n", "coalesce(sum(n) FILTER (free) OVER (), 0)::BIGINT", "count_if(free) OVER ()::BIGINT"}
 	order := []string{"free DESC", "n DESC"}
+	add := func(name, sql string) {
+		groups = append(groups, sql+" AS "+name)
+		totals = append(totals, "coalesce(sum("+name+") OVER (), 0)::BIGINT")
+	}
+	totals = append(totals, "coalesce(sum(n) OVER (), 0)::BIGINT", "coalesce(sum(kept) OVER (), 0)::BIGINT", "coalesce(sum(typed) OVER (), 0)::BIGINT")
 	for i, check := range checks {
-		groups = append(groups, fmt.Sprintf("count_if(%s) AS bad%d", check.condition(), i))
-		totals = append(totals, fmt.Sprintf("coalesce(sum(bad%d) OVER (), 0)::BIGINT", i))
+		add(fmt.Sprintf("bad%d", i), "count_if("+kept+" AND "+check.condition()+")")
+	}
+	values := q.whereValues()
+	for i, v := range values {
+		add(fmt.Sprintf("hits%d", i), "count_if("+compareSQL(q.column(v.column), "=", v.value)+")")
 	}
 	for i, name := range names {
-		groups = append(groups, fmt.Sprintf("CASE WHEN %s THEN %s END AS value%d", free, textSQL(q.column(name)), i))
+		groups = append(groups, fmt.Sprintf("CASE WHEN %s THEN %s END AS value%d", isFree, textSQL(q.column(name)), i))
 		totals = append(totals, fmt.Sprintf("value%d", i))
 		order = append(order, fmt.Sprintf("value%d", i))
-	}
-	where := ""
-	if len(q.mapping.Where) > 0 {
-		where = "\n  WHERE " + q.whereSQL(q.mapping.Where)
 	}
 	used := make([]string, 0, len(columns))
 	for _, name := range q.sourceColumns() {
@@ -385,33 +458,37 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 	}
 	rows, err := db.QueryContext(ctx, fmt.Sprintf(`WITH counted AS (
   SELECT %s
-  FROM (SELECT %s FROM %s AS %[4]st) AS %[4]ss%[5]s
+  FROM (SELECT %s FROM %s AS %[4]st) AS %[4]ss
   GROUP BY ALL
 )
-SELECT %[6]s FROM counted ORDER BY %[7]s LIMIT %[8]d`,
-		strings.Join(groups, ", "), strings.Join(used, ", "), quoteIdent(q.source), q.prefix, where, strings.Join(totals, ", "), strings.Join(order, ", "), mostFreeRows))
+SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
+		strings.Join(groups, ", "), strings.Join(used, ", "), quoteIdent(q.source), q.prefix, strings.Join(totals, ", "), strings.Join(order, ", "), mostShown))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var (
-		shown              []string
-		freeRows, freeSets int64
-		named              int64
+		shown                     []string
+		freeRows, freeSets, named int64
+		all, keptRows, typedCells int64
+		hits                      = make([]int64, len(values))
 	)
 	for rows.Next() {
 		var (
 			noSlot bool
 			n      int64
 			bad    = make([]int64, len(checks))
-			values = make([]sql.NullString, len(names))
-			into   = []any{&noSlot, &n, &freeRows, &freeSets}
+			cells  = make([]sql.NullString, len(names))
+			into   = []any{&noSlot, &n, &freeRows, &freeSets, &all, &keptRows, &typedCells}
 		)
 		for i := range bad {
 			into = append(into, &bad[i])
 		}
-		for i := range values {
-			into = append(into, &values[i])
+		for i := range hits {
+			into = append(into, &hits[i])
+		}
+		for i := range cells {
+			into = append(into, &cells[i])
 		}
 		if err := rows.Scan(into...); err != nil {
 			return nil, err
@@ -422,24 +499,105 @@ SELECT %[6]s FROM counted ORDER BY %[7]s LIMIT %[8]d`,
 		}
 		if noSlot {
 			named += n
-			shown = append(shown, describeRows(n, names, values))
+			shown = append(shown, describeRows(n, names, cells))
 		}
 	}
-	if err := rows.Err(); err != nil || len(shown) == 0 {
+	if err := rows.Err(); err != nil || all == 0 {
 		return nil, err
 	}
-	if freeSets == 1 {
-		verb := "is"
-		if freeRows > 1 {
-			verb = "are"
+	var notes []mappingNote
+	if keptRows == 0 {
+		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where keeps none of the %d %s", all, plural(all, "row"))})
+	}
+	var missed []string
+	for i, v := range values {
+		if hits[i] > 0 {
+			continue
 		}
-		return []string{strings.Replace(shown[0], " with ", " "+plural(freeRows, "row")+" with ", 1) + " " + verb + " in no slot"}, nil
+		if missed = append(missed, v.value); len(missed) <= mostShown {
+			notes = append(notes, q.missedValue(ctx, db, v, columns[reportspec.FoldColumn(v.column)]))
+		}
+	}
+	if more := len(missed) - mostShown; more > 0 {
+		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where: no row has %d other %s", more, plural(int64(more), "value")), Values: missed[mostShown:]})
+	}
+	if len(shown) > 0 {
+		notes = append(notes, mappingNote{Path: "mapping", Text: freeRowsText(shown, freeRows, freeSets, named)})
+	}
+	return notes, ctx.Err()
+}
+
+// freeRowsText is the warning for the rows that no slot takes. shown are their
+// first sets of values, which named rows have.
+func freeRowsText(shown []string, rows, sets, named int64) string {
+	if sets == 1 {
+		verb, hint := "is", "Give it a slot, or leave it out with where next to mapping"
+		if rows > 1 {
+			verb, hint = "are", "Give them a slot, or leave them out with where next to mapping"
+		}
+		return strings.Replace(shown[0], " with ", " "+plural(rows, "row")+" with ", 1) + " " + verb + " in no slot. " + hint
 	}
 	text := strings.Join(shown, ", ")
-	if more := freeSets - int64(len(shown)); more > 0 {
-		text += fmt.Sprintf(", and %d with %d other %s", freeRows-named, more, plural(more, "value"))
+	if more := sets - int64(len(shown)); more > 0 {
+		text += fmt.Sprintf(", and %d with %d other %s", rows-named, more, plural(more, "value"))
 	}
-	return []string{fmt.Sprintf("%d rows are in no slot: %s", freeRows, text)}, nil
+	return fmt.Sprintf("%d rows are in no slot: %s. Give them a slot, or leave them out with where next to mapping", rows, text)
+}
+
+type whereValue struct{ column, value string }
+
+// whereValues returns the values that the where of the DataSet keeps. One in not
+// can be there before the data has it.
+func (q mappingSQL) whereValues() []whereValue {
+	var all []whereValue
+	for _, c := range q.mapping.Where {
+		for _, value := range c.Values {
+			if !c.Not && len(all) < mostWhereValues {
+				all = append(all, whereValue{c.Column, value})
+			}
+		}
+	}
+	return all
+}
+
+// missedValue is the warning for a value in the where that no row has, with the
+// nearest text of the column.
+func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, v whereValue, column sourceColumn) mappingNote {
+	hint := valueHint(v.value)
+	if hint == "" && column.kind == "VARCHAR" {
+		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.column), quoteIdent(q.source)), v.value)
+	}
+	return mappingNote{Path: "where." + v.column, Text: fmt.Sprintf("where: no row has %s = %s%s", v.column, shortText(v.value), hint), Values: []string{v.value}}
+}
+
+var (
+	csvLine  = regexp.MustCompile(`CSV Error on Line: (\d+)`)
+	csvCell  = regexp.MustCompile(`(?s)Error when converting column "(.+?)"\. Could not convert string "(.*)" to '([^']+)'`)
+	csvFiles = regexp.MustCompile(`(?m)^\s*file = (.+)$`)
+)
+
+// csvFault returns the fault for a cell of a CSV file that does not have the type
+// that DuckDB knows from the rows before, or err when it is another error.
+func (q mappingSQL) csvFault(err error) error {
+	line, cell := csvLine.FindStringSubmatch(err.Error()), csvCell.FindStringSubmatch(err.Error())
+	if line == nil || cell == nil {
+		return err
+	}
+	column, text, kind := cell[1], cell[2], cell[3]
+	uses := q.columnUses()
+	i := slices.IndexFunc(uses, func(u columnUse) bool { return reportspec.FoldColumn(u.name) == reportspec.FoldColumn(column) })
+	if i < 0 {
+		return err
+	}
+	place := "line " + line[1]
+	if file := csvFiles.FindStringSubmatch(err.Error()); file != nil {
+		place += " of " + filepath.Base(file[1])
+	}
+	hint := fmt.Sprintf("To read the column as text, set columns: { %s: VARCHAR } in the DataSource", column)
+	if decimalComma.MatchString(strings.TrimSpace(text)) {
+		hint = "It looks like a German number: set locale: de in the DataSource"
+	}
+	return mappingFault(uses[i].path, "the column %q has %q in %s, and the rows before have the type %s. %s", column, shortText(text), place, kind, hint)
 }
 
 func plural(n int64, noun string) string {
@@ -474,8 +632,9 @@ func shortText(s string) string {
 	return s
 }
 
-// decimalComma matches a number with a decimal comma.
-var decimalComma = regexp.MustCompile(`^-?\d+(\.\d{3})*,\d+$`)
+// decimalComma matches a number with a decimal comma, and one that only has dots
+// for the thousands. 1.234 alone can be both.
+var decimalComma = regexp.MustCompile(`^-?(\d+(\.\d{3})*,\d+|\d{1,3}(\.\d{3}){2,})$`)
 
 // badCell reads the source again for the first of the count cells that fail a
 // check, and returns the error for it.
@@ -543,13 +702,13 @@ func placeFault(workdir string, doc config.Document, err error) error {
 // cached rows. A DataSet without a mapping has no such file.
 func warningsPath(cachePath string) string { return cachePath + ".warnings" }
 
-func readCachedWarnings(cachePath string) (notes []string, ok bool) {
+func readCachedWarnings(cachePath string) (notes []mappingNote, ok bool) {
 	data, err := os.ReadFile(warningsPath(cachePath)) //nolint:gosec // G304: a file of the cache
 	return notes, err == nil && json.Unmarshal(data, &notes) == nil
 }
 
 // writeCachedRows writes the warnings first, so rows in the cache have them.
-func writeCachedRows(job dataSetJob, rows []byte, notes []string) error {
+func writeCachedRows(job dataSetJob, rows []byte, notes []mappingNote) error {
 	if job.spec.maps() {
 		data, err := json.Marshal(notes)
 		if err != nil {
@@ -563,14 +722,19 @@ func writeCachedRows(job dataSetJob, rows []byte, notes []string) error {
 }
 
 // mappingWarnings adds the place now, because the lines of a file can change
-// while its cached rows stay.
-func mappingWarnings(workdir string, doc config.Document, notes []string) []Warning {
-	warnings := make([]Warning, len(notes))
-	for i, note := range notes {
-		if place := config.PlaceOf(doc, "spec.mapping"); place.Line > 0 {
-			note = fmt.Sprintf("%s:%d:%d: %s", pathutil.RelPath(workdir, doc.File), place.Line, place.Column, note)
+// while its cached rows stay. What a visitor chooses in a where is no mistake of
+// the author, so it gives no warning.
+func mappingWarnings(workdir string, doc config.Document, notes []mappingNote) []Warning {
+	warnings := make([]Warning, 0, len(notes))
+	for _, note := range notes {
+		if note.Path != "mapping" && doc.IsRequested("spec."+note.Path, note.Values) {
+			continue
 		}
-		warnings[i] = Warning{DataSet: doc.Name, Message: note}
+		text := note.Text
+		if place := config.PlaceOf(doc, "spec."+note.Path); place.Line > 0 {
+			text = fmt.Sprintf("%s:%d:%d: %s", pathutil.RelPath(workdir, doc.File), place.Line, place.Column, text)
+		}
+		warnings = append(warnings, Warning{DataSet: doc.Name, Message: text})
 	}
 	return warnings
 }
