@@ -105,6 +105,15 @@ func TestHint(t *testing.T) {
 	}
 }
 
+// The dataset is an object where a name or a list fits too. Quotes do not help
+// then, the mistake is inside.
+func TestHint_InlineDataSet(t *testing.T) {
+	err := ValidateDocument([]byte(`{"apiVersion":"bino.bi/v1alpha1","kind":"Table","metadata":{"name":"a"},"spec":{"dataset":{"query":"x","period":"2026-09-01"}}}`))
+	if err == nil || strings.Count(err.Error(), "hint: ") != 1 || !strings.Contains(err.Error(), "hint: A period is") {
+		t.Errorf("got %v, want the one hint for the period", err)
+	}
+}
+
 // TestHintDataSourceOptions runs the schema, so that the hints follow its words.
 func TestHintDataSourceOptions(t *testing.T) {
 	for _, tc := range []struct{ spec, want string }{

@@ -155,6 +155,11 @@ func getSuggestion(err SchemaError) string {
 		return "Check the allowed values in the schema documentation"
 	}
 
+	// An inline definition with a mistake inside, which has an error of its own.
+	if strings.HasSuffix(field, "dataset") && strings.HasPrefix(desc, "got object") {
+		return ""
+	}
+
 	// Type mismatch
 	if strings.Contains(desc, ", want ") {
 		if strings.Contains(desc, "want string") {
