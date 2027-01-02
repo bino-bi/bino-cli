@@ -19,16 +19,20 @@ type CSVView struct {
 	Inline bool
 }
 
-// csvViews are the views of one session over CSV files, by name in lower case.
+// csvViews are the views of one session over CSV files, by name in lower case, and
+// the names of those over Parquet files.
 type csvViews struct {
 	sync.Mutex
-	views map[string]CSVView
+	views   map[string]CSVView
+	parquet map[string]bool
 }
 
 type csvViewsKey struct{}
 
 func csvViewsOf(session *duckdb.Session) *csvViews {
-	v, _ := session.Attachment(csvViewsKey{}, func() any { return &csvViews{views: map[string]CSVView{}} }).(*csvViews) //nolint:errcheck // always this type
+	v, _ := session.Attachment(csvViewsKey{}, func() any { //nolint:errcheck // always this type
+		return &csvViews{views: map[string]CSVView{}, parquet: map[string]bool{}}
+	}).(*csvViews)
 	return v
 }
 
@@ -39,6 +43,7 @@ func recordView(session *duckdb.Session, name string, spec sourceSpec, inline bo
 	v.Lock()
 	defer v.Unlock()
 	delete(v.views, strings.ToLower(name))
+	v.parquet[strings.ToLower(name)] = spec.Type == sourceTypeParquet
 	if spec.Type == sourceTypeCSV {
 		v.views[strings.ToLower(name)] = CSVView{spec: spec, Inline: inline}
 	}
@@ -101,4 +106,34 @@ func (v CSVView) DateFormats(ctx context.Context, session *duckdb.Session) (date
 	slices.Sort(dates)
 	slices.Sort(times)
 	return slices.Compact(dates), slices.Compact(times), nil
+}
+
+// CSV files can have one copyShare-th of the memory limit for a copy in memory.
+// Files with short or empty cells take four times their size there, and the process
+// needs memory next to that of DuckDB.
+const copyShare = 8
+
+// CopyHelps tells if a copy of the rows of the view name in memory is faster than
+// to read them again, and has room there. DuckDB reads Parquet files fast. Of a
+// source that is no file nobody knows the size.
+func CopyHelps(ctx context.Context, session *duckdb.Session, name string) bool {
+	v := csvViewsOf(session)
+	v.Lock()
+	parquet := v.parquet[strings.ToLower(name)]
+	v.Unlock()
+	if parquet {
+		return false
+	}
+	view, ok := CSVViewOf(session, name)
+	if !ok {
+		return true
+	}
+	paths, err := sourceFiles(view.spec)
+	if err != nil {
+		return true // the copy reports it
+	}
+	var fits bool
+	err = session.DB().QueryRowContext(ctx, fmt.Sprintf(`SELECT coalesce(sum(size * CASE WHEN regexp_matches(filename, '\.(gz|zst)$') THEN 10 ELSE 1 END) * %d <= parse_formatted_bytes(current_setting('memory_limit')), true)
+FROM read_blob('%s')`, copyShare, escapeSQLString(paths[0]))).Scan(&fits) //nolint:gosec // G201: path is SQL-string-escaped
+	return err != nil || fits
 }

@@ -349,7 +349,7 @@ func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) error {
 }
 
 // RunRowsSetup is RunSetup for a question about the rows. It checks all cells of
-// a mapping and returns the warnings about its source. Query reads the rows from
+// a mapping and returns the warnings about its source. Query can read the rows from
 // a table then, so call DropRows after it in a session that stays.
 func RunRowsSetup(ctx context.Context, session *duckdb.Session, c *Compiled) (warnings []string, err error) {
 	notes, err := c.setupRows(ctx, session, 0, func(stmt string) error {
@@ -384,7 +384,22 @@ func (c *Compiled) setupRows(ctx context.Context, session *duckdb.Session, limit
 		return fmt.Errorf("%s: %w", step, datasource.DescribeQueryLimitError(ctx, err, limit))
 	}
 	if c.mapping != nil {
-		if notes, err = c.loadMapping(ctx, session, exec, fault); err != nil {
+		copies := datasource.CopyHelps(ctx, session, c.mapping.source)
+		if copies {
+			loaded := *c
+			notes, err = loaded.loadMapping(ctx, session, exec, fault)
+			if err == nil {
+				*c = loaded
+			}
+			// A source of an unknown size can be too big for a copy.
+			copies = err == nil || ctx.Err() != nil || !strings.Contains(err.Error(), "Out of Memory Error: ")
+		}
+		if !copies {
+			if notes, err = checkMappingData(ctx, session, c.mapping); err != nil {
+				err = fault("check", err)
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

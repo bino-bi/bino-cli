@@ -189,7 +189,8 @@ func TestLockAfterASpill(t *testing.T) {
 	}
 }
 
-// The limits hold for the copy too, and it does not stay after an error.
+// The limits hold for the copy too. A mapping whose source has no room for one
+// still gives its rows.
 func TestCopyOverTheLimits(t *testing.T) {
 	ctx := context.Background()
 	docs := []config.Document{{Kind: "DataSet", Name: "big", Raw: []byte(`{"spec": {"source": "numbers", "mapping": {"category": "K", "ac1": "N"}}}`)}}
@@ -207,8 +208,16 @@ func TestCopyOverTheLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]}); err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
-		t.Errorf("error %v, want the one about the disk", err)
+	queries, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+queries["big"]+")").Scan(&rows); err != nil || rows != 100 {
+		t.Errorf("%d rows, %v", rows, err)
 	}
 	var tables int
 	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM duckdb_tables()").Scan(&tables); err != nil || tables != 0 {

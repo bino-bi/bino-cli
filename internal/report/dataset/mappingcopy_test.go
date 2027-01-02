@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -176,6 +177,77 @@ func TestMappingCopy_Columns(t *testing.T) {
 	message, _ := faultOf(t, "RowID;N\n9;1\n9;x\n", "  source: sales_csv\n  mapping: { category: RowID, ac1: N }\n")
 	if !strings.Contains(message, `"x" in data row 2`) {
 		t.Errorf("error %s", message)
+	}
+}
+
+// A copy must have room in the memory. A bigger file is read as the printed SQL
+// does it, and so is a Parquet file, which DuckDB reads fast.
+func TestMappingCopy_OnlyWhereItHelps(t *testing.T) {
+	ctx := context.Background()
+	s := mappingSession(t)
+	workdir, docs := mappingProject(t, "", "  source: sales_csv\n  mapping: { category: K, ac1: N }\n",
+		"apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: packed }\nspec: { type: csv, path: sales.csv.gz, delimiter: \";\" }\n",
+		"apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: columnar }\nspec: { type: parquet, path: sales.parquet }\n")
+	file := sqlText(filepath.Join(workdir, "sales.csv"))
+	setup := func(stmt string) {
+		t.Helper()
+		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	setup("COPY (SELECT CASE i % 2 WHEN 0 THEN 'a' ELSE 'b' END AS K, i % 2 + 1 AS N, DATE '2026-01-01' AS D, md5(i::VARCHAR) AS Code FROM range(500000) AS r(i)) TO " + file + " (DELIMITER ';')")
+	setup("COPY (FROM read_csv(" + file + ", delim = ';')) TO " + sqlText(filepath.Join(workdir, "sales.parquet")))
+	setup("COPY (FROM read_csv(" + file + ", delim = ';')) TO " + sqlText(filepath.Join(workdir, "sales.csv.gz")) + " (DELIMITER ';')")
+	if diags, err := datasource.RegisterViews(ctx, s, docs, nil); err != nil || len(diags) > 0 {
+		t.Fatal(diags, err)
+	}
+	for _, tt := range []struct {
+		source, memory string
+		copies         bool
+	}{
+		{"sales_csv", "1GB", true}, {"sales_csv", "50MB", false}, {"SALES_CSV", "50MB", false}, {"packed", "1GB", true}, {"packed", "200MB", false}, {"columnar", "1GB", false},
+	} {
+		setup("SET memory_limit = '" + tt.memory + "'")
+		for name, derive := range map[string]any{"plain": nil, "derive": map[string]any{"pp1": map[string]any{"from": "ac1", "shift": "1 year", "grain": "month"}}} {
+			spec := map[string]any{"source": tt.source, "mapping": map[string]any{"category": "K", "ac1": "N", "date": "D"}}
+			if derive != nil {
+				spec["derive"] = derive
+			}
+			c := compileDoc(t, "sales", spec, "")
+			before := len(c.Setup) + len(c.Query)
+			if _, err := RunRowsSetup(ctx, s, &c); err != nil {
+				t.Fatal(err)
+			}
+			if copies := len(c.Setup)+len(c.Query) != before; copies != tt.copies {
+				t.Errorf("%s of %s with %s: copied %v, want %v", name, tt.source, tt.memory, copies, tt.copies)
+			}
+			if got := queryLines(t, s, "SELECT category, ac1 FROM ("+c.Query+")"); !slices.Equal(got, []string{"a 250000", "b 500000"}) {
+				t.Errorf("%s of %s with %s: rows %v", name, tt.source, tt.memory, got)
+			}
+			if err := c.DropRows(ctx, s); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+}
+
+// Nobody knows the size of a table in a database before it is read. Without room
+// for its copy, the mapping reads the source.
+func TestMappingCopy_NoRoom(t *testing.T) {
+	ctx := context.Background()
+	s := mappingSession(t, "SET memory_limit = '60MB'", "SET max_temp_directory_size = '20MB'", "SET threads = 2",
+		"CREATE VIEW numbers AS SELECT 'a text that is longer ' || i % 100 AS K, i AS N, CASE i % 2 WHEN 0 THEN 'Ist' ELSE 'Plan' END AS V FROM range(5000000) AS r(i)")
+	c := compileDoc(t, "sales", map[string]any{"source": "numbers", "mapping": map[string]any{"category": "K", "ac1": map[string]any{"column": "N", "where": map[string]any{"V": "Ist"}}}}, "")
+	warnings, err := RunRowsSetup(ctx, s, &c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "in no slot") {
+		t.Errorf("warnings %q", warnings)
+	}
+	wantNoTables(t, s, "no room")
+	if rows := queryLines(t, s, c.Query); len(rows) != 100 {
+		t.Errorf("%d rows, want 100", len(rows))
 	}
 }
 
