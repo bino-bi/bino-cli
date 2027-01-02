@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
 
@@ -124,8 +127,16 @@ SELECT * EXCLUDE (_bino_key) FROM _bino_k QUALIFY count(*) OVER (PARTITION BY _b
 	if row == nil {
 		return nil
 	}
-	return fmt.Errorf("duplicate rows for identity %s in period %s (grain %s)",
+	text := fmt.Sprintf("duplicate rows for identity %s in period %s (grain %s)",
 		renderIdentity(row), renderPeriod(row["_bino_period"]), grain)
+	if c.mapping != nil {
+		// A mapping has one row for each date, so the days of a month are several.
+		i := slices.IndexFunc(c.mapping.mapping.Columns, func(column reportspec.ColumnMapping) bool { return column.Name == "date" })
+		if i >= 0 {
+			return mappingFault("mapping.date", "%s. Add grain: %s, for example date: { column: %s, grain: %[2]s }, so that they become one row", text, grain, c.mapping.mapping.Columns[i].Column)
+		}
+	}
+	return errors.New(text)
 }
 
 // checkAssert compares a supplied slot to the shifted value on every row

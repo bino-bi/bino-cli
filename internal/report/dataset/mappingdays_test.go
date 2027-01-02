@@ -368,3 +368,18 @@ func TestMapping_ZoneInText(t *testing.T) {
 		}
 	}
 }
+
+// derive needs one row per month. The message says how daily rows become one.
+func TestMapping_DeriveOverDays(t *testing.T) {
+	const (
+		csv  = "Region;Tag;N\nNord;2025-01-03;50\nNord;2025-01-09;100\nNord;2026-01-03;70\nNord;2026-01-20;90\n"
+		more = "  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n  period: latest month\n"
+		want = "dataset.yaml:7:38: check: mapping.date: duplicate rows for identity {category=Nord, categoryIndex=1} in period 2025-01-01 (grain month). Add grain: month, for example date: { column: Tag, grain: month }, so that they become one row"
+	)
+	if got, _ := fromCSV(t, csv, "", "  mapping: { category: Region, date: Tag, ac1: N }\n"+more); !strings.HasSuffix(got, want) {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+	if got, _ := fromCSV(t, csv, "", "  mapping: { category: Region, date: { column: Tag, grain: month }, ac1: N }\n"+more, "ac1", "pp1"); got != "160 150" {
+		t.Errorf("with grain: %s", got)
+	}
+}
