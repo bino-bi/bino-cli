@@ -178,6 +178,7 @@ func (y *Watcher) process(event fsnotify.Event) {
 				return
 			}
 			_ = y.addTree(event.Name) //nolint:errcheck // a failed subtree add loses its events, not the watcher
+			y.reportFiles(event.Name)
 			return
 		}
 	}
@@ -200,6 +201,22 @@ func (y *Watcher) process(event fsnotify.Event) {
 		Path:         event.Name,
 		RelativePath: rel,
 		Op:           event.Op,
+	})
+}
+
+// reportFiles reports the files of a new directory. They can be older than the
+// watch on it, and then they have sent no event.
+func (y *Watcher) reportFiles(root string) {
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error { //nolint:errcheck // the callback returns only SkipDir
+		if err != nil {
+			return nil //nolint:nilerr // gone again, or not readable
+		}
+		if !d.IsDir() {
+			y.process(fsnotify.Event{Name: p, Op: fsnotify.Create})
+		} else if y.inIgnoredDir(p) || y.shouldIgnorePath(p, true) {
+			return filepath.SkipDir
+		}
+		return nil
 	})
 }
 
