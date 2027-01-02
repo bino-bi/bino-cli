@@ -34,8 +34,10 @@ inline in your prompt.
 3. **Map** raw columns → scenario slots (`ac/pp/fc/pl`) + the variances the brief's primary message
    needs (`d_`/`dr_`, the brief's favorable direction). A `pp` slot without a source column is
    declared with `derive:` when the source has rows for the prior period (see `bino-data-modeling`).
-   A year to date is `bino_cum`, a rolling sum is `bino_rolling`, German numbers and month names as text
-   are `bino_num` and `bino_month`. Do not write a running or rolling sum with a window function by hand.
+   The reporting period is `period:` on the DataSet (from Bino v0.142.0 on), for example `latest month` or
+   `ytd`, and not a `WHERE` on the date. Set it whenever the DataSet has `derive:`.
+   A year to date for every month is `bino_cum`, a rolling sum is `bino_rolling`, German numbers and month
+   names as text are `bino_num` and `bino_month`. Do not write a running or rolling sum with a window function by hand.
    A German CSV file gets `locale: de`.
 4. **Author** the data manifests: `get_columns` to confirm names → draft typed `DataSet` SQL →
    `validate_draft` → write (`scaffold_source` for the source + starter dataset; `create_manifest` /
@@ -81,7 +83,8 @@ Write `.bino/agent/data-plan.json`:
       "grain": "month × region",
       "derived": {
         "pp1": { "from": "ac1", "shift": "1 month", "grain": "month" }
-      }
+      },
+      "period": "latest month"
     }
   ],
   "unmet": [{ "question_or_measure": "...", "reason": "..." }],

@@ -84,14 +84,23 @@ variance, and empty is not 0: write 0 in the data when you mean "no sales".
 
 Docs: https://cli.bino.bi/reference/dataset/#standard-dataset-schema
 
+## Reporting period
+
+`spec.period` of a DataSet (from Bino v0.142.0 on) keeps only the rows of the reporting period, for example
+`latest month`, `ytd`, `2026-Q3` or `{ from: 2026-01, to: 2026-09 }`. It runs after `derive`, so set it
+whenever the DataSet has `derive`, and do not write a `WHERE` on the date for it. `latest` and `ytd` count
+from the last row with a value in `ac1`, not from today. `spec.periods` gives several periods names for a
+Table with `interval: setname`. `bino-data-modeling` has the rules.
+Docs: https://cli.bino.bi/reference/dataset/#reporting-period
+
 ## SQL functions of Bino
 
 A query can call these without an import: `bino_cum` (running total, for example year to date),
 `bino_rolling` (rolling sum, for example 12 months), `bino_shift` (value of an earlier period, prefer
-`derive`), `bino_num` (number from a German text), `bino_month` (number of a month name), `op` and `iop`
-(sign). Do not write a running or rolling sum with a window function by hand: it counts rows, not
+`derive`), `bino_period` (rows of one period, prefer `period`), `bino_num` (number from a German text),
+`bino_month` (number of a month name), `op` and `iop` (sign). Do not write a running or rolling sum with a window function by hand: it counts rows, not
 periods, and is wrong when a row is missing. `bino_cum`, `bino_rolling`, `bino_num` and `bino_month` are
-from Bino v0.141.0 on. `bino-data-modeling` says how to call them.
+from Bino v0.141.0 on, `bino_period` from v0.142.0 on. `bino-data-modeling` says how to call them.
 Docs: https://cli.bino.bi/reference/dataset/#built-in-sql-functions
 
 ## Layout children: ref or inline, and params

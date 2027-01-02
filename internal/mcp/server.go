@@ -75,34 +75,36 @@ type Deps struct {
 const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests + SQL.
 
 Resources:
-  bino://schema          full merged JSON Schema (built-in + plugin kinds)
-  bino://schema/{kind}   spec schema for one kind (self-contained, with $defs)
+  bino://schema          JSON Schema (built-in + plugin kinds)
+  bino://schema/{kind}   spec schema for one kind (with $defs)
   bino://kinds           every manifest kind + its capability category
   bino://documents       project index: every document -> {kind, name, file, position}
-  skill://{name}/SKILL.md  the bino/IBCS knowledge skills (MCP Skills extension: skills/list,
-                         skills/get), e.g. skill://bino-ibcs/SKILL.md and its references/;
-                         also served as prompts of the same name
+  skill://{name}/SKILL.md  the bino/IBCS knowledge skills (skills/list, skills/get), e.g.
+    skill://bino-ibcs/SKILL.md and its references/; also served as prompts of the same name
 
 Schema tools:
   outline_kind(kind)     compact per-field outline of a kind's spec (start here)
   scaffold_kind(kind)    minimal YAML document for a kind, required fields pre-filled
-  describe_kind(kind)    full spec JSON Schema (large; only when the outline is ambiguous)
+  describe_kind(kind)    full JSON Schema (large; only when the outline is unclear)
 
 Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
-name (no table functions, no file access); profile_data(name) gives row count, column
-statistics, top values and the gaps of date columns.
+name (no table functions, no file access); profile_data(name) gives column statistics, top
+values and date gaps.
+
+DataSet fields: derive fills pp1 from an earlier period. With it always set period, the
+reporting period (latest month, ytd, 2026-Q3), or a Table adds both years. Do not use a
+WHERE on the date.
 
 Table functions for a DataSet query, not query_data: bino_cum(src, source, reset, grain) is a
-running total (year to date), bino_rolling(src, source, span, grain) a rolling sum (12 months). Do
-not write these with a window function by hand: it counts rows and is wrong when one is missing.
+running total (year to date), bino_rolling(src, source, span, grain) a rolling sum (12 months).
+No window function by hand: it is wrong when a row is missing.
 src is a DataSource or CTE in quotes, with date and source (a slot like ac1). Other columns
 identify the row: aggregate to one row per period first:
   WITH m AS (SELECT region AS category, regionIndex AS categoryIndex, date, sum(revenue) AS ac1
     FROM sales GROUP BY ALL)
   SELECT * EXCLUDE (cum) REPLACE (cum AS ac1) FROM bino_cum('m', 'ac1', 'year', 'month')
-Never add these up over months: one month in a Table, dateInterval: month in a ChartTime.
-bino_num(text) reads a German number, bino_month(text) a month name, derive fills pp1 without
-SQL. A German CSV file gets locale: de.
+Never add these up over months: period: latest month for a Table, dateInterval: month in a ChartTime.
+bino_num(text) reads a German number, bino_month(text) a month name. German CSV: locale: de.
 
 Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
 learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
