@@ -47,6 +47,7 @@ var docPages = map[string]map[string]string{
 
 var (
 	docYAMLFence = regexp.MustCompile("(?ms)^([ \t]*)```yaml\n(.*?)^[ \t]*```")
+	docYAMLOpen  = regexp.MustCompile("(?m)^[ \t]*```ya?ml")
 	docSplit     = regexp.MustCompile(`(?m)^---\n`)
 	docVariable  = regexp.MustCompile(`\$\{\w+:([^}]*)\}`)
 )
@@ -60,10 +61,11 @@ func TestValidate_DocExamples(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			examples := docExamples(string(raw))
-			if len(examples) == 0 {
-				t.Fatal("no YAML example found")
+			blocks := docYAMLFence.FindAllStringSubmatch(string(raw), -1)
+			if open := len(docYAMLOpen.FindAllString(string(raw), -1)); len(blocks) == 0 || len(blocks) != open {
+				t.Fatalf("read %d of %d YAML blocks", len(blocks), open)
 			}
+			examples := docExamples(blocks)
 			used := map[string]int{}
 			for _, example := range examples {
 				reason := ""
@@ -91,9 +93,9 @@ func TestValidate_DocExamples(t *testing.T) {
 }
 
 // docExamples returns every YAML document in the code blocks of a page.
-func docExamples(page string) []string {
+func docExamples(blocks [][]string) []string {
 	var examples []string
-	for _, block := range docYAMLFence.FindAllStringSubmatch(page, -1) {
+	for _, block := range blocks {
 		lines := strings.SplitAfter(block[2], "\n")
 		for i := range lines {
 			lines[i] = strings.TrimPrefix(lines[i], block[1])
