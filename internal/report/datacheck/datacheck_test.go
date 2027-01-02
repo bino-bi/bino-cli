@@ -108,6 +108,43 @@ func TestDatasetSQLErrorOnQueryLine(t *testing.T) {
 	}
 }
 
+// An error of the SQL that Bino writes is on the mapping, and the columns of a
+// mapping are known like those of a query.
+func TestMappingColumns(t *testing.T) {
+	set := `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_src
+  mapping:
+    category: category
+    ac1: ac1
+`
+	page := `apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: p
+spec:
+  children:
+    - kind: Table
+      spec:
+        dataset: sales
+        scenarios: [ac1, pl1]
+`
+	res := run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": set, "page.yaml": page}))
+	if got := byRule(res.Findings, lint.RuleScenarioColumn); len(got) != 1 || !strings.Contains(got[0].Message, `"pl1"`) {
+		t.Errorf("findings %+v, want one for pl1", res.Findings)
+	}
+
+	set = strings.Replace(set, "ac1: ac1", "ac1: Umsatz", 1)
+	res = run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": set}))
+	got := byRule(res.Findings, lint.RuleDatasetSQL)
+	if len(got) != 1 || got[0].Path != "spec.mapping" || got[0].Line != lineOf(t, set, "category:") || !strings.Contains(got[0].Message, "Umsatz") {
+		t.Errorf("findings %+v, want one on the mapping", res.Findings)
+	}
+}
+
 func TestScenarioColumnMissingSlot(t *testing.T) {
 	page := `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage

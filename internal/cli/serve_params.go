@@ -20,7 +20,7 @@ const undeclaredParamHint = "Add the name to the queryParams of the route (NAME_
 // for serve and for lint.
 const misplacedListHint = "A query or a filter takes them in one form only, WHERE region IN ('${NAME}'): the string has only the reference in it and " +
 	"stands directly in the brackets of an IN that compares a column. PRQL and a query that sets a _spec_*_filter column do not take them. " +
-	"In the params of a page or a component write only the reference, NAME: \"${NAME}\". " +
+	"In the params of a page or a component, and as a value in the where of a mapping, write only the reference, NAME: \"${NAME}\". " +
 	"Fields that only show a text get the values with a comma between them, all other fields take one value"
 
 // checkServeParams reports the ${NAME} references that never get a value, and

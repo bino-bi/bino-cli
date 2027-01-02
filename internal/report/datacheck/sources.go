@@ -112,7 +112,7 @@ func (s *sources) finding(doc *config.Document, rule, severity, path, msg string
 
 // queryErrorFinding places a DataSet query error. An inline query maps
 // DuckDB's "LINE n" to its YAML line like the language server does; other
-// queries ($file, prql, source) point at their field.
+// queries ($file, prql, mapping, source) point at their field.
 func (s *sources) queryErrorFinding(doc config.Document, err error) lint.Finding {
 	d := s.doc(doc.Kind, doc.Name)
 	for _, cand := range s.byKey[doc.Kind+":"+doc.Name] {
@@ -148,7 +148,7 @@ func (s *sources) queryErrorFinding(doc config.Document, err error) lint.Finding
 
 	path := "spec"
 	if sp, ok := s.json(d)["spec"].(map[string]any); ok {
-		for _, field := range []string{"query", "prql", "source"} {
+		for _, field := range []string{"query", "prql", "mapping", "source"} {
 			if _, has := sp[field]; has {
 				path = "spec." + field
 				break
