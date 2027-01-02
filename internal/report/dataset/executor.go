@@ -129,6 +129,9 @@ type dataSetSpec struct {
 	Constants map[string]any `json:"constants"`
 }
 
+// maps reports whether Bino writes the query of the DataSet.
+func (s dataSetSpec) maps() bool { return s.Mapping != nil || s.Where != nil }
+
 // declares reports whether derive, assert, period or periods use the macro.
 func (s dataSetSpec) declares(macro string) bool {
 	uses := func(form func(DeriveDeclaration) string) bool {
@@ -426,10 +429,16 @@ func computeDigest(data []byte) string {
 
 // calledMacros returns the Bino macros that the dataset uses, sorted: those
 // that its derive, assert, period and periods need, and every macro whose name
-// is in the query text. It does not parse the query. A name in a
-// comment counts too, which only costs one more run after a macro change.
+// is in the query text or in the SQL of its mapping. It does not parse the
+// query. A name in a comment counts too, which only costs one more run after a
+// macro change.
 func calledMacros(doc config.Document, spec dataSetSpec) []string {
 	var text strings.Builder
+	if spec.maps() {
+		if query, err := mappingQuery(spec, nil); err == nil {
+			text.WriteString(strings.ToLower(query))
+		}
+	}
 	for _, q := range []reportspec.QueryField{spec.Query, spec.Prql} {
 		// A file that cannot be read is reported where it is hashed.
 		if s, err := q.ResolveQuery(filepath.Dir(doc.File)); err == nil {
@@ -467,6 +476,13 @@ func computeDigestWithDeps(doc config.Document, spec dataSetSpec, dataSourceInde
 	// must invalidate it and leave every other dataset's key unchanged.
 	for _, name := range calledMacros(doc, spec) {
 		fmt.Fprintf(h, "%s:%d", name, macroRevisions[name])
+	}
+
+	// The SQL of a mapping is Bino's, and another version can write another one.
+	if spec.maps() {
+		if query, err := mappingQuery(spec, nil); err == nil {
+			fmt.Fprintf(h, "mapping:%s\x00", query)
+		}
 	}
 
 	// Any query may call a plugin macro, so a changed macro body must not

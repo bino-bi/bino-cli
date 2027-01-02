@@ -1,0 +1,360 @@
+package dataset
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	reportspec "bino.bi/bino/internal/report/spec"
+	"bino.bi/bino/pkg/duckdb"
+)
+
+// The SQL of a mapping
+//
+// Every text of the author becomes a quoted name or a quoted value here, and
+// nothing else. The text depends on the manifest only, never on the data. The
+// steps are common table expressions:
+//
+//	_bino_s  the source columns in use, and the number of the row
+//	_bino_m  the rows that the where of the DataSet keeps, with the targets
+//	_bino_g  one row for each set of values of the targets that are no slot
+//	_bino_f  also the first row of each value that gets a number
+//
+// A column is always written with its step in front. DuckDB reads a name alone
+// as the whole row when a step or the source has this name. And it reads the
+// name of a step as a column when there is one with this name, so no name of the
+// author starts as those of the steps.
+
+const (
+	// orderDefaultColumn is the dataset default that makes components sort by
+	// categoryIndex. Every component with an order takes this value.
+	orderDefaultColumn = "_spec_any_order"
+	orderDefaultValue  = "categoryindex"
+)
+
+// mappingSQL writes the SQL for the mapping of a DataSet.
+type mappingSQL struct {
+	mapping reportspec.Mapping
+	source  string
+	// prefix starts the names of the steps and of their own columns. It is
+	// "_bino_" when no name of the author starts with it.
+	prefix string
+}
+
+// mappingOf returns the mapping of a DataSet, or its first fault.
+func mappingOf(spec dataSetSpec) (mappingSQL, error) {
+	ds := reportspec.InlineDataSet{
+		Query: spec.Query, Prql: spec.Prql, Where: spec.Where, Mapping: spec.Mapping,
+		Derive: spec.Derive, Assert: spec.Assert, Period: spec.Period, Periods: spec.Periods,
+	}
+	if spec.Source != "" {
+		ds.Source = &reportspec.DataSourceRef{Ref: spec.Source}
+	}
+	mapping, faults := reportspec.CheckMapping(ds)
+	if len(faults) > 0 {
+		return mappingSQL{}, faults[0]
+	}
+	q := mappingSQL{mapping: mapping, source: spec.Source, prefix: "_bino_"}
+	names := append(q.sourceColumns(), spec.Source)
+	for _, column := range mapping.Columns {
+		names = append(names, column.Name)
+	}
+	for slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(strings.ToLower(name), q.prefix) }) {
+		q.prefix += "_"
+	}
+	return q, nil
+}
+
+// mappingQuery returns the SQL for the mapping of a DataSet with these constants.
+func mappingQuery(spec dataSetSpec, constants []Constant) (string, error) {
+	q, err := mappingOf(spec)
+	if err != nil {
+		return "", err
+	}
+	return q.statement(q.sortsByIndex(constants)), nil
+}
+
+// sortsByIndex reports whether the mapping makes components sort by
+// categoryIndex. A value that the author gives for this default wins.
+func (q mappingSQL) sortsByIndex(constants []Constant) bool {
+	sorts := false
+	for _, column := range q.mapping.Columns {
+		if column.Name == orderDefaultColumn {
+			return false
+		}
+		sorts = sorts || column.Name == "category" && len(column.Order) > 0
+	}
+	return sorts && !slices.ContainsFunc(constants, func(c Constant) bool { return c.Column == orderDefaultColumn })
+}
+
+// sourceColumns returns the source columns in use, each once.
+func (q mappingSQL) sourceColumns() []string {
+	var names []string
+	add := func(name string) {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	addWhere := func(where []reportspec.Condition) {
+		for _, c := range where {
+			add(c.Column)
+		}
+	}
+	for _, column := range q.mapping.Columns {
+		add(column.Column)
+		if !isFixedYear(column.Year) {
+			add(column.Year)
+		}
+	}
+	for _, slot := range q.mapping.Slots {
+		add(slot.Column)
+		addWhere(slot.Where)
+		addWhere(slot.NegateWhere)
+	}
+	addWhere(q.mapping.Where)
+	return names
+}
+
+// column is a column of the step with the rows of the source.
+func (q mappingSQL) column(name string) string { return q.prefix + "s." + quoteIdent(name) }
+
+// sourceSQL is the step with the rows of the source. The number of a row is that
+// in the source, also when the where of the DataSet takes rows out.
+func (q mappingSQL) sourceSQL() string {
+	var columns strings.Builder
+	for _, name := range q.sourceColumns() {
+		columns.WriteString(q.prefix + "t." + quoteIdent(name) + ", ")
+	}
+	return fmt.Sprintf("SELECT %[1]srow_number() OVER () AS %[2]srow FROM %[3]s AS %[2]st", columns.String(), q.prefix, quoteIdent(q.source))
+}
+
+// statement is the whole SELECT. Its rows are in the order in which the source
+// has them for the first time.
+func (q mappingSQL) statement(sortByIndex bool) string {
+	mapped := map[string]bool{}
+	for _, column := range q.mapping.Columns {
+		mapped[column.Name] = true
+	}
+	mappedStep, groupStep, firstStep, row := q.prefix+"m", q.prefix+"g", q.prefix+"f", q.prefix+"row"
+	targets := make([]string, 0, len(q.mapping.Columns)+len(q.mapping.Slots)+1)
+	sums := make([]string, 0, len(q.mapping.Slots)+1)
+	var groups, firsts, out []string
+	for _, column := range q.mapping.Columns {
+		name := quoteIdent(column.Name)
+		targets = append(targets, q.columnSQL(column)+" AS "+name)
+		groups = append(groups, mappedStep+"."+name)
+		value := firstStep + "." + name
+		out = append(out, value)
+		index := column.Name + "Index"
+		numbered := slices.Contains(reportspec.MappingDimensions, column.Name) || column.Name == "setname" && len(column.Order) > 0
+		if numbered && !mapped[index] {
+			first := row + "_" + column.Name
+			firsts = append(firsts, fmt.Sprintf("min(%[1]s.%[2]s) OVER (PARTITION BY %[1]s.%[3]s) AS %[4]s", groupStep, row, name, first))
+			out = append(out, indexSQL(value, firstStep+"."+first, column.Order)+" AS "+quoteIdent(index))
+		}
+	}
+	for _, slot := range q.mapping.Slots {
+		name := quoteIdent(slot.Name)
+		targets = append(targets, q.slotSQL(slot)+" AS "+name)
+		sums = append(sums, fmt.Sprintf("sum(%[1]s.%[2]s)::DOUBLE AS %[2]s", mappedStep, name))
+		out = append(out, firstStep+"."+name)
+	}
+	if sortByIndex {
+		out = append(out, sqlText(orderDefaultValue)+" AS "+quoteIdent(orderDefaultColumn))
+	}
+	targets = append(targets, q.prefix+"s."+row)
+	sums = append(sums, fmt.Sprintf("min(%[1]s.%[2]s) AS %[2]s", mappedStep, row))
+
+	where := ""
+	if len(q.mapping.Where) > 0 {
+		where = "\n  WHERE " + q.whereSQL(q.mapping.Where)
+	}
+	list := func(columns []string) string { return strings.Join(columns, ",\n    ") }
+	return fmt.Sprintf(`WITH %[1]ss AS (
+  %[2]s
+),
+%[1]sm AS (
+  SELECT %[3]s
+  FROM %[1]ss%[4]s
+),
+%[1]sg AS (
+  SELECT %[5]s
+  FROM %[1]sm
+  GROUP BY ALL
+),
+%[1]sf AS (
+  SELECT %[6]s
+  FROM %[1]sg
+)
+SELECT %[7]s
+FROM %[1]sf
+ORDER BY %[1]sf.%[1]srow`,
+		q.prefix, q.sourceSQL(), list(targets), where, list(append(groups, sums...)), list(append([]string{"*"}, firsts...)), list(out))
+}
+
+// indexSQL numbers the values of a dimension: first those of order, each with
+// its place there, then the others by the first row that has them. A value of
+// order keeps its number for itself also when the data does not have it. An
+// empty cell has no number.
+func indexSQL(value, first string, order []string) string {
+	if len(order) == 0 {
+		return fmt.Sprintf("CASE WHEN %[1]s IS NOT NULL THEN dense_rank() OVER (ORDER BY CASE WHEN %[1]s IS NOT NULL THEN %[2]s END NULLS LAST) END", value, first)
+	}
+	var b strings.Builder
+	b.WriteString("CASE")
+	for i, text := range order {
+		fmt.Fprintf(&b, " WHEN %s = %s THEN %d", value, sqlText(text), i+1)
+	}
+	fmt.Fprintf(&b, " WHEN %[1]s IS NOT NULL THEN %[2]d + dense_rank() OVER (ORDER BY CASE WHEN %[1]s NOT IN (%[3]s) THEN %[4]s END NULLS LAST) END",
+		value, len(order), sqlTexts(order), first)
+	return b.String()
+}
+
+// slotSQL is what a source row adds to a slot, or NULL.
+func (q mappingSQL) slotSQL(slot reportspec.SlotMapping) string {
+	value := "1"
+	if !slot.Count {
+		value = numberSQL(q.column(slot.Column))
+	}
+	switch {
+	case slot.Negate:
+		value = "-" + value
+	case len(slot.NegateWhere) > 0:
+		value = fmt.Sprintf("CASE WHEN %s THEN -%s ELSE %s END", q.whereSQL(slot.NegateWhere), value, value)
+	}
+	if len(slot.Where) > 0 {
+		return fmt.Sprintf("CASE WHEN %s THEN %s END", q.whereSQL(slot.Where), value)
+	}
+	return value
+}
+
+// columnSQL is the value of a target that is no slot.
+func (q mappingSQL) columnSQL(column reportspec.ColumnMapping) string {
+	value := q.column(column.Column)
+	switch {
+	case column.Name == "date":
+		return q.dateSQL(column)
+	case column.Column == "":
+		return sqlText(column.Value)
+	case column.Name[0] == '_':
+		return value
+	case strings.HasSuffix(column.Name, "Index"):
+		return numberSQL(value) + "::DOUBLE"
+	}
+	return "nullif(" + value + "::VARCHAR, '')"
+}
+
+// numberSQL reads a cell as a number. An empty text is no value, and any other
+// text that is no number stops the query.
+func numberSQL(cell string) string {
+	return "CAST(nullif(trim(" + cell + "::VARCHAR), '') AS DECIMAL(38,6))"
+}
+
+// dateSQL reads the cells of a date. A cell that is no date stops the query, and
+// an empty one gives no date.
+func (q mappingSQL) dateSQL(column reportspec.ColumnMapping) string {
+	day, filled := q.daySQL(column)
+	sql := fmt.Sprintf("coalesce(%s, CASE WHEN %s THEN error(%s || %s::VARCHAR || '\"') END)", day, filled,
+		sqlText(fmt.Sprintf("mapping date: the column %q has a cell that is no date: \"", column.Column)), q.column(column.Column))
+	if column.Grain != "" {
+		return fmt.Sprintf("date_trunc(%s, %s)::DATE", sqlText(column.Grain), sql)
+	}
+	return sql
+}
+
+// daySQL returns the day of a source row, which is NULL for a cell that is no
+// date, and the condition for a row whose cells are not empty.
+func (q mappingSQL) daySQL(column reportspec.ColumnMapping) (day, filled string) {
+	cell := q.column(column.Column)
+	text := "trim(" + cell + "::VARCHAR)"
+	filled = text + " <> ''"
+	if column.Year != "" {
+		year := sqlText(column.Year)
+		if !isFixedYear(column.Year) {
+			year = "trim(" + q.column(column.Year) + "::VARCHAR)"
+			filled += " AND " + year + " <> ''"
+		}
+		// A month name can have a year behind it, which must be the same one.
+		name := fmt.Sprintf(`CASE WHEN regexp_extract(%[1]s, '(\d{2})$', 1) IN ('', right(%[2]s, 2)) THEN %[3]s(%[1]s) END`, text, year, duckdb.MonthMacroName)
+		return fmt.Sprintf("make_date(%s, coalesce(%s, %s), 1)", wholeSQL(year, 1000, 9999), wholeSQL(text, 1, 12), name), filled
+	}
+	fromText := fmt.Sprintf(`CASE WHEN regexp_full_match(%[1]s, '\d{4}-\d{2}') THEN TRY_CAST(%[1]s || '-01' AS DATE) ELSE TRY_CAST(%[1]s AS DATE) END`, text)
+	if column.Format != "" {
+		fromText = fmt.Sprintf("try_strptime(%s, %s)::DATE", text, sqlText(column.Format))
+	}
+	return fmt.Sprintf("CASE WHEN typeof(%[1]s) = 'DATE' OR typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[2]s ELSE %[3]s END",
+		cell, duckdb.UTCDaySQL(cell), fromText), filled
+}
+
+// wholeSQL reads a text as a whole number from low to high, and gives NULL for
+// any other.
+func wholeSQL(text string, low, high int) string {
+	number := "TRY_CAST(" + text + " AS DOUBLE)"
+	return fmt.Sprintf("CASE WHEN %[1]s BETWEEN %[2]d AND %[3]d AND %[1]s %% 1 = 0 THEN %[1]s::INTEGER END", number, low, high)
+}
+
+var fixedYear = regexp.MustCompile(`^[1-9]\d{3}$`)
+
+func isFixedYear(year string) bool { return fixedYear.MatchString(year) }
+
+// whereSQL is the condition for the rows that match all of where. It can be NULL
+// for a row that does not match, so turn it around with IS NOT TRUE.
+func (q mappingSQL) whereSQL(where []reportspec.Condition) string {
+	all := make([]string, len(where))
+	for i, c := range where {
+		all[i] = q.conditionSQL(c)
+	}
+	return strings.Join(all, " AND ")
+}
+
+// plainNumber matches a decimal number without a leading zero.
+var plainNumber = regexp.MustCompile(`^-?(0|[1-9]\d*)(\.\d+)?$`)
+
+// conditionSQL compares with quoted texts. DuckDB gives them the type of the
+// column. Bounds that are numbers compare as numbers: as texts, 40000 comes
+// before 4999.
+func (q mappingSQL) conditionSQL(c reportspec.Condition) string {
+	cell := q.column(c.Column)
+	var parts []string
+	join := " OR "
+	if c.From != "" || c.To != "" {
+		join = " AND "
+		if (c.From == "" || plainNumber.MatchString(c.From)) && (c.To == "" || plainNumber.MatchString(c.To)) {
+			cell = "TRY_CAST(" + cell + " AS DOUBLE)"
+		}
+		if c.From != "" {
+			parts = append(parts, cell+" >= "+sqlText(c.From))
+		}
+		if c.To != "" {
+			parts = append(parts, cell+" <= "+sqlText(c.To))
+		}
+	}
+	switch {
+	case len(c.Values) == 1:
+		parts = append(parts, cell+" = "+sqlText(c.Values[0]))
+	case len(c.Values) > 1:
+		parts = append(parts, cell+" IN ("+sqlTexts(c.Values)+")")
+	}
+	if c.Null {
+		parts = append(parts, cell+" IS NULL")
+	}
+	sql := strings.Join(parts, join)
+	switch {
+	case c.Not:
+		return "(" + sql + ") IS NOT TRUE"
+	case len(parts) > 1:
+		return "(" + sql + ")"
+	}
+	return sql
+}
+
+func quoteIdent(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
+
+func sqlTexts(texts []string) string {
+	quoted := make([]string, len(texts))
+	for i, text := range texts {
+		quoted[i] = sqlText(text)
+	}
+	return strings.Join(quoted, ", ")
+}

@@ -31,9 +31,9 @@ type (
 // and the final SELECT. Setup is empty for SQL and source datasets without
 // derive/assert, so their query text is exactly what runs today.
 type Compiled struct {
-	// Setup holds statements to run before Query, in order: the view that
-	// materializes the author's query, one view per intermediate derive layer and
-	// the macros that the layers call.
+	// Setup holds statements to run before Query, in order: the table with the
+	// rows of a mapping, the view that materializes the author's query, one view
+	// per intermediate derive layer and the macros that the layers call.
 	Setup []string
 	// Query is the final SELECT.
 	Query string
@@ -93,6 +93,8 @@ func init() {
 
 // Compile resolves a DataSet document into the statements that produce its rows.
 //
+//   - spec.mapping       -> the SELECT that fills our columns from the source,
+//     see mappingSQL
 //   - spec.source        -> SELECT * FROM "<source>"
 //   - spec.query / prql  -> inline text or the $file contents, read relative to
 //     the manifest's directory; @inline(N) references are rewritten
@@ -105,7 +107,7 @@ func init() {
 // Nothing the author typed is interpolated into generated text: slot names come
 // from a closed set, shift, cumulate, rolling, grain and period are validated against fixed
 // patterns, the name of a period is a quoted text, and the view name is chosen
-// here.
+// here. The names and values of a mapping are quoted too.
 func Compile(doc config.Document) (Compiled, error) {
 	spec, err := parseDataSetSpec(doc.Raw)
 	if err != nil {
@@ -117,10 +119,19 @@ func Compile(doc config.Document) (Compiled, error) {
 func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	baseDir := filepath.Dir(doc.File)
 
+	constants, err := FlattenConstants(spec.Constants)
+	if err != nil {
+		return Compiled{}, err
+	}
+
 	var query string
-	var err error
-	prql := false
+	prql, mapped := false, spec.maps()
 	switch {
+	case mapped:
+		query, err = mappingQuery(spec, constants)
+		if err != nil {
+			return Compiled{}, err
+		}
 	case spec.Source != "":
 		query = fmt.Sprintf("SELECT * FROM %q", spec.Source)
 	case !spec.Prql.IsEmpty():
@@ -139,7 +150,7 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		return Compiled{}, fmt.Errorf("no query, prql, or source specified")
 	}
 
-	if HasInlineRefs(query) {
+	if !mapped && HasInlineRefs(query) {
 		query, err = RewriteInlineRefs(query, spec.Dependencies)
 		if err != nil {
 			return Compiled{}, fmt.Errorf("rewrite inline refs: %w", err)
@@ -147,11 +158,6 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	}
 
 	if err := validateDeclarations(spec.Derive, spec.Assert); err != nil {
-		return Compiled{}, err
-	}
-
-	constants, err := FlattenConstants(spec.Constants)
-	if err != nil {
 		return Compiled{}, err
 	}
 
@@ -166,6 +172,14 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	}
 
 	c.View = ViewPrefix + doc.Name
+	if mapped {
+		// Every layer reads the rows again, and a database can give them in another
+		// order then, so a category could get two numbers. A document name has no
+		// space, so no other view has the name of the table.
+		table := c.View + " mapping"
+		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", table, query))
+		query = fmt.Sprintf("SELECT * FROM %q", table)
+	}
 	if prql {
 		body := strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE VIEW %q AS (| %s |)", c.View, body))
