@@ -37,6 +37,7 @@ Fields:
 - `spec.query` - SQL query, either inline or loaded from an external file. Required if `spec.prql` and `spec.source` are not set.
 - `spec.prql` - [PRQL](https://prql-lang.org) query, either inline or loaded from an external file. When set, takes precedence over `spec.query`. The PRQL is sent directly to the query engine which compiles it via the [prql extension](https://duckdb.org/community_extensions/extensions/prql). At the moment it works only in `bino build`, see [Using PRQL](#using-prql).
 - `spec.source` - direct pass-through to a DataSource without transformation. Mutually exclusive with `query` and `prql`.
+- `spec.period` - the [reporting period](#reporting-period), for example `latest month`. Only its rows stay in the result. `spec.periods` takes several periods with names.
 - `spec.dependencies` - optional list of datasource references. Can be string names or [inline DataSource definitions](#inline-dataset-definitions). Inline definitions are referenced via `@inline(N)` syntax in queries.
 
 ## External query files
@@ -292,7 +293,7 @@ These fields determine how data is hierarchically organized and sorted.
 | :---------- | :------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `date`      | `string` | **Required for TimeCharts**. ISO 8601 date (e.g., `2024-01-15`) or datetime (e.g., `2024-01-15T08:30:00Z`). Used for time-series axes and normalization. |
 | `operation` | `string` | Aggregation sign: `'+'` (add) or `'-'` (subtract). Defaults to `'+'`. Useful for P&L structures where costs subtract from totals.                        |
-| `setname`   | `string` | Dataset identifier. Used by some charts to distinguish multiple query results. A Table with `interval: setname` shows one column block per `setname`.    |
+| `setname`   | `string` | Dataset identifier. Used by some charts to distinguish multiple query results. A Table with `interval: setname` shows one column block per `setname`. [`periods`](#several-periods-side-by-side) fills it. |
 | `setnameIndex` | `number` | Optional sort order of the `setname` groups of a Table with `interval: setname`. Lower values come first. Needs `setname` and template engine v1.0.0-next.39 or newer. See [Order of the setname groups](/reference/table/#order-of-the-setname-groups).|
 
 ### Dates in the rows
@@ -385,6 +386,7 @@ bino registers a few helper functions on the DuckDB engine, so they are availabl
 | [`bino_shift`](#bino_shiftsrc-source-shift-grain-fill---previous-period-as-a-table-macro) | table macro | the value of an earlier period             |
 | [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total)                       | table macro | a running total, for example year to date        |
 | [`bino_rolling`](#bino_rollingsrc-source-span-grain---rolling-sum)                  | table macro | a rolling sum, for example over 12 months        |
+| [`bino_period`](#bino_periodsrc-period---rows-of-one-period)                        | table macro | the rows of one reporting period                 |
 | [`bino_num`](#bino_numtext---number-in-german-notation)                             | scalar      | a number from a text like `1.234,56-`            |
 | [`bino_month`](#bino_monthtext---number-of-a-month-name)                            | scalar      | the number of a month name like `Mrz`            |
 
@@ -485,7 +487,7 @@ These rules are the same for `bino_cum` and `bino_rolling`:
 - **Several rows in one period.** Each of them has the total for the whole period. Aggregate to the grain first, otherwise a component adds up the same total twice.
 - **Decimals.** Values are added with 6 decimals, so twelve times 1/3 is 3.999996, and 0.0000004 counts as 0.
 - **Nesting.** `src` can be a CTE that was made with the same function. It cannot be a view that was made with it: DuckDB 2.0 then fails with "infinite recursion detected".
-- **Do not add up the result.** A year to date or a rolling value already has the earlier periods in it. Show one period in a Table, for example with `filter: "date = '2026-02-28'"`.
+- **Do not add up the result.** A year to date or a rolling value already has the earlier periods in it. Show one month in a Table, for example with [`period: latest month`](#reporting-period).
 
 An unknown slot, `reset`, `span`, or `grain` is an error that names the function and the allowed values.
 
@@ -507,6 +509,23 @@ FROM bino_rolling('monthly', 'ac1', '12 months', 'month')
 ```
 
 `rolled` stays empty until the window is full. With `'12 months'`, the first value is in the 12th month, counted from the first month with a value in `source` for any identity. So a region that starts later can have a value in its first month, and it is then the sum of fewer months.
+
+### `bino_period(src, period)` - rows of one period
+
+`bino_period` is the table macro for a [`period`](#reporting-period) inside a larger query. It returns the rows of `src` in this period, with all their columns.
+
+| Parameter | Value                                                                                                                                                                                                     |
+| :-------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src`     | Name of a DataSource or of a CTE in the same query, as a text. A DataSet name and a subquery do not work. It needs the column `date`, and for `latest` and `ytd` also `ac1`.                              |
+| `period`  | One of the forms of [`period`](#reporting-period) as a text: `'2026'`, `'2026-Q3'`, `'2026-09'`, `'latest month'`, `'latest 3 months'`, `'ytd'`, `'ytd 2026-09'`. A range and a list do not work here.    |
+
+```sql
+SELECT category, categoryIndex, sum(ac1) AS ac1
+FROM bino_period('monthly', 'ytd')
+GROUP BY ALL
+```
+
+A period without rows is an error here, too. Prefer `period` on the DataSet: it runs after `derive`, and the build prints what `latest` is.
 
 ### `bino_num(text)` - number in German notation
 
@@ -599,7 +618,7 @@ What follows from the rule:
 - Choose a shift that is a whole number of grains. A shift shorter than the grain (`1 week` on grain `month`) never matches. A month shift on grain `day` matches by day of month, and the round-trip condition leaves the 31st empty when the prior month is shorter.
 - Every identity must have at most one row per period; duplicates are an error (see below).
 - Rows before the first shifted period have no prior row: the first month of a table has no `pp1`, its first year no `pp2`. If that is every row, the build warns.
-- The rows of that first year stay in the result, because the second year needs them. So give the Table or the chart a date filter, for example `filter: "date >= '2024-01-01'"`. Without it a Table adds the actuals of both years and compares them with only one prior year.
+- The rows of that first year stay in the result, because the second year needs them. So set the [reporting period](#reporting-period) too, for example `period: 2024` or `period: latest month`. Without it a Table adds the actuals of both years and compares them with only one prior year.
 - Index twins and control columns are part of the identity: `categoryIndex`, `rowGroupIndex`, `operation` and `setname` must be the same in both periods. An index computed per period (a rank by value) changes the identity and breaks the match; compute indexes from a stable attribute.
 - An identity that is new in this period keeps its row with an empty slot.
 - An identity that existed one shift earlier but has no row in this period **gets a row**: the dimension columns of the earlier row, every measure `NULL`, the slot filled, and the `date` the data uses for that period. So a region that stopped selling still shows `ac1 = NULL, pp1 = 563` and the drop stays visible. Rows are only added for periods the data covers; nothing is created after the last period. `assert` never adds rows, it checks the rows the query supplied.
@@ -619,6 +638,148 @@ After the query runs, bino checks **every row** - not the [validation sample](#s
 | Derived slot empty           | `pp2 derived from ac1 is null on every row - the query window has no prior period`                                                                                    | warning                                                    |
 
 The assert comparison tolerates relative noise below `1e-9`; rows whose shifted value is `NULL` have nothing to compare and are skipped. `--warn-on-query-errors` downgrades the four errors like any other query failure, so preview and `bino lint --execute-queries` show them as warnings.
+
+## Reporting period
+
+`derive` needs the rows of the prior year, so they are in the data, and they stay in the result. A Table then adds both years. `period` keeps only the rows of the reporting period. It needs no SQL:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: bookings
+spec:
+  type: inline
+  inline:
+    content:
+      - { region: North, date: 2025-10-31, revenue: 90, budget: 95 }
+      - { region: North, date: 2025-11-30, revenue: 100, budget: 95 }
+      - { region: North, date: 2026-10-31, revenue: 115, budget: 110 }
+      - { region: North, date: 2026-11-30, revenue: 120, budget: 110 }
+      - { region: North, date: 2026-12-31, revenue: null, budget: 130 } # only a plan
+      - { region: South, date: 2025-10-31, revenue: 60, budget: 55 }
+      - { region: South, date: 2025-11-30, revenue: 50, budget: 55 }
+      - { region: South, date: 2026-10-31, revenue: 40, budget: 60 }
+      - { region: South, date: 2026-11-30, revenue: 45, budget: 60 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: bookings_month
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South'], region) AS categoryIndex,
+      date,
+      revenue AS ac1,
+      budget AS pl1
+    FROM bookings
+  dependencies:
+    - bookings
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+  period: latest month
+```
+
+Result:
+
+| category | date         | ac1 | pl1 | pp1 |
+| :------- | :----------- | --: | --: | --: |
+| North    | `2026-11-30` | 120 | 110 | 100 |
+| South    | `2026-11-30` |  45 |  60 |  50 |
+
+The last date of the data is in December, but December has no actual yet. So the latest month is November.
+
+`period` is one of these:
+
+| `period`                                       | Rows that stay                                                                                                                                                        |
+| :--------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2026`, `2026-Q3`, `2026-09`                   | The whole year, quarter or month.                                                                                                                                     |
+| `latest month`, `latest quarter`, `latest year` | The whole month, quarter or year of the last actual.                                                                                                                  |
+| `latest 3 months`                              | The month of the last actual and the two before it. Any number works, also with `quarters` and `years`.                                                               |
+| `ytd`                                          | January to the month of the last actual.                                                                                                                              |
+| `{ ytd: 2026-09 }`                             | January to this month. `ytd 2026-09` is the same as one text.                                                                                                         |
+| `{ from: 2026-01, to: 2026-09 }`               | From the first day of `from` to the last day of `to`. Each side is a year, a quarter or a month. Without `from` or without `to`, the period is open on this side.      |
+| `[2025, 2026-Q1]`                              | The rows of every period in the list. A row that is in two of them comes once.                                                                                        |
+
+- **The last actual** is the last row with a value in `ac1`. `latest` and `ytd` never count from today or from the last date of the data, so the same data gives the same report.
+- **Order.** `period` runs after `derive`. [`assert`](#deriving-previous-period) still checks all rows. It works with `query`, `prql` and `source`, and the columns do not change.
+- **Columns.** The dataset needs a `date`, and `latest` and `ytd` also need `ac1`. A row without a date is in no period.
+- **Spelling.** Write the words in small letters and with one space, for example `latest month` and not `Latest Month`.
+- **Calendar years only.** A fiscal year that starts in July is a range: `{ from: 2025-07, to: 2026-06 }`.
+- **This year against last year.** Use `ytd`: it ends with the month of the last actual, so both years have the same months. `latest year` also has the later months when the data has a plan for them. A total then compares, for example, 11 months of this year with 12 months of last year.
+- **Totals that are already year to date.** `period: ytd` keeps one row per month, and a Table adds them up. When the query makes the year to date with [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total), use `period: latest month`.
+- **One period per DataSet.** A Table of the month and a ChartTime of the year need two DataSets. For two periods in one Table, use `periods`.
+
+Use `period` and not a `WHERE` on the date in the query: the `WHERE` also takes the rows away that `derive` needs. A query that reads only one month and has no `date` in its result is fine with a `WHERE`.
+
+### Several periods side by side
+
+`periods` gives each period a name. The rows of each period come with its name in the column `setname`, and a Table with [`interval: setname`](/reference/table/#order-of-the-setname-groups) shows one block per name. This DataSet reads the `bookings` from above:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: bookings_month_ytd
+spec:
+  query: |
+    SELECT
+      region AS category,
+      list_position(['North', 'South'], region) AS categoryIndex,
+      date,
+      revenue AS ac1
+    FROM bookings
+  dependencies:
+    - bookings
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+  periods:
+    Month: latest month
+    YTD: ytd
+```
+
+Result:
+
+| category | date         | ac1 | pp1 | setname |
+| :------- | :----------- | --: | --: | :------ |
+| North    | `2026-11-30` | 120 | 100 | Month   |
+| South    | `2026-11-30` |  45 |  50 | Month   |
+| North    | `2026-10-31` | 115 |  90 | YTD     |
+| North    | `2026-11-30` | 120 | 100 | YTD     |
+| South    | `2026-10-31` |  40 |  60 | YTD     |
+| South    | `2026-11-30` |  45 |  50 | YTD     |
+
+November is in both periods, so its rows come twice. Every component that reads this DataSet must show the names apart, otherwise it adds up both.
+
+The blocks have the order of their names, and not the order in the manifest: numbers first, then capital letters, then small ones. The query must not return a column `setname`. `period` and `periods` cannot be used together.
+
+### One report for every month
+
+Write the period as a variable with a default. On a laptop, you then get the latest month, and a scheduled run sets the month that it needs: `period: ${REPORT_PERIOD:latest month}`.
+
+```bash
+bino build
+REPORT_PERIOD=2026-09 bino build
+REPORT_PERIOD="ytd 2026-09" bino build
+```
+
+A variable that is set but empty is an error and not the default. In a live report, the viewer can choose the period, see [A reporting period as a parameter](/reference/live-report-artefact/#a-reporting-period-as-a-parameter).
+
+### Messages about the period
+
+`bino build` and `bino preview` print what `latest` and `ytd` are for the data: `DataSet bookings_month: period latest month is 2026-11`.
+
+| Case                                                | Message                                                                                                                                     | Outcome                       |
+| :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------- |
+| The period has no rows                              | `period 2031 has no rows, the dates of the data go from 2025-10-31 to 2026-12-31`                                                           | error, fails the build        |
+| `latest` or `ytd`, and no row has a value in `ac1`  | `period latest month needs a row with a date and an ac1 value, and there is none. Use a fixed period, such as 2026-09`                      | error, fails the build        |
+| `periods`, and the query returns `setname`          | `periods fills the column setname, and the dataset already has a column setname`                                                            | error, fails the build        |
+| `latest quarter`, and not every month has an actual | `period latest quarter is 2026-Q4, which has actuals for 2 of its 3 months`                                                                 | warning                       |
+| `derive` without `period`                           | [`dataset-derive-without-period`](/appendix/lint-rules/#dataset-derive-without-period)                                                      | hint of `bino lint`           |
+
+The warning for `latest quarter` never fails the build. Only `bino lint --with-data --fail-on-warnings` counts it. It does not come when a [`grain`](#deriving-previous-period) of the DataSet is `quarter` or `year`. The first three are errors in any `--data-validation` mode. `bino build --warn-on-query-errors` and `bino lint --with-data` show them as warnings. In `bino preview`, the log has the error, and the component shows that it has no data.
 
 ## Data Validation
 
@@ -1063,6 +1224,7 @@ At least one of `query`, `prql`, or `source` is required.
 `source` is mutually exclusive with `query` and `prql` - combining them is rejected by the lint rule `dataset-source-exclusive`.
 Setting `query` and `prql` together is accepted by the schema, but only `prql` is executed (the precedence is `source` before `prql` before `query`).
 `derive` and `assert` combine with any of the three; the same slot in both is rejected by the lint rule `dataset-derive-conflict`.
+`period` and `periods` also combine with any of the three, but not with each other.
 
 | Attribute                | Type             | Required    | Default | Description                                                                                                                                                                                                                                                                             | Sample                                                                |
 | ------------------------ | ---------------- | ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
@@ -1078,6 +1240,8 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.derive.<pp>.shift` | string           | yes         | -       | How far back, `<n> <unit>` with the unit `day`, `week`, `month`, `quarter` or `year`. A year shift keeps the `PY` caption, any other unit is captioned `PP`.                                                                                                                            | `shift: 1 month`                                                      |
 | `spec.derive.<pp>.grain` | string           | yes         | -       | The period one row stands for: `day`, `week`, `month`, `quarter` or `year`. Never inferred.                                                                                                                                                                                             | `grain: month`                                                        |
 | `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, same shape as `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
+| `spec.period`            | string, integer, object or array | no          | -       | The reporting period: only its rows stay in the result. Runs after `derive`. See [Reporting period](#reporting-period) for all forms.                                                                                                                                                   | `period: latest month`                                                |
+| `spec.periods`           | object           | no          | -       | Periods with names, each in a form of `period`. The name of a period is in the column `setname` of its rows. Cannot be used together with `period`. See [Several periods side by side](#several-periods-side-by-side).                                                                  | `periods: { Month: latest month, YTD: ytd }`                          |
 | `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row after the query has run. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
 
 An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, `gateway`, plus `path`, `content`, `columns`, `connection`, `gateway`, `delimiter`, `locale`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).

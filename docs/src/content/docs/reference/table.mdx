@@ -385,6 +385,8 @@ UNION ALL
 SELECT 'YTD', 3, category, categoryIndex, ac1, pp1 FROM ytd
 ```
 
+For one month next to its year to date, you need no `UNION ALL`: [`periods`](/reference/dataset/#several-periods-side-by-side) of the DataSet fills `setname`. The groups then have the order of their names.
+
 - No row has a numeric `setnameIndex`: the groups keep the order of first
   appearance, as before.
 - A `setname` with several different indexes uses the smallest one.

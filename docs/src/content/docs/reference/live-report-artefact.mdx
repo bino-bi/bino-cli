@@ -432,6 +432,8 @@ These fields take only letters, digits, spaces, `_` and `-` as free text:
 
 Fields with text, like `value`, `chartTitle` or `footerText`, fields that name rows of the data, like `thereof`, `partof` or `labels.points`, and the `constants` of a `DataSet` take any text. Only the placeholders of a [`SmallMultiple`](/reference/small-multiple/), like `${panel.label}`, are refused in a text and in a `filter`. A request value in the `label` of a panel must fit every place that `${panel.label}` puts it into.
 
+`period` and `periods` of a `DataSet` take only a [period](/reference/dataset/#reporting-period), see [A reporting period as a parameter](#a-reporting-period-as-a-parameter).
+
 A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), answers with HTTP 400 and shows the parameter form, like a value of a wrong type does.
 
 The `default` of a parameter and environment variables are the author's own text. They are written as they are, also in SQL. Only spaces and line breaks around a `default` can go away, see [Validation](#validation). So `ORDER BY ${SORT}` works with `default: "region DESC"`, also when the request sends exactly this default. To let the viewer choose, use a `select` with static `items`. The `default` of a parameter with `multiple` is data like a request value: write `O'Brien`, not `O''Brien`.
@@ -494,6 +496,48 @@ In the `filter` of a component a number in quotes does not match a column with n
 **In `params`** of a page or a component write only the reference, `REGION: "${REGION}"`. All values arrive, and the rules above count where the page uses its parameter.
 
 `bino serve` does not start when a route has such a parameter in a place that does not take it. The error names each place with its file, the document and the field. `bino lint` reports the same places as [`live-artefact-invalid`](/appendix/lint-rules/#live-artefact-invalid). They look at the pages and components of the route, and at every DataSet and DataSource of the project, also those that the route does not use. The other parameters of the route have their `default` in this check, or an example value when they are required. A page or a component that only another value picks, for example with `ref: "${CHART}"`, is checked when a request picks it.
+
+### A reporting period as a parameter
+
+A parameter can set the [`period`](/reference/dataset/#reporting-period) of a DataSet, so the viewer chooses the month:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  query: SELECT category, categoryIndex, date, ac1 FROM monthly_sales
+  dependencies:
+    - monthly_sales
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+  period: ${PERIOD:latest month}
+---
+apiVersion: bino.bi/v1alpha1
+kind: LiveReportArtefact
+metadata:
+  name: sales_live
+spec:
+  title: "Sales"
+  routes:
+    "/":
+      artefact: sales_report
+      queryParams:
+        - name: PERIOD
+          label: "Period"
+          type: select
+          default: latest month
+          options:
+            items:
+              - { value: latest month, label: "Latest month" }
+              - { value: ytd, label: "Year to date" }
+              - { value: latest year, label: "Year" }
+```
+
+Write the default in the DataSet too (`${PERIOD:latest month}`), because the parameter has no value yet when the server starts. With the type `string`, the viewer can type a month like `2026-09`.
+
+A text that is not a period answers with HTTP 400 and shows the parameter form. The same happens when the data has no rows in the period of the viewer. This needs a DataSet with a name: for a DataSet that is written inside a component, a period without rows gives the error page with HTTP 500. A fixed `period` without rows gives this error page too.
 
 ### Parameters without a request value
 

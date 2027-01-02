@@ -96,13 +96,14 @@ checks them in this order:
 | Manifests failed to load or failed schema validation                      | No - `disable` hides the individual lines, the command still fails    |
 | A rule you raised with `[lint.severity]` to `"error"` produced a finding  | n/a - this is the opt-in                                              |
 | `--with-data` found a failing query, a missing column or a missing file   | Yes - `disable` or a lower `[lint.severity]`                          |
-| `--fail-on-warnings` and any remaining finding or data validation warning | Findings you lowered to `"info"` do not count                         |
+| `--fail-on-warnings` and any remaining finding or data validation warning | Findings you lowered to `"info"` do not count, and neither does the hint [`dataset-derive-without-period`](/appendix/lint-rules/#dataset-derive-without-period) |
 
 The `[lint]` table lives in `bino.toml`; see
 [Lint rules](/concepts/project-configuration/#lint-rules) for the full
 semantics. Without that table, nothing but the first three rows, the data
 checks of `--with-data` and `--fail-on-warnings` can fail the command. `bino build`
-prints the findings that survive `disable`. It fails on one of them only:
+prints the findings that survive `disable`, but not the hint
+[`dataset-derive-without-period`](/appendix/lint-rules/#dataset-derive-without-period). It fails on one of them only:
 [`dataset-reference-undefined`](/appendix/lint-rules/#dataset-reference-undefined)
 with the severity `error`, when it draws the component.
 
