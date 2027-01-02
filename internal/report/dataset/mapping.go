@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"bino.bi/bino/internal/report/config"
 	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/pkg/duckdb"
 )
@@ -73,6 +74,24 @@ func mappingQuery(spec dataSetSpec, constants []Constant) (string, error) {
 		return "", err
 	}
 	return q.statement(q.sortsByIndex(constants)), nil
+}
+
+// MappingSQL returns the SQL for the mapping of a DataSet. As the query of the
+// same DataSet it gives the same rows, so a column that constants sets is not
+// in it twice.
+func MappingSQL(doc config.Document) (string, error) {
+	spec, err := parseDataSetSpec(doc.Raw)
+	if err != nil {
+		return "", fmt.Errorf("parse dataset spec: %w", err)
+	}
+	if !spec.maps() {
+		return "", fmt.Errorf("DataSet %s has no mapping, so Bino writes no SQL for it", doc.Name)
+	}
+	constants, err := FlattenConstants(spec.Constants)
+	if err != nil {
+		return "", err
+	}
+	return mappingQuery(spec, constants)
 }
 
 // sortsByIndex reports whether the mapping makes components sort by
