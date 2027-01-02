@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/bino-bi/bino-plugin-sdk/registrydigest"
 )
 
 // The fixtures and digests below are the digest contract between this CLI and
@@ -291,5 +293,43 @@ func TestVerifyFileRejectsUnknownFormat(t *testing.T) {
 	err := VerifyFile("", FileDocument, []byte(oneDoc), oneDocDigest)
 	if !errors.Is(err, ErrUnknownFormat) {
 		t.Fatalf("err = %v, want ErrUnknownFormat", err)
+	}
+}
+
+// The digest reads the written 1.10 as the number 1.1, and a mapping does not. So
+// a package with such a value could change and keep its digest.
+func TestVerifyFileRefusesAnAmbiguousMappingValue(t *testing.T) {
+	const doc = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: a }\nspec:\n  source: s\n"
+	for _, tt := range []struct{ spec, value, number string }{
+		{"  mapping: { ac1: { column: U, where: { V: 1.10 } } }\n", "1.10", "1.1"},
+		{"  where: { V: [a, { not: 0400 }] }\n  mapping: { ac1: U }\n", "0400", "400"},
+		{"  mapping: { ac1: { column: U, negate: { V: True } } }\n", "True", "true"},
+		{"  mapping: { ac1: U, category: { column: K, order: [1e3] } }\n", "1e3", "1000"},
+		{"  mapping: { ac1: 007 }\n", "007", "7"},
+		{"  mapping: { ac1: U, date: { column: M, year: 2026 } }\n  where: { V: [1.5, -3, true, null, '1.10', 0], 0400: x }\n", "", ""},
+		{"  mapping: { ac1: { column: U, count: True, negate: True } }\n  constants: { a: 1.10 }\n", "", ""},
+	} {
+		body := []byte(doc + tt.spec)
+		treeDigest, _, err := DocumentDigest(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		documentDigest, err := registrydigest.Digest(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for format, digest := range map[string]string{FormatTree: treeDigest, FormatDocument: documentDigest} {
+			err := VerifyFile(format, FileDocument, body, digest)
+			if tt.value == "" {
+				if err != nil {
+					t.Errorf("%s%s: %v", format, tt.spec, err)
+				}
+				continue
+			}
+			want := "line 6: write '" + tt.value + "' in quotes"
+			if !errors.Is(err, ErrAmbiguousValue) || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), ": "+tt.number) {
+				t.Errorf("%s %s: err = %v, want %s", format, tt.spec, err, want)
+			}
+		}
 	}
 }

@@ -143,7 +143,11 @@ func downloadVerified(ctx context.Context, client *registry.Client, name, ver, w
 	if etag != "" && etag != wantDigest {
 		return nil, fmt.Errorf("download %s@%s: ETag %s does not match expected digest %s", name, ver, etag, wantDigest)
 	}
-	if err := registry.VerifyFile(registry.FormatDocument, registry.FileDocument, body, wantDigest); err != nil {
+	err = registry.VerifyFile(registry.FormatDocument, registry.FileDocument, body, wantDigest)
+	if errors.Is(err, registry.ErrAmbiguousValue) {
+		return nil, fmt.Errorf("download %s@%s: %w - the publisher of the package must fix it", name, ver, err)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("download %s@%s: %w - the registry returned content that does not match its digest", name, ver, err)
 	}
 	return body, nil
@@ -187,7 +191,11 @@ func downloadVerifiedTreeFile(ctx context.Context, client *registry.Client, name
 	if etag != "" && etag != f.Digest {
 		return nil, fmt.Errorf("download %s of %s@%s: ETag %s does not match expected digest %s", f.Path, name, ver, etag, f.Digest)
 	}
-	if err := registry.VerifyFile(registry.FormatTree, f.Type, body, f.Digest); err != nil {
+	err = registry.VerifyFile(registry.FormatTree, f.Type, body, f.Digest)
+	if errors.Is(err, registry.ErrAmbiguousValue) {
+		return nil, fmt.Errorf("download %s of %s@%s: %w - the publisher of the package must fix it", f.Path, name, ver, err)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("download %s of %s@%s: %w - the registry returned content that does not match its digest", f.Path, name, ver, err)
 	}
 	return body, nil

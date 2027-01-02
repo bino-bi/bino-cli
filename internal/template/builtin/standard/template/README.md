@@ -18,7 +18,7 @@ bino graph      # visualise the dependency graph
 | Folder         | Contents                                                                                                                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `datasources/` | Where data comes from: `new_cities` reads the CSV under `resources/data/`, `{{ .DataSourceName }}` is an inline example.                                |
-| `datasets/`    | SQL over the datasources. `revenue_by_city` aggregates the CSV; `{{ .DataSetName }}` is a passthrough.                                                  |
+| `datasets/`    | What the components draw. `revenue_by_city` maps the columns of the CSV and adds them up, without SQL; `{{ .DataSetName }}` is a passthrough.           |
 | `pages/`       | `LayoutPage` documents. `{{ .LayoutName }}` holds the IBCS table the report renders; `welcome-page` is a narrative `Text` page you can open in preview. |
 | `components/`  | Reusable visuals - `example_chart` is a `ChartStructure` referenced from `docs/`.                                                                       |
 | `reports/`     | The deliverables: a PDF (`{{ .ReportName }}`), a served app (`live`), and a Markdown-driven document (`documentation`).                                 |
@@ -32,4 +32,5 @@ bino graph      # visualise the dependency graph
 
 - Point `datasources/new_cities.yaml` at your own CSV, or run `bino add datasource`.
 - Replace the placeholder certificate and key in `resources/signing/` before signing.
-- `resources/sql/example.sql` shows the `revenue_by_city` query as standalone SQL.
+- A DataSet can also have a `query` for what a mapping cannot do. `resources/sql/example.sql` gives the numbers of
+  `revenue_by_city` as SQL.

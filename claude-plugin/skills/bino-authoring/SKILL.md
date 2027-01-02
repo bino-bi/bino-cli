@@ -1,7 +1,7 @@
 ---
 name: bino-authoring
 description:
-  The disciplined loop for authoring bino report manifests (YAML + SQL) through the bino
+  The disciplined loop for authoring bino report manifests (YAML) through the bino
   MCP server - outline the kind, scaffold the document, learn a dataset's columns, draft,
   validate_draft, write, then validate_project and build. Use whenever creating, editing, or wiring
   bino manifests (DataSource, DataSet, Table, Text, Tree, ChartTime, ChartStructure, LayoutPage,
@@ -11,7 +11,7 @@ description:
 
 # Authoring bino manifests
 
-bino is **Report-as-Code**: a report is a set of YAML manifests (each typed by a `kind`) plus SQL.
+bino is **Report-as-Code**: a report is a set of YAML manifests (each typed by a `kind`).
 bino's JSON Schema and validators tell you precisely whether what you wrote is correct - they are
 your guardrails. Lean on them; never guess structure.
 
@@ -34,6 +34,7 @@ The schema is the source of truth and it evolves.
 - `scaffold_kind(kind)` → **starts every new document**: the minimal YAML with `apiVersion`, `kind`,
   `metadata.name` and every required spec field pre-filled, plus the first set of a `oneOf`.
   A DataSource gets the fields of every `type`: delete the ones that its `type` does not need.
+  A DataSet starts with `source` and `mapping`: keep this form, and take `query` only for the cases of step 2.
   Fill the placeholders; do not ship it as is.
 - `describe_kind(kind)` (or the `bino://schema/{kind}` resource) → the full spec JSON Schema with
   `$defs`. Large. Use it **only** when the outline leaves a shape ambiguous.
@@ -58,9 +59,13 @@ For every manifest you create:
 1. **Read the shape** - `outline_kind("Table")` (or whichever kind), then `scaffold_kind("Table")`
    and fill its placeholders. For a layout kind (`LayoutPage`, `LayoutCard`, `Grid`, `SmallMultiple`): read
    `childKinds`, then `outline_kind(child)` for each child kind you place.
-2. **Learn the data** - before writing any SQL or `${data…}` binding, call `get_columns("sales")`
-   to get the real column names (prefix `$` to force a DataSource: `get_columns("$raw")`). Use
-   `get_rows("sales", 20)` to ground values you'll reference in narrative.
+2. **Learn the data** - before writing a mapping or a `${data…}` binding, call `get_columns("sales")`
+   to get the real column names (prefix `$` to force a DataSource: `get_columns("$raw")`), and `profile_data`
+   for their values. Use `get_rows("sales", 20)` to ground values you'll reference in narrative.
+   **A DataSet is a mapping first** (`source` and `mapping`, from Bino v0.144.0 on). SQL is only for averages,
+   ratios, distinct counts, arithmetic between columns, joins, months as columns and two sources together.
+   Load `bino-data-modeling` before you write or change a DataSet. Is it unclear which column or value is the
+   plan or the previous year, show the human the columns and the values and ask.
 3. **Draft** the YAML document(s) against the outline you just read.
 4. **Validate in memory** - `validate_draft(yaml)` before touching disk. Fix every diagnostic and
    re-validate until clean. This is the pre-write guardrail; use it on every draft.
@@ -92,7 +97,7 @@ The MCP server's own instructions summarize this loop; this skill is the discipl
 A report is a small dependency graph. Build it **from the leaves up** so every reference resolves at
 the moment you write it:
 
-1. **Data** first - `DataSource` (raw input), then `DataSet` (typed SQL over sources).
+1. **Data** first - `DataSource` (raw input), then `DataSet` (a mapping of its columns, SQL only when a mapping cannot do it).
 2. **Embeddables** next - `Table`, `Text`, `Tree`, `ChartTime`, `ChartStructure` - each binding to a
    dataset by name.
 3. **Layout** - `LayoutPage` / `LayoutCard` / `Grid` arranging the embeddables. For the same chart
@@ -139,7 +144,8 @@ the mark is drawn, not that it looks good: look at the page (`review_report` or 
 ## Don't
 
 - Don't copy a kind's schema into your draft from memory - `outline_kind` every time.
-- Don't write SQL or data bindings before `get_columns` confirms the column names.
+- Don't write a mapping, SQL or a data binding before `get_columns` confirms the column names.
+- Don't write a `query` for what a `mapping` can do, and don't guess which column is the plan.
 - Don't set `spec.fillHeight` on a `Table` unless the user asks for it. If a table already has it, leave it.
 - Don't `build` before `validate_project` is clean.
 - Don't treat "validates + builds" as "correct" - that's what the human review is for. Your own look

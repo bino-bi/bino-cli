@@ -72,6 +72,8 @@ type dataSetSpec struct {
 
 	// The graph does not look into these. They count through the hash of the
 	// whole document.
+	Where     json.RawMessage `json:"where"`
+	Mapping   json.RawMessage `json:"mapping"`
 	Derive    json.RawMessage `json:"derive"`
 	Assert    json.RawMessage `json:"assert"`
 	Period    json.RawMessage `json:"period"`

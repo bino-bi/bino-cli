@@ -33,7 +33,8 @@ type QueryResult struct {
 	Rows      [][]any              `json:"rows"`
 	Limit     int                  `json:"limit"`
 	Truncated bool                 `json:"truncated"`
-	// Notes says when rows or cells were cut to keep the result small.
+	// Notes says when rows or cells were cut to keep the result small, and what is
+	// wrong with the source of a mapping, such as rows that no slot takes.
 	Notes []string `json:"notes,omitempty"`
 }
 
@@ -86,6 +87,9 @@ func Query(ctx context.Context, docs []config.Document, ambiguous config.Ambigui
 	for _, t := range targets {
 		if t.Kind != "DataSet" {
 			continue
+		}
+		for _, warning := range s.warnings[t.Name] {
+			res.Notes = append(res.Notes, fmt.Sprintf("DataSet %s: %s", t.Name, warning))
 		}
 		view := fmt.Sprintf("CREATE VIEW %s AS (\n%s\n)", quoteIdent(t.Name), srcs[strings.ToLower(t.Name)])
 		if _, err := s.conn.ExecContext(ctx, view); err != nil {

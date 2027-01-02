@@ -517,6 +517,39 @@ func TestRegistryInstallDriftDetection(t *testing.T) {
 	}
 }
 
+// A file with the same digest and another value is not kept on disk.
+func TestReuseOnDiskRefusesAnAmbiguousMappingValue(t *testing.T) {
+	root := t.TempDir()
+	write := func(value string) registry.FileEntry {
+		t.Helper()
+		body := []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: \"@acme/kit/rows\"\nspec:\n" +
+			"  source: sales\n  mapping: { ac1: { column: Sales, where: { Version: " + value + " } } }\n")
+		file, _, err := registry.TreeFilePath(root, "@acme/kit", "rows.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		digest, _, err := registry.DocumentDigest(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return registry.FileEntry{Path: "rows.yaml", Type: registry.FileDocument, Digest: digest}
+	}
+	write("1.1")
+	entry := write("1.10")
+	if reuseOnDisk(root, registry.FormatTree, "@acme/kit", entry) {
+		t.Error("the file with 1.10 has the digest of the file with 1.1")
+	}
+	if entry := write("'1.10'"); !reuseOnDisk(root, registry.FormatTree, "@acme/kit", entry) {
+		t.Error("a file that did not change is downloaded again")
+	}
+}
+
 func TestRegistryAddPinned(t *testing.T) {
 	body, digest := fakeDoc(t, "@acme/x", "Text")
 	packages := map[string]*fakePackage{

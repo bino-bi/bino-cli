@@ -293,7 +293,7 @@ func (a *cliAuthoring) annotationFile(docs []config.Document, name string) strin
 			manifests = append(manifests, ManifestInfo{File: d.File, Position: d.Position, Kind: d.Kind, Name: d.Name})
 		}
 	}
-	return SuggestOutputPath(DetectFilePattern(manifests, schema.KindAnnotation), name, schema.KindAnnotation)
+	return SuggestOutputPath(a.root, DetectFilePattern(manifests, schema.KindAnnotation), name, schema.KindAnnotation)
 }
 
 // readPlanned fills the file of a plan and what is in it now.

@@ -148,6 +148,10 @@ func (s *Server) assembleCompletion(ctx context.Context, doc *Document, pc repor
 		vals := schema.ResolveAt(pathSegments(pc.Path), pc.KindsByPath).EnumValues()
 		return completeEnum(vals), schema.Empty()
 	case reportspec.PosKey:
+		if pc.SourceColumn {
+			cols := s.unionColumns(ctx, pc.BoundDatasets)
+			return completeSourceColumns(cols, doc, pc), cols == nil
+		}
 		schema := s.getSchema(ctx)
 		node := schema.ResolveAt(pathSegments(pc.Path), pc.KindsByPath)
 		items := completeFields(node.Props(), keySet(pc.PresentKeys))
@@ -188,6 +192,11 @@ func (s *Server) assembleCompletion(ctx context.Context, doc *Document, pc repor
 	case reportspec.PosQueryScalar:
 		return s.completeQuery(ctx, doc, pc, line, col)
 	case reportspec.PosFreeValue:
+		if pc.SourceColumn {
+			if cols := s.unionColumns(ctx, pc.BoundDatasets); cols != nil {
+				return completeSourceColumns(cols, doc, pc), false
+			}
+		}
 		schema := s.getSchema(ctx)
 		node := schema.ResolveAt(pathSegments(pc.Path), pc.KindsByPath)
 		if enum := node.EnumValues(); len(enum) > 0 {

@@ -108,6 +108,7 @@ func ProfileData(ctx context.Context, docs []config.Document, ambiguous config.A
 	if err != nil {
 		return p, err
 	}
+	p.Warnings = append(p.Warnings, s.warnings[target.Name]...)
 	if err := s.lock(ctx); err != nil {
 		return p, err
 	}

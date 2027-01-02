@@ -548,8 +548,15 @@ The wizard:
 
 1. Introspects the source (sampling up to `bino.wizard.sampleRowLimit` rows).
 2. Shows detected columns and inferred types.
-3. Lets you pick which columns to include and preview the generated query.
-4. Scaffolds the DataSource and DataSet manifests into the workspace.
+3. Asks which column goes where: category, date, actual, plan and so on. This is the [`mapping`](/reference/dataset/#mapping) of the DataSet, and it needs no SQL.
+4. Shows the result with your data, and warnings such as rows that are in no slot.
+5. Writes the DataSource and DataSet manifests into the workspace.
+
+When one column has all amounts and another says which ones are the plan, pick the column for the actual and for the plan, and say which rows count: **only where** `Version` is `Plan`. The values come from your file. For a database, or a column with more than 20 different values, you type the value. Bino does not guess which value is the plan. **Create** stays off as long as something is open, and the form says what.
+
+For a German file, choose `1.234,56 and 31.12.2025` under **Numbers and dates**.
+
+The form does not have `where` for the whole DataSet, `order`, `count` and `negate`. Add them in the file afterwards. For what a mapping cannot do, such as an average, choose **SQL**. With a Bino older than v0.144.0, there is only SQL.
 
 ---
 
@@ -566,6 +573,8 @@ The wizard:
 ---
 
 ## 12. SQL and PRQL
+
+Most DataSets need no SQL, see [Mapping](/reference/dataset/#mapping).
 
 `query:` blocks are highlighted as SQL and `prql:` blocks as
 [PRQL](https://prql-lang.org/). Inside them the language server:

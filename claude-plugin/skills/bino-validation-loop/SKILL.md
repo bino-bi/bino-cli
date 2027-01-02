@@ -76,7 +76,7 @@ classes first**:
 | Ambiguous variance / favorable-direction (UNIFY, UN 4.1)                                                            | **human**                         |
 | Engine `CompatibilityError` (version range)                                                                         | **human** - no agent may widen it |
 | Acceptance criterion not mechanically checkable                                                                     | **human**                         |
-| File is a `DataSource`/`DataSet`/`ConnectionSecret`, or message mentions column/SQL/type/null                       | **data**                          |
+| File is a `DataSource`/`DataSet`/`ConnectionSecret`, or message mentions column/mapping/SQL/type/null               | **data**                          |
 | File is an embeddable/`LayoutPage`/`ReportArtefact`/`Text`, or message mentions reference/wiring/component/notation | **author**                        |
 | Unclassifiable, or spans both lanes                                                                                 | **human**                         |
 
@@ -85,10 +85,12 @@ authoritative (never overridden into an auto-fix).
 
 `dataset-reference-undefined` goes to **author** when the name in the component is wrong, or to **data**
 when the DataSet was never made. A DataSource that cannot be read goes to **data**. `scenario-column`
-goes to **data** when the slot belongs in the query, else to **author**. Never fill a slot with invented
-numbers to get rid of it. `filter-day-time` goes to **data** when the rows have a time (cast the column
-with `::DATE` in the SQL), or to **author** when the rows have plain days (write the plain day in the
-filter). After a build, read its warnings: a green build can still list `scenario-column`,
+goes to **data** when the slot belongs in the mapping or the query, else to **author**. Never fill a slot with invented
+numbers to get rid of it. `filter-day-time` goes to **data** when the rows have a time (`grain: day` at
+`date` in the mapping, or a cast with `::DATE` in a query), or to **author** when the rows have plain days (write the plain day in the
+filter). A warning that rows are in no slot, or a fault at `mapping`
+or `where`, goes to **data**. When only the author can say what the rows are (`Version = Hochrechnung`), it goes to
+**human**. Do not answer a fault of a mapping with a `query`. After a build, read its warnings: a green build can still list `scenario-column`,
 `filter-day-time`, and `dataset-reference-undefined` for a `ScreenshotArtefact` when a parameter in the
 dataset name has no value there.
 

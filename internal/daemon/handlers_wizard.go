@@ -10,6 +10,7 @@ import (
 	"bino.bi/bino/internal/report/datasource"
 	"bino.bi/bino/internal/report/sqlgen"
 	"bino.bi/bino/internal/runtimecfg"
+	"bino.bi/bino/internal/schema"
 	"bino.bi/bino/internal/version"
 	"bino.bi/bino/pkg/duckdb"
 )
@@ -19,7 +20,7 @@ import (
 var daemonCapabilities = []string{
 	"introspect-draft", "typed-select", "preview-dataset", "dataset-schema",
 	"registry-packages", "registry-search", "registry-info", "registry-events",
-	"validate", "validate-draft",
+	"validate", "validate-draft", "mapping",
 }
 
 // introspectDraftResponse mirrors datasource.ProbeResult plus the daemon version
@@ -31,6 +32,7 @@ type introspectDraftResponse struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty"`
 	Error       string                   `json:"error,omitempty"`
 }
 
@@ -103,20 +105,33 @@ func (s *Server) handleIntrospectDraft(w http.ResponseWriter, r *http.Request) {
 	resp.SampleRows = res.SampleRows
 	resp.Truncated = res.Truncated
 	resp.DetectedCSV = res.DetectedCSV
+	resp.Values = res.Values
 	s.writeJSON(w, resp)
 }
 
 // handleTypedSelect generates a column-aware SELECT statement server-side so the
 // wizard's live preview matches exactly what gets written to the DataSet manifest.
+// For a mapping this is YAML.
 func (s *Server) handleTypedSelect(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Source   string          `json:"source"`
 		Columns  []sqlgen.Column `json:"columns"`
 		Pretty   bool            `json:"pretty"`
 		CastMode string          `json:"castMode"`
+		Where    map[string]any  `json:"where"`
+		Mapping  map[string]any  `json:"mapping"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		s.writeJSON(w, map[string]any{"version": version.Version, "error": "invalid request: " + err.Error()})
+		return
+	}
+	if req.Mapping != nil {
+		text, err := schema.MappingYAML(req.Source, req.Where, req.Mapping)
+		if err != nil {
+			s.writeJSON(w, map[string]any{"version": version.Version, "error": err.Error()})
+			return
+		}
+		s.writeJSON(w, map[string]any{"version": version.Version, "yaml": text})
 		return
 	}
 	sql, aliases := sqlgen.TypedSelect(req.Source, req.Columns, sqlgen.Options{
@@ -133,17 +148,20 @@ type previewDataSetResponse struct {
 	Columns   []datasource.ProbeColumn `json:"columns"`
 	Rows      []map[string]any         `json:"rows"`
 	Truncated bool                     `json:"truncated"`
+	Warnings  []string                 `json:"warnings,omitempty"`
 	Error     string                   `json:"error,omitempty"`
 }
 
 // handlePreviewDataSet registers a draft DataSource on a fresh ephemeral session
-// and runs the wizard's (possibly hand-edited) DataSet SQL against it, returning a
-// sample of the result. Like introspect-draft it never touches the shared session.
+// and runs the wizard's (possibly hand-edited) DataSet SQL or its mapping against
+// it, returning a sample of the result. Like introspect-draft it never touches the shared session.
 func (s *Server) handlePreviewDataSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Spec       json.RawMessage `json:"spec"`
 		SourceName string          `json:"sourceName"`
 		SQL        string          `json:"sql"`
+		Where      map[string]any  `json:"where"`
+		Mapping    map[string]any  `json:"mapping"`
 		BaseDir    string          `json:"baseDir"`
 		Sheet      string          `json:"sheet"`
 		Limit      int             `json:"limit"`
@@ -189,7 +207,7 @@ func (s *Server) handlePreviewDataSet(w http.ResponseWriter, r *http.Request) {
 	}
 	defer session.Close() //nolint:errcheck // teardown of an ephemeral in-memory session
 
-	res, err := datasource.PreviewDataSet(ctx, session, datasource.PreviewRequest{
+	preview := datasource.PreviewRequest{
 		SpecJSON:   req.Spec,
 		SourceName: req.SourceName,
 		SQL:        req.SQL,
@@ -197,7 +215,13 @@ func (s *Server) handlePreviewDataSet(w http.ResponseWriter, r *http.Request) {
 		Docs:       s.state.IntrospectionDocuments(),
 		Sheet:      req.Sheet,
 		Limit:      limit,
-	})
+	}
+	var res *datasource.PreviewResult
+	if req.Mapping != nil {
+		res, err = dataset.PreviewMapping(ctx, session, preview, req.Where, req.Mapping)
+	} else {
+		res, err = datasource.PreviewDataSet(ctx, session, preview)
+	}
 	if err != nil {
 		resp.Error = err.Error()
 		s.writeJSON(w, resp)
@@ -206,11 +230,13 @@ func (s *Server) handlePreviewDataSet(w http.ResponseWriter, r *http.Request) {
 	resp.Columns = res.Columns
 	resp.Rows = res.Rows
 	resp.Truncated = res.Truncated
+	resp.Warnings = res.Warnings
 	s.writeJSON(w, resp)
 }
 
 // handleDatasetSchema returns the canonical dataset schema (standard columns) so
-// the wizard's mapper renders the same set the CLI validates against.
+// the wizard's mapper renders the same set the CLI validates against. mapping says
+// that this build takes a mapping, older ones know only SQL.
 func (s *Server) handleDatasetSchema(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, map[string]any{"version": version.Version, "columns": dataset.StandardColumns()})
+	s.writeJSON(w, map[string]any{"version": version.Version, "columns": dataset.StandardColumns(), "mapping": true})
 }

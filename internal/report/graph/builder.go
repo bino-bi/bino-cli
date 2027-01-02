@@ -232,7 +232,9 @@ func (b *builder) buildDataSets() error {
 		// artefacts using this dataset.
 		if spec.Source != "" {
 			attrs["source"] = spec.Source
-			attrs["edgeType"] = "alias"
+			if spec.Mapping == nil {
+				attrs["edgeType"] = "alias"
+			}
 			if srcID, ok := b.dataSourceIndex[spec.Source]; ok {
 				deps = uniqueStrings(append(deps, srcID))
 			}

@@ -151,6 +151,8 @@ func (idx *NameIndex) walkRefs(file string, docIdx int, node *yaml.Node) {
 			key := node.Content[i].Value
 			val := node.Content[i+1]
 			switch key {
+			case "mapping", "where":
+				continue // the keys below are columns, and a column can be named source
 			case "dataset", "dependencies":
 				idx.recordScalarOrSeq(file, docIdx, key, val, "")
 				if key == "dataset" {

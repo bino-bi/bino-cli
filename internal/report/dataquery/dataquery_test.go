@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,124 @@ func TestQueryDataSetWithPeriod(t *testing.T) {
 	}
 	if len(res.Rows) != 1 || res.Rows[0][0] != "South" || res.Rows[0][1] != 50.5 {
 		t.Fatalf("rows = %v", res.Rows)
+	}
+}
+
+func TestQueryDataSetWithMapping(t *testing.T) {
+	root, _, _ := writeProject(t)
+	const head = "---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: "
+	if err := os.WriteFile(filepath.Join(root, "mapping.yaml"), []byte(
+		head+"plain }\nspec: { source: sales_csv, where: { code: [1, 3] }, mapping: { category: region, ac1: ac1 } }\n"+
+			head+"prior }\nspec: { source: regions, mapping: { category: region, ac1: { count: true } }, constants: { unit: n } }\n"+
+			head+"derived }\nspec: { source: sales_csv, mapping: { category: region, date: date, ac1: ac1 }, derive: { pp1: { from: ac1, shift: 1 month, grain: month } } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	for query, want := range map[string]string{
+		"SELECT category, categoryIndex, ac1 FROM plain":                                  "[[North 1 40]]",
+		"SELECT category, ac1 FROM prior ORDER BY 1":                                      "[[North 1] [South 1]]",
+		"SELECT category, ac1, pp1 FROM derived WHERE \"date\" = '2024-02-01' ORDER BY 1": "[[North 30 10] [South <nil> 20]]",
+	} {
+		res, err := Query(context.Background(), docs, amb, query, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if got := fmt.Sprint(res.Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+}
+
+// A copy of a big source can go to the disk before the session is locked. DuckDB
+// does not change the place for that later.
+func TestLockAfterASpill(t *testing.T) {
+	ctx := context.Background()
+	docs := []config.Document{{Kind: "DataSet", Name: "big", Raw: []byte(`{"spec": {"source": "numbers", "mapping": {"category": "K", "ac1": "N"}}}`)}}
+	s, err := openSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, stmt := range []string{"SET GLOBAL memory_limit = '60MB'", "SET GLOBAL threads = 2", "CREATE VIEW numbers AS SELECT 'a text that is longer ' || i % 100 AS K, i AS N FROM range(5000000) AS r(i)"} {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+queries["big"]+")").Scan(&rows); err != nil || rows != 100 {
+		t.Errorf("%d rows, %v", rows, err)
+	}
+}
+
+// The limits hold for the copy too. A mapping whose source has no room for one
+// still gives its rows.
+func TestCopyOverTheLimits(t *testing.T) {
+	ctx := context.Background()
+	docs := []config.Document{{Kind: "DataSet", Name: "big", Raw: []byte(`{"spec": {"source": "numbers", "mapping": {"category": "K", "ac1": "N"}}}`)}}
+	s, err := openSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var disk string
+	if err := s.conn.QueryRowContext(ctx, "SELECT current_setting('max_temp_directory_size')").Scan(&disk); err != nil || disk != "953.6 MiB" {
+		t.Errorf("the copy can use %s of the disk, %v", disk, err)
+	}
+	for _, stmt := range []string{"SET GLOBAL memory_limit = '60MB'", "SET GLOBAL max_temp_directory_size = '20MB'", "SET GLOBAL threads = 2", "CREATE VIEW numbers AS SELECT 'a text that is longer ' || i % 100 AS K, i AS N FROM range(5000000) AS r(i)"} {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+queries["big"]+")").Scan(&rows); err != nil || rows != 100 {
+		t.Errorf("%d rows, %v", rows, err)
+	}
+	var tables int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM duckdb_tables()").Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("%d tables are left, %v", tables, err)
+	}
+}
+
+func TestMappingWarnings(t *testing.T) {
+	root, _, _ := writeProject(t)
+	if err := os.WriteFile(filepath.Join(root, "mapping.yaml"), []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec: { source: sales_csv, mapping: { ac1: { column: ac1, where: { region: North } } } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	const want = "with region = South are in no slot"
+	res, err := Query(context.Background(), docs, amb, "SELECT m.ac1 FROM mapped AS m, sales_csv", 10)
+	if err != nil || len(res.Notes) != 1 || !strings.HasPrefix(res.Notes[0], "DataSet mapped: ") || !strings.Contains(res.Notes[0], want) {
+		t.Errorf("notes %q, %v", res.Notes, err)
+	}
+	for _, name := range []string{"mapped", "sales_csv"} {
+		i := slices.IndexFunc(docs, func(d config.Document) bool { return d.Name == name })
+		p, err := ProfileData(context.Background(), docs, amb, &docs[i], 0)
+		has := slices.ContainsFunc(p.Warnings, func(w string) bool { return strings.Contains(w, want) })
+		if err != nil || has != (name == "mapped") {
+			t.Errorf("%s: warnings %q, %v", name, p.Warnings, err)
+		}
 	}
 }
 
@@ -473,6 +592,29 @@ func TestQueryCapsColumns(t *testing.T) {
 	}
 	if len(res.Columns) != maxColumns || len(res.Rows[0]) != maxColumns || len(res.Notes) == 0 {
 		t.Fatalf("columns=%d cells=%d notes=%v", len(res.Columns), len(res.Rows[0]), res.Notes)
+	}
+}
+
+func TestQueryRefusesTheCellsThatTheBuildRefuses(t *testing.T) {
+	root, _, _ := writeProject(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec:\n  source: sales_csv\n  mapping: { date: date, ac1: region }\n"
+	for _, more := range []string{"", "  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n"} {
+		if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte(head+more), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs, amb := config.ResolveForIntrospection(docs)
+		const want = `DataSet mapped: check: mapping.ac1: the column "region" has a cell that is no number`
+		if res, err := Query(context.Background(), docs, amb, `SELECT count(*) FROM mapped`, 10); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("query: err = %v, result = %v", err, res)
+		}
+		i := slices.IndexFunc(docs, func(d config.Document) bool { return d.Name == "mapped" })
+		if res, err := ProfileData(context.Background(), docs, amb, &docs[i], 0); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("profile: err = %v, result = %v", err, res)
+		}
 	}
 }
 

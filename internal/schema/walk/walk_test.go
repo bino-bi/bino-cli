@@ -2,6 +2,7 @@ package walk
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -570,5 +571,21 @@ func TestKindDocMarkdownNamesTheChoice(t *testing.T) {
 	doc := KindDocMarkdown(Parse(schema.DocumentSchemaBytes()), "DataSet")
 	if !strings.HasSuffix(doc, "One of: `query` | `prql` | `source`") || strings.Contains(doc, "Required:") {
 		t.Errorf("DataSet doc must name the choice and no required field:\n%s", doc)
+	}
+}
+
+func TestScaffoldDataSet(t *testing.T) {
+	m := Parse(schema.DocumentSchemaBytes())
+	plain, snippet := ScaffoldBody(m, "DataSet", "v1", false), ScaffoldBody(m, "DataSet", "v1", true)
+	for _, want := range []string{"  source: ${2}\n", "    category: ${3}\n", "    date: ${4}\n", "    ac1: ${5}\n"} {
+		if !strings.Contains(snippet, want) {
+			t.Errorf("no %q in the snippet\n%s", want, snippet)
+		}
+		if i := strings.Index(want, "$"); !strings.Contains(plain, want[:i]+"\n") {
+			t.Errorf("no %q in the plain text\n%s", want[:i], plain)
+		}
+	}
+	if got := regexp.MustCompile(`\$\{\d\}`).ReplaceAllString(strings.Replace(snippet, "${1:name}", "name", 1), ""); got != plain {
+		t.Errorf("snippet\n%s\nplain\n%s", got, plain)
 	}
 }

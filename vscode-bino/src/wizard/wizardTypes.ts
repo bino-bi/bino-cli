@@ -12,6 +12,8 @@ export interface FileSource {
     delimiter?: string;
     header?: boolean;
     skipRows?: number;
+    /** 'de' reads 1.234,56 and 31.12.2025. */
+    locale?: string;
     // Excel
     sheet?: string;
     sheets?: string[];
@@ -54,6 +56,8 @@ export interface IntrospectResult {
     sampleRows: Record<string, any>[];
     truncated: boolean;
     detectedCsv?: DetectedCSV;
+    /** The different values of a column that has only a few. */
+    values?: Record<string, string[]>;
     error?: string;
 }
 
@@ -72,6 +76,19 @@ export interface MappedColumn {
     expr?: string;
 }
 
+/** A target of the mapping that the author has filled in the form. */
+export interface MappingRow {
+    target: string;
+    kind: 'source' | 'const';
+    source: string;
+    constant: string;
+    /** For a slot: only the rows with onlyValue in onlyColumn count. */
+    onlyColumn: string;
+    onlyValue: string;
+    /** For date: the form of a text date. */
+    format: string;
+}
+
 /** A standard dataset column (mirrors dataset.StandardColumn in Go). */
 export interface StandardColumn {
     name: string;
@@ -83,18 +100,19 @@ export interface StandardColumn {
 
 // --- Host -> webview messages ---
 export type HostMessage =
-    | { type: 'init'; source: SourceConfig; dataSourceName: string; dataSetName: string; secrets: string[]; sampleRowLimit: number; datasetSchema: StandardColumn[] }
+    | { type: 'init'; source: SourceConfig; dataSourceName: string; dataSetName: string; secrets: string[]; sampleRowLimit: number; datasetSchema: StandardColumn[]; canMap: boolean }
     | { type: 'introspectResult'; result: IntrospectResult }
-    | { type: 'sql'; sql: string }
-    | { type: 'datasetPreview'; columns: ProbeColumn[]; rows: Record<string, any>[]; truncated: boolean; error?: string }
+    | { type: 'sql'; sql: string; open?: string[] }
+    | { type: 'datasetPreview'; columns: ProbeColumn[]; rows: Record<string, any>[]; truncated: boolean; warnings?: string[]; error?: string }
     | { type: 'busy'; busy: boolean }
     | { type: 'created'; files: { path: string }[]; error?: string };
 
 // --- Webview -> host messages ---
+// With rows the DataSet gets a mapping, without them SQL.
 export type WebviewMessage =
     | { type: 'introspect'; source: SourceConfig }
-    | { type: 'generateSql'; source: SourceConfig; dataSourceName: string; columns: MappedColumn[]; castMode: string }
-    | { type: 'previewDataset'; source: SourceConfig; dataSourceName: string; sql: string }
+    | { type: 'generateSql'; source: SourceConfig; dataSourceName: string; columns: MappedColumn[]; castMode: string; rows?: MappingRow[] }
+    | { type: 'previewDataset'; source: SourceConfig; dataSourceName: string; sql: string; rows?: MappingRow[] }
     | { type: 'create'; payload: CreateRequest };
 
 /** What the webview sends on Create; the host expands it into a scaffold payload. */
@@ -107,4 +125,5 @@ export interface CreateRequest {
     columns: MappedColumn[];
     /** User-edited DataSet SQL; when set, scaffolding writes it verbatim. */
     sql?: string;
+    rows?: MappingRow[];
 }

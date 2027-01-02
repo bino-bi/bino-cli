@@ -169,6 +169,11 @@ func writeInlineCSV(tempDir, name string, payload json.RawMessage) (string, erro
 	return csvPath, nil
 }
 
+// inlineCSVPath is the file for the rows of the inline DataSource name.
+func inlineCSVPath(name, tempDir string, payload json.RawMessage) string {
+	return filepath.Join(tempDir, fmt.Sprintf("%s-%s.csv", name, inlinePayloadHash(payload)))
+}
+
 // buildInlineViewSQL creates the CREATE VIEW SQL for an inline datasource.
 // For empty arrays, it creates an empty view with no columns.
 // For non-empty arrays, it creates a view over read_csv_auto().
@@ -184,10 +189,7 @@ func buildInlineViewSQL(name, tempDir string, payload json.RawMessage) (string, 
 	}
 
 	// Write CSV to temp file
-	hash := inlinePayloadHash(payload)
-	filename := fmt.Sprintf("%s-%s.csv", name, hash)
-	csvPath := filepath.Join(tempDir, filename)
-
+	csvPath := inlineCSVPath(name, tempDir, payload)
 	if err := os.WriteFile(csvPath, csvData, 0o600); err != nil {
 		return "", fmt.Errorf("write inline CSV: %w", err)
 	}

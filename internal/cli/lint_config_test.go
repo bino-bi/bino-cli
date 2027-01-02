@@ -517,3 +517,55 @@ func TestSchemaErrorHint(t *testing.T) {
 		}
 	}
 }
+
+// What the schema cannot check in a mapping is in the lint output with its line,
+// also for an inline DataSet.
+func TestLintMappingFaults(t *testing.T) {
+	dir := writeLintProject(t, "report-id = \"t\"\n", map[string]string{
+		"report.yaml": lintCfgReportXGA, "page.yaml": lintCfgPage,
+		"sales.yaml": `apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata: { name: sales_csv }
+spec: { type: inline, content: [{ Region: Nord, Umsatz: 1 }] }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata: { name: sales }
+spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    ac1: Umsatz
+    pp1: Vorjahr
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+  assert:
+    pp2: { from: ac1, shift: 1 year, grain: month }
+---
+apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: { name: t }
+spec:
+  dataset:
+    source: sales_csv
+    mapping:
+      category:
+        column: Region
+        order: [Nord, Nord]
+      ac1: Umsatz
+`,
+	})
+	out, err := runLintCommand(t, dir)
+	if err == nil {
+		t.Error("lint finds nothing")
+	}
+	for _, want := range []string{
+		"sales.yaml:14:10 (spec.mapping.pp1): ",
+		"sales.yaml:18:10 (spec.assert.pp2): ",
+		"sales.yaml:29:16 (spec.dataset.mapping.category.order): ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+}

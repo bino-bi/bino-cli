@@ -3,7 +3,7 @@ title: Data model
 description: How datasources, datasets, secrets, and external storage work together.
 ---
 
-One of the core principles of [Reporting as Code](/why/reporting-as-code/) is that data transformations are declarative and reproducible. In bino, you never manually export, paste, or reshape data - you define the sources and the SQL, and the engine handles the rest.
+One of the core principles of [Reporting as Code](/why/reporting-as-code/) is that data transformations are declarative and reproducible. In bino, you never manually export, paste, or reshape data - you define the sources and say which column goes where, and the engine handles the rest.
 
 bino uses an embedded analytical engine.
 `DataSource` and `DataSet` manifests describe how raw data becomes analytical tables used by layouts and reports.
@@ -28,16 +28,34 @@ See the [DataSource reference](/reference/datasource/) for full details.
 
 ## Datasets as derived tables
 
-`DataSet` manifests define SQL queries that run on top of datasources.
-The query is executed in the query engine, and the results are reused by layouts and charts.
+`DataSet` manifests bring the rows of a datasource into the columns that layouts and charts read: `category`, `date`, `ac1` for the actual, `pl1` for the plan.
+Each one runs in the query engine, and the results are reused by layouts and charts.
 
-Key ideas:
+Most datasets need no SQL. `spec.source` names a datasource, and `spec.mapping` says which of its columns goes where:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_by_region
+spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    date: Month
+    ac1: { column: Sales, where: { Version: Actual } }
+    pl1: { column: Sales, where: { Version: Plan } }
+```
+
+Bino adds up the amounts and groups the rows by the other columns. A cell without data stays empty and does not become 0. See [Mapping](/reference/dataset/#mapping).
+
+For a ratio, an average, a join and other things that a mapping cannot do, write a query:
 
 - `spec.query` is SQL; every datasource is queryable by its `metadata.name` in any dataset query.
 - `spec.dependencies` lists the datasources the query reads, so the dataset cache notices when they change and the dependency graph shows them.
 - `bino lint` reports a datasource the query reads but the list misses ([`dataset-dependency-undeclared`](/appendix/lint-rules/#dataset-dependency-undeclared)).
 
-A dataset can also declare what a previous-period slot means instead of supplying it: `spec.derive` names the slot bino fills from another slot shifted back in time (`pp1: { from: ac1, shift: 1 month, grain: month }`), and `spec.assert` checks a slot the query already returns. `grain` is the period one row stands for, `shift` how far back the compared row lies; rows are matched by their dimension values and by the date truncated to the grain, and the caption follows the shift (`PY` for a year, `PP` otherwise). See [Deriving previous period](/reference/dataset/#deriving-previous-period).
+A dataset can also declare what a previous-period slot means instead of taking it from the source: `spec.derive` names the slot Bino fills from another slot shifted back in time (`pp1: { from: ac1, shift: 1 month, grain: month }`), and `spec.assert` checks a slot that the mapping or the query already has. `grain` is the period one row stands for, `shift` how far back the compared row lies; rows are matched by their dimension values and by the date truncated to the grain, and the caption follows the shift (`PY` for a year, `PP` otherwise). See [Deriving previous period](/reference/dataset/#deriving-previous-period).
 
 `spec.derive` also adds up a slot over time: `ac2: { from: ac1, cumulate: year, grain: month }` is the year to date, and `rolling: 12 months` is a rolling sum. Such a value already has the earlier months in it, so do not add it up over months. See [Running totals and rolling sums](/reference/dataset/#running-totals-and-rolling-sums).
 

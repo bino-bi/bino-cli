@@ -2,10 +2,11 @@ import * as vscode from 'vscode';
 import * as cp from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
-import { DaemonClient } from './daemonClient';
+import { DaemonClient, PreviewDataSetRequest, TypedSelectRequest, TypedSelectResult } from './daemonClient';
 import { setRenderEmbeddableKinds } from './embeddable';
 import { getBinoPath } from './bino';
 import { getLanguageClient } from './languageClient';
+import { StandardColumn } from './wizard/wizardTypes';
 import { getBinoDocuments, hasBinoApiVersion, METHOD_NOT_FOUND, warnOutdatedBino } from './binoDocuments';
 
 /** Language server request and push for the project index. */
@@ -739,9 +740,9 @@ export class WorkspaceIndexer {
         return JSON.parse(output);
     }
 
-    /** Generate a column-aware SELECT statement server-side. */
-    async typedSelect(req: { source: string; columns: any[]; pretty?: boolean; castMode?: string }): Promise<{ sql: string; aliases: string[] } | undefined> {
-        if (this.daemonClient?.isConnected && this.daemonClient.hasCapability('typed-select')) {
+    /** Generate a column-aware SELECT statement, or the YAML of a mapping, server-side. */
+    async typedSelect(req: TypedSelectRequest): Promise<TypedSelectResult | undefined> {
+        if (this.daemonClient?.isConnected && this.daemonClient.hasCapability(req.mapping ? 'mapping' : 'typed-select')) {
             try {
                 const result = await this.daemonClient.typedSelect(req);
                 if (result) {
@@ -759,9 +760,9 @@ export class WorkspaceIndexer {
         return JSON.parse(output);
     }
 
-    /** Run a draft DataSet SQL against a not-yet-registered DataSource (ephemeral). */
-    async previewDataSet(req: { spec: any; sourceName: string; sql: string; baseDir?: string; sheet?: string; limit?: number }): Promise<any> {
-        if (this.daemonClient?.isConnected && this.daemonClient.hasCapability('preview-dataset')) {
+    /** Run a draft DataSet SQL or mapping against a not-yet-registered DataSource (ephemeral). */
+    async previewDataSet(req: PreviewDataSetRequest): Promise<any> {
+        if (this.daemonClient?.isConnected && this.daemonClient.hasCapability(req.mapping ? 'mapping' : 'preview-dataset')) {
             try {
                 const result = await this.daemonClient.previewDataSet(req);
                 if (result) {
@@ -779,28 +780,29 @@ export class WorkspaceIndexer {
         return JSON.parse(output);
     }
 
-    /** Fetch the canonical dataset schema (standard columns) from the CLI/daemon. */
-    async datasetSchema(): Promise<any[]> {
+    /** Fetch the canonical dataset schema (standard columns) from the CLI/daemon.
+     *  mapping is false for a Bino that does not know the mapping of a DataSet. */
+    async datasetSchema(): Promise<{ columns: StandardColumn[]; mapping: boolean }> {
         if (this.daemonClient?.isConnected && this.daemonClient.hasCapability('dataset-schema')) {
             try {
                 const result = await this.daemonClient.datasetSchema();
                 if (result?.columns) {
-                    return result.columns;
+                    return { columns: result.columns, mapping: !!result.mapping };
                 }
             } catch {
                 // Fall through to subprocess
             }
         }
         try {
-            const output = await this.execBino(['lsp-helper', 'dataset-schema']);
-            return JSON.parse(output).columns ?? [];
+            const result = JSON.parse(await this.execBino(['lsp-helper', 'dataset-schema']));
+            return { columns: result.columns ?? [], mapping: !!result.mapping };
         } catch {
-            return [];
+            return { columns: [], mapping: false };
         }
     }
 
     /** Write DataSource (and optionally DataSet) manifests from a wizard payload. */
-    async scaffold(payload: any): Promise<{ ok: boolean; files: { path: string; appended: boolean }[]; error?: string }> {
+    async scaffold(payload: any): Promise<{ ok: boolean; files: { path: string; appended: boolean }[]; warnings?: string[]; error?: string }> {
         const workDir = this.getWorkspaceRoot();
         if (!workDir) {
             return { ok: false, files: [], error: 'no workspace folder open' };

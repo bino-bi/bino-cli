@@ -71,8 +71,12 @@ spec:
   value: "Revenue ${REGION}"
 ```
 
+In the `mapping` and `where` of a DataSet put every value in quotes that YAML would change: `"0400"`, `"1.10"`,
+`"True"`. Without quotes the package is refused when you publish it. In a project it works.
+
 A consumer can fill a param from a filter of a `LiveReportArtefact` that takes more than one value
-(`multiple: true`, from Bino v0.139.0). In SQL and in a `filter` write such a param in the one form that
+(`multiple: true`, from Bino v0.139.0). In the `where` of a mapping write only the reference,
+`where: { Region: "${REGION}" }`. In SQL and in a `filter` write such a param in the one form that
 takes them, `region IN ('${REGION}')`. It works with one value too. With `region = '${REGION}'` the
 consumer's `bino serve` does not start. A text like the one above gets the values with a comma between
 them. The menu, the header and the colors (`spec.shell`) are the consumer's, because a package ships no

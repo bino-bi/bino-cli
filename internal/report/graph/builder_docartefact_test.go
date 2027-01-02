@@ -322,6 +322,36 @@ func TestDataSetSourceAliasEdge(t *testing.T) {
 	}
 }
 
+// A mapping reads its source like an alias does, but the rows are others.
+func TestDataSetMappingSourceEdge(t *testing.T) {
+	t.Parallel()
+
+	build := func(column string) *Node {
+		g, err := Build(context.Background(), []config.Document{
+			makeDoc("DataSource", "ppl", json.RawMessage(`{"kind":"DataSource","metadata":{"name":"ppl"},"spec":{"type":"inline","content":[{"a":1}]}}`)),
+			makeDoc("DataSet", "sales", json.RawMessage(`{"kind":"DataSet","metadata":{"name":"sales"},"spec":{"source":"ppl","mapping":{"ac1":"`+column+`"}}}`)),
+		}, nil)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		node, ok := g.NodeByID(makeNodeID(NodeDataSet, "sales"))
+		if !ok {
+			t.Fatal("no node for the DataSet")
+		}
+		return node
+	}
+	node := build("a")
+	if !slices.Contains(node.DependsOn, makeNodeID(NodeDataSource, "ppl")) {
+		t.Errorf("deps = %v, want DataSource:ppl edge", node.DependsOn)
+	}
+	if node.Attributes["edgeType"] != "" {
+		t.Errorf("a mapping is marked as %s", node.Attributes["edgeType"])
+	}
+	if node.Hash == build("b").Hash {
+		t.Error("another mapping has the same hash")
+	}
+}
+
 // TestMarkdownRefToPluginComponent proves a top-level plugin component that a
 // document :refs gets a node and an edge, so its dataset is in the document's
 // data scope and a dataset edit marks the document affected.

@@ -55,6 +55,8 @@ type RowsResult struct {
 	Error string `json:"error,omitempty"`
 	// Types holds the DuckDB type of each column ("" for a spec.constants column).
 	Types []string `json:"types,omitempty"`
+	// Warnings are about the source of a mapping, such as rows that no slot takes.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // GraphNode is a node in a dependency-graph traversal result.
@@ -140,7 +142,7 @@ func (s *State) Rows(ctx context.Context, name string, limit int) RowsResult {
 		res.File = doc.File
 		var p rowsPreview
 		p, err = s.rowsFor(ctx, doc, ambiguous, limit)
-		res.Truncated, res.Kind, res.Types = p.truncated, p.kind, p.types
+		res.Truncated, res.Kind, res.Types, res.Warnings = p.truncated, p.kind, p.types, p.warnings
 		if p.columns != nil {
 			res.Columns = p.columns
 		}

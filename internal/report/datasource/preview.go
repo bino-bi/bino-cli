@@ -29,6 +29,9 @@ type PreviewRequest struct {
 	Sheet string
 	// Limit caps the number of result rows returned (default 100 when <= 0).
 	Limit int
+	// Check, when set, runs when the view is there and before the SQL. Its error
+	// is the result.
+	Check func(ctx context.Context) error
 }
 
 // PreviewResult is a sample of the rows the DataSet SQL produces.
@@ -36,6 +39,8 @@ type PreviewResult struct {
 	Columns   []ProbeColumn    `json:"columns"`
 	Rows      []map[string]any `json:"rows"`
 	Truncated bool             `json:"truncated"`
+	// Warnings are those about the source of a mapping.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // PreviewDataSet registers a draft DataSource as a view named req.SourceName on
@@ -91,6 +96,11 @@ func PreviewDataSet(ctx context.Context, session *duckdb.Session, req PreviewReq
 	// Register the draft source under its name so the DataSet SQL's FROM resolves.
 	if err := createView(ctx, db, session, viewDef{name: name, spec: spec}); err != nil {
 		return nil, fmt.Errorf("register datasource view: %w", err)
+	}
+	if req.Check != nil {
+		if err := req.Check(ctx); err != nil {
+			return nil, err
+		}
 	}
 
 	cols, rows, truncated, err := sampleAndDescribe(ctx, db, query, limit)

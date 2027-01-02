@@ -72,7 +72,49 @@ type Deps struct {
 	ReadOnly bool
 }
 
-const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests + SQL.
+const serverInstructions = `bino is "Report-as-Code": pixel-perfect PDF reports defined as YAML manifests.
+
+Schema tools:
+  outline_kind(kind)     compact per-field outline of a kind's spec (start here)
+  scaffold_kind(kind)    minimal YAML document for a kind, a DataSet with a mapping
+  describe_kind(kind)    full JSON Schema (large, only when unclear)
+
+DataSet fields: write source and mapping, not SQL. Left is Bino, right the source:
+  source: sales_csv
+  mapping:
+    category: Region
+    date: Month
+    ac1: { column: Sales, where: { Version: Actual } }
+    pl1: { column: Sales, where: { Version: Plan } }
+Bino sums the slots and groups by the rest. If the request and the values do not say which one is the
+plan or last year, ask, never guess. query only for averages, ratios, distinct counts, arithmetic
+between columns, joins, months as columns of the source, two sources. Never query for a profit and
+loss: negative costs add up right as they are. Nor to leave rows out or for month names:
+period: ytd drops the months after the last actual, filter: "ac1 IS NOT NULL" on a component
+the rows without an actual. Show months in a ChartTime, one per region with filter, or as
+columns of a Table with interval: month, not as its rows unless asked. Keep an empty cell in
+the middle and say it. German CSV: locale: de in the DataSource.
+derive fills a slot from another: shift is an earlier period, cumulate a running total, rolling a
+rolling sum. Set period (latest month, ytd) with it, or a Table adds up all periods; only a chart of
+several periods has none. A month and its
+year to date against last year are ONE DataSet:
+  derive:
+    pp1: { from: ac1, shift: 1 year, grain: month }
+    ac2: { from: ac1, cumulate: year, grain: month }
+    pp2: { from: ac2, shift: 1 year, grain: month }
+  period: latest month
+Table: scenarios: [pp1, ac1, pp2, ac2]. Rename AC2 and PY2 in an Internationalization:
+code: <report language>, content: { global.ac2: "_AC", global.pp2: "_PY" }.
+Never add up ac2 over months: dateInterval: month in a ChartTime, no period: ytd.
+
+Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
+learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
+validation are your guardrails. profile_data on the DataSource shows the values to pick for a
+mapping. get_rows on the DataSet shows its warnings: they name the rows that no slot takes.
+
+Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
+name (no table functions, no file access); profile_data(name) gives column statistics, top
+values and date gaps.
 
 Resources:
   bino://schema          JSON Schema
@@ -81,35 +123,11 @@ Resources:
   bino://documents       project index: every document -> {kind, name, file, position}
   skill://{name}/SKILL.md  the bino/IBCS skills (skills/list, skills/get), also prompts
 
-Schema tools:
-  outline_kind(kind)     compact per-field outline of a kind's spec (start here)
-  scaffold_kind(kind)    minimal YAML document for a kind, required fields pre-filled
-  describe_kind(kind)    full JSON Schema (large; only when the outline is unclear)
-
-Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets by
-name (no table functions, no file access); profile_data(name) gives column statistics, top
-values and date gaps.
-
-DataSet fields: derive fills a slot from another one: shift is an earlier period, cumulate a
-running total (year to date), rolling a rolling sum (12 months). Set period (latest month, ytd)
-with it, or a Table adds up all periods. Only a chart of several periods has none. No WHERE on
-the date. A month and its year to date against last year are ONE DataSet, not two:
-  derive:
-    pp1: { from: ac1, shift: 1 year, grain: month }
-    ac2: { from: ac1, cumulate: year, grain: month }
-    pp2: { from: ac2, shift: 1 year, grain: month }
-  period: latest month
-Table: scenarios: [pp1, ac1, pp2, ac2]. Rename AC2 and PY2 in an Internationalization:
-code: <report language>, content: { global.ac2: "_AC", global.pp2: "_PY" }.
-The query returns one row per month and identity (columns but date and slots). Never add up
-ac2 over months: dateInterval: month in a ChartTime, no period: ytd.
-No window function: a missing row makes it wrong. In SQL, not in query_data:
-bino_cum('cte', 'ac1', 'year', 'month'), bino_rolling('cte', 'ac1', '12 months', 'month').
-bino_num(text) reads a German number, bino_month(text) a month name. German CSV: locale: de.
-
-Typical authoring loop: outline_kind(kind) -> scaffold_kind(kind) -> get_columns to
-learn a dataset's columns -> draft YAML -> validate_draft. bino's schema and
-validation are your guardrails.
+In a query: one row per month and identity (columns but date and slots) for derive, no WHERE
+on the date with derive, and no window function for a running sum: a missing row makes it
+wrong. Use bino_cum('cte', 'ac1', 'year', 'month'), bino_rolling('cte', 'ac1', '12 months', 'month').
+Both do not work in query_data. bino_num(text) reads a German number, bino_month(text) a
+month name.
 
 Annotations: an Annotation document points at a component or one data point of it
 (target.point holds raw dataset values) and prints a marker, a frame or an arrow.
@@ -121,6 +139,8 @@ annotations.`
 const writeInstructions = `
 
 A draft that is valid is written with create_manifest or write_manifest, then build.
+New data: introspect_source shows the columns of a file and their values, then
+scaffold_source writes the DataSource and a DataSet with a mapping. Its todo says what to ask.
 
 Packages: published predefs live in a registry. Before authoring a component from
 scratch, registry_search for one; registry_info(spec) describes it;
@@ -518,7 +538,7 @@ func (h *handlers) registerReadTools(srv *mcpsdk.Server) {
 		Name:        "get_rows",
 		Title:       "Get sample rows",
 		Annotations: readOnlyTool("Get sample rows"),
-		Description: "Return a sample of rows from a DataSet or DataSource (default limit 100). Prefix the name with '$' to force a DataSource lookup.",
+		Description: "Return a sample of rows from a DataSet or DataSource (default limit 100). Prefix the name with '$' to force a DataSource lookup. warnings names the rows that a mapping leaves out.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in getRowsInput) (*mcpsdk.CallToolResult, daemon.RowsResult, error) {
 		limit := in.Limit
 		if limit <= 0 {
@@ -571,7 +591,7 @@ func (h *handlers) registerIntrospectTool(srv *mcpsdk.Server) {
 		Name:        "introspect_source",
 		Title:       "Probe a data source",
 		Annotations: readOnlyTool("Probe a data source"),
-		Description: "Probe a not-yet-registered data source (CSV/Excel/database) and return its columns, sample rows, Excel sheet names, and detected CSV options. Pass the bare DataSource spec object (no apiVersion/kind/metadata).",
+		Description: "Probe a not-yet-registered data source (CSV/Excel/database) and return its columns, sample rows, Excel sheet names, and detected CSV options. For a file, values has all values of the columns with at most 20 of them: when they name scenarios (Actual, Plan), show them to the author and ask which one goes into which slot of the mapping. Pass the bare DataSource spec object (no apiVersion/kind/metadata).",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in introspectSourceInput) (*mcpsdk.CallToolResult, introspectSourceOutput, error) {
 		st, release, err := h.draftState(ctx)
 		if err != nil {
@@ -595,6 +615,7 @@ func (h *handlers) registerIntrospectTool(srv *mcpsdk.Server) {
 		out.SampleRows = res.SampleRows
 		out.Truncated = res.Truncated
 		out.DetectedCSV = res.DetectedCSV
+		out.Values = res.Values
 		if out.Columns == nil {
 			out.Columns = []datasource.ProbeColumn{}
 		}
@@ -666,6 +687,7 @@ type introspectSourceOutput struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty" jsonschema:"all values of each column that has at most 20, by column"`
 	Error       string                   `json:"error,omitempty"`
 }
 

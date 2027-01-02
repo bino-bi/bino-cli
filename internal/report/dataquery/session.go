@@ -115,6 +115,9 @@ type session struct {
 	conn    *sql.Conn
 	access  datasource.Access // what the views read, set by prepare
 	release func()
+	// warnings are about the sources of the mappings, by the name of the DataSet,
+	// set by prepare.
+	warnings map[string][]string
 }
 
 func (s *session) Close() {
@@ -149,7 +152,32 @@ func openSession(ctx context.Context) (*session, error) {
 		release()
 		return nil, err
 	}
-	return &session{sess: sess, conn: conn, release: release}, nil
+	s := &session{sess: sess, conn: conn, release: release, warnings: map[string][]string{}}
+	if err := s.capMemory(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// capMemory limits memory and disk before prepare, which copies the sources of the
+// mappings. What does not fit into memory goes to the scratch dir. DuckDB does not change the
+// dir after its first use, so lock cannot set it.
+func (s *session) capMemory(ctx context.Context) error {
+	scratch, err := s.sess.ScratchDir()
+	if err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		"SET GLOBAL temp_directory = " + quoteString(filepath.Join(scratch, "spill")),
+		"SET GLOBAL max_temp_directory_size = " + quoteString(tempLimit),
+		"SET GLOBAL memory_limit = " + quoteString(memoryLimit),
+	} {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("limit the memory of the session (%s): %w", stmt, err)
+		}
+	}
+	return nil
 }
 
 // prepare makes the session ready to read targets: it registers the views of
@@ -235,12 +263,14 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 				return nil, err
 			}
 		}
-		if err := dataset.RunSetup(ctx, s.sess, c); err != nil {
+		warnings, err := dataset.RunRowsSetup(ctx, s.sess, &c)
+		if err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
 		if err := dataset.CheckDeclarations(ctx, s.sess, c); err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
+		s.warnings[t.Name] = warnings
 		out[key] = strings.TrimRight(strings.TrimSpace(c.Query), "; \t\r\n")
 	}
 	s.access = datasource.AccessFor(sources)
@@ -250,23 +280,20 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 
 // lock confines the session: it may read only the files and prefixes
 // prepare found and its own scratch dir, load no extension, run each
-// statement for at most statementTimeout, and use bounded memory, disk and
-// threads. The allow-list is set before external access is
-// disabled, because after that it can no longer change; lock_configuration
-// comes last so nothing can undo the rest.
+// statement for at most statementTimeout, and use bounded threads. Its memory and
+// disk have limits since openSession. The allow-list is set before external
+// access is disabled, because after that it can no longer change;
+// lock_configuration comes last so nothing can undo the rest.
 func (s *session) lock(ctx context.Context) error {
 	scratch, err := s.sess.ScratchDir()
 	if err != nil {
 		return err
 	}
-	spill := filepath.Join(scratch, "spill")
 	dirs := append([]string{filepath.ToSlash(scratch) + "/"}, s.access.Prefixes...)
 	if resolved, err := filepath.EvalSymlinks(scratch); err == nil && resolved != scratch {
 		dirs = append(dirs, filepath.ToSlash(resolved)+"/")
 	}
 	stmts := []string{
-		"SET GLOBAL temp_directory = " + quoteString(spill),
-		"SET GLOBAL max_temp_directory_size = " + quoteString(tempLimit),
 		fmt.Sprintf("SET GLOBAL threads = %d", threads),
 		"SET GLOBAL allowed_paths = " + quoteList(s.access.Files),
 		"SET GLOBAL allowed_directories = " + quoteList(dirs),
@@ -274,7 +301,6 @@ func (s *session) lock(ctx context.Context) error {
 		"SET GLOBAL autoload_known_extensions = false",
 		"SET GLOBAL autoinstall_known_extensions = false",
 		fmt.Sprintf("SET GLOBAL max_execution_time = %d", statementTimeout.Milliseconds()),
-		"SET GLOBAL memory_limit = " + quoteString(memoryLimit),
 		"SET GLOBAL lock_configuration = true",
 	}
 	for _, stmt := range stmts {

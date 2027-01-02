@@ -42,7 +42,8 @@ func ScaffoldAPIVersion(m *Model) string {
 // ScaffoldBody renders a kind's full-document template. Tabstops cover
 // metadata.name, every required spec field and the first set of fields where
 // the spec has a choice; defaults are pre-filled and enums become snippet
-// choices. With snippets false a plain-text body is rendered instead.
+// choices. With snippets false a plain-text body is rendered instead. A DataSet
+// starts with a mapping.
 func ScaffoldBody(m *Model, kind, apiVersion string, snippets bool) string {
 	var b strings.Builder
 	b.WriteString("apiVersion: " + apiVersion + "\n")
@@ -55,6 +56,10 @@ func ScaffoldBody(m *Model, kind, apiVersion string, snippets bool) string {
 	}
 	b.WriteString("spec:")
 	node := m.ResolveAt([]string{"spec"}, map[string]string{"": kind})
+	if kind == "DataSet" {
+		b.WriteString("\n" + mappingBody(snippets))
+		return b.String()
+	}
 	var chosen []string
 	if sets := node.OneOf(); len(sets) > 0 {
 		chosen = sets[0]
@@ -80,6 +85,26 @@ func ScaffoldBody(m *Model, kind, apiVersion string, snippets bool) string {
 		tab++
 	}
 	return b.String()
+}
+
+// mappingBody renders the spec of a DataSet with a mapping, the way to fill it
+// without SQL. Only comments show a plan: a guess gives a wrong variance.
+func mappingBody(snippets bool) string {
+	body := `  source: ${2}
+  mapping:
+    # Left is a column of Bino, right a column of the source.
+    category: ${3}
+    date: ${4}
+    # Numbers: ac is actual, pp a previous period, fc forecast, pl plan.
+    # Bino adds up the rows with the same values in the columns above.
+    ac1: ${5}
+    # When one column has all numbers and another says what a row is:
+    # pl1: { column: Sales, where: { Version: Plan } }
+    # Do not guess which column or value is the plan: a wrong one gives a wrong variance.`
+	if !snippets {
+		body = strings.NewReplacer("${2}", "", "${3}", "", "${4}", "", "${5}", "").Replace(body)
+	}
+	return body
 }
 
 // scaffoldValue renders one required field's placeholder.

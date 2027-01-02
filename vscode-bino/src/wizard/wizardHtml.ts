@@ -37,13 +37,17 @@ export function getWizardHtml(): string {
     </div>
     <div id="dataset-section">
       <div class="card">
-        <div class="card-title">Map to the dataset schema <span class="muted">- fill each dataset column from a source column, a constant, or an expression</span></div>
+        <div class="card-title">Map to the dataset schema <span id="map-hint" class="muted"></span></div>
+        <div class="row" id="mode">
+          <label class="check"><input id="mode-mapping" name="mode" type="radio" checked> Mapping (no SQL)</label>
+          <label class="check"><input id="mode-sql" name="mode" type="radio"> SQL, for what a mapping cannot do</label>
+        </div>
         <div id="columns" class="scroll"></div>
         <div id="map-warn" class="warn hidden"></div>
         <div class="row"><button id="add-custom-col" type="button">+ Add custom (_) column</button></div>
       </div>
       <div class="card" id="sql-card">
-        <div class="card-title">Generated DataSet SQL <span class="muted">- read-only; edit the mapping above to change it</span></div>
+        <div class="card-title">Generated DataSet <span class="muted">- read-only; edit the mapping above to change it</span></div>
         <pre id="sql" class="sql"></pre>
         <div class="row">
           <button id="preview-dataset" type="button">▶ Preview dataset</button>
@@ -52,6 +56,7 @@ export function getWizardHtml(): string {
       </div>
       <div class="card hidden" id="dataset-preview-card">
         <div class="card-title">Dataset preview</div>
+        <div id="dataset-warnings" class="warn hidden"></div>
         <div id="dataset-preview" class="scroll"></div>
       </div>
     </div>
@@ -154,7 +159,7 @@ function script(): string {
     DS_GROUPS.push('Custom');
   }
   applySchema(null);
-  let state = { source: null, sourceColumns: [], mapping: [], sampleRows: [], sheets: [], dataSourceName: '', dataSetName: '', secrets: [], sampleRowLimit: 100, detectedApplied: false };
+  let state = { source: null, useMapping: false, values: {}, sourceColumns: [], mapping: [], sampleRows: [], sheets: [], dataSourceName: '', dataSetName: '', secrets: [], sampleRowLimit: 100, detectedApplied: false };
   let sqlTimer = null;
 
   const $ = (id) => document.getElementById(id);
@@ -169,6 +174,8 @@ function script(): string {
       state.secrets = m.secrets || [];
       state.sampleRowLimit = m.sampleRowLimit || 100;
       state.detectedApplied = false;
+      state.useMapping = m.canMap;
+      $('mode').classList.toggle('hidden', !m.canMap);
       $('title').textContent = m.source.kind === 'file' ? ('DataSource from ' + m.source.fileName) : 'New database DataSource';
       renderSourceOptions();
       renderFooter();
@@ -177,6 +184,7 @@ function script(): string {
       onIntrospect(m.result);
     } else if (m.type === 'sql') {
       $('sql').textContent = m.sql;
+      if (m.open) { showOpen(m.open); }
     } else if (m.type === 'datasetPreview') {
       renderDatasetPreview(m);
     } else if (m.type === 'busy') {
@@ -214,6 +222,7 @@ function script(): string {
           <label>Delimiter <input id="o-delim" type="text" class="small" value="\${esc(s.delimiter || '')}" placeholder="auto"></label>
           <label class="check"><input id="o-header" type="checkbox" \${s.header !== false ? 'checked' : ''}> Header row</label>
           <label>Skip rows <input id="o-skip" type="number" min="0" value="\${s.skipRows || 0}"></label>
+          <label>Numbers and dates <select id="o-locale"><option value="">1,234.56 and 2025-12-31</option><option value="de" \${s.locale === 'de' ? 'selected' : ''}>1.234,56 and 31.12.2025 (German)</option></select></label>
           <button id="reintrospect">Re-introspect</button>\`;
       } else if (s.format === 'excel') {
         const sheetOpts = (state.sheets || []).map(sh => \`<option value="\${esc(sh)}" \${sh === s.sheet ? 'selected' : ''}>\${esc(sh)}</option>\`).join('');
@@ -266,6 +275,7 @@ function script(): string {
         s.delimiter = $('o-delim').value.trim();
         s.header = $('o-header').checked;
         s.skipRows = parseInt($('o-skip').value, 10) || 0;
+        s.locale = $('o-locale').value;
       } else if (s.format === 'excel' && $('o-sheet')) {
         s.sheet = $('o-sheet').value;
       }
@@ -305,6 +315,7 @@ function script(): string {
       renderSourceOptions();
     }
     state.sampleRows = result.sampleRows || [];
+    state.values = result.values || {};
     state.sourceColumns = (result.columns || []).map(c => ({ name: c.name, type: c.type }));
     state.mapping = buildMapping(state.sourceColumns);
     // Fresh schema -> regenerate SQL from scratch, discarding any stale preview.
@@ -325,14 +336,15 @@ function script(): string {
     sourceCols.forEach(c => { byLower[c.name.toLowerCase()] = c.name; });
     DS_COLUMNS.forEach(d => { predefined[d.name.toLowerCase()] = true; });
     const mapping = DS_COLUMNS.map(dc => {
-      const m = { target: dc.name, group: dc.group, expectedType: dc.type, defaultCast: dc.cast, custom: false, kind: 'none', source: '', cast: dc.cast, constant: '', expr: '' };
+      const m = { target: dc.name, group: dc.group, expectedType: dc.type, defaultCast: dc.cast, custom: false, kind: 'none', source: '', cast: dc.cast, constant: '', expr: '', onlyColumn: '', onlyValue: '', format: '' };
       const match = byLower[dc.name.toLowerCase()];
+      m.inSource = !!match;
       if (match) { m.kind = 'source'; m.source = match; }
       return m;
     });
     sourceCols.forEach(c => {
       if (c.name.charAt(0) === '_' && !predefined[c.name.toLowerCase()]) {
-        mapping.push({ target: c.name, group: 'Custom', expectedType: 'string', defaultCast: '', custom: true, kind: 'source', source: c.name, cast: '', constant: '', expr: '' });
+        mapping.push({ target: c.name, group: 'Custom', expectedType: 'string', defaultCast: '', custom: true, kind: 'source', source: c.name, cast: '', constant: '', expr: '', onlyColumn: '', onlyValue: '', format: '' });
       }
     });
     return mapping;
@@ -350,9 +362,19 @@ function script(): string {
     $('preview').innerHTML = html;
   }
 
-  function kindOptions(sel) {
-    return [['none','-'],['source','Source column'],['const','Constant'],['expr','Expression']]
-      .map(o => '<option value="' + o[0] + '"' + (o[0] === sel ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+  const isSlot = (m) => m.group === 'Measures';
+  const isIndex = (m) => !m.custom && /Index$/.test(m.target);
+
+  // What a target takes in this mode. A mapping fills a slot or a date only from a column.
+  function kindsOf(m) {
+    const kinds = [['none','-'],['source','Source column']];
+    if (!state.useMapping) { return kinds.concat([['const','Constant'],['expr','Expression']]); }
+    return isSlot(m) || isIndex(m) || m.target === 'date' ? kinds : kinds.concat([['const','Fixed text']]);
+  }
+
+  function kindOptions(m) {
+    const sel = m.kind;
+    return kindsOf(m).map(o => '<option value="' + o[0] + '"' + (o[0] === sel ? ' selected' : '') + '>' + o[1] + '</option>').join('');
   }
 
   function mapperRow(m, i) {
@@ -371,7 +393,7 @@ function script(): string {
       valueCell = '<select class="m-source" data-i="' + i + '">' + opts + '</select>';
       const castOpts = ['<option value="">(keep as-is)</option>'].concat(TYPES.map(t =>
         '<option value="' + esc(t) + '"' + (t === m.cast ? ' selected' : '') + '>' + esc(t) + '</option>')).join('');
-      castCell = '<select class="m-cast" data-i="' + i + '">' + castOpts + '</select>';
+      castCell = state.useMapping ? mappingCell(m, i) : '<select class="m-cast" data-i="' + i + '">' + castOpts + '</select>';
     } else if (m.kind === 'const') {
       const ph = m.expectedType === 'number' ? 'e.g. 0' : 'e.g. +';
       valueCell = '<input type="text" class="m-const" data-i="' + i + '" value="' + esc(m.constant) + '" placeholder="' + ph + '">';
@@ -381,15 +403,39 @@ function script(): string {
       valueCell = '<span class="muted">not mapped</span>';
     }
     return '<tr><td>' + nameCell + '</td>'
-      + '<td><select class="m-kind" data-i="' + i + '">' + kindOptions(m.kind) + '</select></td>'
+      + '<td><select class="m-kind" data-i="' + i + '">' + kindOptions(m) + '</select></td>'
       + '<td>' + valueCell + '</td><td>' + castCell + '</td></tr>';
   }
 
+  // A slot can take only the rows with one value, for example those of the plan.
+  function mappingCell(m, i) {
+    if (m.target === 'date') {
+      return '<input type="text" class="m-format" data-i="' + i + '" value="' + esc(m.format) + '" placeholder="format of a text, e.g. %d/%m/%Y">';
+    }
+    if (!isSlot(m)) { return ''; }
+    const columns = ['<option value="">all rows</option>'].concat(state.sourceColumns.map(c =>
+      '<option value="' + esc(c.name) + '"' + (c.name === m.onlyColumn ? ' selected' : '') + '>only where ' + esc(c.name) + ' is</option>')).join('');
+    let value = '';
+    if (m.onlyColumn) {
+      const all = (state.values[m.onlyColumn] || []).filter(v => v !== '');
+      if (all.length) {
+        value = '<select class="m-only-value" data-i="' + i + '"><option value="">(pick value)</option>' + all.map(v =>
+          '<option value="' + esc(v) + '"' + (v === m.onlyValue ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select>';
+      } else {
+        value = '<input type="text" class="m-only-value" data-i="' + i + '" value="' + esc(m.onlyValue) + '" placeholder="value">';
+      }
+    }
+    return '<select class="m-only-column" data-i="' + i + '">' + columns + '</select>' + value;
+  }
+
   function renderMapper() {
-    let html = '<table class="col-table"><thead><tr><th>Dataset column</th><th>From</th><th>Value</th><th>Cast</th></tr></thead><tbody>';
+    $('map-hint').textContent = state.useMapping
+      ? '- ac is actual, pp a previous period, fc forecast, pl plan. Bino does not guess them: pick the column, and the rows if one column has all numbers. It adds up the rows with the same dimensions.'
+      : '- fill each dataset column from a source column, a constant, or an expression';
+    let html = '<table class="col-table"><thead><tr><th>Dataset column</th><th>From</th><th>Value</th><th>' + (state.useMapping ? 'Rows / format' : 'Cast') + '</th></tr></thead><tbody>';
     DS_GROUPS.forEach(group => {
       const idx = [];
-      state.mapping.forEach((m, i) => { if (m.group === group) { idx.push(i); } });
+      state.mapping.forEach((m, i) => { if (m.group === group && isShown(m)) { idx.push(i); } });
       if (!idx.length) { return; }
       html += '<tr class="grp"><td colspan="4">' + esc(group) + '</td></tr>';
       idx.forEach(i => { html += mapperRow(state.mapping[i], i); });
@@ -400,10 +446,37 @@ function script(): string {
     updateWarnings();
   }
 
+  // Bino numbers the dimensions of a mapping, so an index is only of use when the source has one.
+  function isShown(m) { return !state.useMapping || !isIndex(m) || m.inSource; }
+
+  function setMode(useMapping) {
+    state.useMapping = useMapping;
+    state.mapping.forEach(m => { if (!kindsOf(m).some(k => k[0] === m.kind)) { m.kind = 'none'; } });
+    $('sql').textContent = '';
+    $('dataset-preview-card').classList.add('hidden');
+    $('dataset-preview-note').textContent = '';
+    showOpen([]);
+    renderMapper();
+    requestSql();
+  }
+
+  // The rows of the form for the host, which builds the mapping. Undefined: write SQL.
+  function mappingRows() {
+    return state.useMapping ? state.mapping.filter(m => m.kind !== 'none' && isShown(m)).map(m => ({
+      target: m.target, kind: m.kind, source: m.source, constant: m.constant,
+      onlyColumn: isSlot(m) ? m.onlyColumn : '', onlyValue: m.onlyValue, format: m.target === 'date' ? m.format : '',
+    })) : undefined;
+  }
+
+  function showOpen(open) {
+    $('map-warn').textContent = 'Still open: ' + open.join(', ') + '.';
+    $('map-warn').classList.toggle('hidden', !open.length || !state.useMapping);
+  }
+
   // Warn when a dimension is mapped without its required index partner (or vice versa).
   function updateWarnings() {
     const el = $('map-warn');
-    if (!el) { return; }
+    if (!el || state.useMapping) { return; }
     const cols = mappedColumns();
     const have = {};
     cols.forEach(c => { have[c.alias] = true; });
@@ -421,6 +494,9 @@ function script(): string {
     const root = $('columns');
     root.querySelectorAll('.m-kind').forEach(el => el.addEventListener('change', e => { state.mapping[+e.target.dataset.i].kind = e.target.value; renderMapper(); requestSql(); }));
     root.querySelectorAll('.m-source').forEach(el => el.addEventListener('change', e => { state.mapping[+e.target.dataset.i].source = e.target.value; requestSql(); }));
+    root.querySelectorAll('.m-only-column').forEach(el => el.addEventListener('change', e => { const m = state.mapping[+e.target.dataset.i]; m.onlyColumn = e.target.value; m.onlyValue = ''; renderMapper(); requestSql(); }));
+    root.querySelectorAll('.m-only-value').forEach(el => el.addEventListener('input', e => { state.mapping[+e.target.dataset.i].onlyValue = e.target.value; requestSql(); }));
+    root.querySelectorAll('.m-format').forEach(el => el.addEventListener('input', e => { state.mapping[+e.target.dataset.i].format = e.target.value; requestSql(); }));
     root.querySelectorAll('.m-cast').forEach(el => el.addEventListener('change', e => { state.mapping[+e.target.dataset.i].cast = e.target.value; requestSql(); }));
     root.querySelectorAll('.m-const').forEach(el => el.addEventListener('input', e => { state.mapping[+e.target.dataset.i].constant = e.target.value; requestSql(); }));
     root.querySelectorAll('.m-expr').forEach(el => el.addEventListener('input', e => { state.mapping[+e.target.dataset.i].expr = e.target.value; requestSql(); }));
@@ -433,7 +509,7 @@ function script(): string {
     const taken = {};
     state.mapping.forEach(m => { taken[m.target] = true; });
     while (taken[name]) { n++; name = '_custom' + n; }
-    state.mapping.push({ target: name, group: 'Custom', expectedType: 'string', defaultCast: '', custom: true, kind: 'source', source: '', cast: '', constant: '', expr: '' });
+    state.mapping.push({ target: name, group: 'Custom', expectedType: 'string', defaultCast: '', custom: true, kind: 'source', source: '', cast: '', constant: '', expr: '', onlyColumn: '', onlyValue: '', format: '' });
     renderMapper();
     requestSql();
   }
@@ -475,9 +551,9 @@ function script(): string {
     if (!$('create-dataset').checked) { return; }
     if (sqlTimer) { clearTimeout(sqlTimer); }
     sqlTimer = setTimeout(() => {
-      const cols = mappedColumns();
-      if (!cols.length) { $('sql').textContent = ''; return; }
-      vscode.postMessage({ type: 'generateSql', source: state.source, dataSourceName: $('ds-name').value.trim() || state.dataSourceName, columns: cols, castMode: 'ambiguous' });
+      const cols = mappedColumns(), rows = mappingRows();
+      if (!(rows || cols).length) { $('sql').textContent = ''; showOpen([]); return; }
+      vscode.postMessage({ type: 'generateSql', source: state.source, dataSourceName: $('ds-name').value.trim() || state.dataSourceName, columns: cols, castMode: 'ambiguous', rows });
     }, 200);
   }
 
@@ -487,11 +563,13 @@ function script(): string {
     clearError();
     readSourceOptions();
     $('dataset-preview-note').textContent = 'running…';
-    vscode.postMessage({ type: 'previewDataset', source: state.source, dataSourceName: $('ds-name').value.trim() || state.dataSourceName, sql: $('sql').textContent });
+    vscode.postMessage({ type: 'previewDataset', source: state.source, dataSourceName: $('ds-name').value.trim() || state.dataSourceName, sql: $('sql').textContent, rows: mappingRows() });
   }
 
   function renderDatasetPreview(m) {
     $('dataset-preview-card').classList.remove('hidden');
+    $('dataset-warnings').textContent = (m.warnings || []).join(' ');
+    $('dataset-warnings').classList.toggle('hidden', !(m.warnings || []).length);
     if (m.error) {
       $('dataset-preview-note').textContent = '';
       $('dataset-preview').innerHTML = '<div class="error">' + esc(m.error) + '</div>';
@@ -524,6 +602,8 @@ function script(): string {
     $('create-dataset').addEventListener('change', syncDataSet);
     $('preview-dataset').addEventListener('click', requestPreviewDataset);
     $('add-custom-col').addEventListener('click', addCustomColumn);
+    $('mode-mapping').addEventListener('change', () => setMode(true));
+    $('mode-sql').addEventListener('change', () => setMode(false));
     $('create').addEventListener('click', create);
     syncDataSet();
   }
@@ -540,8 +620,10 @@ function script(): string {
       columns: createDataSet ? mappedColumns() : [],
       // SQL is generated from the columns by the CLI (read-only in the UI).
       sql: '',
+      rows: createDataSet ? mappingRows() : undefined,
     };
     if (!req.dataSourceName) { showError('DataSource name is required.'); return; }
+    if (createDataSet && !(req.rows || req.columns).length) { showError('Map at least one column, or switch "Create matching DataSet" off.'); return; }
     vscode.postMessage({ type: 'create', payload: req });
   }
 `;

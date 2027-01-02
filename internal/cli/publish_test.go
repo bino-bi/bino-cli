@@ -295,6 +295,12 @@ func TestPublishRefusesCredentialsAndUnpublishableFiles(t *testing.T) {
 			want:  "credentials",
 		},
 		{
+			name: "a mapping value that the digest reads as another one",
+			files: map[string]string{"components/rows.yaml": "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: \"@acme/kit/rows\"\nspec:\n" +
+				"  source: sales\n  mapping: { ac1: { column: Sales, where: { Version: 1.10 } } }\n"},
+			want: "components/rows.yaml: line 7: write '1.10' in quotes",
+		},
+		{
 			name:  "a resource type the registry does not accept",
 			files: map[string]string{"resources/diagram.bmp": "BM"},
 			want:  "unsupported resource type",

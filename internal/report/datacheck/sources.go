@@ -2,6 +2,7 @@ package datacheck
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -112,8 +113,17 @@ func (s *sources) finding(doc *config.Document, rule, severity, path, msg string
 
 // queryErrorFinding places a DataSet query error. An inline query maps
 // DuckDB's "LINE n" to its YAML line like the language server does; other
-// queries ($file, prql, source) point at their field.
+// queries ($file, prql, source) point at their field, and a fault of a mapping
+// names its own.
 func (s *sources) queryErrorFinding(doc config.Document, err error) lint.Finding {
+	var fault spec.MappingError
+	if errors.As(err, &fault) {
+		place := config.PlaceOf(doc, "spec."+fault.Path)
+		return lint.Finding{
+			RuleID: lint.RuleDatasetSQL, Severity: "error", Message: fmt.Sprintf("DataSet %q: %s", doc.Name, oneLine(fault.Message)),
+			File: doc.File, DocIdx: place.Position, Path: place.Path, Line: max(place.Line, 1), Column: max(place.Column, 1),
+		}
+	}
 	d := s.doc(doc.Kind, doc.Name)
 	for _, cand := range s.byKey[doc.Kind+":"+doc.Name] {
 		if cand.File == doc.File && cand.Position == doc.Position {
@@ -148,7 +158,7 @@ func (s *sources) queryErrorFinding(doc config.Document, err error) lint.Finding
 
 	path := "spec"
 	if sp, ok := s.json(d)["spec"].(map[string]any); ok {
-		for _, field := range []string{"query", "prql", "source"} {
+		for _, field := range []string{"query", "prql", "mapping", "source"} {
 			if _, has := sp[field]; has {
 				path = "spec." + field
 				break

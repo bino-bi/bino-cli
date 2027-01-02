@@ -14,7 +14,8 @@ Get the current bino project validating cleanly. Context: **$ARGUMENTS**
 3. **Fix surgically.** Prefer `edit_manifest(file, position?, patch)` - dotted-path edits that
    preserve comments and key order and validate before writing. Read the live schema
    (`outline_kind`; `describe_kind` only if that is still ambiguous) when a field is in question;
-   don't guess. `bino-concepts` explains what a reference or dependency diagnostic means.
+   don't guess. A fault at `mapping` or `where` of a DataSet names the key and often the nearest column: fix it
+   there and do not replace the mapping with a `query`. `bino-concepts` explains what a reference or dependency diagnostic means.
 4. **Re-validate after each fix** and confirm the specific diagnostic is gone - don't assume. Repeat
    until `validate_project()` is clean. The hint `dataset-derive-without-period` can stay when a chart
    shows both periods on purpose: the project is valid with it.

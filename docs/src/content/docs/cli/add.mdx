@@ -35,8 +35,8 @@ bino add dataset
 The wizard guides you through:
 
 1. Name and description
-2. Query type selection (SQL, PRQL, or pass-through)
-3. Dependencies (DataSources)
+2. How you want to define the data: a mapping, SQL, PRQL, or a pass-through
+3. For a mapping, the DataSource and its columns. For a query, its dependencies
 4. Constraints
 5. Output file location
 6. YAML preview and confirmation
@@ -55,7 +55,9 @@ Use `--no-prompt` for CI pipelines or scripting. All required values must be pro
 
 ```bash
 bino add dataset sales_summary \
-  --sql "SELECT * FROM sales" \
+  --source sales_csv \
+  --map 'category: Region' \
+  --map 'ac1: Sales' \
   --output datasets/sales.yaml \
   --no-prompt
 ```
@@ -64,21 +66,39 @@ bino add dataset sales_summary \
 
 ## bino add dataset
 
-Create a new DataSet manifest with SQL or PRQL queries.
+Create a new DataSet manifest. In most cases it is a [`mapping`](/reference/dataset/#mapping): it says which column of a DataSource goes into which column of Bino. SQL or PRQL is for what a mapping cannot do.
+
+### The questions of the wizard
+
+**Mapping (no SQL)** is the first answer. You pick a DataSource, and Bino reads it and shows its columns, with the values of a column that has only a few. Then it asks for each part of the mapping: category, date, actual, plan and so on. For an amount, you can say that only the rows with one value count, for example the rows with `Plan` in `Version`. Bino does not guess which column or value is the plan.
+
+When the date column is a text or a number, the wizard also asks how the cells look: days such as `2026-01-31`, another form such as `31.01.2026` or `202601`, or only months. For months, it asks for the column with the year, or for one year for all rows.
+
+A mapping needs a DataSource that exists. When the project has none, the wizard says so and asks again how you want to define the data. Run `bino add datasource` first.
+
+At the end, Bino checks the mapping with your data. When something is wrong, it says what, and you can answer the questions again. Rows that are in no slot give a warning.
+
+The wizard does not ask for everything that a mapping can do. Add `where`, `order`, `count` and `negate` in the file, or use the flags.
 
 ### Flags
 
-Query source (one required in non-interactive mode):
+Mapping:
+
+- `--source` - the DataSource that the mapping reads
+- `--map` - one entry of the mapping as in the manifest, for example `'category: Region'`, repeatable. Needs `--source`
+- `--where` - rows that count, for example `'Version: [Actual, Plan]'`, repeatable. Needs `--map`
+
+Query, or a pass-through (without a mapping, one is required in non-interactive mode):
 
 - `--sql` - inline SQL query
 - `--sql-file` - path to external SQL file (uses `$file()` syntax)
 - `--prql` - inline PRQL query
 - `--prql-file` - path to external PRQL file (uses `$file()` syntax)
-- `--source` - pass-through of a DataSource
+- `--source` without `--map` - pass-through of a DataSource that already has the columns of Bino
 
 Configuration:
 
-- `--deps` - dependencies (DataSource names), repeatable
+- `--deps` - DataSources that the query reads, repeatable
 - `--constraint` - constraints in `field:operator:value` format, repeatable
 - `--description` - optional description
 
@@ -100,12 +120,28 @@ Create a dataset interactively:
 bino add dataset
 ```
 
+Create a mapping. One column has the numbers, and `Version` says whether a row is actual or plan:
+
+```bash
+bino add dataset sales_against_plan \
+  --source sales_csv \
+  --map 'category: Region' \
+  --map 'date: Month' \
+  --map 'ac1: { column: Sales, where: { Version: Actual } }' \
+  --map 'pl1: { column: Sales, where: { Version: Plan } }' \
+  --where 'Version: [Actual, Plan]' \
+  --output datasets/sales_against_plan.yaml \
+  --no-prompt
+```
+
+Bino runs the mapping on the data before it writes the file. A wrong column or a cell that is not a number stops it.
+
 Create with inline SQL:
 
 ```bash
-bino add dataset monthly_sales \
-  --sql "SELECT month, SUM(amount) FROM orders GROUP BY month" \
-  --deps orders_source \
+bino add dataset monthly_average \
+  --sql "SELECT Month AS date, avg(Sales) AS ac1 FROM sales_csv GROUP BY Month" \
+  --deps sales_csv \
   --output datasets/monthly_sales.yaml \
   --no-prompt
 ```

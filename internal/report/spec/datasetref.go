@@ -141,7 +141,7 @@ type InlineDataSet struct {
 	Prql QueryField `json:"prql,omitempty"`
 
 	// Source is a direct pass-through reference to a DataSource.
-	// When set, the DataSet becomes an alias without transformation.
+	// Without Mapping, the DataSet becomes an alias without transformation.
 	// Mutually exclusive with Query and Prql.
 	Source *DataSourceRef `json:"source,omitempty"`
 
@@ -150,6 +150,13 @@ type InlineDataSet struct {
 	// Inline DataSources are referenced in queries via @inline(N) syntax,
 	// where N is the zero-based index in this array.
 	Dependencies []DataSourceRef `json:"dependencies,omitempty"`
+
+	// Where keeps the rows of Source that match, by column. Only next to Mapping.
+	Where map[string]any `json:"where,omitempty"`
+
+	// Mapping says which column of Source fills which column of Bino, by target.
+	// See ParseMapping for its forms.
+	Mapping map[string]any `json:"mapping,omitempty"`
 
 	// Derive declares scenario slots the CLI produces from another slot: shifted
 	// back in time, as a running total or as a rolling sum.

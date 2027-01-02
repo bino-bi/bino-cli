@@ -38,7 +38,7 @@ The result: a report bundle you can commit, diff, review, branch, test, and depl
 bino is built around YAML manifests with a `kind` field that defines the role of each document:
 
 - **DataSource** - registers raw data (CSV, Excel, Parquet, Postgres, MySQL, object storage).
-- **DataSet** - runs SQL on top of data sources to produce derived tables.
+- **DataSet** - maps the columns of a data source to category, date, actual and plan, or runs a SQL query.
 - **LayoutPage** - defines a page with headers, footers, and a grid of child components (charts, tables, text).
 - **ReportArtefact** - ties pages together into a PDF with metadata, filename, and optional digital signing.
 

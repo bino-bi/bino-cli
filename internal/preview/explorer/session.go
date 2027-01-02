@@ -73,13 +73,18 @@ func (s *Session) Refresh(ctx context.Context, docs []config.Document) error {
 	db := s.session.DB()
 
 	// Drop all user views
-	if err := dropUserViews(ctx, db); err != nil {
+	if err := dropAll(ctx, db, "VIEW", "SELECT view_name FROM duckdb_views() WHERE NOT internal"); err != nil {
 		return fmt.Errorf("explorer: drop views: %w", err)
 	}
 
 	// Detach all user databases
 	if err := detachUserDatabases(ctx, db); err != nil {
 		return fmt.Errorf("explorer: detach databases: %w", err)
+	}
+
+	// The rows of a mapping can be in a table
+	if err := dropAll(ctx, db, "TABLE", "SELECT table_name FROM duckdb_tables() WHERE starts_with(table_name, '"+dataset.ViewPrefix+"')"); err != nil {
+		return fmt.Errorf("explorer: drop tables: %w", err)
 	}
 
 	// Clean temp dir for inline sources
@@ -146,9 +151,10 @@ func (s *Session) Close() error {
 	return nil
 }
 
-// dropUserViews drops all non-internal views from the DuckDB session.
-func dropUserViews(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, "SELECT view_name FROM duckdb_views() WHERE NOT internal")
+// dropAll drops every object of a kind, VIEW or TABLE, whose name the query
+// list returns.
+func dropAll(ctx context.Context, db *sql.DB, kind, list string) error {
+	rows, err := db.QueryContext(ctx, list)
 	if err != nil {
 		return err
 	}
@@ -167,7 +173,7 @@ func dropUserViews(ctx context.Context, db *sql.DB) error {
 	}
 
 	for _, name := range names {
-		if _, err := db.ExecContext(ctx, fmt.Sprintf(`DROP VIEW IF EXISTS %q`, name)); err != nil {
+		if _, err := db.ExecContext(ctx, fmt.Sprintf(`DROP %s IF EXISTS %q`, kind, name)); err != nil {
 			return err
 		}
 	}

@@ -245,7 +245,7 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 		}
 		if doc.File != file {
 			var err error
-			if trees, err = parseTemplates(doc.source, names, open); err != nil {
+			if trees, err = parseTemplates(doc.source, names, open, provider); err != nil {
 				return nil, &DocumentError{Op: "decode", File: doc.File, Err: fmt.Errorf("with references to query parameters: %w", err)}
 			}
 			file = doc.File
@@ -269,7 +269,7 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 
 // parseTemplates decodes the documents of a manifest file as the loader does,
 // with markers for the references to names and to open.
-func parseTemplates(source string, names, open map[string]struct{}) ([]map[string]any, error) {
+func parseTemplates(source string, names, open map[string]struct{}, provider KindProvider) ([]map[string]any, error) {
 	fileParams := collectParamNamesFromYAML(source)
 	text, _ := ExpandVars(markReferences(markReferences(source, names, open), fileParams, nil), func(name string) (string, bool) {
 		if _, ok := fileParams[name]; ok {
@@ -286,7 +286,7 @@ func parseTemplates(source string, names, open map[string]struct{}) ([]map[strin
 	var trees []map[string]any
 	decoder := yaml.NewDecoder(strings.NewReader(text))
 	for {
-		tree, err := decodeMarked(decoder)
+		tree, err := decodeMarked(decoder, provider)
 		if errors.Is(err, io.EOF) {
 			return trees, nil
 		} else if err != nil {
@@ -300,22 +300,30 @@ func parseTemplates(source string, names, open map[string]struct{}) ([]map[strin
 }
 
 // decodeMarked reads the next document of a text with markers.
-func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
+func decodeMarked(decoder *yaml.Decoder, provider KindProvider) (tree map[string]any, err error) {
 	var node yaml.Node
 	if err := decoder.Decode(&node); err != nil {
 		return nil, err
 	}
 	markScalars(&node, false)
+	mappingTexts(&node, provider)
 	spec.PlainDays(&node)
 	err = node.Decode(&tree)
 	return tree, err
 }
 
-// decodeScalars decodes text as decodeMarked does.
-func decodeScalars(text string, out any) error {
+func mappingTexts(node *yaml.Node, provider KindProvider) {
+	spec.MappingTexts(node, func(kind string) bool { return IsDataSourceKind(kind, provider) })
+}
+
+// decodeScalars decodes text, which is at at, as decodeMarked does.
+func decodeScalars(text string, at place, out any) error {
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &node); err != nil {
 		return err
+	}
+	if at == placeMapping || at == placeCondition || at == placeBound {
+		spec.ScalarTexts(&node)
 	}
 	spec.PlainDays(&node)
 	return node.Decode(out)
@@ -532,6 +540,7 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 		}
 		return nil, err
 	}
+	passConditionValues(docs)
 	for i := range docs {
 		if doc := &docs[i]; doc.request != nil && len(doc.Params) > 0 {
 			var filled any
@@ -542,6 +551,32 @@ func (t *RequestTemplates) Fill(ctx context.Context, values QueryValues, kind, n
 		}
 	}
 	return docs, nil
+}
+
+// passConditionValues gives the DataSets that were inline in a document the
+// values in their conditions.
+func passConditionValues(docs []Document) {
+	for i := range docs {
+		doc := &docs[i]
+		if doc.Kind != "DataSet" || doc.Position > 0 {
+			continue
+		}
+		position, path := holderOf(*doc)
+		for _, holder := range docs {
+			if holder.File != doc.File || holder.Position != position {
+				continue
+			}
+			// The path has an index also for the one DataSet that is no list.
+			for _, at := range []string{path, strings.TrimSuffix(path, ".0")} {
+				for _, value := range holder.conditionValues {
+					if field, ok := strings.CutPrefix(value.path, at+"."); ok {
+						value.path = "spec." + field
+						doc.conditionValues = append(doc.conditionValues, value)
+					}
+				}
+			}
+		}
+	}
 }
 
 // ServeConstraintContext returns what serve checks constraints against on a
@@ -645,6 +680,11 @@ func (t *RequestTemplates) fillDocument(tmpl *requestTemplate, f *filler, valida
 	if doc.Kind == "DataSet" && slices.ContainsFunc(f.used, func(u usedValue) bool { return u.at == placePeriod }) {
 		doc.periodValues = namesOf(f.used)
 	}
+	for _, u := range f.used {
+		if u.at == placeCondition || u.at == placeBound {
+			doc.conditionValues = append(doc.conditionValues, u)
+		}
+	}
 	var header documentHeader
 	headerErr := json.Unmarshal(raw, &header)
 	if headerErr == nil {
@@ -746,6 +786,10 @@ const (
 	placeDataSet             // a dataset: a name or an inline definition
 	placeConstants           // constants of a DataSet: data
 	placePeriod              // period or periods of a DataSet: only what the grammar of a period takes
+	placeMapping             // mapping of a DataSet: columns and settings, no request value
+	placeWhere               // where, negate or count of a mapping: below it are conditions, itself it takes no request value
+	placeCondition           // a value of the data in a where or a negate: any text, and more values at once as a list
+	placeBound               // from or to there: any text, but one value only
 	placeDataSource          // a DataSource: a name or an inline definition
 	placeName                // opens or names something
 	placeAuthor              // takes no request value, the author's value stays
@@ -901,9 +945,27 @@ func (p specPlace) field(key string, parent map[string]any) specPlace {
 			return in(placeConstants)
 		case "period", "periods":
 			return in(placePeriod)
+		case "where":
+			return in(placeWhere)
+		case "mapping":
+			return in(placeMapping)
 		default:
 			return in(placeName)
 		}
+	case placeMapping:
+		switch key {
+		case "where", "negate", "count":
+			return in(placeWhere)
+		default:
+			return p
+		}
+	case placeWhere:
+		return in(placeCondition)
+	case placeCondition:
+		if key == "from" || key == "to" {
+			return in(placeBound)
+		}
+		return p
 	case placeDataSource:
 		if key != "query" {
 			return in(placeName)
@@ -952,6 +1014,7 @@ type usedValue struct {
 	param      string // see ListPlace
 	at         place
 	always     bool
+	texts      []string // in a condition or a bound: what stands there now
 }
 
 func namesOf(values []usedValue) []string {
@@ -1024,6 +1087,7 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 				if at.at == placeDataSet {
 					f.checkPeriod(key, out[filledKey], below)
 					f.checkDerive(key, out[filledKey], below)
+					f.checkMapping(key, out[filledKey], below)
 				}
 				if entries, ok := out[filledKey].(flowEntries); ok { // an alias of an entry
 					out[filledKey] = nil
@@ -1045,6 +1109,12 @@ func (f *filler) fill(node any, at specPlace, path string) any {
 			if entries, ok := filled.(flowEntries); ok {
 				out = append(out, entries...)
 				continue
+			}
+			if chosen, ok := filled.([]any); ok && at.at == placeCondition {
+				if _, isText := child.(string); isText { // the chosen values of a parameter
+					out = append(out, chosen...)
+					continue
+				}
 			}
 			out = append(out, filled)
 		}
@@ -1101,6 +1171,22 @@ func (f *filler) checkDerive(key string, filled any, path string) {
 			used = f.usedAt(path)
 		}
 		f.refuse(used...)
+	}
+}
+
+// checkMapping refuses the request values in the filled where or mapping of a
+// DataSet with a fault, such as an empty side of a range.
+func (f *filler) checkMapping(key string, filled any, path string) {
+	if key != "where" && key != "mapping" || len(f.usedAt(path)) == 0 || f.values.Lists != nil {
+		return
+	}
+	fields, _ := filled.(map[string]any)
+	_, faults := spec.ParseMapping(map[string]any{}, fields)
+	if key == "mapping" {
+		_, faults = spec.ParseMapping(fields, nil)
+	}
+	for _, fault := range faults {
+		f.refuse(f.usedAt(strings.TrimSuffix(path, key) + fault.Path)...)
 	}
 }
 
@@ -1202,10 +1288,31 @@ func (f *filler) scalar(s string, at place, path string) any {
 		}
 		return v
 	}
+	if at == placeCondition && markerPattern.FindString(text) == text {
+		var v resolvedValue
+		replaceReferences(text, func(ref reference, _ string) string { v = resolve(ref); return "" })
+		if v.List != nil { // one of the chosen values
+			for i := range sent {
+				sent[i].texts = v.List
+			}
+			f.used = append(f.used, sent...)
+			values := make([]any, len(v.List))
+			for i, chosen := range v.List {
+				values[i] = chosen
+			}
+			return values
+		}
+		sent = nil
+	}
 	template := text
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
 		f.refuse(usedValue{path: path, name: name, param: f.paramWith(written, name), at: at})
+	}
+	if at == placeCondition || at == placeBound {
+		for i := range sent {
+			sent[i].texts = []string{text}
+		}
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
@@ -1226,6 +1333,8 @@ func (f *filler) scalar(s string, at place, path string) any {
 
 	isList := slices.ContainsFunc(sent, func(u usedValue) bool { return f.values.Sent[u.name].List != nil })
 	switch {
+	case len(sent) > 0 && (at == placeCondition || at == placeBound): // a value of the data, whatever YAML would read in it
+		return text
 	case isString:
 		return text
 	case isFlow && text == "":
@@ -1247,12 +1356,12 @@ func (f *filler) scalar(s string, at place, path string) any {
 		return value
 	case isFlow:
 		var entries []any
-		if decodeScalars("["+text+"]", &entries) == nil {
+		if decodeScalars("["+text+"]", at, &entries) == nil {
 			return flowEntries(entries)
 		}
 	default:
 		var value any
-		if decodeScalars(text, &value) == nil {
+		if decodeScalars(text, at, &value) == nil {
 			return value
 		}
 	}
@@ -1300,7 +1409,7 @@ func fillText(text string, at place, resolve func(reference) resolvedValue) (fil
 		v := resolve(ref)
 		switch {
 		case !v.sent:
-		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text):
+		case v.List != nil && !takesList(at), !v.Limited && !takesText(at, v.Text), at == placeMapping, at == placeWhere:
 			refused = append(refused, ref.name)
 			return ""
 		case isJSON:
@@ -1343,6 +1452,8 @@ func takesText(at place, text string) bool {
 		return settingPattern.MatchString(text)
 	case placePeriod: // see checkPeriod
 		return true
+	case placeCondition, placeBound: // the compiler quotes it
+		return true
 	default:
 		return namePattern.MatchString(text)
 	}
@@ -1384,6 +1495,40 @@ func (d Document) EmptyPeriod(err error) error {
 	}
 	return fmt.Errorf("%w: %w", refusedValues(d.periodValues), err)
 }
+
+// UnfitValue returns the error for values that a condition cannot have. path is
+// the condition, like spec.where.Region. It is a *RefusedValueError when each of
+// them is from the request. Else it is the mistake of the author, and another
+// value of the visitor does not help.
+func (d Document) UnfitValue(path string, values []string, err error) error {
+	var names, sent []string
+	for _, used := range d.conditionValues {
+		field, below := strings.CutPrefix(used.path, path)
+		if !below || !conditionField.MatchString(field) {
+			continue
+		}
+		if slices.ContainsFunc(used.texts, func(text string) bool { return slices.Contains(values, text) }) {
+			names, sent = append(names, used.name), append(sent, used.texts...)
+		}
+	}
+	if len(names) == 0 || slices.ContainsFunc(values, func(value string) bool { return !slices.Contains(sent, value) }) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", refusedValues(names), err)
+}
+
+// IsRequested reports whether one of the values of the conditions at path and
+// below is from the request, and any of them when values is nil.
+func (d Document) IsRequested(path string, values []string) bool {
+	return slices.ContainsFunc(d.conditionValues, func(used usedValue) bool {
+		return (used.path == path || strings.HasPrefix(used.path, path+".")) &&
+			(values == nil || slices.ContainsFunc(used.texts, func(text string) bool { return slices.Contains(values, text) }))
+	})
+}
+
+// conditionField matches the fields of a condition. A column can have a dot, so
+// where.a.b is no field of the condition where.a.
+var conditionField = regexp.MustCompile(`^(\.from|\.to|(\.not)?(\.\d+)?)$`)
 
 // ExpandDocument returns the raw content of doc with its params expanded, and
 // the effective values. A document of a served request also takes the request

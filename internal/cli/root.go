@@ -189,6 +189,7 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newServeCommand())
 	cmd.AddCommand(newLintCommand())
 	cmd.AddCommand(newGraphCommand())
+	cmd.AddCommand(newDatasetCommand())
 	cmd.AddCommand(newInitCommand())
 	cmd.AddCommand(newLSPCommand())
 	cmd.AddCommand(newCacheCommand())

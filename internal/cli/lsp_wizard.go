@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/pathutil"
@@ -20,6 +22,7 @@ import (
 	embedkinds "bino.bi/bino/internal/report/embed"
 	"bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/report/sqlgen"
+	"bino.bi/bino/internal/runtimecfg"
 	"bino.bi/bino/internal/schema"
 	"bino.bi/bino/internal/version"
 	"bino.bi/bino/pkg/duckdb"
@@ -34,6 +37,7 @@ type lspIntrospectResult struct {
 	SampleRows  []map[string]any         `json:"sampleRows"`
 	Truncated   bool                     `json:"truncated"`
 	DetectedCSV *datasource.DetectedCSV  `json:"detectedCsv,omitempty"`
+	Values      map[string][]string      `json:"values,omitempty"`
 	Error       string                   `json:"error,omitempty"`
 }
 
@@ -111,6 +115,7 @@ func runLSPIntrospectDraft(ctx context.Context, dir, baseDir string, specJSON []
 	result.SampleRows = res.SampleRows
 	result.Truncated = res.Truncated
 	result.DetectedCSV = res.DetectedCSV
+	result.Values = res.Values
 	return outputJSON(out, result)
 }
 
@@ -120,7 +125,9 @@ type lspTypedSelectResult struct {
 	Version string   `json:"version"`
 	SQL     string   `json:"sql"`
 	Aliases []string `json:"aliases"`
-	Error   string   `json:"error,omitempty"`
+	// YAML is the spec of the DataSet when the request has a mapping.
+	YAML  string `json:"yaml,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 func newLSPTypedSelectCommand() *cobra.Command {
@@ -128,7 +135,7 @@ func newLSPTypedSelectCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "typed-select",
 		Short: "Generate a column-aware SELECT statement",
-		Long:  "Reads a request {source, columns, pretty, castMode} (from --payload-file or stdin) and returns the generated SQL. Used by the wizard's live SQL preview as a daemon fallback.",
+		Long:  "Reads a request {source, columns, pretty, castMode} or {source, where, mapping} (from --payload-file or stdin) and returns the generated SQL, or the YAML of the mapping. Used by the wizard's live preview as a daemon fallback.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			payloadJSON, err := readFileOrStdin(cmd, payloadFile)
@@ -140,9 +147,18 @@ func newLSPTypedSelectCommand() *cobra.Command {
 				Columns  []sqlgen.Column `json:"columns"`
 				Pretty   bool            `json:"pretty"`
 				CastMode string          `json:"castMode"`
+				Where    map[string]any  `json:"where"`
+				Mapping  map[string]any  `json:"mapping"`
 			}
 			if err := json.Unmarshal(payloadJSON, &req); err != nil {
 				return outputJSON(cmd.OutOrStdout(), lspTypedSelectResult{Version: version.Version, Error: fmt.Sprintf("parse payload: %v", err)})
+			}
+			if req.Mapping != nil {
+				result := lspTypedSelectResult{Version: version.Version}
+				if result.YAML, err = schema.MappingYAML(req.Source, req.Where, req.Mapping); err != nil {
+					result.Error = err.Error()
+				}
+				return outputJSON(cmd.OutOrStdout(), result)
 			}
 			sql, aliases := sqlgen.TypedSelect(req.Source, req.Columns, sqlgen.Options{
 				Pretty:   req.Pretty,
@@ -162,6 +178,7 @@ type lspPreviewDataSetResult struct {
 	Columns   []datasource.ProbeColumn `json:"columns"`
 	Rows      []map[string]any         `json:"rows"`
 	Truncated bool                     `json:"truncated"`
+	Warnings  []string                 `json:"warnings,omitempty"`
 	Error     string                   `json:"error,omitempty"`
 }
 
@@ -169,8 +186,8 @@ func newLSPPreviewDataSetCommand() *cobra.Command {
 	var payloadFile string
 	cmd := &cobra.Command{
 		Use:   "preview-dataset <directory>",
-		Short: "Run a draft DataSet SQL against a not-yet-registered DataSource",
-		Long:  "Reads a request {spec, sourceName, sql, baseDir, sheet, limit} (from --payload-file or stdin), registers the draft DataSource as a view, runs the SQL, and returns a sample of result rows. Used by the wizard's \"Preview dataset\" action as a daemon fallback.",
+		Short: "Run a draft DataSet SQL or mapping against a not-yet-registered DataSource",
+		Long:  "Reads a request {spec, sourceName, sql, baseDir, sheet, limit}, or with where and mapping instead of sql (from --payload-file or stdin), registers the draft DataSource as a view, runs the query, and returns a sample of result rows. Used by the wizard's \"Preview dataset\" action as a daemon fallback.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payloadJSON, err := readFileOrStdin(cmd, payloadFile)
@@ -191,6 +208,8 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 		Spec       json.RawMessage `json:"spec"`
 		SourceName string          `json:"sourceName"`
 		SQL        string          `json:"sql"`
+		Where      map[string]any  `json:"where"`
+		Mapping    map[string]any  `json:"mapping"`
 		BaseDir    string          `json:"baseDir"`
 		Sheet      string          `json:"sheet"`
 		Limit      int             `json:"limit"`
@@ -230,7 +249,7 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 	}
 	defer session.Close() //nolint:errcheck // teardown of an ephemeral in-memory session
 
-	res, err := datasource.PreviewDataSet(ctx, session, datasource.PreviewRequest{
+	preview := datasource.PreviewRequest{
 		SpecJSON:   req.Spec,
 		SourceName: req.SourceName,
 		SQL:        req.SQL,
@@ -238,7 +257,13 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 		Docs:       docs,
 		Sheet:      req.Sheet,
 		Limit:      req.Limit,
-	})
+	}
+	var res *datasource.PreviewResult
+	if req.Mapping != nil {
+		res, err = dataset.PreviewMapping(ctx, session, preview, req.Where, req.Mapping)
+	} else {
+		res, err = datasource.PreviewDataSet(ctx, session, preview)
+	}
 	if err != nil {
 		result.Error = err.Error()
 		return outputJSON(out, result)
@@ -246,6 +271,7 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 	result.Columns = res.Columns
 	result.Rows = res.Rows
 	result.Truncated = res.Truncated
+	result.Warnings = res.Warnings
 	return outputJSON(out, result)
 }
 
@@ -254,6 +280,8 @@ func runLSPPreviewDataSet(ctx context.Context, dir string, payloadJSON []byte, o
 type lspDatasetSchemaResult struct {
 	Version string                   `json:"version"`
 	Columns []dataset.StandardColumn `json:"columns"`
+	// Mapping says that this build takes a mapping. Older ones know only SQL.
+	Mapping bool `json:"mapping"`
 }
 
 func newLSPDatasetSchemaCommand() *cobra.Command {
@@ -263,7 +291,7 @@ func newLSPDatasetSchemaCommand() *cobra.Command {
 		Long:  "Returns the standard dataset columns (name, kind, group, pair) the wizard maps source columns onto. Static; needs no project directory.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return outputJSON(cmd.OutOrStdout(), lspDatasetSchemaResult{Version: version.Version, Columns: dataset.StandardColumns()})
+			return outputJSON(cmd.OutOrStdout(), lspDatasetSchemaResult{Version: version.Version, Columns: dataset.StandardColumns(), Mapping: true})
 		},
 	}
 }
@@ -423,6 +451,26 @@ type scaffoldDataSet struct {
 	// SQL, when non-empty, is the user-edited query to write verbatim; the
 	// column-based typed SELECT is only generated when it is blank.
 	SQL string `json:"sql"`
+	// Where and Mapping are those of the DataSet. They go without SQL and Columns.
+	Where   map[string]any `json:"where"`
+	Mapping map[string]any `json:"mapping"`
+	// The other fields of a DataSet are written as they are.
+	Derive    map[string]schema.DeriveDeclaration `json:"derive"`
+	Assert    map[string]schema.ShiftDeclaration  `json:"assert"`
+	Period    any                                 `json:"period"`
+	Periods   map[string]any                      `json:"periods"`
+	Constants map[string]any                      `json:"constants"`
+}
+
+// UnmarshalJSON refuses a field that nothing writes, so it is not lost in silence.
+func (ds *scaffoldDataSet) UnmarshalJSON(data []byte) error {
+	type fields scaffoldDataSet
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode((*fields)(ds)); err != nil {
+		return fmt.Errorf("dataSet: %w. Write a DataSet with other fields with create_manifest", err)
+	}
+	return nil
 }
 
 type scaffoldPayload struct {
@@ -436,10 +484,14 @@ type scaffoldFileResult struct {
 }
 
 type lspScaffoldResult struct {
-	OK      bool                 `json:"ok"`
-	Files   []scaffoldFileResult `json:"files"`
-	Error   string               `json:"error,omitempty"`
-	Version string               `json:"version"`
+	OK    bool                 `json:"ok"`
+	Files []scaffoldFileResult `json:"files"`
+	// Warnings are about the source of a mapping.
+	Warnings []string `json:"warnings,omitempty"`
+	// Todo says why the DataSet is not written and what to ask the author.
+	Todo    string `json:"todo,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Version string `json:"version"`
 }
 
 func newLSPScaffoldCommand() *cobra.Command {
@@ -492,7 +544,7 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 
 	// --- DataSource ---
 	dsPattern := DetectFilePattern(manifests, schema.KindDataSource)
-	dsPath := SuggestOutputPath(dsPattern, payload.DataSource.Name, schema.KindDataSource)
+	dsPath := SuggestOutputPath(absDir, dsPattern, payload.DataSource.Name, schema.KindDataSource)
 	dsAppended := dsPattern.Mode == "multi-document"
 	if contain {
 		if _, err := pathutil.ResolveInRoot(absDir, dsPath); err != nil {
@@ -500,7 +552,28 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 			return result
 		}
 	}
-	dsDoc := buildDataSourceDocument(dataSourceManifestFromPayload(payload.DataSource, filepath.Dir(filepath.Join(absDir, dsPath))))
+	dsDir := filepath.Dir(filepath.Join(absDir, dsPath))
+	payload.DataSource.Path = fromProjectRoot(absDir, dsDir, payload.DataSource.Path)
+	dsDoc := buildDataSourceDocument(dataSourceManifestFromPayload(payload.DataSource, dsDir))
+
+	// A DataSet with a fault stops here, before the DataSource is written.
+	var dsetDoc *schema.Document
+	if payload.DataSet != nil {
+		var err error
+		if dsetDoc, err = scaffoldedDataSet(payload.DataSource.Name, *payload.DataSet); err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		if dsetDoc == nil {
+			result.Todo = mappingTodo(ctx, absDir, dsDir, dsDoc, payload.DataSet.Name)
+		} else if len(payload.DataSet.Mapping) > 0 {
+			if result.Warnings, err = checkScaffoldedMapping(ctx, absDir, dsDir, dsDoc, *payload.DataSet); err != nil {
+				result.Error = err.Error()
+				return result
+			}
+		}
+	}
+
 	if err := WriteSchemaDocument(dsDoc, absDir, dsPath, dsAppended, io.Discard); err != nil {
 		result.Error = fmt.Sprintf("write datasource: %v", err)
 		return result
@@ -508,24 +581,9 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 	result.Files = append(result.Files, scaffoldFileResult{Path: dsPath, Appended: dsAppended})
 
 	// --- DataSet (optional) ---
-	if payload.DataSet != nil {
-		// Honor an explicitly edited SQL from the wizard; otherwise regenerate
-		// the typed SELECT from the column selection.
-		query := strings.TrimSpace(payload.DataSet.SQL)
-		if query == "" {
-			query, _ = sqlgen.TypedSelect(payload.DataSource.Name, payload.DataSet.Columns, sqlgen.Options{
-				Pretty:   payload.DataSet.Pretty,
-				CastMode: sqlgen.ParseCastMode(payload.DataSet.CastMode),
-			})
-		}
-		dsetDoc := buildDataSetDocument(DataSetManifestData{
-			Name:         payload.DataSet.Name,
-			Description:  payload.DataSet.Description,
-			Query:        query,
-			Dependencies: []string{payload.DataSource.Name},
-		})
+	if dsetDoc != nil {
 		dsetPattern := DetectFilePattern(manifests, schema.KindDataSet)
-		dsetPath := SuggestOutputPath(dsetPattern, payload.DataSet.Name, schema.KindDataSet)
+		dsetPath := SuggestOutputPath(absDir, dsetPattern, payload.DataSet.Name, schema.KindDataSet)
 		dsetAppended := dsetPattern.Mode == "multi-document"
 		if contain {
 			if _, err := pathutil.ResolveInRoot(absDir, dsetPath); err != nil {
@@ -543,6 +601,140 @@ func scaffoldManifests(ctx context.Context, absDir string, payload scaffoldPaylo
 
 	result.OK = true
 	return result
+}
+
+// scaffoldedDataSet returns the DataSet of a payload, or nil when the payload
+// does not say how to fill it.
+func scaffoldedDataSet(source string, ds scaffoldDataSet) (*schema.Document, error) {
+	data := DataSetManifestData{Name: ds.Name, Description: ds.Description}
+	query := strings.TrimSpace(ds.SQL)
+	switch {
+	case len(ds.Mapping) > 0 || ds.Where != nil:
+		if query != "" || len(ds.Columns) > 0 {
+			return nil, fmt.Errorf("dataSet: use either mapping or sql and columns, not both")
+		}
+		data.Source, data.Where, data.Mapping = source, ds.Where, ds.Mapping
+	case query == "" && len(ds.Columns) == 0:
+		return nil, ValidateName(ds.Name)
+	default:
+		// Honor an explicitly edited SQL from the wizard; otherwise regenerate
+		// the typed SELECT from the column selection.
+		if query == "" {
+			query, _ = sqlgen.TypedSelect(source, ds.Columns, sqlgen.Options{
+				Pretty:   ds.Pretty,
+				CastMode: sqlgen.ParseCastMode(ds.CastMode),
+			})
+		}
+		data.Query, data.Dependencies = query, []string{source}
+	}
+	doc := buildDataSetDocument(data)
+	if set, ok := doc.Spec.(*schema.DataSetSpec); ok {
+		set.Derive, set.Assert, set.Period, set.Periods, set.Constants = ds.Derive, ds.Assert, ds.Period, ds.Periods, ds.Constants
+	}
+	_, err := renderValidDocument(doc)
+	return doc, err
+}
+
+// onDraftSource calls read with the spec of a DataSource that is not written yet
+// and a session that only it uses.
+func onDraftSource(ctx context.Context, absDir string, source *schema.Document, read func(ctx context.Context, session *duckdb.Session, specJSON []byte, docs []config.Document) error) error {
+	specJSON, err := specJSONOf(source)
+	if err != nil {
+		return err
+	}
+	if limit := runtimecfg.Current().MaxQueryDuration; limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	// Sibling documents let database sources resolve their ConnectionSecret.
+	docs, _ := config.LoadDirWithOptions(ctx, absDir, config.LoadOptions{Lenient: true}) //nolint:errcheck // lenient load; the wizard works with whatever parses
+	docs, _ = config.ResolveForIntrospection(docs)
+	opts, err := duckdb.DefaultOptions()
+	if err != nil {
+		return err
+	}
+	session, err := duckdb.OpenSession(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer session.Close() //nolint:errcheck // teardown of an ephemeral in-memory session
+	return read(ctx, session, specJSON, docs)
+}
+
+// specJSONOf returns the spec of a document as JSON, as a reader of its file
+// gets it.
+func specJSONOf(doc *schema.Document) ([]byte, error) {
+	text, err := yaml.Marshal(doc.Spec)
+	if err != nil {
+		return nil, err
+	}
+	var fields any
+	if err := yaml.Unmarshal(text, &fields); err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
+}
+
+// checkScaffoldedMapping runs a mapping on its source and returns the warnings. A
+// fault of the mapping is an error. When the source cannot be read now, for
+// example without access to the database, this is only a warning.
+func checkScaffoldedMapping(ctx context.Context, absDir, dsDir string, source *schema.Document, ds scaffoldDataSet) (warnings []string, err error) {
+	err = onDraftSource(ctx, absDir, source, func(ctx context.Context, session *duckdb.Session, specJSON []byte, docs []config.Document) error {
+		res, err := dataset.PreviewMapping(ctx, session, datasource.PreviewRequest{
+			SpecJSON: specJSON, SourceName: source.Metadata.Name, BaseDir: dsDir, Docs: docs, Limit: 1,
+		}, ds.Where, ds.Mapping)
+		if err == nil {
+			warnings = res.Warnings
+		}
+		return err
+	})
+	return mappingCheckResult(warnings, err)
+}
+
+// mappingTodo says what is missing for the DataSet name, with the columns and the
+// values of the source to pick from. Nobody guesses which of them is the plan: a
+// wrong guess gives a wrong variance.
+func mappingTodo(ctx context.Context, absDir, dsDir string, source *schema.Document, name string) string {
+	columns := "Look at the columns of the source."
+	err := onDraftSource(ctx, absDir, source, func(ctx context.Context, session *duckdb.Session, specJSON []byte, docs []config.Document) error {
+		res, err := datasource.Probe(ctx, session, datasource.ProbeRequest{SpecJSON: specJSON, BaseDir: dsDir, Docs: docs, Limit: 1})
+		if err != nil {
+			return err
+		}
+		texts := make([]string, len(res.Columns))
+		for i, c := range res.Columns {
+			texts[i] = c.Name
+			if values := res.Values[c.Name]; len(values) > 0 {
+				texts[i] += " (" + strings.Join(values, ", ") + ")"
+			}
+		}
+		columns = "The source has the columns " + strings.Join(texts, ", ") + "."
+		return nil
+	})
+	if err != nil {
+		columns = fmt.Sprintf("The source cannot be read now: %v.", err)
+	}
+	return fmt.Sprintf("The DataSet %s is not written, because it has no mapping. %s Ask the author which column has the numbers, and which column or which value of a column is the actual (ac1), the plan (pl1), the forecast (fc1) or a previous period (pp1). "+
+		"Do not guess it from a name. Then write it with create_manifest: kind DataSet, spec: { source: %s, mapping: { category: <column>, date: <column>, ac1: { column: <column>, where: { <column>: <value> } } } }.", name, columns, source.Metadata.Name)
+}
+
+// fromProjectRoot returns path as an absolute path when it counts from the project
+// root and names no file next to the manifest. An agent that has probed the source
+// with a path from the root sends the same path here, and the file can come later.
+// A variable at the start can have an absolute path as its value.
+func fromProjectRoot(absDir, manifestDir, path string) string {
+	if path == "" || filepath.IsAbs(path) || pathutil.IsURL(path) || strings.HasPrefix(path, "${") {
+		return path
+	}
+	exists := func(dir string) bool {
+		found, err := filepath.Glob(filepath.Join(dir, filepath.FromSlash(path)))
+		return err == nil && len(found) > 0
+	}
+	if !exists(manifestDir) && (exists(absDir) || !strings.HasPrefix(path, "..")) {
+		return filepath.Join(absDir, filepath.FromSlash(path))
+	}
+	return path
 }
 
 // dataSourceManifestFromPayload converts a wizard payload into DataSourceManifestData,

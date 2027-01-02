@@ -108,6 +108,76 @@ func TestDatasetSQLErrorOnQueryLine(t *testing.T) {
 	}
 }
 
+// An error of the SQL that Bino writes is on the mapping, and the columns of a
+// mapping are known like those of a query.
+func TestMappingColumns(t *testing.T) {
+	set := `apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_src
+  mapping:
+    category: category
+    ac1: ac1
+`
+	page := `apiVersion: bino.bi/v1alpha1
+kind: LayoutPage
+metadata:
+  name: p
+spec:
+  children:
+    - kind: Table
+      spec:
+        dataset: sales
+        scenarios: [ac1, pl1]
+`
+	res := run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": set, "page.yaml": page}))
+	if got := byRule(res.Findings, lint.RuleScenarioColumn); len(got) != 1 || !strings.Contains(got[0].Message, `"pl1"`) {
+		t.Errorf("findings %+v, want one for pl1", res.Findings)
+	}
+
+	set = strings.Replace(set, "ac1: ac1", "ac1: Umsatz", 1)
+	res = run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "set.yaml": set}))
+	got := byRule(res.Findings, lint.RuleDatasetSQL)
+	if len(got) != 1 || got[0].Path != "spec.mapping.ac1.column" || got[0].Line != lineOf(t, set, "ac1:") || !strings.Contains(got[0].Message, "Umsatz") {
+		t.Errorf("findings %+v, want one on the mapping", res.Findings)
+	}
+}
+
+// A cell that fails the build fails lint too, with and without a derive, and
+// also for a DataSet in a component.
+func TestMappingCells(t *testing.T) {
+	const head = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_src\n  mapping:\n"
+	for _, tt := range []struct{ doc, path, line string }{
+		{head + "    ac1: category\n", "spec.mapping.ac1.column", "ac1:"},
+		{head + "    date: category\n    ac1: ac1\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n", "spec.mapping.date.column", "date:"},
+		{"apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata:\n  name: t\nspec:\n  dataset:\n    - source: sales_src\n      mapping:\n        ac1: category\n", "spec.dataset.0.mapping.ac1.column", "ac1:"},
+	} {
+		res := run(t, loadProject(t, map[string]string{"src.yaml": salesSource, "doc.yaml": tt.doc}))
+		got := byRule(res.Findings, lint.RuleDatasetSQL)
+		if len(got) != 1 || got[0].Path != tt.path || got[0].Line != lineOf(t, tt.doc, tt.line) || got[0].DocIdx != 1 || !strings.Contains(got[0].Message, `"EU" in data row 1`) {
+			t.Errorf("findings %+v, want one at %s", res.Findings, tt.path)
+		}
+	}
+}
+
+// Both fail a build, so lint has an error on the field for them.
+func TestMappingSourceErrors(t *testing.T) {
+	csvSource := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata:\n  name: days\nspec: { type: csv, path: ./days.csv }\n"
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n"
+	for _, tt := range []struct{ doc, path, line, want string }{
+		{head + "  source: dayz\n  mapping: { ac1: n }\n", "spec.source", "source:", `did you mean "days"?`},
+		{head + "  source: days\n  mapping: { ac1: n }\n", "spec.mapping.ac1.column", "mapping:", `"n/a" in line 30002 of days.csv`},
+	} {
+		res := run(t, loadProject(t, map[string]string{"src.yaml": csvSource, "doc.yaml": tt.doc, "days.csv": "k;n\n" + strings.Repeat("a;1\n", 30000) + "a;n/a\n"}))
+		got := byRule(res.Findings, lint.RuleDatasetSQL)
+		if len(got) != 1 || got[0].Severity != "error" || got[0].Path != tt.path || got[0].Line != lineOf(t, tt.doc, tt.line) || !strings.Contains(got[0].Message, tt.want) {
+			t.Errorf("findings %+v, want one at %s", res.Findings, tt.path)
+		}
+	}
+}
+
 func TestScenarioColumnMissingSlot(t *testing.T) {
 	page := `apiVersion: bino.bi/v1alpha1
 kind: LayoutPage

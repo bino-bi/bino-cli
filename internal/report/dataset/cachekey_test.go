@@ -225,6 +225,8 @@ func TestComputeDigestWithDeps_MacroRevision(t *testing.T) {
 		{"plain", map[string]any{"query": "SELECT 1 AS ac1"}, nil},
 		{"plain file", map[string]any{"query": map[string]any{"$file": "plain.sql"}}, nil},
 		{"source", map[string]any{"source": "t"}, nil},
+		{"mapping", map[string]any{"source": "t", "mapping": map[string]any{"ac1": "N", "date": "D"}}, nil},
+		{"mapping with month names", map[string]any{"source": "t", "mapping": map[string]any{"ac1": "N", "date": map[string]any{"column": "M", "year": "J"}}, "derive": derive}, []string{duckdb.MonthMacroName, duckdb.ShiftMacroName}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -247,5 +249,29 @@ func TestComputeDigestWithDeps_MacroRevision(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A DataSet without a mapping keeps its SQL and its key, so its cached rows
+// stay valid with a new version of Bino.
+func TestComputeDigestWithDeps_KeepsOldKeys(t *testing.T) {
+	for raw, want := range map[string][2]string{
+		`{"spec":{"query":"SELECT 1 AS ac1"}}`:                {"SELECT 1 AS ac1", "b8692ca8e2f3d1013869237aeed381bc19d91e72a4a2f4f5c533e4b4019673ac"},
+		`{"spec":{"source":"t","dependencies":["t"]}}`:        {`SELECT * FROM "t"`, "7d1b83eddc85c83ba030874fe58e7d12dd39e8c2461c619e1d4ab6c6e8d55a17"},
+		`{"spec":{"source":"t","constants":{"unit":"kEUR"}}}`: {`SELECT * FROM "t"`, "f03c79da912e6572969d4bbca7c1965bef8c317556dae5e569e16b49e16f3547"},
+	} {
+		doc := config.Document{Kind: "DataSet", Name: "ds", File: "ds.yaml", Raw: json.RawMessage(raw)}
+		c, err := Compile(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := parseDataSetSpec(doc.Raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, _ := computeDigestWithDeps(doc, spec, nil)
+		if c.Query != want[0] || len(c.Setup) > 0 || key != want[1] {
+			t.Errorf("%s: %q, setup %v, key %s, want %q and %s", raw, c.Query, c.Setup, key, want[0], want[1])
+		}
 	}
 }

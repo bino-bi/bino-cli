@@ -409,7 +409,7 @@ func (s *State) columnsFor(ctx context.Context, targetDoc *config.Document, ambi
 	case "DataSource":
 		schemaQuery = fmt.Sprintf("SELECT * FROM %q LIMIT 0", targetDoc.Name)
 	case "DataSet":
-		compiled, err := s.prepareDataSet(ctx, targetDoc)
+		compiled, _, err := s.prepareDataSet(ctx, targetDoc, false)
 		if err != nil {
 			return nil, ambiguous.Explain(err)
 		}
@@ -437,25 +437,32 @@ func (s *State) columnsFor(ctx context.Context, targetDoc *config.Document, ambi
 // shared session ready to run its query: the prql extension when needed and
 // the view(s) a PRQL or derive/assert dataset is built on. Setup runs on
 // demand under setupMu so concurrent handlers do not race on CREATE OR
-// REPLACE VIEW, and a failing view reports its real error to the caller.
-func (s *State) prepareDataSet(ctx context.Context, doc *config.Document) (dataset.Compiled, error) {
-	compiled, err := dataset.Compile(*doc)
+// REPLACE VIEW, and a failing view reports its real error to the caller. rows says
+// that the caller reads the rows and not only their columns. It calls DropRows
+// then.
+func (s *State) prepareDataSet(ctx context.Context, doc *config.Document, rows bool) (compiled dataset.Compiled, warnings []string, err error) {
+	compiled, err = dataset.Compile(*doc)
 	if err != nil {
-		return dataset.Compiled{}, err
+		return dataset.Compiled{}, nil, err
 	}
 	if compiled.Prql {
 		if err := s.session.LoadPRQL(ctx); err != nil {
-			return dataset.Compiled{}, err
+			return dataset.Compiled{}, nil, err
 		}
 	}
 	if len(compiled.Setup) > 0 {
 		s.setupMu.Lock()
 		defer s.setupMu.Unlock()
-		if err := dataset.RunSetup(ctx, s.session, compiled); err != nil {
-			return dataset.Compiled{}, err
-		}
 	}
-	return compiled, nil
+	if rows {
+		warnings, err = dataset.RunRowsSetup(ctx, s.session, &compiled)
+	} else {
+		err = dataset.RunSetup(ctx, s.session, compiled)
+	}
+	if err != nil {
+		return dataset.Compiled{}, nil, err
+	}
+	return compiled, warnings, nil
 }
 
 // QueryRows returns preview rows for a DataSource or DataSet using the shared session.
@@ -475,6 +482,7 @@ type rowsPreview struct {
 	rows      []map[string]any
 	truncated bool
 	kind      string
+	warnings  []string
 }
 
 // rowsFor returns preview rows of a document target already resolved.
@@ -482,17 +490,24 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 	datasource.SyncGatewayViews(ctx, s.session)
 	var query string
 	var constants []dataset.Constant
+	var warnings []string
 	switch targetDoc.Kind {
 	case "DataSource":
 		query = fmt.Sprintf("SELECT * FROM %q LIMIT %d", targetDoc.Name, limit+1)
 	case "DataSet":
-		compiled, err := s.prepareDataSet(ctx, targetDoc)
+		compiled, notes, err := s.prepareDataSet(ctx, targetDoc, true)
 		if err != nil {
 			return rowsPreview{}, ambiguous.Explain(err)
 		}
+		defer func() {
+			if err := compiled.DropRows(ctx, s.session); err != nil {
+				s.logger.Warnf("drop the rows of %s: %v", targetDoc.Name, err)
+			}
+		}()
 		if err := dataset.CheckDeclarations(ctx, s.session, compiled); err != nil {
 			return rowsPreview{}, ambiguous.Explain(err)
 		}
+		warnings = notes
 		query = dataset.LimitQuery(compiled.Query, limit+1)
 		constants = compiled.Constants
 	default:
@@ -550,7 +565,7 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 		types[i] = typeOf[c]
 	}
 
-	return rowsPreview{columns: cols, types: types, rows: results, truncated: rowCount > limit, kind: targetDoc.Kind}, nil
+	return rowsPreview{columns: cols, types: types, rows: results, truncated: rowCount > limit, kind: targetDoc.Kind, warnings: warnings}, nil
 }
 
 // BuildGraph computes the dependency graph from cached documents.

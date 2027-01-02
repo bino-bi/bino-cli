@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -457,21 +458,20 @@ func extractSourceType(raw json.RawMessage) string {
 	return spec.Spec.Type
 }
 
-// extractDependsOn extracts datasource dependencies from a DataSet raw JSON.
+// extractDependsOn returns the DataSources that a DataSet names.
 func extractDependsOn(raw json.RawMessage) []string {
 	var spec struct {
 		Spec struct {
-			Source  string   `json:"source"`
-			Sources []string `json:"sources"`
+			Source       string   `json:"source"`
+			Dependencies []string `json:"dependencies"`
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return nil
 	}
-	var deps []string
-	if spec.Spec.Source != "" {
+	deps := spec.Spec.Dependencies
+	if spec.Spec.Source != "" && !slices.Contains(deps, spec.Spec.Source) {
 		deps = append(deps, spec.Spec.Source)
 	}
-	deps = append(deps, spec.Spec.Sources...)
 	return deps
 }

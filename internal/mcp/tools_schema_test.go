@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -253,12 +254,19 @@ func TestOutlineKindOneOf(t *testing.T) {
 	}
 }
 
-func TestScaffoldKindDataSetWritesOneQuery(t *testing.T) {
+// A DataSet starts with a mapping whose parts are open. Only the comments name a
+// plan, because nobody guesses its column.
+func TestScaffoldKindDataSetWritesMapping(t *testing.T) {
 	cs := newTestClient(t)
 	var out scaffoldKindOutput
 	callToolJSON(t, cs, "scaffold_kind", map[string]any{"kind": "DataSet"}, &out)
-	if !strings.HasSuffix(out.YAML, "\nspec:\n  query: ") {
-		t.Errorf("DataSet scaffold must write query only:\n%s", out.YAML)
+	var doc struct{ Spec map[string]any }
+	if err := yaml.Unmarshal([]byte(out.YAML), &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"source": nil, "mapping": map[string]any{"category": nil, "date": nil, "ac1": nil}}
+	if !reflect.DeepEqual(doc.Spec, want) || !strings.Contains(out.YAML, "# pl1: { column: Sales, where: { Version: Plan } }") {
+		t.Errorf("DataSet scaffold must write a mapping with open parts:\n%s", out.YAML)
 	}
 	if got := fmt.Sprint(out.Required, out.OneOf); got != "[] [[query] [prql] [source]]" {
 		t.Errorf("required and oneOf = %s", got)
@@ -312,7 +320,7 @@ func TestInstructionsDataSetPartIsNotCut(t *testing.T) {
 	if start < 0 || end < start || end > 2048 {
 		t.Fatalf("the part goes from %d to %d", start, end)
 	}
-	for _, want := range []string{"cumulate: year", "ONE DataSet", "Internationalization", "global.ac2"} {
+	for _, want := range []string{"source and mapping, not SQL", "where: { Version: Plan }", "ask", "averages", "ac1 IS NOT NULL", "month names", "negative costs", "cumulate: year", "ONE DataSet", "Internationalization", "global.ac2"} {
 		if !strings.Contains(text[start:end], want) {
 			t.Errorf("the part does not say %q", want)
 		}

@@ -64,6 +64,9 @@ type PositionContext struct {
 	ReplaceRange  Range    // where an accepted completion should be written
 	DocIndex      int      // 0-based document ordinal within a multi-doc file
 	BoundDatasets []string
+	// SourceColumn is set where a mapping or a where names a column of the
+	// source, as a key or as a value. BoundDatasets has the source then.
+	SourceColumn bool
 	// KindsByPath maps each mapping's dotted path on the cursor's descent to
 	// that mapping's `kind:` value ("" key = document root). Schema resolution
 	// needs these discriminators to pick the right if/then branch per level.
@@ -146,6 +149,10 @@ func ResolvePositionPath(content string, line, col int) (PositionContext, bool) 
 	switch ctx.Kind {
 	case PosScenarioItem, PosVarianceItem, PosQueryScalar:
 		ctx.BoundDatasets = w.boundDatasets
+	case PosKey, PosFreeValue:
+		if namesSourceColumn(ctx) {
+			ctx.SourceColumn, ctx.BoundDatasets = true, w.source
+		}
 	default:
 	}
 	ctx.ReplaceRange.StartLine += lineOffset
@@ -305,6 +312,7 @@ type walker struct {
 	docIndex      int
 	kindsByPath   map[string]string
 	boundDatasets []string
+	source        []string // of the DataSet around the cursor
 	refTarget     refTarget
 }
 
@@ -327,10 +335,14 @@ func (w *walker) descendMapping(node *yaml.Node, path []string, parentEnd int) (
 	// descend, so a scenario / variance / query / field inside a layout child
 	// resolves against that child (kind: Table, its dataset), not the document
 	// root (kind: LayoutPage). The deepest mapping on the path wins.
-	if ds := bindingDatasets(node); len(ds) > 0 {
+	columns := inMapping(path)
+	if ds := bindingDatasets(node); len(ds) > 0 && !columns {
 		w.boundDatasets = ds
 	}
-	if k := mappingChildValue(node, "kind"); k != "" {
+	if !columns {
+		w.source = scalarOrSeqValues(mappingChild(node, "source"))
+	}
+	if k := mappingChildValue(node, "kind"); k != "" && !columns {
 		w.enclosingKind = k
 		w.kindsByPath[kindsKey(path)] = k
 	}
@@ -497,6 +509,10 @@ func (w *walker) classifyValue(parent, val *yaml.Node, field string, valPath, pa
 		ReplaceRange: valueRange(val, w.cursorLine, w.cursorCol),
 	}
 
+	if inMapping(parentPath) {
+		ctx.Kind = PosFreeValue
+		return ctx
+	}
 	if field == "kind" && lastSegment(parentPath) != "params" {
 		// At the document root this is the manifest kind; nested (e.g. a layout
 		// child's `kind:`) the schema position decides the candidate enum. A
@@ -548,6 +564,10 @@ func (w *walker) classifySequenceItem(field string, elem *yaml.Node, itemPath []
 		Prefix:       scalarText(elem),
 		ReplaceRange: valueRange(elem, w.cursorLine, w.cursorCol),
 	}
+	if inMapping(itemPath) {
+		ctx.Kind = PosFreeValue
+		return ctx
+	}
 	switch field {
 	case "scenarios":
 		ctx.Kind = PosScenarioItem
@@ -573,6 +593,10 @@ func (w *walker) newSequenceItem(field string, path []string, idx int) PositionC
 		Path:         joinPath(append(appendCopy(path), strconv.Itoa(idx))),
 		FieldName:    field,
 		ReplaceRange: atCursor(w.cursorLine, w.cursorCol),
+	}
+	if inMapping(path) {
+		ctx.Kind = PosFreeValue
+		return ctx
 	}
 	switch field {
 	case "scenarios":
@@ -629,6 +653,41 @@ func (w *walker) classifyScalar(node *yaml.Node, path []string) PositionContext 
 }
 
 // --- helpers ---
+
+// inMapping reports whether path is inside the mapping or the where of a
+// DataSet. The keys there are columns, so a column can have the name of any
+// field.
+func inMapping(path []string) bool {
+	for _, field := range path {
+		if field == "mapping" || field == "where" {
+			return true
+		}
+	}
+	return false
+}
+
+// namesSourceColumn reports whether a source column fits at the cursor: a target
+// with the short form, column, year, or a key of a condition.
+func namesSourceColumn(ctx PositionContext) bool {
+	path := strings.Split(ctx.Path, ".")
+	at := 0
+	for at < len(path) && path[at] != "mapping" && path[at] != "where" {
+		at++
+	}
+	if at == 0 || at == len(path) {
+		return false
+	}
+	// A DataSet has its fields in spec, or in the dataset of a component.
+	if holder := strings.TrimRight(path[at-1], "0123456789"); holder != "spec" && holder != "dataset" && holder != "" {
+		return false
+	}
+	path = path[at:]
+	if ctx.Kind == PosKey {
+		return len(path) == 1 && path[0] == "where" ||
+			len(path) == 3 && path[0] == "mapping" && (path[2] == "where" || path[2] == "negate")
+	}
+	return path[0] == "mapping" && (len(path) == 2 || len(path) == 3 && (path[2] == "column" || path[2] == "year"))
+}
 
 func isContainer(n *yaml.Node) bool {
 	return n != nil && (n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode)

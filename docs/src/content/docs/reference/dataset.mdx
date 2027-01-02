@@ -1,15 +1,14 @@
 ---
 title: DataSet
-description: Define derived tables with SQL or PRQL.
+description: Bring the columns of a source into the form of Bino, with a mapping or with SQL.
 ---
 
-`DataSet` manifests describe derived tables built using SQL or [PRQL](https://prql-lang.org) (Pipelined Relational Query Language).
-A query reads `DataSource` views. It cannot read another DataSet: the build stops with `Table with name ... does not exist`. Read the DataSources behind it instead.
+A `DataSet` brings the rows of a `DataSource` into the form that charts and tables read: a category, a date, an actual, a plan. In most cases, you only say which column goes where, with a [`mapping`](#mapping). For everything else, write [SQL](#your-own-query).
+A DataSet reads `DataSource` views. It cannot read another DataSet: the build stops with `Table with name ... does not exist`. Read the DataSources behind it instead.
 
 ## Minimal definition
 
-The smallest well-formed `DataSet`: the envelope, a name, a query and the datasources the query reads.
-`dependencies` is not required by the schema, but without it the dataset cache does not notice when the underlying file changes, so set it whenever the query reads a datasource. `bino lint` reports a query that reads a datasource missing from the list ([`dataset-dependency-undeclared`](/appendix/lint-rules/#dataset-dependency-undeclared)).
+The smallest useful `DataSet`: the envelope, a name, a source and a mapping of its columns.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -17,28 +16,290 @@ kind: DataSet
 metadata:
   name: sales_by_region
 spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    ac1: Sales
+```
+
+It has one row per region with the sum of `Sales`. All attributes are listed in the [Attribute Reference](#attribute-reference) below.
+
+Fields:
+
+- `spec.source` - the DataSource that `mapping` reads. Without `mapping`, it is a [pass-through](#direct-source-pass-through) of its rows. Mutually exclusive with `query` and `prql`.
+- `spec.mapping` - which column of the source goes into which column of Bino, see [Mapping](#mapping). From Bino v0.144.0 on.
+- `spec.where` - keeps only some rows of the source. Works only next to `mapping`.
+- `spec.query` - [SQL query](#your-own-query), either inline or loaded from an external file. Required if `spec.prql` and `spec.source` are not set.
+- `spec.prql` - [PRQL](https://prql-lang.org) query, either inline or loaded from an external file. When set, takes precedence over `spec.query`. The PRQL is sent directly to the query engine which compiles it via the [prql extension](https://duckdb.org/community_extensions/extensions/prql). At the moment it works only in `bino build`, see [Using PRQL](#using-prql).
+- `spec.period` - the [reporting period](#reporting-period), for example `latest month`. Only its rows stay in the result. `spec.periods` takes several periods with names.
+- `spec.dependencies` - optional list of datasource references. Can be string names or [inline DataSource definitions](#inline-dataset-definitions). Inline definitions are referenced via `@inline(N)` syntax in queries.
+
+## Mapping
+
+From Bino **v0.144.0** on, a DataSet can say which column of the source goes into which column of Bino, without SQL. `source` names one `DataSource`, and `mapping` has one line per target: on the left the column of Bino, on the right the column of the source.
+
+This file has the actuals and the plan in one column, and the column `Version` says which one it is:
+
+```csv
+Region,Month,Version,Sales
+North,2026-01-01,Actual,120
+North,2026-01-01,Plan,110
+South,2026-01-01,Actual,95
+South,2026-01-01,Plan,100
+North,2026-02-01,Actual,130
+North,2026-02-01,Plan,125
+South,2026-02-01,Plan,105
+South,2026-02-01,Forecast,98
+```
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: sales_csv
+spec:
+  type: csv
+  path: ./data/sales.csv
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: sales_against_plan
+spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    date: Month
+    ac1: { column: Sales, where: { Version: Actual } }
+    pl1: { column: Sales, where: { Version: Plan } }
+  where: { Version: [Actual, Plan] }
+```
+
+Result:
+
+| category | categoryIndex | date         | ac1 | pl1 |
+| :------- | ------------: | :----------- | --: | --: |
+| North    |             1 | `2026-01-01` | 120 | 110 |
+| South    |             2 | `2026-01-01` |  95 | 100 |
+| North    |             1 | `2026-02-01` | 130 | 125 |
+| South    |             2 | `2026-02-01` |     | 105 |
+
+- **Bino adds up the slots and groups the rows by all other targets.** Rows with the same region and the same month become one row. So map every column that the report shows, and no other.
+- **Empty is not 0.** South has no actual for February, so `ac1` is empty there.
+- **The index columns come by themselves**, see [Order of the rows](#order-of-the-rows).
+- **Nothing gets lost in silence.** Only the `where` next to `mapping` takes rows away. Without it, the forecast of South gives a warning: `1 row with Version = Forecast is in no slot. Give it a slot, or leave it out with where next to mapping`.
+
+When actuals and plan are two columns of the file, a slot is only the name of its column: `ac1: Actual` and `pl1: Plan`.
+
+### Fields of a mapping
+
+Every target can be the name of one column. For more than that, write an object:
+
+| Target                                                                          | Fields of the object                     |
+| :------------------------------------------------------------------------------ | :--------------------------------------- |
+| `ac1` to `ac4`, `pp1` to `pp4`, `fc1` to `fc4`, `pl1` to `pl4`                  | `column` or `count`, `where`, `negate`   |
+| `rowGroup`, `category`, `subCategory`, `columnGroup`, `columnSubGroup`, `setname` | `column` or `value`, `order`             |
+| `date`                                                                          | `column`, `format`, `year`, `grain`      |
+| `operation`, and every name with a leading `_`                                  | `column` or `value`                      |
+| `rowGroupIndex`, `categoryIndex` and the other index columns                    | `column`                                 |
+
+| Field    | Value                                          | Meaning                                                                                                                        | Example                                                   |
+| :------- | :--------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- |
+| `column` | name of one column of the source               | The same as the short form. It is a name and no formula.                                                                       | `{ column: Sales }`                                       |
+| `count`  | `true`                                         | Counts the rows, in place of `column`.                                                                                         | `ac1: { count: true }`                                    |
+| `where`  | columns and [conditions](#conditions)          | This slot takes only the rows that match.                                                                                      | `{ column: Sales, where: { Version: Plan } }`             |
+| `negate` | `true`, or columns and conditions              | Turns the sign on every row, or only on the rows that match. See [Costs and signs](#costs-and-signs).                          | `{ column: Amount, negate: { Type: Cost } }`              |
+| `value`  | a text                                         | The same text on every row, in place of `column`.                                                                              | `rowGroup: { value: Sales }`                              |
+| `order`  | list of values                                 | The [order of the rows](#order-of-the-rows).                                                                                   | `{ column: Region, order: [South, North] }`               |
+| `format` | form of a text date                            | For days that are a text in another form than `2026-01-31`.                                                                    | `{ column: Day, format: "%d.%m.%Y" }`                     |
+| `year`   | column with the year, or a year                | `column` then has only the month, as a number or a name such as `Mar` or `März`. Does not go with `format`.                    | `{ column: Month, year: Year }`                           |
+| `grain`  | `day`, `week`, `month`, `quarter` or `year`    | Every date becomes the first day of this period, so all days of a month are one row.                                           | `{ column: Day, grain: month }`                           |
+
+A number as the value of a `category` or another dimension has no `.0`: `2025`, also when the source has 2025.0.
+
+A column with a leading `_` is for everything else that the report needs, for example for a `filter` or a text: `_country: Country`.
+
+### Conditions
+
+`where` and `negate` take the name of a column and a condition. With several columns, all of them must match. The `where` next to `mapping` has the same form and takes the rows out of the whole DataSet.
+
+| Condition                            | Rows that match                                         |
+| :----------------------------------- | :------------------------------------------------------ |
+| `Version: Actual`                    | the value is `Actual`, with the same capital letters    |
+| `Version: [Actual, Plan]`            | one of these values                                     |
+| `Version: null`                      | the cell is empty                                       |
+| `Account: { from: 4000, to: 4999 }`  | 4000 to 4999, both included. One side can be left out   |
+| `Region: { not: Test }`              | all but this value, also rows with an empty cell        |
+| `Region: { not: [Test, null] }`      | all but this value and the empty cells                  |
+
+- **Days** are written as `2026-01-31`: `Day: { from: 2026-01-01, to: 2026-03-31 }`. In a column with a time, a day is the whole day. A time zone counts as UTC.
+- **Days that are a text.** For `from` and `to`, every cell must be empty or a day such as `2026-01-31`, otherwise Bino stops. When all of them have another form, set [`dateFormat`](/reference/datasource/) and the type `DATE` in the DataSource. The message names the form when it is a usual one, such as `31.01.2026` or `01.2026`. A `DATE` has no time. So when the cells and a condition have a time, write the cells as `2026-01-31 10:30:00`, or read the column with `date` and its `format`. When the column is also the `date` of the mapping, its `format` counts for the conditions too.
+- **Years with two digits** need `%y`, as in `%d.%m.%y`. A day before the year 1000 is never a day of a report, so `%d.%m.%Y` for `05.01.26` is an error, and a column that the DataSource has read this way gives a warning.
+- **Numbers that are a text.** A range such as `{ from: 4000, to: 4999 }` leaves out cells that are not a number, such as `A1`. When such a cell looks like a number in another form, such as `1.500,00` or `(75,00)`, Bino gives a warning.
+- **A condition is not SQL.** For more than 100 rows, write `{ from: 100 }` and not `"> 100"`.
+- **Quotes.** YAML reads `0400`, `1.10` or `True` without quotes as something other than this text. In a project, Bino takes what you have written. In a [registry package](/guides/publishing-packages/), such a value needs quotes, `"0400"`, otherwise `bino publish` refuses the package.
+- **Request values** of a [live artefact](/reference/live-report-artefact/) can be a value in `where` and `negate`: `where: { Region: "${REGION}" }`. They cannot be the name of a column.
+
+### Order of the rows
+
+Charts and tables sort by the index columns, and a mapping writes them by itself. Without `order`, the first value in the source gets 1. With `order`, the values of the list come first, and the others follow in the order of the source:
+
+```yaml
+spec:
+  source: sales_csv
+  mapping:
+    category: { column: Region, order: [South, North] }
+    ac1: { column: Sales, where: { Version: Actual } }
+```
+
+- A value of the list keeps its number when it is not in the data, so its place stays free.
+- `order` on `category` also tells the components to sort by it. Without it, a chart can sort by size. Your own [`_spec_any_order`](#dataset-defaults) wins.
+- **A database has no order of rows.** A `postgres_query`, a `mysql_query` or a `gateway` can return the same rows in a different order the next time. So write `order` there. CSV, Excel and inline rows keep the order of the file.
+- Map an index column only when the source has the number: `categoryIndex: SortNo`. It then wins over the number of Bino.
+
+### Costs and signs
+
+A mapping does not change a sign by itself. In most cases, you need one line or nothing:
+
+- **Costs are negative in the file.** Leave them as they are. Revenue 500 and costs -300 give the total 200, so a profit and loss statement with both in one file is a plain mapping.
+- **Costs are positive in the file.** Turn their sign: `ac1: { column: Amount, negate: { Type: Cost } }`. The total is right then too.
+- **The DataSet has only costs.** `negate: true` shows negative costs as positive numbers, in every chart and table.
+
+A [table](/reference/table/) with `type: opt` or `type: optnototal` can also show a cost as 300 with a minus in front, and subtract it. This needs two fields: `negate` makes the number positive, and `operation` says whether the table adds the row (`+`) or subtracts it (`-`). With only one of them, the costs are added. In this file, the column `Sign` has `+` or `-`:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSource
+metadata:
+  name: pnl
+spec:
+  type: inline
+  inline:
+    content:
+      - { Item: Revenue, Sign: "+", Amount: 500 }
+      - { Item: Costs, Sign: "-", Amount: -300 }
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: result
+spec:
+  source: pnl
+  mapping:
+    category: { column: Item, order: [Revenue, Costs] }
+    operation: Sign
+    ac1: { column: Amount, negate: { Sign: "-" } }
+```
+
+The rows are now `Revenue`, `+`, 500 and `Costs`, `-`, 300, and the total is 200. A chart, or a table of another type, shows this cost as -300, the same as without both fields.
+
+### The steps of a DataSet
+
+Bino always works in this order, and not in the order of the lines in the manifest:
+
+1. `source`: the rows of the DataSource.
+2. `where`: keeps only the rows that match.
+3. `mapping`: fills the columns, adds up the slots and groups the rows.
+4. [`derive`](#deriving-previous-period) fills more slots from earlier rows, and `assert` checks a slot of the mapping.
+5. [`period`](#reporting-period) or `periods` keeps the rows of the reporting period.
+6. [`constants`](#constant-columns) adds its columns.
+
+So do not limit the date with `where` when you use `derive`: the earlier rows would be gone. Use `period`.
+
+`derive` and `assert` need one row per period. When the source has a row for each day, give `date` the same grain: `date: { column: Day, grain: month }` for `grain: month` in `derive`.
+
+A slot is in `mapping` or in `derive`, not in both, and `derive`, `assert` and `period` need `date` in the mapping:
+
+```yaml
+spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    date: Month
+    ac1: { column: Sales, where: { Version: Actual } }
+  where: { Version: Actual }
+  derive:
+    pp1: { from: ac1, shift: 1 month, grain: month }
+  period: 2026-02
+```
+
+### When you need SQL
+
+A mapping reads one source, adds up and counts. Write a [`query`](#your-own-query) for:
+
+- an average, a smallest or a largest value
+- a ratio, a share or a calculation between columns, such as `price * quantity`
+- the number of different values, such as the number of customers
+- a join, or two files one below the other. For files with the same columns, a [glob](/reference/datasource/) in the DataSource is enough
+- months that are columns in the file
+- the name of a month, such as `Jan`, as the label of a row. A [`ChartTime`](/reference/chart-time/) writes the months by itself
+- numbers or days that are a text, when the options of the DataSource cannot read them
+- positive costs with a minus in front, as in [Costs and signs](#costs-and-signs), when the source has no column with `+` and `-`
+
+[Common calculations](/recipes/common-calculations/) has an example for most of them.
+
+You need no second query to show only a part of the rows. For one period, use [`period`](#reporting-period). To compare only months that have an actual, write `filter: "ac1 IS NOT NULL"` on the chart or the table. For one column per month, a table has `interval: month`.
+
+### From a mapping to your own query
+
+`bino dataset sql` prints the SQL that Bino writes for a mapping:
+
+```bash
+bino dataset sql sales_against_plan
+```
+
+When a mapping is almost enough, use this SQL as your start: put it into `query`, in place of `source`, `mapping` and `where`, and list the source in `dependencies`. The rows stay the same. `derive`, `period` and `constants` stay in the manifest. See [bino dataset](/cli/dataset/).
+
+### Messages about a mapping
+
+Mistakes that are clear without the data are errors when Bino reads the manifest. The others need the data: `bino build`, `bino preview` and `bino lint --with-data` show them. Every message has the file and the line.
+
+| Case                                | Message                                                                                                                                                              | Outcome |
+| :---------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------ |
+| Not a column of Bino                | `'ac9' is no column of Bino. Use a slot (ac1 to ac4, pp1 to pp4, fc1 to fc4, pl1 to pl4), rowGroup, category, …`                                                      | error   |
+| Together with a query               | `'mapping' writes the SQL, so 'query' does not go with it. Remove one of them`                                                                                       | error   |
+| `derive` or `period` without a date | `mapping: derive needs the column date, for example date: Month`                                                                                                     | error   |
+| Wrong DataSource                    | `source: the DataSource "sales_cvs" is missing or cannot be read, did you mean "sales_csv"?`                                                                         | error   |
+| Wrong column                        | `mapping.ac1: the source "sales_csv" has no column "Slaes", did you mean "Sales"?`                                                                                    | error   |
+| A formula in place of a column      | `mapping.ac1: the source "sales_csv" has no column "avg(Sales)". It has Region, Month, Version, Sales`                                                                | error   |
+| A text in a slot                    | `mapping.ac1: the column "Umsatz" has a cell that is no number: "1.234,56" in data row 1, and 1 more. It looks like a German number: if "verkauf" is a CSV file, set locale: de there` | error   |
+| A month name in `date`              | `mapping.date: the column "Month" has a cell that is no date: "Jan" in data row 1, and 2 more. Write format when the cells have another form, or year when they are months` | error   |
+| The dates are already read          | `mapping.date.format: the source "days" has read the column "Day" as dates already, with the format "%d/%m/%Y" and not "%m/%d/%Y". Set dateFormat: "%m/%d/%Y" in the DataSource, or keep the text there with columns: { Day: VARCHAR }` | error   |
+| Days in another form                | `where.Day: the column "Day" has a cell that is no date: "05.01.26" in data row 1, and 2 more. Set dateFormat: "%d.%m.%y" and columns: { Day: DATE } in the DataSource` | error   |
+| Daily rows and `derive`             | `mapping.date: duplicate rows for identity {category=North, categoryIndex=1} in period 2025-01-01 (grain month). Add grain: month, for example date: { column: Day, grain: month }, so that they become one row` | error   |
+| SQL in a condition                  | `mapping.ac1.where.Sales: "> 100" does not fit the column "Sales", which has the type BIGINT. A condition is no SQL: write { from: 100 } for 100 and more, …`         | error   |
+| Rows in no slot                     | `1 row with Version = Forecast is in no slot. Give it a slot, or leave it out with where next to mapping`                                                            | warning |
+| A value that is not in the data     | `where: no row has Version = Aktual, did you mean "Actual"?`                                                                                                         | warning |
+| A value in `negate` that no row has | `mapping.ac1.negate: no row has Type = Costs, did you mean "Cost"?`                                                                                                  | warning |
+| Years with two digits               | `source: the column "Day" has a day in the year 26: "0026-01-05" in data row 1, and 2 more. Write the years with four digits in the file, or set dateFormat: "%d.%m.%y" in the DataSource when all of them have two` | warning |
+| No rows left                        | `where keeps none of the 8 rows`                                                                                                                                     | warning |
+
+A warning does not stop the build, but read it: the numbers of these rows are missing in the report. The MCP tools `get_rows`, `query_data` and `profile_data` return the warnings together with the rows.
+
+## Your own query
+
+`query` is the SQL way. Use it [when a mapping is not enough](#when-you-need-sql). It reads every `DataSource` by its name:
+
+```yaml
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: average_sale
+spec:
   query: |
     SELECT
-      region AS category,
-      row_number() OVER (ORDER BY region) AS categoryIndex,
-      SUM(amount) AS ac1
+      Region AS category,
+      row_number() OVER (ORDER BY Region) AS categoryIndex,
+      avg(Sales) AS ac1
     FROM sales_csv
-    GROUP BY region
+    GROUP BY Region
   dependencies:
     - sales_csv
 ```
 
-Instead of `query` you can write the transformation in [PRQL](#using-prql) (`spec.prql`, at the moment only for `bino build`) or skip it entirely with a [direct source pass-through](#direct-source-pass-through) (`spec.source`).
+The schema does not require `dependencies`, but without it the dataset cache does not notice when the file changes. So list every DataSource that the query reads. `bino lint` reports a missing one ([`dataset-dependency-undeclared`](/appendix/lint-rules/#dataset-dependency-undeclared)). With `source`, also with a `mapping`, the source is a dependency by itself.
+
 Queries run on DuckDB 2.0. If your SQL was written for an older bino, read [SQL dialect: DuckDB 2.0](#sql-dialect-duckdb-20).
-All attributes are listed in the [Attribute Reference](#attribute-reference) below.
-
-Fields:
-
-- `spec.query` - SQL query, either inline or loaded from an external file. Required if `spec.prql` and `spec.source` are not set.
-- `spec.prql` - [PRQL](https://prql-lang.org) query, either inline or loaded from an external file. When set, takes precedence over `spec.query`. The PRQL is sent directly to the query engine which compiles it via the [prql extension](https://duckdb.org/community_extensions/extensions/prql). At the moment it works only in `bino build`, see [Using PRQL](#using-prql).
-- `spec.source` - direct pass-through to a DataSource without transformation. Mutually exclusive with `query` and `prql`.
-- `spec.period` - the [reporting period](#reporting-period), for example `latest month`. Only its rows stay in the result. `spec.periods` takes several periods with names.
-- `spec.dependencies` - optional list of datasource references. Can be string names or [inline DataSource definitions](#inline-dataset-definitions). Inline definitions are referenced via `@inline(N)` syntax in queries.
 
 ## External query files
 
@@ -105,33 +366,6 @@ my-report/
     └── sales.csv
 ```
 
-## Simple aggregation
-
-```yaml
----
-apiVersion: bino.bi/v1alpha1
-kind: DataSource
-metadata:
-  name: sales_csv
-spec:
-  type: csv
-  path: ./data/sales.csv
----
-apiVersion: bino.bi/v1alpha1
-kind: DataSet
-metadata:
-  name: sales_by_region
-spec:
-  query: |
-    SELECT
-      region,
-      SUM(amount) AS total_amount
-    FROM sales_csv
-    GROUP BY region
-  dependencies:
-    - sales_csv
-```
-
 ## Dataset depending on multiple inputs
 
 ```yaml
@@ -159,13 +393,15 @@ metadata:
 spec:
   query: |
     SELECT
-      f.region,
-      f.booking_date,
-      f.amount * r.rate_to_eur AS revenue_eur
+      f.region AS category,
+      dense_rank() OVER (ORDER BY f.region) AS categoryIndex,
+      f.booking_date AS date,
+      sum(f.amount * r.rate_to_eur) AS ac1
     FROM sales_fact f
     JOIN currency_rates r
       ON r.currency = f.currency
-     AND r.valid_on = f.booking_date;
+     AND r.valid_on = f.booking_date
+    GROUP BY f.region, f.booking_date
   dependencies:
     - sales_fact
     - currency_rates
@@ -260,7 +496,7 @@ For more PRQL syntax and examples, see the [PRQL documentation](https://prql-lan
 
 ## Standard Dataset Schema
 
-To work correctly with visualization components like [Charts](/reference/chart-structure/) and [Tables](/reference/table/), your dataset queries should return rows that conform to the standard schema. While not all fields are required for every component, following this structure ensures proper aggregation, drill-down, and filtering behavior.
+To work correctly with visualization components like [Charts](/reference/chart-structure/) and [Tables](/reference/table/), your dataset should have rows that conform to the standard schema. A `mapping` uses these names as its targets, and a query returns them. While not all fields are required for every component, following this structure ensures proper aggregation, drill-down, and filtering behavior.
 
 ### Measure Values (Scenarios)
 
@@ -285,7 +521,7 @@ These fields determine how data is hierarchically organized and sorted.
 | `columnGroup`    | `columnGroupIndex`    | Column-level grouping for breaking down measures.           |
 | `columnSubGroup` | `columnSubGroupIndex` | Second column level underneath `columnGroup`.               |
 
-**Note**: The two columns of a pair depend on each other in both directions. Provide the index (e.g., `rowGroupIndex`) whenever you provide the dimension string (e.g., `rowGroup`) to ensure consistent sort ordering - and likewise, an index column without its dimension string is reported by data validation.
+**Note**: The two columns of a pair depend on each other in both directions. A `mapping` adds the index by itself. In a query, provide the index (e.g., `rowGroupIndex`) whenever you provide the dimension string (e.g., `rowGroup`) to ensure consistent sort ordering - and likewise, an index column without its dimension string is reported by data validation.
 
 ### Metadata & Control Fields
 
@@ -311,7 +547,7 @@ The `filter` of a component compares this text. With a `DATE` column write the p
 filter: "date <= '2024-01-15'"
 ```
 
-A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024-01-15`. Cast such a column in the query: `ts::DATE AS date`. A parameter of the type `date` is a plain day, so it matches a `DATE` column. One of the type `date_time` always has a time, so it does not fit a `DATE` column. The result of `date_trunc` is a `TIMESTAMP`, also for a `DATE`, and needs the cast too: `date_trunc('month', date)::DATE AS month`.
+A `TIMESTAMP` at midnight is `2024-01-15T00:00:00Z`, which is not equal to `2024-01-15`. Cast such a column in the query: `ts::DATE AS date`. In a mapping, `date` is always a day without a time. A parameter of the type `date` is a plain day, so it matches a `DATE` column. One of the type `date_time` always has a time, so it does not fit a `DATE` column. The result of `date_trunc` is a `TIMESTAMP`, also for a `DATE`, and needs the cast too: `date_trunc('month', date)::DATE AS month`.
 
 Earlier versions wrote a `DATE` with its midnight. So a filter like `date = '2024-01-15T00:00:00Z'` on a `DATE` column must lose the time part: `date = '2024-01-15'`.
 
@@ -323,7 +559,7 @@ A date without quotes in a manifest is the plain day too: `default: 2024-01-15` 
 
 ### Custom `_` columns
 
-Any column whose name starts with `_` passes through untouched: data validation ignores it, the engine does not read it, and it reaches the rendered rows as an extra column. The one consumer today is the Table's [`attributes`](/reference/table/#computed-attribute-columns) expressions, e.g. `set(_leiter)`. Use this namespace for anything the report needs per row that is not part of the standard schema, either in the query (`'kEUR' AS _unit`) or as a [constant column](#constant-columns).
+Any column whose name starts with `_` passes through untouched: data validation ignores it, the engine does not read it, and it reaches the rendered rows as an extra column. The one consumer today is the Table's [`attributes`](/reference/table/#computed-attribute-columns) expressions, e.g. `set(_leiter)`. Use this namespace for anything the report needs per row that is not part of the standard schema, in the mapping (`_unit: Unit`), in the query (`'kEUR' AS _unit`) or as a [constant column](#constant-columns).
 
 Inside the `_` namespace, the prefix `_spec_` is **reserved**: columns named `_spec_<kind>_<field>` and `_spec_any_<field>` are read by bino as [dataset defaults](#dataset-defaults) and must not be used for your own passthrough.
 
@@ -565,7 +801,7 @@ FROM planning
 
 ## Deriving previous period
 
-A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes bino produce the column, `assert` checks a column the query already returns. Both take the same shape, keyed by the slot (`pp1` to `pp4`). `derive` can also make a [year to date or a rolling sum](#running-totals-and-rolling-sums).
+A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes Bino produce the column, `assert` checks a column that the mapping or the query already has. Both take the same shape, keyed by the slot (`pp1` to `pp4`). `derive` can also make a [year to date or a rolling sum](#running-totals-and-rolling-sums).
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -573,16 +809,18 @@ kind: DataSet
 metadata:
   name: sales_monthly
 spec:
-  query: |
-    SELECT region AS category, regionIndex AS categoryIndex, ac1, pl1, pp3, date
-    FROM sales   -- no pp1 and no pp2 here
-  dependencies:
-    - sales
+  source: sales
+  mapping: # no pp1 and no pp2 here
+    category: region
+    date: month
+    ac1: revenue
+    pl1: budget
+    pp3: budget_last_year
   derive:
     pp1: { from: ac1, shift: 1 month, grain: month } # previous month
     pp2: { from: ac1, shift: 1 year, grain: month } # same month last year
   assert:
-    pp3: { from: pl1, shift: 1 year, grain: month } # pp3 comes from the query; bino checks it
+    pp3: { from: pl1, shift: 1 year, grain: month } # pp3 comes from the source; Bino checks it
 ```
 
 A declaration of a previous period has three attributes, all required:
@@ -595,7 +833,7 @@ A declaration of a previous period has three attributes, all required:
 
 Grain says what a row is, shift says which earlier row to compare against: on a monthly table, `shift: 1 month` is the previous month and `shift: 1 year` the same month last year.
 
-The declarations work with `query`, `prql` and `source` alike. A slot may appear in `derive` or in `assert`, not both ([`dataset-derive-conflict`](/appendix/lint-rules/#dataset-derive-conflict)), and a derived slot must not be returned by the query. In `derive`, `from` can be another derived slot, and the order of the entries does not matter.
+The declarations work with a `mapping`, `query`, `prql` and `source` alike. A slot may appear in `derive` or in `assert`, not both ([`dataset-derive-conflict`](/appendix/lint-rules/#dataset-derive-conflict)), and a derived slot must not be in the mapping or in the result of the query. In `derive`, `from` can be another derived slot, and the order of the entries does not matter.
 
 ### How a row is matched
 
@@ -619,7 +857,7 @@ What follows from the rule:
 
 - Periods are compared, not dates, so month ends line up (`2024-03-31` finds `2024-02-29`) and the day within the period does not matter.
 - Choose a shift that is a whole number of grains. A shift shorter than the grain (`1 week` on grain `month`) never matches. A month shift on grain `day` matches by day of month, and the round-trip condition leaves the 31st empty when the prior month is shorter.
-- Every identity must have at most one row per period; duplicates are an error (see below).
+- Every identity must have at most one row per period; duplicates are an error (see below). For a source with days, write `date: { column: Day, grain: month }` in the mapping.
 - Rows before the first shifted period have no prior row: the first month of a table has no `pp1`, its first year no `pp2`. If that is every row, the build warns.
 - The rows of that first year stay in the result, because the second year needs them. So set the [reporting period](#reporting-period) too, for example `period: 2024` or `period: latest month`. Without it a Table adds the actuals of both years and compares them with only one prior year.
 - Index twins and control columns are part of the identity: `categoryIndex`, `rowGroupIndex`, `operation` and `setname` must be the same in both periods. An index computed per period (a rank by value) changes the identity and breaks the match; compute indexes from a stable attribute.
@@ -670,16 +908,11 @@ kind: DataSet
 metadata:
   name: revenue_sums
 spec:
-  query: |
-    SELECT
-      region AS category,
-      list_position(['North', 'South'], region) AS categoryIndex,
-      date,
-      sum(amount) AS ac1
-    FROM revenue
-    GROUP BY ALL
-  dependencies:
-    - revenue
+  source: revenue
+  mapping:
+    category: region
+    date: date
+    ac1: amount
   derive:
     pp1: { from: ac1, shift: 1 year, grain: month } # the month one year ago
     ac2: { from: ac1, cumulate: year, grain: month } # year to date
@@ -702,9 +935,9 @@ One row has the month and its year to date, so one `period` is enough, and a Tab
 - **Slots that read each other.** `from` can be another derived slot, as in `pp2` above. Bino finds the order itself. A circle is an error.
 - **A month without a row** counts as nothing, and the total goes on. South has no row for April 2026, so it gets one: `ac1` is empty, and the year to date is still 105. This works only when another row of the data has this month. When all rows miss it, [build a calendar](/recipes/common-calculations/#calendar-without-gaps).
 - **Empty is not 0.** A slot without any value since the last start stays empty, and so does every month after the last one that has a value in `from` for any identity. A plan that goes on until December has its own total until December.
-- **A rolling sum is empty until the window is full**, counted from the first month with a value for any identity. For `rolling: 12 months` and the same window one year ago, the query must return 24 months.
+- **A rolling sum is empty until the window is full**, counted from the first month with a value for any identity. For `rolling: 12 months` and the same window one year ago, the data must have 24 months.
 - **Only for amounts.** A ratio, a share or a closing balance must not be added up. For the ratio of a year to date, make both sums in the query with [`bino_cum`](#bino_cumsrc-source-reset-grain---running-total) and divide them there.
-- **One row per identity and period**, as for `shift`. So aggregate in the query first. The name `cum` is reserved for `cumulate`, `rolled` for `rolling` and `shifted` for `shift`: the query must not return a column with this name, also not in capital letters.
+- **One row per identity and period**, as for `shift`. A mapping does this when `date` has the same grain, for example `date: { column: Day, grain: month }`. A query must aggregate first. The name `cum` is reserved for `cumulate`, `rolled` for `rolling` and `shifted` for `shift`: the query must not return a column with this name, also not in capital letters.
 - **One grain.** When an entry adds up a slot or reads another derived slot, all entries of `derive` must have the same `grain`.
 - **Dates with a time zone.** When `derive` has a sum, the day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC for all its entries, on every machine.
 
@@ -795,16 +1028,12 @@ kind: DataSet
 metadata:
   name: bookings_month
 spec:
-  query: |
-    SELECT
-      region AS category,
-      list_position(['North', 'South'], region) AS categoryIndex,
-      date,
-      revenue AS ac1,
-      budget AS pl1
-    FROM bookings
-  dependencies:
-    - bookings
+  source: bookings
+  mapping:
+    category: region
+    date: date
+    ac1: revenue
+    pl1: budget
   derive:
     pp1: { from: ac1, shift: 1 year, grain: month }
   period: latest month
@@ -832,7 +1061,7 @@ The last date of the data is in December, but December has no actual yet. So the
 | `[2025, 2026-Q1]`                              | The rows of every period in the list. A row that is in two of them comes once.                                                                                        |
 
 - **The last actual** is the last row with a value in `ac1`. `latest` and `ytd` never count from today or from the last date of the data, so the same data gives the same report.
-- **Order.** `period` runs after `derive`. [`assert`](#deriving-previous-period) still checks all rows. It works with `query`, `prql` and `source`, and the columns do not change.
+- **Order.** `period` runs after `derive`. [`assert`](#deriving-previous-period) still checks all rows. It works with a `mapping`, `query`, `prql` and `source`, and the columns do not change.
 - **Columns.** The dataset needs a `date`, and `latest` and `ytd` also need `ac1`. A row without a date is in no period. The day of a `TIMESTAMP WITH TIME ZONE` is its day in UTC, even on a machine in another time zone.
 - **Spelling.** Write the words in small letters and with one space, for example `latest month` and not `Latest Month`.
 - **Calendar years only.** A fiscal year that starts in July is a range: `{ from: 2025-07, to: 2026-06 }`.
@@ -840,7 +1069,7 @@ The last date of the data is in December, but December has no actual yet. So the
 - **Totals that are already year to date.** `period: ytd` keeps one row per month, and a Table adds them up. When each row already has the year to date, from [`cumulate`](#running-totals-and-rolling-sums) or `bino_cum`, use `period: latest month`.
 - **One period per DataSet.** A Table of the month and a ChartTime of the year need two DataSets. A month next to its year to date needs only one period, because [`cumulate`](#running-totals-and-rolling-sums) puts both in one row. For a Table with one block per period, use `periods`.
 
-Use `period` and not a `WHERE` on the date in the query: the `WHERE` also takes the rows away that `derive` needs. A query that reads only one month and has no `date` in its result is fine with a `WHERE`.
+Use `period` and not a `where` on the date in the DataSet or a `WHERE` in the query: it also takes the rows away that `derive` needs. A query that reads only one month and has no `date` in its result is fine with a `WHERE`.
 
 ### Several periods side by side
 
@@ -852,15 +1081,11 @@ kind: DataSet
 metadata:
   name: bookings_month_ytd
 spec:
-  query: |
-    SELECT
-      region AS category,
-      list_position(['North', 'South'], region) AS categoryIndex,
-      date,
-      revenue AS ac1
-    FROM bookings
-  dependencies:
-    - bookings
+  source: bookings
+  mapping:
+    category: region
+    date: date
+    ac1: revenue
   derive:
     pp1: { from: ac1, shift: 1 year, grain: month }
   periods:
@@ -883,7 +1108,7 @@ November is in both periods, so its rows come twice. Every component that reads 
 
 `periods` is for a Table with one block of columns per period and a name over each block, for example for two quarters. For a month next to its year to date in one row, or in a chart, use [`cumulate`](#running-totals-and-rolling-sums) and one `period` instead. A slot with `cumulate` or `rolling` needs one month in each entry of `periods`.
 
-The blocks have the order of their names, and not the order in the manifest: numbers first, then capital letters, then small ones. The query must not return a column `setname`. `period` and `periods` cannot be used together.
+The blocks have the order of their names, and not the order in the manifest: numbers first, then capital letters, then small ones. The mapping or the query must not have a column `setname`. `period` and `periods` cannot be used together.
 
 ### One report for every month
 
@@ -1209,7 +1434,7 @@ For the full constraint syntax and operators, see [Constraints and Scoped Names]
 
 ## Inline DataSet definitions
 
-Instead of defining DataSets as separate documents, you can define them **inline** directly within components. This is useful for simple, component-specific data transformations. An inline definition takes the same fields as a DataSet spec, including `derive`, `assert` and [`constants`](#constant-columns).
+Instead of defining DataSets as separate documents, you can define them **inline** directly within components. This is useful for simple, component-specific data transformations. An inline definition takes the same fields as a DataSet spec, including `mapping`, `derive`, `assert` and [`constants`](#constant-columns).
 
 ### Inline DataSet in a Chart
 
@@ -1220,20 +1445,17 @@ metadata:
   name: sales_chart
 spec:
   dataset:
-    query: |
-      SELECT region, SUM(amount) as total
-      FROM sales_csv
-      GROUP BY region
-    dependencies:
-      - sales_csv
+    source: sales_csv
+    mapping:
+      category: Region
+      ac1: Sales
   chartTitle: Sales by Region
-  chartType: bar
   # ... chart configuration
 ```
 
 ### Inline DataSet with inline DataSource
 
-You can nest inline DataSource definitions within an inline DataSet. Use the `@inline(N)` syntax to reference them by index:
+You can nest an inline DataSource definition within an inline DataSet, as `source`:
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -1242,18 +1464,17 @@ metadata:
   name: quick_chart
 spec:
   dataset:
-    dependencies:
-      - type: csv
-        path: ./data/sales.csv
-    query: |
-      SELECT region, SUM(amount) as total
-      FROM @inline(0)
-      GROUP BY region
+    source:
+      type: csv
+      path: ./data/sales.csv
+    mapping:
+      category: Region
+      ac1: Sales
   chartTitle: Sales Overview
   # ... chart configuration
 ```
 
-The `@inline(0)` reference points to the first item in the `dependencies` array (0-indexed). When you have multiple inline DataSources:
+A query takes them from `dependencies`. Use the `@inline(N)` syntax to reference them by index: `@inline(0)` is the first item.
 
 ```yaml
 spec:
@@ -1264,7 +1485,10 @@ spec:
       - type: csv
         path: ./data/customers.csv
     query: |
-      SELECT c.name, COUNT(*) as order_count
+      SELECT
+        c.name AS category,
+        row_number() OVER (ORDER BY c.name) AS categoryIndex,
+        COUNT(*) AS ac1
       FROM @inline(0) o
       JOIN @inline(1) c ON o.customer_id = c.id
       GROUP BY c.name
@@ -1291,7 +1515,7 @@ Note: Named references use their document name directly in SQL, while inline def
 
 ## Direct source pass-through
 
-For simple cases where you want to use a DataSource directly without transformation, use the `source` field:
+When a DataSource already has the columns of Bino, use `source` alone:
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -1352,10 +1576,10 @@ User-defined document names must **not** start with `_inline_` as this prefix is
 
 ### Spec Attributes
 
-At least one of `query`, `prql`, or `source` is required.
+At least one of `query`, `prql`, or `source` is required. `mapping` needs `source`, and `where` needs `mapping`.
 `source` is mutually exclusive with `query` and `prql` - combining them is rejected by the lint rule `dataset-source-exclusive`.
 Setting `query` and `prql` together is accepted by the schema, but only `prql` is executed (the precedence is `source` before `prql` before `query`).
-`derive` and `assert` combine with any of the three; the same slot in both is rejected by the lint rule `dataset-derive-conflict`.
+`derive` and `assert` combine with any of the three, and with a `mapping`; the same slot in both is rejected by the lint rule `dataset-derive-conflict`.
 `period` and `periods` also combine with any of the three, but not with each other.
 
 | Attribute                | Type             | Required    | Default | Description                                                                                                                                                                                                                                                                             | Sample                                                                |
@@ -1364,19 +1588,21 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.query.$file`       | string           | conditional | -       | Path to an external `.sql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                                | `$file: ./queries/sales_summary.sql`                                  |
 | `spec.prql`              | string or object | conditional | -       | [PRQL](https://prql-lang.org) query, inline or from an external file, compiled to SQL by DuckDB's prql extension. Required if `query` and `source` are not set. Works only in `bino build` at the moment, see [Using PRQL](#using-prql).                                                 | `prql: from sales_csv`                                                |
 | `spec.prql.$file`        | string           | conditional | -       | Path to an external `.prql` file, resolved relative to the manifest. Used instead of an inline string. See [External query files](#external-query-files).                                                                                                                               | `$file: ./queries/customer_orders.prql`                               |
-| `spec.source`            | string or object | conditional | -       | Direct DataSource pass-through, equivalent to `SELECT * FROM <name>`. A string name or an inline DataSource definition. Required if `query` and `prql` are not set. See [Direct source pass-through](#direct-source-pass-through).                                                      | `source: sales_csv`                                                   |
+| `spec.source`            | string or object | conditional | -       | The DataSource that `mapping` reads: a string name or an inline DataSource definition. Without `mapping` a direct pass-through, equivalent to `SELECT * FROM <name>`. Required if `query` and `prql` are not set. See [Direct source pass-through](#direct-source-pass-through). | `source: sales_csv` |
+| `spec.mapping`           | object           | no          | -       | Columns of Bino, each filled from a column of `source`. Writes the SQL, so `query` and `prql` do not go with it. See [Mapping](#mapping) and [Fields of a mapping](#fields-of-a-mapping). | `mapping: { category: Region, ac1: Sales }` |
+| `spec.where`             | object           | no          | -       | Keeps only the rows of `source` that match, before `mapping`. Works only next to `mapping`. See [Conditions](#conditions). | `where: { Version: [Actual, Plan] }` |
 | `spec.dependencies`      | array            | no          | -       | List of DataSource dependencies. Feeds the dependency graph and the cache digest, so a changed input file invalidates the dataset.                                                                                                                                                      | see below                                                             |
 | `spec.dependencies[]`    | string or object | no          | -       | Either the `metadata.name` of a DataSource, or an inline DataSource definition referenced in the query as `@inline(N)` with `N` the zero-based index.                                                                                                                                   | `- sales_csv`                                                         |
-| `spec.derive`            | object           | no          | -       | Slots Bino fills from another slot, keyed by the slot: a previous period, a running total or a rolling sum. The query must not return the slot. See [Deriving previous period](#deriving-previous-period) and [Running totals and rolling sums](#running-totals-and-rolling-sums).                 | `derive: { pp2: { from: ac1, shift: 1 year, grain: month } }`         |
+| `spec.derive`            | object           | no          | -       | Slots Bino fills from another slot, keyed by the slot: a previous period, a running total or a rolling sum. The mapping or the query must not have the slot. See [Deriving previous period](#deriving-previous-period) and [Running totals and rolling sums](#running-totals-and-rolling-sums).                 | `derive: { pp2: { from: ac1, shift: 1 year, grain: month } }`         |
 | `spec.derive.<slot>.from`  | string           | yes         | -       | Slot that is read: one of `ac1`…`ac4`, `pp1`…`pp4`, `fc1`…`fc4`, `pl1`…`pl4`. It can be another derived slot. With `cumulate` and `rolling` it must be of the same family as the slot.                                                                                                | `from: ac1`                                                           |
 | `spec.derive.<slot>.shift` | string           | one of three | -       | Only for `pp1`…`pp4`. How far back, `<n> <unit>` with the unit `day`, `week`, `month`, `quarter` or `year`. A year shift keeps the `PY` caption, any other unit is captioned `PP`. In a chain the first shift counts, see [Caption](#how-a-row-is-matched).                                                                                                                            | `shift: 1 month`                                                      |
 | `spec.derive.<slot>.cumulate` | string        | one of three | -       | Running total, and where it starts again: `year`, `quarter`, `month` or `none`.                                                                                                                                                                                                         | `cumulate: year`                                                      |
 | `spec.derive.<slot>.rolling` | string         | one of three | -       | Rolling sum over `<n> <unit>`, singular or plural, a whole number of periods of the `grain`. Empty until the window is full.                                                                                                                                                            | `rolling: 12 months`                                                  |
 | `spec.derive.<slot>.grain` | string           | yes         | -       | The period one row stands for: `day`, `week`, `month`, `quarter` or `year`. Never inferred.                                                                                                                                                                                             | `grain: month`                                                        |
-| `spec.assert`            | object           | no          | -       | Previous-period slots the query supplies and bino checks, with `from`, `shift` and `grain` as in `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
+| `spec.assert`            | object           | no          | -       | Previous-period slots that the mapping or the query supplies and Bino checks, with `from`, `shift` and `grain` as in `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
 | `spec.period`            | string, integer, object or array | no          | -       | The reporting period: only its rows stay in the result. Runs after `derive`. See [Reporting period](#reporting-period) for all forms.                                                                                                                                                   | `period: latest month`                                                |
 | `spec.periods`           | object           | no          | -       | Periods with names, each in a form of `period`. The name of a period is in the column `setname` of its rows. Cannot be used together with `period`. See [Several periods side by side](#several-periods-side-by-side).                                                                  | `periods: { Month: latest month, YTD: ytd }`                          |
-| `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row after the query has run. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
+| `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row, as the last step. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
 
 An inline DataSource - as `spec.source` or as an item of `spec.dependencies` - takes the full DataSource spec (`type` with the values `csv`, `excel`, `parquet`, `inline`, `postgres_query`, `mysql_query`, `gateway`, plus `path`, `content`, `columns`, `connection`, `gateway`, `delimiter`, `locale`, `sample`, …). Those attributes are documented in the [DataSource reference](/reference/datasource/).
 

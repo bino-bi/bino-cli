@@ -86,7 +86,7 @@ func (h *handlers) registerSchemaTools(srv *mcpsdk.Server) {
 		Name:        "scaffold_kind",
 		Title:       "Scaffold a kind document",
 		Annotations: readOnlyTool("Scaffold a kind document"),
-		Description: "Starter YAML document for a manifest kind: apiVersion, kind, metadata.name and every required spec field, pre-filled with its default or first enum value. Where the spec needs one of several sets of fields, the YAML has the first set and oneOf lists them all. A DataSource gets the fields of every type: keep only those of its type (csv, excel, parquet: path; inline: inline or content; a database: connection and query; gateway: gateway and query). Fill in the placeholders, then validate_draft.",
+		Description: "Starter YAML document for a manifest kind: apiVersion, kind, metadata.name and every required spec field, pre-filled with its default or first enum value. Where the spec needs one of several sets of fields, the YAML has the first set and oneOf lists them all. A DataSet starts with source and mapping: ask the author which column or value is the plan, never guess it, and remove the lines you do not fill. Use query in place of both only for what a mapping cannot do. A DataSource gets the fields of every type: keep only those of its type (csv, excel, parquet: path; inline: inline or content; a database: connection and query; gateway: gateway and query). Fill in the placeholders, then validate_draft.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in scaffoldKindInput) (*mcpsdk.CallToolResult, scaffoldKindOutput, error) {
 		m, err := h.schemaModel(ctx)
 		if err != nil {

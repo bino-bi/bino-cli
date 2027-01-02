@@ -3,8 +3,10 @@ package watchers
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/fsnotify/fsnotify"
 	gitignore "github.com/sabhiram/go-gitignore"
 )
 
@@ -166,5 +168,34 @@ func TestWatcherKeepsRegistryDirs(t *testing.T) {
 	}
 	if got[filepath.Join(root, ".bino", "cache")] {
 		t.Errorf("watching .bino/cache")
+	}
+}
+
+// A tool makes a folder and writes a file into it at once. The file is older
+// than the watch on the folder, so the folder's event must report it.
+func TestProcessReportsFilesOfNewDir(t *testing.T) {
+	root := t.TempDir()
+	var got []string
+	w, err := NewWatcher(Config{Root: root, Handler: func(evt Event) {
+		got = append(got, filepath.ToSlash(evt.RelativePath))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+
+	for _, rel := range []string{"new/datasets/sales.yaml", "new/node_modules/x/skip.yaml"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.process(fsnotify.Event{Name: filepath.Join(root, "new"), Op: fsnotify.Create})
+
+	if want := []string{"new/datasets/sales.yaml"}; !slices.Equal(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
 	}
 }

@@ -20,7 +20,8 @@ discipline) and `bino-ibcs` (the author-owned SUCCESS rules - **SAY**, **UNIFY**
 its self-audit and `references/ibcs-standard.md` are your rubric). Stay in your lane: **only** author
 embeddables (`Table`, `Text`, `Tree`, `ChartTime`,
 `ChartStructure`), layout (`LayoutPage`, `LayoutCard`, `Grid`, `SmallMultiple`), and `ReportArtefact` - **never** a
-`DataSource`/`DataSet`/`ConnectionSecret` (that's `bino-data`'s lane). You have no data-probing or
+`DataSource`/`DataSet`/`ConnectionSecret` (that's `bino-data`'s lane), and no inline `dataset` with a `query`:
+when a component needs a column that no DataSet has, report it. You have no data-probing or
 build tools by design.
 
 ## Input

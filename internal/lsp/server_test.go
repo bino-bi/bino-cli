@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -507,6 +508,142 @@ func TestCompletion_DeriveKeys(t *testing.T) {
 			if contains(labels, no) {
 				t.Errorf("%q: %q in %v", tt.below, no, labels)
 			}
+		}
+	}
+}
+
+// The editor offers the targets of a mapping and the keys of each, and none for
+// the columns of a where.
+func TestCompletion_MappingKeys(t *testing.T) {
+	s := newRealSchemaServer(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_csv\n"
+	for _, tt := range []struct {
+		below     string
+		line, col uint32
+		has, lack []string
+	}{
+		{"  \n", 6, 2, []string{"mapping", "where", "derive"}, nil},
+		{"  mapping:\n    \n", 7, 4, []string{"ac1", "pl1", "category", "rowGroupIndex", "date", "operation"}, []string{"column", "source"}},
+		{"  mapping:\n    ac1:\n      \n", 8, 6, []string{"column", "where", "count", "negate"}, []string{"order", "format"}},
+		{"  mapping:\n    category:\n      \n", 8, 6, []string{"column", "value", "order"}, []string{"count", "negate"}},
+		{"  mapping:\n    date:\n      \n", 8, 6, []string{"column", "format", "year", "grain"}, []string{"order"}},
+		{"  mapping:\n    ac1:\n      column: N\n      where:\n        \n", 10, 8, nil, []string{"column", "ac1", "from", "source"}},
+	} {
+		u := openDoc(t, s, head+tt.below)
+		res, err := s.Completion(context.Background(), completionParams(u, tt.line, tt.col))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := completionLabels(t, res)
+		for _, want := range tt.has {
+			if !contains(labels, want) {
+				t.Errorf("%q: no %q in %v", tt.below, want, labels)
+			}
+		}
+		for _, no := range tt.lack {
+			if contains(labels, no) {
+				t.Errorf("%q: %q in %v", tt.below, no, labels)
+			}
+		}
+	}
+}
+
+// The editor offers the columns of the source where a mapping names one: on the
+// right side and as a key of a condition. It offers none for a value of the data.
+func TestCompletion_MappingColumns(t *testing.T) {
+	s := newRealSchemaServer(t)
+	s.backend.(*fakeBackend).columns = map[string][]string{
+		"sales_csv": {"Region", "Umsatz netto", "Jahr", "2024", "on"}, "other_csv": {"Fremd"},
+	}
+	const named = "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_csv\n  dependencies: [other_csv]\n"
+	const inline = "apiVersion: bino.bi/v1alpha1\nkind: Table\nmetadata:\n  name: t\nspec:\n  dataset:\n    source: $sales_csv\n"
+	for _, head := range []string{named, inline} {
+		for _, tt := range []struct {
+			below     string // the cursor is at the |
+			has, lack []string
+		}{
+			{"mapping:\n  category: |\n", []string{"Region", "Umsatz netto"}, []string{"Fremd", "column"}},
+			{"mapping:\n  category: Reg|\n", []string{"Region"}, nil},
+			{"mapping:\n  ac1:\n    column: |\n", []string{"Region"}, nil},
+			{"mapping:\n  ac1: { column: U| }\n", []string{"Umsatz netto"}, nil},
+			{"mapping:\n  date: { column: Monat, year: | }\n", []string{"Jahr"}, nil},
+			{"mapping:\n  ac1:\n    column: Umsatz\n    where:\n      |\n", []string{"Region", "Jahr"}, []string{"column", "from"}},
+			{"mapping:\n  ac1:\n    column: Umsatz\n    where:\n      Region: Nord\n      |\n", []string{"Jahr"}, []string{"Region"}},
+			{"mapping:\n  ac1:\n    column: Umsatz\n    negate:\n      Re|\n", []string{"Region"}, nil},
+			{"mapping:\n  ac1: Umsatz\nwhere:\n  |\n", []string{"Region"}, nil},
+			{"mapping:\n  ac1: Umsatz\nwhere:\n  Region: |\n", nil, []string{"Region"}},
+			{"mapping:\n  ac1: Umsatz\nwhere:\n  Region: [|]\n", nil, []string{"Region"}},
+			{"mapping:\n  category: { value: | }\n", nil, []string{"Region"}},
+			{"mapping:\n  date: { column: Monat, grain: | }\n", []string{"month"}, []string{"Region"}},
+			{"mapping:\n  |\n", []string{"ac1"}, []string{"Region"}},
+		} {
+			indent := "  "
+			if head == inline {
+				indent = "    "
+			}
+			text := head + indent + strings.ReplaceAll(strings.TrimSpace(tt.below), "\n", "\n"+indent) + "\n"
+			before, after, _ := strings.Cut(text, "|")
+			line := uint32(strings.Count(before, "\n"))
+			col := uint32(len(before) - strings.LastIndex(before, "\n") - 1)
+			res, err := s.Completion(t.Context(), completionParams(openDoc(t, s, before+after), line, col))
+			if err != nil {
+				t.Fatal(err)
+			}
+			labels := completionLabels(t, res)
+			for _, want := range tt.has {
+				if !contains(labels, want) {
+					t.Errorf("%q: no %q in %v", text, want, labels)
+				}
+			}
+			for _, no := range tt.lack {
+				if contains(labels, no) {
+					t.Errorf("%q: %q in %v", text, no, labels)
+				}
+			}
+		}
+	}
+}
+
+// A column that YAML would read as a number or a boolean is put in quotes, and
+// the whole name that is typed is replaced.
+func TestCompletion_MappingColumnText(t *testing.T) {
+	s := newRealSchemaServer(t)
+	s.backend.(*fakeBackend).columns = map[string][]string{"sales_csv": {"Umsatz netto", "2024", "a: b"}}
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_csv\n  mapping:\n"
+	for _, tt := range []struct{ line, label, want string }{
+		{"    ac1: Umsatz n|", "Umsatz netto", "    ac1: Umsatz netto"},
+		{"    ac1: 2|", "2024", `    ac1: "2024"`},
+		{`    ac1: "2|"`, "2024", `    ac1: "2024"`},
+		{"    ac1: a|", "a: b", "    ac1: 'a: b'"},
+		{"    ac1: |", "2024", `    ac1: "2024"`},
+		{"    ac1:|", "2024", `    ac1: "2024"`},
+		{"    ac1: { column: N, where: { | } }", "2024", `    ac1: { column: N, where: { "2024":  } }`},
+	} {
+		before, after, _ := strings.Cut(tt.line, "|")
+		res, err := s.Completion(t.Context(), completionParams(openDoc(t, s, head+before+after+"\n"), 7, uint32(len(before))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var items []protocol.CompletionItem
+		switch res := res.(type) {
+		case protocol.CompletionItemSlice:
+			items = res
+		case *protocol.CompletionList:
+			items = res.Items
+		}
+		i := slices.IndexFunc(items, func(item protocol.CompletionItem) bool { return item.Label == tt.label })
+		if i < 0 {
+			t.Errorf("%s: no %s in %v", tt.line, tt.label, items)
+			continue
+		}
+		got := before + after
+		if edit, ok := items[i].TextEdit.(*protocol.TextEdit); ok {
+			got = got[:edit.Range.Start.Character] + edit.NewText + got[edit.Range.End.Character:]
+		} else if text, ok := items[i].InsertText.Get(); ok {
+			got = before + text + after
+		}
+		if got != tt.want {
+			t.Errorf("%s gives %s, want %s", tt.line, got, tt.want)
 		}
 	}
 }

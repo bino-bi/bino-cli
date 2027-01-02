@@ -394,7 +394,8 @@ func (c *checker) skipAll() {
 	}
 }
 
-// checkDataSets runs every DataSet query with LIMIT 0 and keeps its columns.
+// checkDataSets runs every DataSet query with LIMIT 0 and keeps its columns. A
+// mapping also has its cells checked, which fail a build.
 func (c *checker) checkDataSets(ctx context.Context) {
 	for _, doc := range c.docs {
 		if doc.Kind != "DataSet" {
@@ -405,6 +406,9 @@ func (c *checker) checkDataSets(ctx context.Context) {
 			continue
 		}
 		cols, err := dataset.ProbeColumns(ctx, c.session, doc)
+		if err == nil {
+			err = c.checkMapping(ctx, doc)
+		}
 		if ctx.Err() != nil {
 			c.skip(doc.Name)
 			continue
@@ -423,6 +427,15 @@ func (c *checker) checkDataSets(ctx context.Context) {
 			set[col] = true
 		}
 	}
+}
+
+func (c *checker) checkMapping(ctx context.Context, doc config.Document) error {
+	compiled, err := dataset.Compile(doc)
+	if err != nil {
+		return err
+	}
+	_, err = dataset.CheckMapping(ctx, c.session, compiled)
+	return err
 }
 
 // sqlFinding turns a failed DataSet query into a finding on the query line

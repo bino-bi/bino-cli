@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -50,14 +51,14 @@ func (a *cliAuthoring) CreateManifest(ctx context.Context, in mcp.CreateManifest
 		APIVersion: schema.APIVersion,
 		Kind:       in.Kind,
 		Metadata:   schema.Metadata{Name: in.Name, Description: in.Description},
-		Spec:       in.Spec,
+		Spec:       dataSetTexts(in.Kind, in.Spec),
 	}
 
 	outputPath := in.File
 	appendMode := false
 	if outputPath == "" {
 		pattern := DetectFilePattern(manifests, in.Kind)
-		outputPath = SuggestOutputPath(pattern, in.Name, in.Kind)
+		outputPath = SuggestOutputPath(a.root, pattern, in.Name, in.Kind)
 		appendMode = pattern.Mode == "multi-document"
 		if _, err := pathutil.ResolveInRoot(a.root, outputPath); err != nil {
 			return mcp.WriteResult{}, err
@@ -80,6 +81,22 @@ func (a *cliAuthoring) CreateManifest(ctx context.Context, in mcp.CreateManifest
 		outputPath = in.File
 	}
 	return mcp.WriteResult{File: outputPath, Action: actionFor(appendMode)}, nil
+}
+
+// dataSetTexts returns the spec of a new manifest, with the mapping and the where
+// of a DataSet as the types that write names and values as texts.
+func dataSetTexts(kind string, fields map[string]any) map[string]any {
+	if kind != schema.KindDataSet {
+		return fields
+	}
+	fields = maps.Clone(fields)
+	if mapping, ok := fields["mapping"].(map[string]any); ok {
+		fields["mapping"] = schema.Mapping(mapping)
+	}
+	if where, ok := fields["where"].(map[string]any); ok {
+		fields["where"] = schema.Conditions(where)
+	}
+	return fields
 }
 
 // WriteManifest persists a full manifest document verbatim after validating it.
@@ -189,7 +206,7 @@ func (a *cliAuthoring) ScaffoldSource(ctx context.Context, payload json.RawMessa
 		return mcp.ScaffoldResult{}, fmt.Errorf("parse payload: %w", err)
 	}
 	res := scaffoldManifests(ctx, a.root, p, true)
-	out := mcp.ScaffoldResult{OK: res.OK, Error: res.Error, Files: make([]mcp.ScaffoldFile, 0, len(res.Files))}
+	out := mcp.ScaffoldResult{OK: res.OK, Error: res.Error, Warnings: res.Warnings, Todo: res.Todo, Files: make([]mcp.ScaffoldFile, 0, len(res.Files))}
 	for _, f := range res.Files {
 		out.Files = append(out.Files, mcp.ScaffoldFile{Path: f.Path, Appended: f.Appended})
 	}

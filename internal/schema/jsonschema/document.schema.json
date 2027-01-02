@@ -1205,7 +1205,7 @@
       }
     },
     "dataSetSpec": {
-      "description": "An analytical query (SQL or PRQL, run by the embedded DuckDB engine) over one or more DataSources, or a direct source passthrough. Columns named after the IBCS slots (ac1, pp1, d_/dr_ variances) enable scenario-aware rendering in tables and charts.",
+      "description": "Columns of a DataSource mapped to the columns of Bino (source with mapping), an analytical query (SQL or PRQL, run by the embedded DuckDB engine) over one or more DataSources, or a direct source passthrough. Columns named after the IBCS slots (ac1, pp1, d_/dr_ variances) enable scenario-aware rendering in tables and charts.",
       "type": "object",
       "properties": {
         "query": {
@@ -1236,16 +1236,24 @@
         },
         "source": {
           "$ref": "#/$defs/dataSourceRefUnion",
-          "description": "Direct DataSource pass-through. When set, the DataSet becomes an alias for the referenced DataSource without transformation. Can be a string reference to a named DataSource or an inline DataSource definition. Mutually exclusive with 'query' and 'prql'."
+          "description": "The DataSource that mapping reads. Without mapping, the DataSet becomes an alias for the referenced DataSource without transformation. Can be a string reference to a named DataSource or an inline DataSource definition. Mutually exclusive with 'query' and 'prql'."
         },
         "dependencies": {
           "type": "array",
           "items": { "$ref": "#/$defs/dataSourceRefUnion" },
           "description": "List of DataSource dependencies. Each item can be a string reference to a named DataSource or an inline DataSource definition. Inline DataSources are referenced in queries via @inline(N) syntax where N is the zero-based index."
         },
+        "where": {
+          "allOf": [{ "$ref": "#/$defs/whereMap" }],
+          "description": "Keeps only the rows of source that match, before mapping. Only next to mapping. Example: { Version: [Actual, Plan], Region: { not: Test } }. All columns must match. Forms of a condition: a value, a list (one of them), null (an empty cell), { from: 2026-01-01, to: 2026-03-31 } (both included, one can be left out) and { not: x } with a value, a list or null. A bound that is a number compares as a number, and a day as a day. A text in the column is read as in date: with its format when it is the same column, else as 2026-01-31. In a column with a time a day is the whole day, and a time zone counts as UTC. Nothing else, no SQL."
+        },
+        "mapping": {
+          "allOf": [{ "$ref": "#/$defs/mappingTargets" }],
+          "description": "Fills the columns of Bino from the columns of source, without SQL: the key is the target, the value a source column or an object. Needs source, excludes query and prql. Example: { category: { column: Region, order: [South, North] }, date: Month, ac1: { column: Sales, where: { Version: Actual } }, pl1: { column: Sales, where: { Version: Plan } } }. Slots (ac1..ac4, pp1..pp4, fc1..fc4, pl1..pl4) are summed and the rows are grouped by all other targets. Without a matching row a slot is empty, not 0. A slot takes column, where (forms as in the where of the DataSet), count: true in place of column to count rows, and negate to turn the sign: negate: true on every row, or negate: { Account: Revenue } on the rows that match. Costs that are negative in the file add up right next to the revenue, so leave them as they are. rowGroup, category, subCategory, columnGroup, columnSubGroup and setname take column, or value for a fixed text ({ value: Sales }), and order, a list of values in their order. Bino numbers them itself, so leave out categoryIndex and the like; order on category also makes components sort by it. A source without a row order, such as a database, needs order. date takes column, format ({ column: Day, format: '%d.%m.%Y' }), grain (month: first day of the month) and year for a column of month names or numbers ({ column: Month, year: Year }, or year: 2026). operation and columns with a leading _ take column or value. A slot is here or in derive, not in both. Averages, ratios and arithmetic need query. derive, assert, period and constants come after it."
+        },
         "derive": {
           "allOf": [{ "$ref": "#/$defs/deriveDeclarationMap" }],
-          "description": "Slots the CLI fills from another slot, without SQL, keyed by the slot to fill; the query must not return it. An entry has from, grain and exactly one of shift, cumulate and rolling. Prior period, only in pp1..pp4: { pp1: { from: ac1, shift: 1 year, grain: month } }. Running total, cumulate is year (year to date), quarter, month or none: { ac2: { from: ac1, cumulate: year, grain: month } }. Rolling sum: { ac3: { from: ac1, rolling: 12 months, grain: month } }. A sum stays in the family of from: ac from ac, pl from pl. from can be another derived slot: { pp2: { from: ac2, shift: 1 year, grain: month } } is the year to date one year ago. Set period: latest month with it. It runs after derive, so one row then has a month and its year to date: both, and the same one year ago, are one DataSet and one Table, not two DataSets. Never add up a cumulate or rolling slot over months, so no period: ytd for it. Every column except date and the scenario slots identifies a row: return one row per identity and period of the grain. A missing month counts as nothing, an empty value stays NULL and is never 0. Captions: a year shift keeps PY, any other unit is PP, and ac2 stays AC2: name it in an Internationalization document, code is the language of the report, content: { global.ac2: '_AC', global.pp2: '_PY' }."
+          "description": "Slots the CLI fills from another slot, without SQL, keyed by the slot to fill; the query or mapping must not return it. An entry has from, grain and exactly one of shift, cumulate and rolling. Prior period, only in pp1..pp4: { pp1: { from: ac1, shift: 1 year, grain: month } }. Running total, cumulate is year (year to date), quarter, month or none: { ac2: { from: ac1, cumulate: year, grain: month } }. Rolling sum: { ac3: { from: ac1, rolling: 12 months, grain: month } }. A sum stays in the family of from: ac from ac, pl from pl. from can be another derived slot: { pp2: { from: ac2, shift: 1 year, grain: month } } is the year to date one year ago. Set period: latest month with it. It runs after derive, so one row then has a month and its year to date: both, and the same one year ago, are one DataSet and one Table, not two DataSets. Never add up a cumulate or rolling slot over months, so no period: ytd for it. Every column except date and the scenario slots identifies a row: return one row per identity and period of the grain. A missing month counts as nothing, an empty value stays NULL and is never 0. Captions: a year shift keeps PY, any other unit is PP, and ac2 stays AC2: name it in an Internationalization document, code is the language of the report, content: { global.ac2: '_AC', global.pp2: '_PY' }."
         },
         "assert": {
           "$ref": "#/$defs/shiftDeclarationMap",
@@ -1258,12 +1266,170 @@
           "description": "Values that are the same on every row, added as `_`-prefixed columns after the query has run (works with query, prql and source alike). Every key becomes a column `_<key>`; nested keys join with `_` (spec.table.barColumns -> _spec_table_barColumns); a list of scalars becomes one comma-joined string; an object or a list of objects flattens by key and zero-based index (spec.table.thereof[0].rowGroup -> _spec_table_thereof_0_rowGroup). Keys are camelCase without underscores. A constant wins over a query column of the same name, with a dataset warning. Columns named _spec_<kind>_<field> and _spec_any_<field> are dataset defaults: they fill the spec fields a bound component left unset. Example: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }."
         }
       },
-      "dependentSchemas": { "period": { "properties": { "periods": false } } },
+      "dependentSchemas": {
+        "period": { "properties": { "periods": false } },
+        "mapping": { "required": ["source"], "properties": { "query": false, "prql": false } },
+        "where": { "required": ["mapping"] }
+      },
       "anyOf": [
         { "required": ["query"] },
         { "required": ["prql"] },
         { "required": ["source"] }
       ],
+      "additionalProperties": false
+    },
+    "mappingTargets": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "ac1": { "$ref": "#/$defs/slotMapping", "description": "Slot ac1." },
+        "ac2": { "$ref": "#/$defs/slotMapping", "description": "Slot ac2." },
+        "ac3": { "$ref": "#/$defs/slotMapping", "description": "Slot ac3." },
+        "ac4": { "$ref": "#/$defs/slotMapping", "description": "Slot ac4." },
+        "pp1": { "$ref": "#/$defs/slotMapping", "description": "Slot pp1." },
+        "pp2": { "$ref": "#/$defs/slotMapping", "description": "Slot pp2." },
+        "pp3": { "$ref": "#/$defs/slotMapping", "description": "Slot pp3." },
+        "pp4": { "$ref": "#/$defs/slotMapping", "description": "Slot pp4." },
+        "fc1": { "$ref": "#/$defs/slotMapping", "description": "Slot fc1." },
+        "fc2": { "$ref": "#/$defs/slotMapping", "description": "Slot fc2." },
+        "fc3": { "$ref": "#/$defs/slotMapping", "description": "Slot fc3." },
+        "fc4": { "$ref": "#/$defs/slotMapping", "description": "Slot fc4." },
+        "pl1": { "$ref": "#/$defs/slotMapping", "description": "Slot pl1." },
+        "pl2": { "$ref": "#/$defs/slotMapping", "description": "Slot pl2." },
+        "pl3": { "$ref": "#/$defs/slotMapping", "description": "Slot pl3." },
+        "pl4": { "$ref": "#/$defs/slotMapping", "description": "Slot pl4." },
+        "rowGroup": { "$ref": "#/$defs/dimensionMapping", "description": "Column rowGroup." },
+        "category": { "$ref": "#/$defs/dimensionMapping", "description": "Column category." },
+        "subCategory": { "$ref": "#/$defs/dimensionMapping", "description": "Column subCategory." },
+        "columnGroup": { "$ref": "#/$defs/dimensionMapping", "description": "Column columnGroup." },
+        "columnSubGroup": { "$ref": "#/$defs/dimensionMapping", "description": "Column columnSubGroup." },
+        "setname": { "$ref": "#/$defs/dimensionMapping", "description": "Column setname." },
+        "date": { "$ref": "#/$defs/dateMapping", "description": "Column date." },
+        "operation": { "$ref": "#/$defs/textMapping", "description": "Column operation: + or -. With - a component subtracts the row." },
+        "rowGroupIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." },
+        "categoryIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." },
+        "subCategoryIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." },
+        "columnGroupIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." },
+        "columnSubGroupIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." },
+        "setnameIndex": { "$ref": "#/$defs/columnMapping", "description": "Only to take the number from the source in place of the one Bino gives." }
+      },
+      "patternProperties": { "^_.": { "$ref": "#/$defs/textMapping" } },
+      "$comment": "Refuses every other key, as false does. An object marks this as a map, so that an outline does not list each target.",
+      "additionalProperties": { "not": {} }
+    },
+    "sourceColumnName": {
+      "type": ["string", "number", "boolean"],
+      "minLength": 1,
+      "description": "Name of a column of the source."
+    },
+    "columnMapping": {
+      "type": ["string", "number", "boolean", "object"],
+      "minLength": 1,
+      "properties": {
+        "column": { "$ref": "#/$defs/sourceColumnName" }
+      },
+      "required": ["column"],
+      "additionalProperties": false
+    },
+    "textMapping": {
+      "description": "A source column, or an object with column or with value for a fixed text.",
+      "type": ["string", "number", "boolean", "object"],
+      "minLength": 1,
+      "properties": {
+        "column": { "$ref": "#/$defs/sourceColumnName" },
+        "value": { "$ref": "#/$defs/mappingText", "description": "The same text on every row." }
+      },
+      "anyOf": [{ "required": ["column"] }, { "required": ["value"] }],
+      "dependentSchemas": { "value": { "properties": { "column": false } } },
+      "additionalProperties": false
+    },
+    "dimensionMapping": {
+      "description": "A source column, or an object with column or with value for a fixed text, and order.",
+      "type": ["string", "number", "boolean", "object"],
+      "minLength": 1,
+      "properties": {
+        "column": { "$ref": "#/$defs/sourceColumnName" },
+        "value": { "$ref": "#/$defs/mappingText", "description": "The same text on every row." },
+        "order": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/mappingText" },
+          "description": "Values in their order, for example [South, North]. Other values come after them, in the order of the source."
+        }
+      },
+      "anyOf": [{ "required": ["column"] }, { "required": ["value"] }],
+      "dependentSchemas": { "value": { "properties": { "column": false } } },
+      "additionalProperties": false
+    },
+    "mappingText": {
+      "type": ["string", "number", "boolean"],
+      "minLength": 1
+    },
+    "dateMapping": {
+      "description": "A source column with dates, or an object. Text without format is 2026-01-31 or 2026-01.",
+      "type": ["string", "number", "boolean", "object"],
+      "minLength": 1,
+      "properties": {
+        "column": { "$ref": "#/$defs/sourceColumnName" },
+        "format": { "type": "string", "minLength": 1, "description": "Form of a text date, for example '%d.%m.%Y'." },
+        "year": {
+          "type": ["string", "integer"],
+          "minLength": 1,
+          "description": "Column with the year, or a year such as 2026. column then has the month as a number or a name."
+        },
+        "grain": {
+          "type": "string",
+          "enum": ["day", "week", "month", "quarter", "year"],
+          "description": "Every date becomes the first day of this period."
+        }
+      },
+      "required": ["column"],
+      "dependentSchemas": { "year": { "properties": { "format": false } } },
+      "additionalProperties": false
+    },
+    "slotMapping": {
+      "description": "A source column with numbers, or an object.",
+      "type": ["string", "number", "boolean", "object"],
+      "minLength": 1,
+      "properties": {
+        "column": { "$ref": "#/$defs/sourceColumnName" },
+        "count": { "const": true, "description": "true counts the rows, in place of column." },
+        "where": { "$ref": "#/$defs/whereMap", "description": "Only the rows that match, for example { Version: Actual }." },
+        "negate": {
+          "type": ["boolean", "object"],
+          "minProperties": 1,
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/$defs/whereCondition" },
+          "description": "Turns the sign: true on every row, or on the rows that match, for example { Account: Revenue }. Costs that are negative in the file add up right next to the revenue, so leave them as they are. In a DataSet with only costs, true shows them as positive numbers. Only a Table with type opt or optnototal can show a positive cost and subtract it: this needs negate and a column operation with '-' on the same rows. Other components show such a cost as a negative number."
+        }
+      },
+      "anyOf": [{ "required": ["column"] }, { "required": ["count"] }],
+      "dependentSchemas": { "count": { "properties": { "column": false } } },
+      "additionalProperties": false
+    },
+    "whereMap": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/whereCondition" }
+    },
+    "whereCondition": {
+      "description": "A value, a list of values, null for an empty cell, { from, to } or { not: ... }.",
+      "type": ["string", "number", "boolean", "null", "array", "object"],
+      "minItems": 1,
+      "items": { "type": ["string", "number", "boolean", "null"] },
+      "minProperties": 1,
+      "properties": {
+        "not": {
+          "type": ["string", "number", "boolean", "null", "array"],
+          "minItems": 1,
+          "items": { "type": ["string", "number", "boolean", "null"] },
+          "description": "Every row but those with this value, or with one of this list. Rows with an empty cell stay."
+        },
+        "from": { "type": ["string", "number"], "minLength": 1, "description": "Lowest value, included." },
+        "to": { "type": ["string", "number"], "minLength": 1, "description": "Highest value, included." }
+      },
+      "dependentSchemas": { "not": { "maxProperties": 1 } },
       "additionalProperties": false
     },
     "constantsObject": {
@@ -1623,7 +1789,7 @@
     "inlineDataSetSpec": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Inline DataSet definition embedded directly in a component. Supports query, prql, or source fields.",
+      "description": "Inline DataSet definition embedded directly in a component. Supports query, prql, or source fields, and mapping next to source.",
       "properties": {
         "query": {
           "oneOf": [
@@ -1641,16 +1807,24 @@
         },
         "source": {
           "$ref": "#/$defs/dataSourceRefUnion",
-          "description": "Direct DataSource pass-through. Mutually exclusive with 'query' and 'prql'."
+          "description": "DataSource to read, as it is or through mapping. Mutually exclusive with 'query' and 'prql'."
         },
         "dependencies": {
           "type": "array",
           "items": { "$ref": "#/$defs/dataSourceRefUnion" },
           "description": "DataSource dependencies. Inline DataSources are referenced via @inline(N) syntax."
         },
+        "where": {
+          "allOf": [{ "$ref": "#/$defs/whereMap" }],
+          "description": "Rows of source that mapping reads. See the DataSet kind."
+        },
+        "mapping": {
+          "allOf": [{ "$ref": "#/$defs/mappingTargets" }],
+          "description": "Source columns to Bino columns, without SQL: { category: Region, ac1: { column: Sales, where: { Version: Actual } } }. Needs source. See the DataSet kind."
+        },
         "derive": {
           "allOf": [{ "$ref": "#/$defs/deriveDeclarationMap" }],
-          "description": "Slots the CLI fills from another slot, without SQL; the query must not return them. Prior period, only in pp1..pp4: { pp1: { from: ac1, shift: 1 year, grain: month } }. Running total (year, quarter, month or none): { ac2: { from: ac1, cumulate: year, grain: month } }. Rolling sum: { ac3: { from: ac1, rolling: 12 months, grain: month } }. A sum stays in the family of from: ac from ac. from can be another derived slot. Set period: latest month with it, and never add up a cumulate or rolling slot over months. See the DataSet spec."
+          "description": "Slots filled from another slot, without SQL. Prior period (pp1..pp4): { pp1: { from: ac1, shift: 1 year, grain: month } }. In place of shift, cumulate: year is a running total and rolling: 12 months a rolling sum. Set period: latest month with it, and never add up such a sum over months. See the DataSet kind."
         },
         "assert": {
           "$ref": "#/$defs/shiftDeclarationMap",
@@ -1660,10 +1834,14 @@
         "periods": { "$ref": "#/$defs/reportingPeriodMap" },
         "constants": {
           "$ref": "#/$defs/constantsObject",
-          "description": "Values that are the same on every row, added as `_`-prefixed columns after the query has run. Nested keys join with `_`; keys are camelCase without underscores. See the DataSet spec for the flattening rules."
+          "description": "Values that are the same on every row, added as `_`-prefixed columns after the query has run. Nested keys join with `_`; keys are camelCase without underscores. See the DataSet kind."
         }
       },
-      "dependentSchemas": { "period": { "properties": { "periods": false } } },
+      "dependentSchemas": {
+        "period": { "properties": { "periods": false } },
+        "mapping": { "required": ["source"], "properties": { "query": false, "prql": false } },
+        "where": { "required": ["mapping"] }
+      },
       "anyOf": [
         { "required": ["query"] },
         { "required": ["prql"] },

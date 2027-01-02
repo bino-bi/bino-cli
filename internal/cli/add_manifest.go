@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"bino.bi/bino/internal/pathutil"
 	"bino.bi/bino/internal/projectlayout"
 	"bino.bi/bino/internal/report/config"
+	reportspec "bino.bi/bino/internal/report/spec"
 	"bino.bi/bino/internal/schema"
 )
 
@@ -179,30 +181,24 @@ func findCommonDirectory(manifests []ManifestInfo) string {
 		}
 	}
 
-	// Return relative path from cwd
-	if wd, err := os.Getwd(); err == nil {
-		if rel, err := filepath.Rel(wd, maxDir); err == nil && !strings.HasPrefix(rel, "..") {
-			return rel
-		}
-	}
-
 	return maxDir
 }
 
-// SuggestOutputPath suggests an output path based on the file pattern.
-func SuggestOutputPath(pattern FilePattern, name, kind string) string {
-	switch pattern.Mode {
-	case "multi-document":
-		return pattern.File
-	case "separate-files":
-		dir := pattern.Directory
-		if dir == "" {
-			dir = defaultDirectoryForKind(kind)
-		}
-		return filepath.Join(dir, name+".yaml")
-	default:
-		return filepath.Join(defaultDirectoryForKind(kind), name+".yaml")
+// SuggestOutputPath suggests an output path based on the file pattern, from the
+// project root on.
+func SuggestOutputPath(root string, pattern FilePattern, name, kind string) string {
+	path := filepath.Join(defaultDirectoryForKind(kind), name+".yaml")
+	switch {
+	case pattern.Mode == "multi-document":
+		path = pattern.File
+	case pattern.Mode == "separate-files" && pattern.Directory != "":
+		path = filepath.Join(pattern.Directory, name+".yaml")
 	}
+	// The files that are there have an absolute path.
+	if rel, err := filepath.Rel(root, path); err == nil {
+		return rel
+	}
+	return path
 }
 
 // WriteManifest writes a manifest to a new file.
@@ -284,23 +280,50 @@ func appendedManifest(existing, content string) string {
 // It handles both creating new files and appending to existing multi-document files.
 // The out writer is used to print success messages.
 func WriteSchemaDocument(doc *schema.Document, workdir, outputPath string, appendMode bool, out io.Writer) error {
+	manifestBytes, err := renderValidDocument(doc)
+	if err != nil {
+		return err
+	}
+	return writeManifestBytes(manifestBytes, workdir, outputPath, appendMode, out)
+}
+
+// renderValidDocument returns the text of a document that passes the schema.
+func renderValidDocument(doc *schema.Document) ([]byte, error) {
 	// Validate the document name
 	if err := ValidateName(doc.Metadata.Name); err != nil {
-		return ConfigError(err)
+		return nil, ConfigError(err)
 	}
 
 	// Marshal to YAML
 	manifestBytes, err := yaml.Marshal(doc)
 	if err != nil {
-		return RuntimeError(fmt.Errorf("render manifest: %w", err))
+		return nil, RuntimeError(fmt.Errorf("render manifest: %w", err))
 	}
 
 	// Validate against JSON schema
 	if err := schema.Validate(manifestBytes); err != nil {
-		return ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
+		return nil, ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
 	}
+	if doc.Kind == schema.KindDataSet {
+		if err := checkDataSet(manifestBytes); err != nil {
+			return nil, ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
+		}
+	}
+	return manifestBytes, nil
+}
 
-	return writeManifestBytes(manifestBytes, workdir, outputPath, appendMode, out)
+// checkDataSet returns the faults of a DataSet that the schema does not see, as
+// bino lint does.
+func checkDataSet(manifestBytes []byte) error {
+	var doc any
+	if err := yaml.Unmarshal(manifestBytes, &doc); err != nil {
+		return err
+	}
+	docJSON, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return reportspec.ValidateDocument(docJSON)
 }
 
 // WriteRawDocument validates and writes a map-based manifest document. It is
@@ -369,7 +392,9 @@ type DataSetManifestData struct {
 	QueryFile    string // SQL file path (external)
 	PRQL         string // PRQL query content (inline)
 	PRQLFile     string // PRQL file path (external)
-	Source       string // DataSource name (pass-through)
+	Source       string // DataSource name (pass-through, or the source of Mapping)
+	Where        map[string]any
+	Mapping      map[string]any
 }
 
 // DataSourceManifestData holds data for rendering a DataSource manifest.

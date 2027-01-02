@@ -355,6 +355,9 @@ func TestIntrospectSource(t *testing.T) {
 	if len(out.SampleRows) == 0 {
 		t.Error("introspect_source returned no sample rows")
 	}
+	if !slices.Equal(out.Values["category"], []string{"DACH", "Nordics"}) {
+		t.Errorf("introspect_source values = %v", out.Values)
+	}
 }
 
 func hasDocument(docs []daemon.IndexDocument, kind, name string) bool {
