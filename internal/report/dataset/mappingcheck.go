@@ -316,7 +316,7 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 		totals = append(totals, fmt.Sprintf("coalesce(sum(bad%d) OVER (), 0)::BIGINT", i))
 	}
 	for i, name := range names {
-		groups = append(groups, fmt.Sprintf("CASE WHEN %s THEN %s::VARCHAR END AS value%d", free, q.column(name), i))
+		groups = append(groups, fmt.Sprintf("CASE WHEN %s THEN %s END AS value%d", free, textSQL(q.column(name)), i))
 		totals = append(totals, fmt.Sprintf("value%d", i))
 		order = append(order, fmt.Sprintf("value%d", i))
 	}
@@ -431,15 +431,15 @@ func (q mappingSQL) badCell(ctx context.Context, db *sql.DB, check cellCheck, co
 	}
 	year := "NULL"
 	if check.year != "" {
-		year = q.column(check.year) + "::VARCHAR"
+		year = textSQL(q.column(check.year))
 	}
 	var (
 		row       int64
 		cell      string
 		yearValue sql.NullString
 	)
-	err := db.QueryRowContext(ctx, fmt.Sprintf("WITH %[1]ss AS (%[2]s) SELECT %[1]ss.%[1]srow, %[3]s::VARCHAR, %[4]s FROM %[1]ss WHERE %[5]s ORDER BY 1 LIMIT 1",
-		q.prefix, q.sourceSQL(), q.column(check.column), year, all)).Scan(&row, &cell, &yearValue)
+	err := db.QueryRowContext(ctx, fmt.Sprintf("WITH %[1]ss AS (%[2]s) SELECT %[1]ss.%[1]srow, %[3]s, %[4]s FROM %[1]ss WHERE %[5]s ORDER BY 1 LIMIT 1",
+		q.prefix, q.sourceSQL(), textSQL(q.column(check.column)), year, all)).Scan(&row, &cell, &yearValue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // the source has changed, and the query reads it again
 	}

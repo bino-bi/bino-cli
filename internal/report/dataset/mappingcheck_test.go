@@ -149,6 +149,7 @@ func TestMappingCheck_RowsInNoSlot(t *testing.T) {
 		{versionsCSV, versionsMapping, "1 row with Version = Hochrechnung is in no slot"},
 		{versionsCSV, versionsMapping + "  where: { Version: [Ist, Plan] }\n", ""},
 		{"V;N\na;1\nb;2\nb;3\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a } } }\n", "2 rows with V = b are in no slot"},
+		{"V;N\n1.0;1\n8400.0;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: 1 } } }\n", "1 row with V = 8400 is in no slot"},
 		// A slot without a where takes every row.
 		{"V;N\na;1\nb;2\n", "  source: sales_csv\n  mapping: { ac1: { column: N, where: { V: a } }, pl1: N }\n", ""},
 		{"V;N\na;1\nb;2\n", "  source: sales_csv\n  mapping: { category: V }\n", ""},
