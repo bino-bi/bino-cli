@@ -648,11 +648,11 @@ func specJSONOf(doc *schema.Document) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var spec any
-	if err := yaml.Unmarshal(text, &spec); err != nil {
+	var fields any
+	if err := yaml.Unmarshal(text, &fields); err != nil {
 		return nil, err
 	}
-	return json.Marshal(spec)
+	return json.Marshal(fields)
 }
 
 // checkScaffoldedMapping runs a mapping on its source and returns the warnings. A

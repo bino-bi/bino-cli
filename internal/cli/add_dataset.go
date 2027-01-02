@@ -133,11 +133,9 @@ Modes:
 			if queryCount > 1 {
 				return ConfigError(fmt.Errorf("only one of --sql, --sql-file, --prql, --prql-file, or --source can be specified"))
 			}
-			if len(flagMap) > 0 && flagSource == "" {
-				return ConfigError(fmt.Errorf("--map needs --source, the DataSource of the mapping"))
-			}
-			if len(flagWhere) > 0 && len(flagMap) == 0 {
-				return ConfigError(fmt.Errorf("--where needs --map"))
+			where, mapping, err := mappingFlags(flagSource, flagWhere, flagMap)
+			if err != nil {
+				return ConfigError(err)
 			}
 
 			// In non-interactive mode, validate required flags
@@ -169,6 +167,8 @@ Modes:
 				Description:  flagDesc,
 				Constraints:  flagConstraint,
 				Dependencies: flagDeps,
+				Where:        where,
+				Mapping:      mapping,
 			}
 
 			// Set query from flags
@@ -184,14 +184,9 @@ Modes:
 			case flagSource != "":
 				data.Source = flagSource
 			}
-			var mappingWarnings []string
-			if len(flagMap) > 0 {
-				if data.Where, data.Mapping, err = mappingFlags(flagWhere, flagMap); err != nil {
-					return ConfigError(err)
-				}
-				if mappingWarnings, err = checkMappingOnSource(ctx, workdir, data); err != nil {
-					return ConfigError(err)
-				}
+			mappingWarnings, err := checkMappingOnSource(ctx, workdir, data)
+			if err != nil {
+				return ConfigError(err)
 			}
 
 			// Determine output path from flags

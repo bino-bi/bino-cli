@@ -49,10 +49,10 @@ func newGermanSales(t *testing.T, files map[string]string) (dir string) {
 	return writeLintProject(t, "report-id = \"t\"\n", all)
 }
 
-// wantCreated lints the project in dir and runs the DataSet name that a creator
+// wantCreated lints the project in dir and runs the DataSet sales that a creator
 // wrote. want has the lines "category categoryIndex ac1 pl1", and warnings the
 // parts of the expected warnings.
-func wantCreated(t *testing.T, dir, name string, want []string, warnings ...string) {
+func wantCreated(t *testing.T, dir string, want []string, warnings ...string) {
 	t.Helper()
 	if out, err := runLintCommand(t, dir, "--fail-on-warnings"); err != nil {
 		t.Errorf("lint: %v\n%s", err, out)
@@ -73,15 +73,15 @@ func wantCreated(t *testing.T, dir, name string, want []string, warnings ...stri
 	if len(notes) != len(warnings) {
 		t.Errorf("warnings %v, want %v", notes, warnings)
 	}
-	i := slices.IndexFunc(results, func(r dataset.Result) bool { return r.Name == name })
+	i := slices.IndexFunc(results, func(r dataset.Result) bool { return r.Name == "sales" })
 	if i < 0 {
-		t.Fatalf("no DataSet %s", name)
+		t.Fatal("no DataSet sales")
 	}
 	var rows []map[string]any
 	if err := json.Unmarshal(results[i].Data, &rows); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
+	got := make([]string, 0, len(rows))
 	for _, row := range rows {
 		got = append(got, fmt.Sprint(row["category"], " ", row["categoryIndex"], " ", row["ac1"], " ", row["pl1"]))
 	}
@@ -122,7 +122,7 @@ func TestCreateManifest_Mapping(t *testing.T) {
 	if text := readCreated(t, dir, res.File); !strings.Contains(text, `where: {Konto: "4000000"}`) || !strings.Contains(text, "# Left is a column of Bino") {
 		t.Errorf("file\n%s", text)
 	}
-	wantCreated(t, dir, "sales", []string{"Nord 1 1000.5 7"})
+	wantCreated(t, dir, []string{"Nord 1 1000.5 7"})
 }
 
 func runScaffold(t *testing.T, dir, payload string) lspScaffoldResult {
@@ -155,7 +155,7 @@ func TestScaffold_Mapping(t *testing.T) {
 	if text := readCreated(t, dir, res.Files[1].Path); !strings.Contains(text, "ac1: {column: Umsatz, where: {Version: Ist}}") || strings.Contains(text, "SELECT") {
 		t.Errorf("file\n%s", text)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 
 	// Nothing is written when the mapping cannot work.
 	dir = newGermanSales(t, nil)
@@ -222,7 +222,7 @@ func TestScaffoldSource_Mapping(t *testing.T) {
 	if !out.OK || len(out.Files) != 2 || len(out.Warnings) != 1 || out.Todo != "" {
 		t.Fatalf("result %+v", out)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 	scaffold("other_csv", map[string]any{"name": "other"})
 	if !out.OK || len(out.Files) != 1 || !strings.Contains(out.Todo, "Version (Hochrechnung, Ist, Plan)") {
 		t.Errorf("result %+v", out)
@@ -259,7 +259,7 @@ func TestWizardHelpers_Mapping(t *testing.T) {
 	if yamlText == "" || !strings.HasSuffix(written, "spec:\n"+yamlText) && !strings.HasSuffix(written, yamlText) {
 		t.Errorf("text\n%s\nfile\n%s", yamlText, written)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows[:2])
+	wantCreated(t, dir, germanSalesRows[:2])
 
 	preview := func(mapping string) map[string]any {
 		t.Helper()
@@ -324,11 +324,11 @@ func TestAddDataSet_MapFlags(t *testing.T) {
 	if !strings.Contains(out, "Hochrechnung is in no slot") {
 		t.Errorf("output %s", out)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 	if out, err = add(append(args, "--where", "Version: [Ist, Plan]")...); err != nil || strings.Contains(out, "Hochrechnung") {
 		t.Errorf("error %v, output %s", err, out)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows[:2])
+	wantCreated(t, dir, germanSalesRows[:2])
 
 	// The source can come later.
 	if out, err = add("--source", "later", "--map", "ac1: Umsatz"); err != nil || !strings.Contains(out, "not checked with the data") {
@@ -344,7 +344,7 @@ func TestAddDataSet_MapFlagTexts(t *testing.T) {
 		"--map", "category: Region", "--map", "ac1: { column: Umsatz, where: { Konto: 0400 } }", "--map", "pl1: { column: Umsatz, where: { Konto: 1.10 }, negate: true }"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	wantCreated(t, dir, "sales", []string{"Nord 1 1000.5 -7"})
+	wantCreated(t, dir, []string{"Nord 1 1000.5 -7"})
 	if text := readCreated(t, dir, "sales.yaml"); !strings.Contains(text, `["0400", "1.10"]`) {
 		t.Errorf("file\n%s", text)
 	}
@@ -403,7 +403,7 @@ func TestAddDataSet_MapWizard(t *testing.T) {
 	if err := WriteSchemaDocument(buildDataSetDocument(data), dir, "sales.yaml", false, &out); err != nil {
 		t.Fatal(err)
 	}
-	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 }
 
 // An agent or an author fills the open parts of the scaffold and keeps the rest.
@@ -419,7 +419,7 @@ func TestScaffoldKind_Mapping(t *testing.T) {
 	filled := strings.NewReplacer("name: name", "name: sales", "source: \n", "source: sales_csv\n", "category: \n", "category: Region\n", "date: \n", "date: Monat\n",
 		"ac1: \n", "ac1: { column: Umsatz, where: { Version: Ist } }\n", "# pl1: { column: Sales, where", "pl1: { column: Umsatz, where").Replace(out.YAML)
 	dir := newGermanSales(t, map[string]string{"source.yaml": germanSalesSource, "sales.yaml": filled})
-	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	wantCreated(t, dir, germanSalesRows, "Hochrechnung")
 }
 
 // The DataSet of the standard template gives the numbers of the SQL next to it.

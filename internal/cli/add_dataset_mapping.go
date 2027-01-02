@@ -20,8 +20,16 @@ import (
 )
 
 // mappingFlags returns the where and the mapping of the --where and --map flags.
-// Each flag is an entry as in the manifest.
-func mappingFlags(whereFlags, mapFlags []string) (where, mapping map[string]any, err error) {
+// Each flag is an entry as in the manifest. Without --map there is no mapping.
+func mappingFlags(source string, whereFlags, mapFlags []string) (where, mapping map[string]any, err error) {
+	switch {
+	case len(mapFlags) == 0 && len(whereFlags) > 0:
+		return nil, nil, fmt.Errorf("--where needs --map")
+	case len(mapFlags) == 0:
+		return nil, nil, nil
+	case source == "":
+		return nil, nil, fmt.Errorf("--map needs --source, the DataSource of the mapping")
+	}
 	entries := func(flag string, texts []string) (*yaml.Node, error) {
 		all := &yaml.Node{Kind: yaml.MappingNode}
 		for _, text := range texts {
@@ -109,6 +117,9 @@ func onSource(ctx context.Context, workdir, name string, read func(session *duck
 // returns the warnings. A source that cannot be read now is only a warning,
 // because its file or its DataSource can come later.
 func checkMappingOnSource(ctx context.Context, workdir string, data DataSetManifestData) (warnings []string, err error) {
+	if data.Mapping == nil {
+		return nil, nil
+	}
 	err = onSource(ctx, workdir, data.Source, func(session *duckdb.Session) error {
 		warnings, err = dataset.CheckDraftMapping(ctx, session, data.Source, data.Where, data.Mapping)
 		return err
@@ -271,10 +282,9 @@ func (q mappingQuestions) slot(name string) (any, error) {
 
 // column asks for a column. none is the first answer and gives "", when it is set.
 func (q mappingQuestions) column(title, none string) (string, error) {
-	var names []string
-	var options []SelectOption
+	names, options := make([]string, 0, len(q.columns)+1), make([]SelectOption, 0, len(q.columns)+1)
 	if none != "" {
-		names, options = []string{""}, []SelectOption{{Label: none}}
+		names, options = append(names, ""), append(options, SelectOption{Label: none})
 	}
 	for _, c := range q.columns {
 		names, options = append(names, c.Name), append(options, SelectOption{Label: c.Name, Description: c.Type})
