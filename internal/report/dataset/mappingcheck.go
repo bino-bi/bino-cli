@@ -96,7 +96,7 @@ func foundYears(ctx context.Context, session *duckdb.Session, q *mappingSQL, col
 		// Most files have the day first.
 		hint := fmt.Sprintf("Set dateFormat in the DataSource, for example %q", yearFirst.ReplaceAllString(formats[i], "%d$1%m$1%y"))
 		if column.kind != "DATE" && q.hasTimeFor(use.name) {
-			hint = fmt.Sprintf("Keep the text with columns: { %s: VARCHAR } in the DataSource", column.name)
+			hint = keepText(column.name)
 		}
 		if view.Inline {
 			hint = "Write the days as " + q.exampleDay(use.name, column.kind != "DATE")
@@ -966,7 +966,11 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 	case check.early:
 		year, _, _ := strings.Cut(cell, "-")
 		what = "a day in the year " + cmp.Or(strings.TrimLeft(year, "0"), "0")
-		if csv != nil {
+		switch {
+		case csv == nil:
+		case hasTime.MatchString(csv.DateFormat()) && q.hasTimeFor(check.column):
+			hint = ". " + keepText(check.column)
+		default:
 			hint = ". " + earlyHint(csv)
 		}
 	case check.isDate:
@@ -998,6 +1002,11 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 		place += fmt.Sprintf(", and %d more", count-1)
 	}
 	return fmt.Sprintf("%s: %q%s%s", what, shortText(cell), place, hint), nil
+}
+
+// keepText is the way out for a column whose times DuckDB would cut off.
+func keepText(name string) string {
+	return fmt.Sprintf("Keep the text with columns: { %s: VARCHAR } in the DataSource", name)
 }
 
 // earlyHint says how the years of a CSV file get four digits.

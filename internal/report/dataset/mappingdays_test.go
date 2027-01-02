@@ -410,6 +410,10 @@ func TestMapping_TimesThatDuckDBHasRead(t *testing.T) {
 		t.Errorf("inline: %v", err)
 	}
 	const noon = "  where: { Tag: { to: '2026-01-11 12:00' } }\n  mapping: { ac1: N }\n"
+	const typed = `, dateFormat: "%d.%m.%Y %H:%M:%S", columns: { Tag: DATE }`
+	if _, warned := fromCSV(t, short, typed, noon); !strings.HasSuffix(warned, `"0026-01-05" in data row 1, and 2 more. Keep the text with columns: { Tag: VARCHAR } in the DataSource`) {
+		t.Errorf("first years: %s", warned)
+	}
 	if _, warned := fromCSV(t, short, "", noon); !strings.HasSuffix(warned, "so the days can be wrong. Keep the text with columns: { Tag: VARCHAR } in the DataSource") {
 		t.Errorf("years: %s", warned)
 	}
