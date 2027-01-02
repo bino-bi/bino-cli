@@ -321,6 +321,10 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 		var schemaErr *spec.SchemaValidationError
 		if errors.As(err, &schemaErr) {
 			for _, se := range schemaErr.Errors {
+				message := se.Description
+				if h := spec.Hint(se); h != "" {
+					message += "; hint: " + h
+				}
 				findings = append(findings, lint.Finding{
 					RuleID:  "schema-validation",
 					File:    schemaErr.File,
@@ -328,7 +332,7 @@ func schemaFindingsFromErrors(loadErrors []error) []lint.Finding {
 					Path:    se.Field,
 					Line:    se.Line,
 					Column:  se.Column,
-					Message: se.Description,
+					Message: message,
 				})
 			}
 			continue

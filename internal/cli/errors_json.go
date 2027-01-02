@@ -28,6 +28,9 @@ func LogErrorJSON(logger *logx.JSONLogger, err error) {
 				line, column = documentStartLine(err, schemaErr.File, schemaErr.DocPosition), 0
 			}
 			addLocation(err, fields, schemaErr.File, line, column)
+			if h := spec.Hint(e); h != "" {
+				fields["hint"] = h
+			}
 			logger.Record("error", msg, fields)
 		}
 		return

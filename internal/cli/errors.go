@@ -318,6 +318,13 @@ func formatSchemaValidationError(schemaErr *spec.SchemaValidationError) string {
 			}
 		}
 
+		if hint := spec.Hint(err); hint != "" {
+			b.WriteString("    ")
+			style.Dim.Fprint(&b, "hint: ")
+			b.WriteString(hint)
+			b.WriteString("\n")
+		}
+
 		// Source snippet
 		if err.Line > 0 && schemaErr.Source != "" {
 			snippet := spec.ExtractSourceSnippet(schemaErr.Source, err.Line, 2)
