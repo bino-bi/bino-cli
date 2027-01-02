@@ -388,6 +388,25 @@ func mappingText(value any) (string, bool) {
 // DataSet: target, field of it and the rest.
 var mappingField = regexp.MustCompile(`(?:^|\.)(?:spec|dataset(?:\.\d+)?)\.(?:mapping(?:\.([^.]+)(?:\.([^.]+)(\..+)?)?)?|where(\..+)?)$`)
 
+const whereHint = "Write a column and its value, for example { Version: Actual }"
+
+// nearTarget returns the target that name is but for upper and lower case, _ and
+// -, or "".
+func nearTarget(name string) string {
+	plain := func(s string) string {
+		return strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(s))
+	}
+	if slot := plain(name); scenarioSlotPattern.MatchString(slot) {
+		return slot
+	}
+	for _, target := range mappingColumns {
+		if plain(target) == plain(name) {
+			return target
+		}
+	}
+	return ""
+}
+
 // mappingHint returns the hint for a schema error in a field that mappingField
 // matches.
 func mappingHint(m []string, desc string) string {
@@ -400,15 +419,26 @@ func mappingHint(m []string, desc string) string {
 			return "Write a number, a date or a text, or leave the side out"
 		}
 		return "A condition is " + conditionForms
+	case target == "" && strings.HasSuffix(m[0], ".where"):
+		return whereHint
 	case target == "":
 		return "Write one of Bino's columns and the source column per line, for example ac1: Sales"
+	case target == "where":
+		return "'where' goes next to 'mapping', or into the object of a slot, for example ac1: { column: Sales, where: { Version: Actual } }"
+	case target == "order":
+		return "'order' goes into the object of a column, for example category: { column: Region, order: [South, North] }"
+	case slices.Contains([]string{"source", "derive", "assert", "period", "periods", "constants"}, target):
+		return fmt.Sprintf("'%s' goes next to 'mapping', not into it", target)
 	case strings.Contains(desc, "'not' failed"):
+		if near := nearTarget(target); near != "" {
+			return fmt.Sprintf("'%s' is no column of Bino, did you mean %s?", target, near)
+		}
 		return fmt.Sprintf("'%s' is no column of Bino. Use a slot (ac1 to ac4, pp1 to pp4, fc1 to fc4, pl1 to pl4), %s, or a name with a leading _",
 			target, strings.Join(slices.DeleteFunc(slices.Clone(mappingColumns), func(name string) bool { return strings.HasSuffix(name, "Index") }), ", "))
 	case field == "negate":
 		return "Write 'true' to turn the sign on every row, or the rows, for example { Account: Revenue }"
 	case field == "where":
-		return "Write a column and its value, for example { Version: Actual }"
+		return whereHint
 	case field == "order" && !strings.Contains(desc, "additional propert"):
 		return "Write the values as a list, for example [South, North]"
 	case field == "grain":
@@ -417,6 +447,10 @@ func mappingHint(m []string, desc string) string {
 		return "'format' does not go with 'year': with 'year' the column has only the month, as a number or a name"
 	case field == "" && !strings.Contains(desc, "missing propert"):
 		return "Write the name of one column of the source, or an object such as { column: Sales }"
+	case field == "column" && !strings.Contains(desc, "false schema"):
+		return "Write the name of one column of the source"
+	case field == "value" && !strings.Contains(desc, "additional propert"):
+		return "Write one text"
 	case isSlot && strings.Contains(desc, "additional propert"):
 		return "A slot has 'column', 'count', 'where' and 'negate'"
 	case isSlot:

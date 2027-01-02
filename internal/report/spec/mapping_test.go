@@ -100,6 +100,19 @@ func TestHint_Mapping(t *testing.T) {
 		{`{"source":"s","mapping":{}}`, "spec.mapping", "for example ac1: Sales"},
 		{`{"source":"s","mapping":"U"}`, "spec.mapping", "for example ac1: Sales"},
 		{`{"source":"s","mapping":{"ac9":"U"}}`, "spec.mapping.ac9", "'ac9' is no column of Bino"},
+		{`{"source":"s","mapping":{"Category":"U"}}`, "spec.mapping.Category", "'Category' is no column of Bino, did you mean category?"},
+		{`{"source":"s","mapping":{"AC1":"U"}}`, "spec.mapping.AC1", "did you mean ac1?"},
+		{`{"source":"s","mapping":{"row_group":"U"}}`, "spec.mapping.row_group", "did you mean rowGroup?"},
+		{`{"source":"s","mapping":{"ac5":"U"}}`, "spec.mapping.ac5", "Use a slot (ac1 to ac4"},
+		{`{"source":"s","mapping":{"ac1":"U","where":{"A":"b"}}}`, "spec.mapping.where", "'where' goes next to 'mapping', or into the object of a slot"},
+		{`{"source":"s","mapping":{"ac1":"U","source":"s"}}`, "spec.mapping.source", "'source' goes next to 'mapping'"},
+		{`{"source":"s","mapping":{"ac1":"U","derive":{}}}`, "spec.mapping.derive", "'derive' goes next to 'mapping'"},
+		{`{"source":"s","mapping":{"ac1":"U","order":["A"]}}`, "spec.mapping.order", "'order' goes into the object of a column, for example category: { column: Region, order: [South, North] }"},
+		{`{"source":"s","mapping":{"category":{"column":["R","V"]}}}`, "spec.mapping.category.column", "Write the name of one column of the source"},
+		{`{"source":"s","mapping":{"ac1":{"column":["U","K"]}}}`, "spec.mapping.ac1.column", "Write the name of one column of the source"},
+		{`{"source":"s","mapping":{"ac1":{"column":null}}}`, "spec.mapping.ac1.column", "Write the name of one column of the source"},
+		{`{"source":"s","mapping":{"date":{"column":["U","K"]}}}`, "spec.mapping.date.column", "Write the name of one column of the source"},
+		{`{"source":"s","mapping":{"category":{"value":["A","B"]}}}`, "spec.mapping.category.value", "Write one text"},
 		{`{"source":"s","mapping":{"ac1":["U","V"]}}`, "spec.mapping.ac1", "the name of one column of the source"},
 		{`{"source":"s","mapping":{"ac1":{}}}`, "spec.mapping.ac1", "'column' or 'count: true'"},
 		{`{"source":"s","mapping":{"ac1":{"column":"U","count":true}}}`, "spec.mapping.ac1.column", "'column' or 'count: true'"},
@@ -109,6 +122,10 @@ func TestHint_Mapping(t *testing.T) {
 		{`{"source":"s","mapping":{"ac1":{"column":"U","where":{"A":{"gt":1}}}}}`, "spec.mapping.ac1.where.A.gt", condition},
 		{`{"source":"s","mapping":{"ac1":{"column":"U","where":{"A":{"not":{"not":1}}}}}}`, "spec.mapping.ac1.where.A.not", condition},
 		{`{"source":"s","mapping":{"ac1":{"column":"U","where":{"A":{"not":1,"from":2}}}}}`, "spec.mapping.ac1.where.A", condition},
+		{`{"source":"s","mapping":{"ac1":"U"},"where":"Version = 'Ist'"}`, "spec.where", "{ Version: Actual }"},
+		{`{"source":"s","mapping":{"ac1":"U"},"where":["Ist"]}`, "spec.where", "{ Version: Actual }"},
+		{`{"source":"s","mapping":{"ac1":"U"},"where":{}}`, "spec.where", "{ Version: Actual }"},
+		{`{"source":"s","mapping":{"ac1":"U"},"where":null}`, "spec.where", "{ Version: Actual }"},
 		{`{"source":"s","mapping":{"ac1":"U"},"where":{"A":[]}}`, "spec.where.A", condition},
 		{`{"source":"s","mapping":{"ac1":{"column":"U","negate":{"A":{}}}}}`, "spec.mapping.ac1.negate.A", condition},
 		{`{"source":"s","mapping":{"ac1":{"column":"U","where":{"A":{"from":null}}}}}`, "spec.mapping.ac1.where.A.from", "leave the side out"},
@@ -141,6 +158,24 @@ func TestHint_Mapping(t *testing.T) {
 			if !found {
 				t.Errorf("%s: %v\nwant at %s: %q", doc, invalid, field, tt.want)
 			}
+		}
+	}
+}
+
+// Without source there is one error, and it does not ask for a query.
+func TestValidateDocument_MappingWithoutSource(t *testing.T) {
+	for _, doc := range []string{
+		`{"apiVersion":"bino.bi/v1alpha1","kind":"DataSet","metadata":{"name":"a"},"spec":{"mapping":{"ac1":"U"}}}`,
+		`{"apiVersion":"bino.bi/v1alpha1","kind":"DataSet","metadata":{"name":"a"},"spec":{"dependencies":["s"],"mapping":{"ac1":"U"}}}`,
+	} {
+		var invalid *SchemaValidationError
+		if err := ValidateDocument([]byte(doc)); !errors.As(err, &invalid) || len(invalid.Errors) != 1 {
+			t.Errorf("%s: %v, want one error", doc, err)
+			continue
+		}
+		e := invalid.Errors[0]
+		if e.Field != "spec" || e.Description != "missing property 'source'" || Hint(e) != "'mapping' needs 'source', the name of the DataSource" {
+			t.Errorf("%s: %+v, hint %q", doc, e, Hint(e))
 		}
 	}
 }

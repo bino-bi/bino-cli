@@ -3,6 +3,7 @@ package spec
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -178,6 +179,9 @@ func getSuggestion(err SchemaError) string {
 		}
 		return mappingHint(m, desc)
 	}
+	if desc == missingSource && hasMapping(err.Value) {
+		return "'mapping' needs 'source', the name of the DataSource"
+	}
 	if strings.Contains(desc, "'mapping'") && strings.Contains(desc, "missing propert") {
 		return "'where' of a DataSet works only next to 'mapping'. With 'query', write WHERE in the SQL"
 	}
@@ -295,6 +299,14 @@ func ValidateDocumentWith(v *schema.Validator, doc []byte) error {
 	return checkDataSets(doc)
 }
 
+const missingSource = "missing property 'source'"
+
+// hasMapping reports whether the value of an error is a DataSet with a mapping.
+func hasMapping(value any) bool {
+	fields, _ := value.(map[string]any) //nolint:errcheck // any other value has none
+	return fields["mapping"] != nil
+}
+
 func toSchemaValidationError(err error) error {
 	if err == nil {
 		return nil
@@ -309,7 +321,17 @@ func toSchemaValidationError(err error) error {
 	}
 
 	errors := make([]SchemaError, 0, len(issues))
-	for _, issue := range issues {
+	for i, issue := range issues {
+		if hasMapping(issue.Value) {
+			// A DataSet needs one of query, prql and source, and a mapping needs source.
+			same := func(other schema.ValidationIssue) bool {
+				return other.Path == issue.Path && other.Message == issue.Message
+			}
+			if issue.Message == "missing property 'query'" || issue.Message == "missing property 'prql'" ||
+				issue.Message == missingSource && slices.ContainsFunc(issues[:i], same) {
+				continue
+			}
+		}
 		errors = append(errors, SchemaError{
 			Field:       issue.Path,
 			Description: friendlyDescription(issue.Message),
