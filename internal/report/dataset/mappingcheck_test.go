@@ -34,12 +34,12 @@ func faultOf(t *testing.T, csv, spec string) (message, path string) {
 }
 
 func TestMappingCheck_Faults(t *testing.T) {
-	const csv = `Region;Monat;Umsatz;Text;Zahl;Tag;Ja;Dezimal;J
-Nord;2026-01;100;1;5;2026-01-31;true;1.25;2026
-Süd;Januar;1.234,56;;7;2026-02-28;false;2.50;2026
-West;2026-03;x;3;9;2026-03-31;true;3.75;
-West;;;"";;;;;2026
-West;2026-05;y;3;9;2026-03-31;true;3.75;2026
+	const csv = `Region;Monat;Umsatz;Text;Zahl;Tag;Ja;Dezimal;J;Ärger
+Nord;2026-01;100;1;5;2026-01-31;true;1.25;2026;a
+Süd;Januar;1.234,56;;7;2026-02-28;false;2.50;2026;a
+West;2026-03;x;3;9;2026-03-31;true;3.75;;a
+West;;;"";;;;;2026;a
+West;2026-05;y;3;9;2026-03-31;true;3.75;2026;a
 `
 	const derive = "\n  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }"
 	for _, tt := range []struct{ mapping, path, want string }{
@@ -47,8 +47,9 @@ West;2026-05;y;3;9;2026-03-31;true;3.75;2026
 		{"{ ac1: Umsaz }", "mapping.ac1.column", `the source "sales_csv" has no column "Umsaz", did you mean "Umsatz"?`},
 		{"{ ac1: { column: Zahl, where: { region: Nord, Monatt: x } } }", "mapping.ac1.where.Monatt", `did you mean "Monat"?`},
 		{"{ ac1: { column: Zahl, negate: { Txt: a } } }", "mapping.ac1.negate.Txt", `did you mean "Text"?`},
-		{"{ ac1: Zahl, category: Kunde }", "mapping.category.column", `the source "sales_csv" has no column "Kunde". It has Region, Monat, Umsatz, Text, Zahl, Tag, Ja, Dezimal and 1 more`},
+		{"{ ac1: Zahl, category: Kunde }", "mapping.category.column", `the source "sales_csv" has no column "Kunde". It has Region, Monat, Umsatz, Text, Zahl, Tag, Ja, Dezimal and 2 more`},
 		{"{ ac1: Zahl, date: { column: Monat, year: Jahr } }", "mapping.date.year", `no column "Jahr"`},
+		{"{ ac1: Zahl, category: ärger }", "mapping.category.column", `no column "ärger", did you mean "Ärger"?`},
 		{"{ ac1: Zahl }\n  where: { Regio: Nord }", "where.Regio", `did you mean "Region"?`},
 		// Cells that are no number.
 		{"{ ac1: Umsatz }", "mapping.ac1.column", `the column "Umsatz" has a cell that is no number: "1.234,56" in data row 2, and 2 more. It looks like a German number: if "sales_csv" is a CSV file, set locale: de there`},

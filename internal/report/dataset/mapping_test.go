@@ -238,6 +238,17 @@ spec:
 	}
 }
 
+// DuckDB does not tell A from a in the name of a column.
+func TestMapping_UpperAndLowerCase(t *testing.T) {
+	wantLines(t, "source", mapped(t, versionsCSV, "  source: sales_csv\n  mapping: { category: REGION, ac1: { column: umsatz, where: { region: Nord, Region: Nord } } }\n  where: { version: Ist }\n", "category", "ac1"), "Nord 120")
+
+	workdir, docs := mappingProject(t, versionsCSV, "  source: sales_csv\n  mapping: { category: { column: Region, order: [Nord] }, _Spec_Any_Order: { value: category }, ac1: Umsatz }\n")
+	rows, _ := executeRows(t, workdir, docs)
+	if len(rows[0]) != 4 || rows[0]["_Spec_Any_Order"] != "category" {
+		t.Errorf("row %v", rows[0])
+	}
+}
+
 func TestMapping_Slots(t *testing.T) {
 	const csv = `K,Typ,Betrag
 a,Erlös,-100.5

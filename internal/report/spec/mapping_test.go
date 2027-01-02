@@ -69,6 +69,9 @@ func TestValidateDocument_Mapping(t *testing.T) {
 		{"DataSet", `{"source":"s","mapping":{"ac1":"U","setnameIndex":"Nr"}}`, "spec.mapping.setnameIndex", "needs setname"},
 		{"DataSet", `{"source":"s","mapping":{"ac1":"U","category":{"column":"R","order":["A","B","A"]}}}`, "spec.mapping.category.order", `order has "A" twice`},
 		{"DataSet", `{"source":"s","mapping":{"ac1":{"column":"U","where":{"A":"a\u0000b"}}}}`, "spec.mapping.ac1.where.A", "NUL"},
+		{"DataSet", `{"source":"s","mapping":{"ac1":"U","_Note":"A","_note":"B"}}`, "spec.mapping._note", `"_note" and "_Note" are the same column`},
+		{"DataSet", `{"source":"s","mapping":{"ac1":"U","_Ä":"A","_ä":"B"}}`, "", ""},
+		{"DataSet", `{"source":"s","mapping":{"ac1":"U","_a\u0000b":"A"}}`, "spec.mapping._a\x00b", "NUL"},
 		{"Table", `{"dataset":["sales",{"source":"s","mapping":{"ac1":"U","categoryIndex":"Nr"}}]}`, "spec.dataset.1.mapping.categoryIndex", "needs category"},
 		{"DataSet", `{"query":"x","constants":{"mapping":{"categoryIndex":"Nr"}}}`, "", ""},
 	} {

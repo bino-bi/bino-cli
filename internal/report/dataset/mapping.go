@@ -99,7 +99,7 @@ func MappingSQL(doc config.Document) (string, error) {
 func (q mappingSQL) sortsByIndex(constants []Constant) bool {
 	sorts := false
 	for _, column := range q.mapping.Columns {
-		if column.Name == orderDefaultColumn {
+		if reportspec.FoldColumn(column.Name) == orderDefaultColumn {
 			return false
 		}
 		sorts = sorts || column.Name == "category" && len(column.Order) > 0

@@ -72,6 +72,17 @@ var (
 	}()
 )
 
+// FoldColumn returns name in the form in which DuckDB compares the names of
+// columns: a and A are the same, ä and Ä are not.
+func FoldColumn(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		return r
+	}, name)
+}
+
 // CheckMapping reads the mapping of ds and returns what is wrong with it. ds
 // without mapping and where has no fault.
 func CheckMapping(ds InlineDataSet) (Mapping, []MappingError) {
@@ -157,11 +168,17 @@ func ParseMapping(mapping, where map[string]any) (Mapping, []MappingError) {
 			delete(rest, name)
 		}
 	}
+	same := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(rest)) {
 		if len(name) < 2 || name[0] != '_' {
 			p.fail("mapping."+name, "mapping: %q is no column of Bino", name)
 			continue
 		}
+		p.text("mapping."+name, "mapping: the name of a column", name)
+		if other, ok := same[FoldColumn(name)]; ok {
+			p.fail("mapping."+name, "mapping: %q and %q are the same column, upper and lower case do not count", name, other)
+		}
+		same[FoldColumn(name)] = name
 		m.Columns = append(m.Columns, p.column(name, rest[name]))
 	}
 	return m, p.faults

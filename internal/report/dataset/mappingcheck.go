@@ -56,12 +56,12 @@ func checkMappingColumns(ctx context.Context, db *sql.DB, q *mappingSQL) (map[st
 	if err != nil {
 		return nil, ctx.Err()
 	}
-	columns := map[string]sourceColumn{}
+	columns := map[string]sourceColumn{} // by reportspec.FoldColumn
 	for _, column := range list {
-		columns[strings.ToLower(column.name)] = column
+		columns[reportspec.FoldColumn(column.name)] = column
 	}
 	for _, use := range q.columnUses() {
-		if _, ok := columns[strings.ToLower(use.name)]; !ok {
+		if _, ok := columns[reportspec.FoldColumn(use.name)]; !ok {
 			return nil, mappingFault(use.path, "the source %q has no column %q%s", q.source, use.name, otherColumns(ctx, db, q.source, use.name, list))
 		}
 	}
@@ -182,7 +182,7 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 		values []any
 	)
 	for _, use := range q.conditions() {
-		kind := columns[strings.ToLower(use.Column)].kind
+		kind := columns[reportspec.FoldColumn(use.Column)].kind
 		if kind == "VARCHAR" || strings.HasPrefix(kind, "ENUM(") {
 			continue
 		}
@@ -218,7 +218,7 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	if i < 0 {
 		return nil
 	}
-	column, hint := columns[strings.ToLower(probes[i].use.Column)], ""
+	column, hint := columns[reportspec.FoldColumn(probes[i].use.Column)], ""
 	if probes[i].value == "" {
 		hint = ". Write null for an empty cell"
 	}
@@ -243,7 +243,7 @@ func (c cellCheck) condition() string {
 
 func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 	var checks []cellCheck
-	kind := func(name string) string { return columns[strings.ToLower(name)].kind }
+	kind := func(name string) string { return columns[reportspec.FoldColumn(name)].kind }
 	number := func(path, name, where string) {
 		if name == "" || slices.Contains(wholeNumbers, kind(name)) {
 			return
