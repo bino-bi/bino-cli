@@ -11,7 +11,7 @@ import (
 // the scaffold payload the CLI consumes ({dataSource, dataSet}).
 type scaffoldSourceInput struct {
 	DataSource map[string]any `json:"dataSource" jsonschema:"DataSource fields: name (required), type (csv/excel/parquet/json/postgres_query/gateway/...), path, connection or gateway and query, plus options"`
-	DataSet    map[string]any `json:"dataSet,omitempty" jsonschema:"optional DataSet: name, columns, sql (verbatim, else a typed SELECT is generated)"`
+	DataSet    map[string]any `json:"dataSet,omitempty" jsonschema:"optional DataSet: name, mapping (by column of bino, e.g. {category: Region, date: Month, ac1: {column: Sales, where: {Version: Actual}}, pl1: {column: Sales, where: {Version: Plan}}}), where next to mapping to leave out rows. Write values as strings. Ask the author which column or value is plan or a previous period, never guess it. sql (verbatim) only for what a mapping cannot do"`
 }
 
 func (h *handlers) registerAuthoringTools(srv *mcpsdk.Server) {
@@ -89,7 +89,7 @@ func (h *handlers) registerAuthoringTools(srv *mcpsdk.Server) {
 		Name:        "scaffold_source",
 		Title:       "Scaffold data source",
 		Annotations: writeTool("Scaffold data source"),
-		Description: "Scaffold a DataSource (and optionally a typed DataSet that selects from it) in one step, choosing file placement by project convention. Validates before writing.",
+		Description: "Scaffold a DataSource and optionally a DataSet with a mapping of its columns in one step, choosing file placement by project convention. The mapping runs on the source first: a fault stops the write, and warnings name the rows that are in no slot. With only the name of the DataSet, just the DataSource is written, and todo has the columns and values to show the author. A CSV with German numbers (1.234,56) needs locale: de.",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in scaffoldSourceInput) (*mcpsdk.CallToolResult, ScaffoldResult, error) {
 		payload, err := json.Marshal(in)
 		if err != nil {

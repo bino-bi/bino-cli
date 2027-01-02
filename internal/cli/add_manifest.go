@@ -286,28 +286,36 @@ func appendedManifest(existing, content string) string {
 // It handles both creating new files and appending to existing multi-document files.
 // The out writer is used to print success messages.
 func WriteSchemaDocument(doc *schema.Document, workdir, outputPath string, appendMode bool, out io.Writer) error {
+	manifestBytes, err := renderValidDocument(doc)
+	if err != nil {
+		return err
+	}
+	return writeManifestBytes(manifestBytes, workdir, outputPath, appendMode, out)
+}
+
+// renderValidDocument returns the text of a document that passes the schema.
+func renderValidDocument(doc *schema.Document) ([]byte, error) {
 	// Validate the document name
 	if err := ValidateName(doc.Metadata.Name); err != nil {
-		return ConfigError(err)
+		return nil, ConfigError(err)
 	}
 
 	// Marshal to YAML
 	manifestBytes, err := yaml.Marshal(doc)
 	if err != nil {
-		return RuntimeError(fmt.Errorf("render manifest: %w", err))
+		return nil, RuntimeError(fmt.Errorf("render manifest: %w", err))
 	}
 
 	// Validate against JSON schema
 	if err := schema.Validate(manifestBytes); err != nil {
-		return ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
+		return nil, ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
 	}
 	if doc.Kind == schema.KindDataSet {
 		if err := checkDataSet(manifestBytes); err != nil {
-			return ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
+			return nil, ConfigError(fmt.Errorf("generated manifest is invalid: %w", err))
 		}
 	}
-
-	return writeManifestBytes(manifestBytes, workdir, outputPath, appendMode, out)
+	return manifestBytes, nil
 }
 
 // checkDataSet returns the faults of a DataSet that the schema does not see, as
@@ -390,7 +398,9 @@ type DataSetManifestData struct {
 	QueryFile    string // SQL file path (external)
 	PRQL         string // PRQL query content (inline)
 	PRQLFile     string // PRQL file path (external)
-	Source       string // DataSource name (pass-through)
+	Source       string // DataSource name (pass-through, or the source of Mapping)
+	Where        map[string]any
+	Mapping      map[string]any
 }
 
 // DataSourceManifestData holds data for rendering a DataSource manifest.

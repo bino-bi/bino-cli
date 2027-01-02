@@ -638,6 +638,8 @@ func buildDataSetDocument(data DataSetManifestData) *schema.Document {
 		spec.Prql = &schema.QueryField{File: data.PRQLFile}
 	case data.Source != "":
 		spec.Source = &schema.DataSourceRef{Ref: data.Source}
+		spec.Where = data.Where
+		spec.Mapping = data.Mapping
 	}
 
 	// Set dependencies

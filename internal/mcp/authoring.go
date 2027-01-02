@@ -76,6 +76,10 @@ type ScaffoldResult struct {
 	OK    bool           `json:"ok"`
 	Files []ScaffoldFile `json:"files"`
 	Error string         `json:"error,omitempty"`
+	// Warnings are about the source of a mapping, for example rows in no slot.
+	Warnings []string `json:"warnings,omitempty"`
+	// Todo says what to ask the author when the DataSet is not written.
+	Todo string `json:"todo,omitempty"`
 }
 
 // ScaffoldFile is a single file written by scaffold_source.

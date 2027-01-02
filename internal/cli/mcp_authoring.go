@@ -206,7 +206,7 @@ func (a *cliAuthoring) ScaffoldSource(ctx context.Context, payload json.RawMessa
 		return mcp.ScaffoldResult{}, fmt.Errorf("parse payload: %w", err)
 	}
 	res := scaffoldManifests(ctx, a.root, p, true)
-	out := mcp.ScaffoldResult{OK: res.OK, Error: res.Error, Files: make([]mcp.ScaffoldFile, 0, len(res.Files))}
+	out := mcp.ScaffoldResult{OK: res.OK, Error: res.Error, Warnings: res.Warnings, Todo: res.Todo, Files: make([]mcp.ScaffoldFile, 0, len(res.Files))}
 	for _, f := range res.Files {
 		out.Files = append(out.Files, mcp.ScaffoldFile{Path: f.Path, Appended: f.Appended})
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"bino.bi/bino/internal/mcp"
 	"bino.bi/bino/internal/report/config"
@@ -120,4 +123,108 @@ func TestCreateManifest_Mapping(t *testing.T) {
 		t.Errorf("file\n%s", text)
 	}
 	wantCreated(t, dir, "sales", []string{"Nord 1 1000.5 7"})
+}
+
+func runScaffold(t *testing.T, dir, payload string) lspScaffoldResult {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := runLSPScaffold(t.Context(), dir, []byte(payload), &buf); err != nil {
+		t.Fatal(err)
+	}
+	var res lspScaffoldResult
+	if err := json.Unmarshal(buf.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+const germanSalesMapping = `{"category": "Region", "date": "Monat", "ac1": {"column": "Umsatz", "where": {"Version": "Ist"}}, "pl1": {"column": "Umsatz", "where": {"Version": "Plan"}}}`
+
+func TestScaffold_Mapping(t *testing.T) {
+	payload := func(dataSet string) string {
+		return `{"dataSource": {"name": "sales_csv", "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": ` + dataSet + `}`
+	}
+	dir := newGermanSales(t, nil)
+	res := runScaffold(t, dir, payload(`{"name": "sales", "mapping": `+germanSalesMapping+`}`))
+	if !res.OK || len(res.Files) != 2 || res.Todo != "" {
+		t.Fatalf("result %+v", res)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "1 row with Version = Hochrechnung is in no slot") {
+		t.Errorf("warnings %q", res.Warnings)
+	}
+	if text := readCreated(t, dir, res.Files[1].Path); !strings.Contains(text, "ac1: {column: Umsatz, where: {Version: Ist}}") || strings.Contains(text, "SELECT") {
+		t.Errorf("file\n%s", text)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+
+	// Nothing is written when the mapping cannot work.
+	dir = newGermanSales(t, nil)
+	for dataSet, want := range map[string]string{
+		`{"name": "sales", "mapping": {"ac1": "Umsätze"}}`:                   `no column "Umsätze". It has Region`,
+		`{"name": "sales", "mapping": {"ac1": "Region"}}`:                    `"Nord"`,
+		`{"name": "sales", "mapping": {"actual": "Umsatz"}}`:                 "actual",
+		`{"name": "sales", "mapping": {"ac1": "Umsatz"}, "sql": "SELECT 1"}`: "mapping or sql",
+		`{"name": "sales", "where": {"Version": "Ist"}}`:                     "'mapping'",
+		`{"name": "no name", "mapping": {"ac1": "Umsatz"}}`:                  "name",
+	} {
+		if res := runScaffold(t, dir, payload(dataSet)); res.OK || !strings.Contains(res.Error, want) || len(res.Files) > 0 {
+			t.Errorf("%s: %+v", dataSet, res)
+		}
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "data*")); len(files) > 0 {
+		t.Errorf("files %v", files)
+	}
+
+	// A source that cannot be read now does not stop the author.
+	res = runScaffold(t, dir, strings.Replace(payload(`{"name": "sales", "mapping": {"ac1": "Umsatz"}}`), `"sales.csv"`, `"later.csv"`, 1))
+	if !res.OK || len(res.Files) != 2 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "not checked with the data") {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// Which column and which value is the plan is a question to the author, so the
+// DataSet stays open and the answer has what the author picks from.
+func TestScaffold_WithoutMapping(t *testing.T) {
+	dir := newGermanSales(t, nil)
+	res := runScaffold(t, dir, `{"dataSource": {"name": "sales_csv", "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": {"name": "sales"}}`)
+	if !res.OK || len(res.Files) != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	for _, want := range []string{"sales is not written", "Region (Nord, Süd, West)", "Version (Hochrechnung, Ist, Plan)", "Umsatz", "Ask the author", "create_manifest"} {
+		if !strings.Contains(res.Todo, want) {
+			t.Errorf("the answer does not say %q: %s", want, res.Todo)
+		}
+	}
+}
+
+func TestScaffoldSource_Mapping(t *testing.T) {
+	cs, dir := newAuthoringClient(t)
+	for name, text := range map[string]string{"bino.toml": "report-id = \"t\"\n", "sales.csv": germanSales, "report.yaml": germanSalesReport} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out mcp.ScaffoldResult
+	scaffold := func(source string, dataSet map[string]any) {
+		t.Helper()
+		out = mcp.ScaffoldResult{}
+		res := callTool(t, cs, "scaffold_source", map[string]any{
+			"dataSource": map[string]any{"name": source, "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": dataSet})
+		if err := json.Unmarshal([]byte(res.Content[0].(*mcpsdk.TextContent).Text), &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mapping map[string]any
+	if err := json.Unmarshal([]byte(germanSalesMapping), &mapping); err != nil {
+		t.Fatal(err)
+	}
+	scaffold("sales_csv", map[string]any{"name": "sales", "mapping": mapping})
+	if !out.OK || len(out.Files) != 2 || len(out.Warnings) != 1 || out.Todo != "" {
+		t.Fatalf("result %+v", out)
+	}
+	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+	scaffold("other_csv", map[string]any{"name": "other"})
+	if !out.OK || len(out.Files) != 1 || !strings.Contains(out.Todo, "Version (Hochrechnung, Ist, Plan)") {
+		t.Errorf("result %+v", out)
+	}
 }
