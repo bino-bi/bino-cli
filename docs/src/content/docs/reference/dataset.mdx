@@ -115,6 +115,8 @@ Every target can be the name of one column. For more than that, write an object:
 | `year`   | column with the year, or a year                | `column` then has only the month, as a number or a name such as `Mar` or `März`. Does not go with `format`.                    | `{ column: Month, year: Year }`                           |
 | `grain`  | `day`, `week`, `month`, `quarter` or `year`    | Every date becomes the first day of this period, so all days of a month are one row.                                           | `{ column: Day, grain: month }`                           |
 
+A number as the value of a `category` or another dimension has no `.0`: `2025`, also when the source has 2025.0.
+
 A column with a leading `_` is for everything else that the report needs, for example for a `filter` or a text: `_country: Country`.
 
 ### Conditions
@@ -131,6 +133,7 @@ A column with a leading `_` is for everything else that the report needs, for ex
 | `Region: { not: [Test, null] }`      | all but this value and the empty cells                  |
 
 - **Days** are written as `2026-01-31`: `Day: { from: 2026-01-01, to: 2026-03-31 }`. In a column with a time, a day is the whole day. A time zone counts as UTC.
+- **Days that are a text.** For `from` and `to`, every cell must be a day such as `2026-01-31`, otherwise Bino stops. For another form, set [`dateFormat`](/reference/datasource/) in the DataSource. When the column is also the `date` of the mapping, its `format` counts for the conditions too.
 - **A condition is not SQL.** For more than 100 rows, write `{ from: 100 }` and not `"> 100"`.
 - **Quotes.** YAML reads `0400`, `1.10` or `True` without quotes as something other than this text. In a project, Bino takes what you have written. In a [registry package](/guides/publishing-packages/), such a value needs quotes, `"0400"`, otherwise `bino publish` refuses the package.
 - **Request values** of a [live artefact](/reference/live-report-artefact/) can be a value in `where` and `negate`: `where: { Region: "${REGION}" }`. They cannot be the name of a column.
@@ -783,7 +786,7 @@ FROM planning
 
 ## Deriving previous period
 
-A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes bino produce the column, `assert` checks a column that the mapping or the query already has. Both take the same shape, keyed by the slot (`pp1` to `pp4`). `derive` can also make a [year to date or a rolling sum](#running-totals-and-rolling-sums).
+A DataSet can declare what a previous-period slot means instead of supplying it. `derive` makes Bino produce the column, `assert` checks a column that the mapping or the query already has. Both take the same shape, keyed by the slot (`pp1` to `pp4`). `derive` can also make a [year to date or a rolling sum](#running-totals-and-rolling-sums).
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -802,7 +805,7 @@ spec:
     pp1: { from: ac1, shift: 1 month, grain: month } # previous month
     pp2: { from: ac1, shift: 1 year, grain: month } # same month last year
   assert:
-    pp3: { from: pl1, shift: 1 year, grain: month } # pp3 comes from the source; bino checks it
+    pp3: { from: pl1, shift: 1 year, grain: month } # pp3 comes from the source; Bino checks it
 ```
 
 A declaration of a previous period has three attributes, all required:
@@ -1581,7 +1584,7 @@ Setting `query` and `prql` together is accepted by the schema, but only `prql` i
 | `spec.derive.<slot>.cumulate` | string        | one of three | -       | Running total, and where it starts again: `year`, `quarter`, `month` or `none`.                                                                                                                                                                                                         | `cumulate: year`                                                      |
 | `spec.derive.<slot>.rolling` | string         | one of three | -       | Rolling sum over `<n> <unit>`, singular or plural, a whole number of periods of the `grain`. Empty until the window is full.                                                                                                                                                            | `rolling: 12 months`                                                  |
 | `spec.derive.<slot>.grain` | string           | yes         | -       | The period one row stands for: `day`, `week`, `month`, `quarter` or `year`. Never inferred.                                                                                                                                                                                             | `grain: month`                                                        |
-| `spec.assert`            | object           | no          | -       | Previous-period slots that the mapping or the query supplies and bino checks, with `from`, `shift` and `grain` as in `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
+| `spec.assert`            | object           | no          | -       | Previous-period slots that the mapping or the query supplies and Bino checks, with `from`, `shift` and `grain` as in `derive`. A mismatch on any row with a prior period fails the build even under `--data-validation warn`.                                                                                                        | `assert: { pp3: { from: pl1, shift: 1 year, grain: month } }`         |
 | `spec.period`            | string, integer, object or array | no          | -       | The reporting period: only its rows stay in the result. Runs after `derive`. See [Reporting period](#reporting-period) for all forms.                                                                                                                                                   | `period: latest month`                                                |
 | `spec.periods`           | object           | no          | -       | Periods with names, each in a form of `period`. The name of a period is in the column `setname` of its rows. Cannot be used together with `period`. See [Several periods side by side](#several-periods-side-by-side).                                                                  | `periods: { Month: latest month, YTD: ytd }`                          |
 | `spec.constants`         | object           | no          | -       | Values added as `_`-prefixed columns to every row, as the last step. Keys are camelCase without underscores; nested keys join with `_`, lists of scalars become a comma string, objects and lists of objects flatten by key and index. See [Constant columns](#constant-columns). | `constants: { unit: kEUR, spec: { table: { barColumns: ac1,pl1 } } }` |
