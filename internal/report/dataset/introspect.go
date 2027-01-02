@@ -113,7 +113,7 @@ func ProbeColumns(ctx context.Context, session *duckdb.Session, doc config.Docum
 			return nil, err
 		}
 	}
-	if _, err := RunSetup(ctx, session, compiled); err != nil {
+	if err := RunSetup(ctx, session, compiled); err != nil {
 		return nil, err
 	}
 	return schemaColumns(ctx, session, LimitQuery(compiled.Query, 0), compiled.Constants)

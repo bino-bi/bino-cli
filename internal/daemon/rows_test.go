@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -254,6 +255,33 @@ func TestRowsAndColumns_Mapping(t *testing.T) {
 		if row := data[0].(map[string]any); row["ac1"] != want || row["pp1"] != want/6 || row["categoryIndex"] != 1.0 {
 			t.Errorf("%s: row = %v", column, row)
 		}
+	}
+}
+
+// Handlers share the session. Each question reads its own table of the rows, and
+// none stays.
+func TestRows_MappingAtTheSameTime(t *testing.T) {
+	root := writeDerivedProject(t)
+	if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec: { source: sales_csv, mapping: { category: category, ac1: ac1 } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := newWizardTestServer(t, root)
+	if err := srv.state.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			_, rows, _, _, err := srv.state.QueryRows(context.Background(), "mapped", 10)
+			if err != nil || len(rows) != 1 || rows[0]["ac1"] != 260.0 {
+				t.Errorf("rows %v, %v", rows, err)
+			}
+		})
+	}
+	wg.Wait()
+	var tables int
+	if err := srv.state.Session().DB().QueryRowContext(context.Background(), "SELECT count(*) FROM duckdb_tables() WHERE starts_with(table_name, '_bino_ds_')").Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("%d tables are left, %v", tables, err)
 	}
 }
 

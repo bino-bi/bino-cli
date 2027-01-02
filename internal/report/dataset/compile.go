@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/datasource"
@@ -49,8 +51,8 @@ type Compiled struct {
 	Constants []Constant
 	// mapping is set when Bino writes the query, see mappingcheck.go.
 	mapping *mappingSQL
-	// table has the rows of a mapping when Setup makes one. Drop it after the
-	// query in a session that stays.
+	// table gets the rows of a mapping, see loadMapping. Drop it after the query
+	// in a session that stays.
 	table string
 }
 
@@ -176,6 +178,10 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	}
 
 	c := Compiled{Query: query, Prql: prql, Derive: spec.Derive, Assert: spec.Assert, Constants: constants, mapping: mapping}
+	if mapped {
+		// A document name has no space, so no view has the name of the table.
+		c.table = ViewPrefix + doc.Name + " mapping"
+	}
 	if !prql && !c.Declares() && len(copies) == 0 {
 		return c, nil
 	}
@@ -183,9 +189,7 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	c.View = ViewPrefix + doc.Name
 	if mapped {
 		// Every layer reads the rows again, and a database can give them in another
-		// order then, so a category could get two numbers. A document name has no
-		// space, so no other view has the name of the table.
-		c.table = c.View + " mapping"
+		// order then, so a category could get two numbers.
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", c.table, query))
 		query = fmt.Sprintf("SELECT * FROM %q", c.table)
 	}
@@ -330,31 +334,110 @@ func NeedsPrql(docs []config.Document) bool {
 	return false
 }
 
-// RunSetup executes the compiled setup statements on the session. A mapping is
-// checked first: all its cells when a statement reads the rows, and else what
-// needs no row, so a question about the columns stays cheap. It returns the
-// warnings about the source of the mapping, and CheckDeclarations has them when it
-// has checked the cells.
-func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) (warnings []string, err error) {
-	if c.mapping != nil {
-		var notes []mappingNote
-		if len(c.Setup) > 0 {
-			notes, err = checkMappingData(ctx, session, c.mapping)
-		} else {
-			_, err = checkMappingColumns(ctx, session, c.mapping)
+// RunSetup executes the compiled setup statements on the session, for a question
+// about the columns. Of a mapping without a setup it checks only what needs no
+// row, so the question stays cheap.
+func RunSetup(ctx context.Context, session *duckdb.Session, c Compiled) error {
+	if c.mapping != nil && len(c.Setup) == 0 {
+		if _, err := checkMappingColumns(ctx, session, c.mapping); err != nil {
+			return fmt.Errorf("check: %w", err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("check: %w", err)
-		}
+		return nil
+	}
+	_, err := RunRowsSetup(ctx, session, &c)
+	return err
+}
+
+// RunRowsSetup is RunSetup for a question about the rows. It checks all cells of
+// a mapping and returns the warnings about its source. Query reads the rows from
+// a table then, so call DropRows after it in a session that stays.
+func RunRowsSetup(ctx context.Context, session *duckdb.Session, c *Compiled) (warnings []string, err error) {
+	notes, err := c.setupRows(ctx, session, 0, func(stmt string) error {
+		session.LogQuery(stmt)
+		_, err := session.DB().ExecContext(ctx, stmt)
+		return err
+	})
+	if len(notes) > 0 {
 		warnings = noteTexts(notes)
 	}
-	for _, stmt := range c.Setup {
-		session.LogQuery(stmt)
-		if _, err := session.DB().ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("setup: %w", err)
+	return warnings, err
+}
+
+// DropRows drops the table that RunRowsSetup has made for Query. The one that a
+// view reads stays: another question can use the view.
+func (c *Compiled) DropRows(ctx context.Context, session *duckdb.Session) error {
+	if c.table == "" || len(c.Setup) > 0 {
+		return nil
+	}
+	return dropTable(ctx, session, c.table)
+}
+
+func dropTable(ctx context.Context, session *duckdb.Session, name string) error {
+	_, err := session.DB().ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+	return err
+}
+
+// setupRows loads a mapping and runs the setup with exec. limit is the longest
+// time that ctx gives, for the errors.
+func (c *Compiled) setupRows(ctx context.Context, session *duckdb.Session, limit time.Duration, exec func(stmt string) error) (notes []mappingNote, err error) {
+	fault := func(step string, err error) error {
+		return fmt.Errorf("%s: %w", step, datasource.DescribeQueryLimitError(ctx, err, limit))
+	}
+	if c.mapping != nil {
+		if notes, err = c.loadMapping(ctx, session, exec, fault); err != nil {
+			return nil, err
 		}
 	}
-	return warnings, nil
+	for _, stmt := range c.Setup {
+		if err := exec(stmt); err != nil {
+			return nil, fault("setup", err)
+		}
+	}
+	return notes, nil
+}
+
+// mappingRuns numbers the tables of the mappings. Sessions are shared, and two
+// questions about a DataSet can come at the same time.
+var mappingRuns atomic.Int64
+
+// loadMapping reads the source of a mapping once, into a table. The checks and the
+// mapping read this copy, so they see the same rows, and DuckDB uses all threads.
+// The copy is gone when the result is in c.table, from where c reads it then.
+func (c *Compiled) loadMapping(ctx context.Context, session *duckdb.Session, exec func(stmt string) error, fault func(step string, err error) error) (notes []mappingNote, err error) {
+	q := *c.mapping
+	columns, err := checkMappingColumns(ctx, session, &q)
+	if err != nil {
+		return nil, fault("check", err)
+	}
+	if columns == nil {
+		return nil, nil // the query reports a source that cannot be read
+	}
+	run := mappingRuns.Add(1)
+	q.copied = fmt.Sprintf("%s source %d", c.table, run)
+	defer func() {
+		if dropErr := dropTable(ctx, session, q.copied); err == nil {
+			err = dropErr
+		}
+	}()
+	notes, err = checkMappingRows(ctx, session, &q, columns, func() error {
+		return exec(fmt.Sprintf("CREATE TABLE %q AS (%s)", q.copied, q.copySQL()))
+	})
+	if err != nil {
+		return nil, fault("check", err)
+	}
+	step := "setup"
+	if len(c.Setup) == 0 {
+		step, c.table = "query", fmt.Sprintf("%s %d", c.table, run)
+	}
+	if err := exec(fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", c.table, q.statement(q.sortsByIndex(c.Constants)))); err != nil {
+		return nil, fault(step, err)
+	}
+	if len(c.Setup) == 0 {
+		c.Query = fmt.Sprintf("SELECT * FROM %q", c.table)
+	} else {
+		c.Setup = c.Setup[1:] // it makes the same table from the source
+	}
+	return notes, nil
 }
 
 // RegisterDataSetViews compiles every DataSet document and runs its setup, so
@@ -371,7 +454,7 @@ func RegisterDataSetViews(ctx context.Context, session *duckdb.Session, docs []c
 			warnings = append(warnings, Warning{DataSet: doc.Name, Message: err.Error()})
 			continue
 		}
-		if _, err := RunSetup(ctx, session, c); err != nil {
+		if err := RunSetup(ctx, session, c); err != nil {
 			warnings = append(warnings, Warning{DataSet: doc.Name, Message: err.Error()})
 		}
 	}

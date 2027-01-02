@@ -758,29 +758,21 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 	}
 
 	if compiled.mapping != nil {
-		notes, err = checkMappingData(queryCtx, session, compiled.mapping)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("check: %w", datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
-		}
-	}
-
-	if compiled.table != "" {
 		defer func() {
-			_, dropErr := db.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("DROP TABLE IF EXISTS %q", compiled.table))
-			if err == nil {
+			if dropErr := dropTable(ctx, session, compiled.table); err == nil {
 				err = dropErr
 			}
 		}()
 	}
 
-	// Setup: the view(s) a PRQL or derive/assert dataset is built on.
-	for _, stmt := range compiled.Setup {
+	// Setup: the tables of a mapping and the view(s) a PRQL or derive/assert
+	// dataset is built on.
+	notes, err = compiled.setupRows(queryCtx, session, cfg.MaxQueryDuration, func(stmt string) error {
 		session.LogQuery(stmt)
 		setupStart := time.Now()
 		if _, err := db.ExecContext(queryCtx, stmt); err != nil {
-			err = datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration)
-			logQueryExecError(session, stmt, job.doc.Name, setupStart, err)
-			return nil, nil, nil, fmt.Errorf("setup: %w", err)
+			logQueryExecError(session, stmt, job.doc.Name, setupStart, datasource.DescribeQueryLimitError(queryCtx, err, cfg.MaxQueryDuration))
+			return err
 		}
 		session.LogQueryExec(duckdb.QueryExecMeta{
 			Query:      stmt,
@@ -789,6 +781,10 @@ func executeDataSet(ctx context.Context, session *duckdb.Session, job dataSetJob
 			StartTime:  setupStart,
 			DurationMs: time.Since(setupStart).Milliseconds(),
 		})
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	// Declared expectations are checked on every row before the query runs.

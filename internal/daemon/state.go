@@ -409,7 +409,7 @@ func (s *State) columnsFor(ctx context.Context, targetDoc *config.Document, ambi
 	case "DataSource":
 		schemaQuery = fmt.Sprintf("SELECT * FROM %q LIMIT 0", targetDoc.Name)
 	case "DataSet":
-		compiled, _, err := s.prepareDataSet(ctx, targetDoc)
+		compiled, _, err := s.prepareDataSet(ctx, targetDoc, false)
 		if err != nil {
 			return nil, ambiguous.Explain(err)
 		}
@@ -437,8 +437,10 @@ func (s *State) columnsFor(ctx context.Context, targetDoc *config.Document, ambi
 // shared session ready to run its query: the prql extension when needed and
 // the view(s) a PRQL or derive/assert dataset is built on. Setup runs on
 // demand under setupMu so concurrent handlers do not race on CREATE OR
-// REPLACE VIEW, and a failing view reports its real error to the caller.
-func (s *State) prepareDataSet(ctx context.Context, doc *config.Document) (compiled dataset.Compiled, warnings []string, err error) {
+// REPLACE VIEW, and a failing view reports its real error to the caller. rows says
+// that the caller reads the rows and not only their columns. It calls DropRows
+// then.
+func (s *State) prepareDataSet(ctx context.Context, doc *config.Document, rows bool) (compiled dataset.Compiled, warnings []string, err error) {
 	compiled, err = dataset.Compile(*doc)
 	if err != nil {
 		return dataset.Compiled{}, nil, err
@@ -452,7 +454,11 @@ func (s *State) prepareDataSet(ctx context.Context, doc *config.Document) (compi
 		s.setupMu.Lock()
 		defer s.setupMu.Unlock()
 	}
-	warnings, err = dataset.RunSetup(ctx, s.session, compiled)
+	if rows {
+		warnings, err = dataset.RunRowsSetup(ctx, s.session, &compiled)
+	} else {
+		err = dataset.RunSetup(ctx, s.session, compiled)
+	}
 	if err != nil {
 		return dataset.Compiled{}, nil, err
 	}
@@ -489,15 +495,19 @@ func (s *State) rowsFor(ctx context.Context, targetDoc *config.Document, ambiguo
 	case "DataSource":
 		query = fmt.Sprintf("SELECT * FROM %q LIMIT %d", targetDoc.Name, limit+1)
 	case "DataSet":
-		compiled, notes, err := s.prepareDataSet(ctx, targetDoc)
+		compiled, notes, err := s.prepareDataSet(ctx, targetDoc, true)
 		if err != nil {
 			return rowsPreview{}, ambiguous.Explain(err)
 		}
-		warnings, err = dataset.CheckDeclarations(ctx, s.session, compiled)
-		if err != nil {
+		defer func() {
+			if err := compiled.DropRows(ctx, s.session); err != nil {
+				s.logger.Warnf("drop the rows of %s: %v", targetDoc.Name, err)
+			}
+		}()
+		if err := dataset.CheckDeclarations(ctx, s.session, compiled); err != nil {
 			return rowsPreview{}, ambiguous.Explain(err)
 		}
-		warnings = append(warnings, notes...)
+		warnings = notes
 		query = dataset.LimitQuery(compiled.Query, limit+1)
 		constants = compiled.Constants
 	default:

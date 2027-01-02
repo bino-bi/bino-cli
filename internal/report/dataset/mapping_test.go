@@ -413,10 +413,10 @@ func TestMapping_ReadsTheSourceOnce(t *testing.T) {
 	check := func(spec map[string]any, want int) {
 		t.Helper()
 		c := compileDoc(t, "sales", spec, "")
-		if _, err := RunSetup(ctx, s, c); err != nil {
+		if _, err := RunRowsSetup(ctx, s, &c); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := CheckDeclarations(ctx, s, c); err != nil {
+		if err := CheckDeclarations(ctx, s, c); err != nil {
 			t.Fatal(err)
 		}
 		// Each read of the base view gives a category the same number.

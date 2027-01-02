@@ -53,12 +53,23 @@ func checkMappingData(ctx context.Context, session *duckdb.Session, q *mappingSQ
 	if err != nil || columns == nil {
 		return nil, err
 	}
+	return checkMappingRows(ctx, session, q, columns, nil)
+}
+
+// checkMappingRows runs the checks that read the rows. load makes the copy of the
+// source first, when q reads one.
+func checkMappingRows(ctx context.Context, session *duckdb.Session, q *mappingSQL, columns map[string]sourceColumn, load func() error) (notes []mappingNote, err error) {
 	view, isCSV := datasource.CSVViewOf(session, q.source)
 	var csv *datasource.CSVView
 	if isCSV {
 		csv = &view
 	}
-	notes, err := checkMappingCells(ctx, session.DB(), q, columns, csv)
+	if load != nil {
+		err = load()
+	}
+	if err == nil {
+		notes, err = checkMappingCells(ctx, session.DB(), q, columns, csv)
+	}
 	if err != nil && isCSV && !view.Inline {
 		err = q.csvFault(err)
 	}
@@ -149,7 +160,8 @@ func (q mappingSQL) rowsBefore(use conditionUse) []reportspec.Condition {
 }
 
 // CheckMapping checks the cells that a mapping reads, when RunSetup has not done
-// it. Call it after RunSetup.
+// it. Call it after RunSetup when nobody asks for the rows: it makes no copy of
+// the source.
 func CheckMapping(ctx context.Context, session *duckdb.Session, c Compiled) (warnings []string, err error) {
 	if c.mapping == nil || len(c.Setup) > 0 {
 		return nil, nil
@@ -602,7 +614,7 @@ const mostShown = 5
 // request can choose many.
 const mostWhereValues = 50
 
-// checkMappingCells reads the source once. It reports the first cell that is no
+// checkMappingCells reads the source once, or its copy. It reports the first cell that is no
 // number or no date, and returns a warning for the rows that no slot takes and for
 // a where that takes nothing. Of a CSV file it reads all columns in use: DuckDB
 // knows their types from the first rows, and a cell further down can have another.
@@ -612,7 +624,7 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 	values := q.whereValues(columns)
 	typed := []string{"0"}
 	for _, name := range q.sourceColumns() {
-		if csv != nil && columns[reportspec.FoldColumn(name)].kind != "VARCHAR" {
+		if csv != nil && q.copied == "" && columns[reportspec.FoldColumn(name)].kind != "VARCHAR" {
 			typed = append(typed, "count("+q.column(name)+")")
 		}
 	}
@@ -650,17 +662,13 @@ func checkMappingCells(ctx context.Context, db *sql.DB, q *mappingSQL, columns m
 		totals = append(totals, fmt.Sprintf("value%d", i))
 		order = append(order, fmt.Sprintf("value%d", i))
 	}
-	used := make([]string, 0, len(columns))
-	for _, name := range q.sourceColumns() {
-		used = append(used, q.prefix+"t."+quoteIdent(name))
-	}
 	rows, err := db.QueryContext(ctx, fmt.Sprintf(`WITH counted AS (
   SELECT %s
-  FROM (SELECT %s FROM %s AS %[4]st) AS %[4]ss
+  FROM (%s) AS %ss
   GROUP BY ALL
 )
-SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
-		strings.Join(groups, ", "), strings.Join(used, ", "), quoteIdent(q.source), q.prefix, strings.Join(totals, ", "), strings.Join(order, ", "), mostShown))
+SELECT %s FROM counted ORDER BY %s LIMIT %d`,
+		strings.Join(groups, ", "), q.cellsSQL(), q.prefix, strings.Join(totals, ", "), strings.Join(order, ", "), mostShown))
 	if err != nil {
 		return nil, err
 	}
@@ -839,7 +847,7 @@ func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, csv *datasource
 		}
 		hint = ", and the column has " + text
 	case hint == "" && column.kind == "VARCHAR":
-		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.Column), quoteIdent(q.source)), v.value)
+		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM (%s) AS %ss", q.column(v.Column), q.cellsSQL(), q.prefix), v.value)
 	}
 	return mappingNote{Path: v.path, Text: fmt.Sprintf("%s: no row has %s = %s%s", v.place, v.Column, shortText(v.value), hint), Values: []string{v.value}}, nil
 }

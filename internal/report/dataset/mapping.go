@@ -44,6 +44,9 @@ type mappingSQL struct {
 	// strict makes a cell that is no day stop a range of days. The checks leave
 	// it out, because they look for such a cell.
 	strict bool
+	// copied is the table with a copy of the source, see copySQL. Without one the
+	// steps read the source.
+	copied string
 }
 
 // mappingOf returns the mapping of a DataSet, or its first fault.
@@ -144,11 +147,44 @@ func (q mappingSQL) column(name string) string { return q.prefix + "s." + quoteI
 // sourceSQL is the step with the rows of the source. The number of a row is that
 // in the source, also when the where of the DataSet takes rows out.
 func (q mappingSQL) sourceSQL() string {
-	var columns strings.Builder
-	for _, name := range q.sourceColumns() {
-		columns.WriteString(q.prefix + "t." + quoteIdent(name) + ", ")
+	number := "row_number() OVER ()"
+	if q.copied != "" {
+		number = q.prefix + "t.rowid + 1"
 	}
-	return fmt.Sprintf("SELECT %[1]srow_number() OVER () AS %[2]srow FROM %[3]s AS %[2]st", columns.String(), q.prefix, quoteIdent(q.source))
+	return q.cellsSQL(number + " AS " + q.prefix + "row")
+}
+
+// cellsSQL selects the source columns in use, and then more.
+func (q mappingSQL) cellsSQL(more ...string) string {
+	names := q.sourceColumns()
+	columns := make([]string, 0, len(names)+len(more))
+	from := quoteIdent(q.source)
+	if q.copied != "" {
+		from = quoteIdent(q.copied)
+	}
+	for i, name := range names {
+		if q.copied != "" {
+			columns = append(columns, fmt.Sprintf("%st.c%d AS %s", q.prefix, i, quoteIdent(name)))
+		} else {
+			columns = append(columns, q.prefix+"t."+quoteIdent(name))
+		}
+	}
+	return fmt.Sprintf("SELECT %s FROM %s AS %st", strings.Join(append(columns, more...), ", "), from, q.prefix)
+}
+
+// copySQL selects what the copy of the source has: the columns in use, in the
+// order of the source. DuckDB numbers the rows of a table on its own, and reads
+// them in several threads. For row_number() over a source it takes only one. The
+// columns get plain names, because a column with the name rowid hides the numbers.
+func (q mappingSQL) copySQL() string {
+	columns := []string{}
+	for i, name := range q.sourceColumns() {
+		columns = append(columns, fmt.Sprintf("%st.%s AS c%d", q.prefix, quoteIdent(name), i))
+	}
+	if len(columns) == 0 {
+		columns = append(columns, "true AS c0") // count: true needs the rows only
+	}
+	return fmt.Sprintf("SELECT %s FROM %s AS %st", strings.Join(columns, ", "), quoteIdent(q.source), q.prefix)
 }
 
 // statement is the whole SELECT. Its rows are in the order in which the source

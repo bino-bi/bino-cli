@@ -238,15 +238,14 @@ func (s *session) prepare(ctx context.Context, docs []config.Document, ambiguous
 				return nil, err
 			}
 		}
-		setup, err := dataset.RunSetup(ctx, s.sess, c)
+		warnings, err := dataset.RunRowsSetup(ctx, s.sess, &c)
 		if err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
-		checks, err := dataset.CheckDeclarations(ctx, s.sess, c)
-		if err != nil {
+		if err := dataset.CheckDeclarations(ctx, s.sess, c); err != nil {
 			return nil, explain(ambiguous, fmt.Errorf("DataSet %s: %w", t.Name, err))
 		}
-		s.warnings[t.Name] = append(setup, checks...)
+		s.warnings[t.Name] = warnings
 		out[key] = strings.TrimRight(strings.TrimSpace(c.Query), "; \t\r\n")
 	}
 	s.access = datasource.AccessFor(sources)
