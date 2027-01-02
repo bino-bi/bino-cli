@@ -255,6 +255,22 @@ func TestMappingCheck_RangeOverTexts(t *testing.T) {
 	}
 }
 
+// A cell that a range of numbers leaves out gives a warning when it looks like a
+// number, and none when it is an account or a day.
+func TestMappingCheck_NumbersInAnotherForm(t *testing.T) {
+	const spec = "  where: { K: { from: -100, to: 9999 } }\n  mapping: { ac1: N }\n"
+	for _, cell := range []string{"(75,00)", "(1.500,00 €)", "(75) EUR", "4'500", "4’500.50", "CHF 4500", "CHF 4'500.50", "4500 CHF", "EUR4500", "€ -75", "-€75", "4 500 EUR", "4\u00a0500,00\u00a0€", "4.500,00 €", "12,5 %", "75,00-", "- 75,00"} {
+		want := fmt.Sprintf("where: the range of K does not match a cell that is no number: %q in data row 2", cell)
+		if got, warning := fromCSV(t, "K;N\n4500;1\n"+cell+";2\n", ", delimiter: ';'", spec, "ac1"); got != "1" || !strings.HasPrefix(warning, want) {
+			t.Errorf("%s: %s, warnings %s", cell, got, warning)
+		}
+	}
+	others := "A1;KST100;AB 12;4000-10;05.01.26;2026-01-05;4711/2;(A1);Summe;'75;(;EUR;1 2 3"
+	if got, warning := fromCSV(t, "K;N\n4500;1\n"+strings.ReplaceAll(others, ";", ";2\n")+";2\n", ", columns: { K: VARCHAR }", spec, "ac1"); got != "1" || warning != "" {
+		t.Errorf("others: %s, warnings %s", got, warning)
+	}
+}
+
 // A value in negate that no row has leaves the sign as it is.
 func TestMappingCheck_NegateOfNothing(t *testing.T) {
 	const csv = "Region;Typ;Umsatz;Nr\nNord;Erlös;5;1\nNord;Kosten;3;2\nSüd;Erlös;2;3\n"

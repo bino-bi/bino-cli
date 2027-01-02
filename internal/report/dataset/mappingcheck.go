@@ -514,7 +514,7 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 		case isNumberRange(use.Condition):
 			cell := q.column(use.Column)
 			// An account such as A1 is right, and no number in another form.
-			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: fmt.Sprintf("regexp_full_match(trim(%s::VARCHAR), '%s') AND %s IS NULL", cell, otherNumber, doubleSQL(cell))}
+			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: fmt.Sprintf("regexp_full_match(trim(%s::VARCHAR), %s) AND %s IS NULL", cell, sqlText(otherNumber), doubleSQL(cell))}
 		default:
 			continue
 		}
@@ -546,8 +546,14 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 	return checks
 }
 
-// otherNumber matches a number that DuckDB does not read, such as 1.500,00 or 1 500.
-const otherNumber = `[-+]?[€$£]? ?(\d{1,3}([., \x{a0}]\d{3})+|\d+)([.,]\d+)?-? ?([€$£%]|EUR)?`
+// otherNumber matches a number that DuckDB does not read, such as 1.500,00, 1'500,
+// (75,00) or CHF 75. KST100 is none: a currency needs a space, except EUR.
+const (
+	otherNumber = `\(?([-+]` + space + `?)?(([€$£]|EUR)` + space + `?|[A-Z]{3}` + space + `)?[-+]?` +
+		`(\d{1,3}([., \x{a0}'’]\d{3})+|\d+)([.,]\d+)?-?\)?` +
+		`(` + space + `?([€$£%]|EUR)|` + space + `[A-Z]{3})?\)?`
+	space = `[ \x{a0}]`
+)
 
 // otherDay matches the start of a text that looks like a day.
 const otherDay = `^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{8}$)`
