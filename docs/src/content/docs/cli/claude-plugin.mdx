@@ -4,8 +4,8 @@ description: Install the bino-report Claude Code plugin to co-author and autopil
 ---
 
 The **bino-report** plugin packages the [`bino mcp`](/cli/mcp/) server into a batteries-included
-Claude Code experience: zero-config MCP registration, the IBCS knowledge the raw tools don't carry,
-slash commands, and a checkpointed autopilot pipeline. Because a bino report is plain-text YAML + SQL,
+Claude Code experience: zero-config MCP registration, the skills with the IBCS knowledge,
+slash commands, and a checkpointed autopilot pipeline. Because a bino report is plain-text YAML,
 Claude can author it directly - and bino's schema and validation are the guardrails.
 
 ## Prerequisite
@@ -35,12 +35,17 @@ narrative.
 | ------------------ | ---------------------------------------------------------------------------------------- |
 | `/bino:report`     | Co-author a report end-to-end: your data + a goal → a built PDF, step by step.           |
 | `/bino:new`        | Scaffold a fresh report bundle (`init_bundle`).                                          |
-| `/bino:add-source` | Probe a CSV / Excel / database source, then scaffold a typed `DataSource` (+ `DataSet`). |
+| `/bino:add-source` | Probe a CSV / Excel / database source, then write a `DataSource` (+ `DataSet` with a mapping). |
 | `/bino:fix`        | Validate the project and walk the diagnostics to green.                                  |
 | `/bino:build`      | Render the report artefacts to PDF.                                                      |
 
-Two skills load automatically when relevant: **`bino-authoring`** (the draft→validate→write discipline)
-and **`bino-ibcs`** (the IBCS rubric - scenarios, variances, component choice, narrative).
+Skills load automatically when relevant, among them **`bino-authoring`** (the draft→validate→write discipline),
+**`bino-data-modeling`** (which column of your data goes where) and **`bino-ibcs`** (the IBCS rubric - scenarios,
+variances, component choice, narrative). The [list of all skills](/cli/mcp/#skills) is on the page of the MCP server.
+
+For your data, Claude writes a [mapping](/reference/dataset/#mapping) and no SQL: which column is the region, which
+value of `Version` is the plan. When the names in your file do not say it, Claude asks you. SQL comes in only for
+things like a ratio, an average or a join.
 
 ## Mode B - Autopilot
 
@@ -89,5 +94,5 @@ A `PASS` from autopilot means _mechanically correct and ready for sign-off_ - ne
 ## Other MCP clients
 
 Claude Desktop, Cursor, and other MCP clients can register `bino mcp` directly (see
-[bino mcp](/cli/mcp/)), but they don't get the plugin's skills, commands, or autopilot - those are
-Claude Code only.
+[bino mcp](/cli/mcp/)). The server gives them the same skills, as resources and prompts. The commands and the
+autopilot are Claude Code only.
