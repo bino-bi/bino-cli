@@ -327,10 +327,11 @@ func (w *walker) descendMapping(node *yaml.Node, path []string, parentEnd int) (
 	// descend, so a scenario / variance / query / field inside a layout child
 	// resolves against that child (kind: Table, its dataset), not the document
 	// root (kind: LayoutPage). The deepest mapping on the path wins.
-	if ds := bindingDatasets(node); len(ds) > 0 {
+	columns := inMapping(path)
+	if ds := bindingDatasets(node); len(ds) > 0 && !columns {
 		w.boundDatasets = ds
 	}
-	if k := mappingChildValue(node, "kind"); k != "" {
+	if k := mappingChildValue(node, "kind"); k != "" && !columns {
 		w.enclosingKind = k
 		w.kindsByPath[kindsKey(path)] = k
 	}
@@ -497,6 +498,10 @@ func (w *walker) classifyValue(parent, val *yaml.Node, field string, valPath, pa
 		ReplaceRange: valueRange(val, w.cursorLine, w.cursorCol),
 	}
 
+	if inMapping(parentPath) {
+		ctx.Kind = PosFreeValue
+		return ctx
+	}
 	if field == "kind" && lastSegment(parentPath) != "params" {
 		// At the document root this is the manifest kind; nested (e.g. a layout
 		// child's `kind:`) the schema position decides the candidate enum. A
@@ -548,6 +553,10 @@ func (w *walker) classifySequenceItem(field string, elem *yaml.Node, itemPath []
 		Prefix:       scalarText(elem),
 		ReplaceRange: valueRange(elem, w.cursorLine, w.cursorCol),
 	}
+	if inMapping(itemPath) {
+		ctx.Kind = PosFreeValue
+		return ctx
+	}
 	switch field {
 	case "scenarios":
 		ctx.Kind = PosScenarioItem
@@ -573,6 +582,10 @@ func (w *walker) newSequenceItem(field string, path []string, idx int) PositionC
 		Path:         joinPath(append(appendCopy(path), strconv.Itoa(idx))),
 		FieldName:    field,
 		ReplaceRange: atCursor(w.cursorLine, w.cursorCol),
+	}
+	if inMapping(path) {
+		ctx.Kind = PosFreeValue
+		return ctx
 	}
 	switch field {
 	case "scenarios":
@@ -629,6 +642,18 @@ func (w *walker) classifyScalar(node *yaml.Node, path []string) PositionContext 
 }
 
 // --- helpers ---
+
+// inMapping reports whether path is inside the mapping or the where of a
+// DataSet. The keys there are columns, so a column can have the name of any
+// field.
+func inMapping(path []string) bool {
+	for _, field := range path {
+		if field == "mapping" || field == "where" {
+			return true
+		}
+	}
+	return false
+}
 
 func isContainer(n *yaml.Node) bool {
 	return n != nil && (n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode)

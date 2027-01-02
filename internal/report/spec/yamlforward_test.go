@@ -848,3 +848,44 @@ spec:
 		}
 	}
 }
+
+// The keys in where and mapping are columns of the source, also when a column
+// has the name of a reference field.
+func TestResolvePositionPath_MappingColumns(t *testing.T) {
+	const content = `kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_csv
+  mapping:
+    ac1:
+      column: Umsatz
+      where:
+        source: Ist
+        kind: Table
+        query: x
+        dependencies: [a]
+  where:
+    dataset:
+      - Web
+`
+	for _, at := range []struct {
+		line, col int
+		path      string
+	}{
+		{10, 18, "spec.mapping.ac1.where.source"},
+		{11, 16, "spec.mapping.ac1.where.kind"},
+		{12, 17, "spec.mapping.ac1.where.query"},
+		{13, 24, "spec.mapping.ac1.where.dependencies.0"},
+		{16, 10, "spec.where.dataset.0"},
+	} {
+		ctx, ok := ResolvePositionPath(content, at.line, at.col)
+		if !ok || ctx.Kind != PosFreeValue || ctx.Path != at.path || ctx.EnclosingKind != "DataSet" {
+			t.Errorf("line %d: ok %v, kind %v, path %s, in %s, want a free value at %s of the DataSet", at.line, ok, ctx.Kind, ctx.Path, ctx.EnclosingKind, at.path)
+		}
+	}
+	// A new list entry below the last one.
+	if ctx, ok := ResolvePositionPath(content, 17, 9); ok && ctx.Kind == PosDatasetRef {
+		t.Errorf("a new value of a column is a reference: %+v", ctx)
+	}
+}

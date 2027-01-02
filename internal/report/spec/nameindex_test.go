@@ -214,3 +214,38 @@ func TestNameIndexWithFileMatchesRebuild(t *testing.T) {
 		t.Fatalf("dropping a file differs from a rebuild\n got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// The keys in where and mapping are columns of the source, also when a column
+// has the name of a reference field.
+func TestNameIndex_MappingColumnsAreNoReferences(t *testing.T) {
+	idx, err := BuildNameIndex(map[string]string{"a.yaml": `kind: DataSet
+metadata:
+  name: sales
+spec:
+  source: sales_csv
+  where: { dataset: Web, page: [Home] }
+  mapping:
+    category: { column: ref }
+    ac1: { column: Umsatz, where: { source: Ist, ref: x }, negate: { dependencies: y } }
+---
+kind: Table
+metadata:
+  name: t
+spec:
+  dataset:
+    source: sales_csv
+    where: { source: Ist }
+    mapping: { ac1: { column: Umsatz, where: { secret: Ist } } }
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range idx.refs {
+		if r.TargetName != "sales_csv" {
+			t.Errorf("%s %q at line %d is a reference", r.Field, r.TargetName, r.Range.StartLine)
+		}
+	}
+	if len(idx.refs) != 2 {
+		t.Errorf("%d references, want 2", len(idx.refs))
+	}
+}
