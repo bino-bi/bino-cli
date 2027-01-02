@@ -961,16 +961,16 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 		}
 	case check.isDate:
 		what = "a cell that is no date"
-		forms, isDay, err := q.dayForms(ctx, db, check.column, cell)
+		forms, err := q.dayForms(ctx, db, check.column, cell)
 		if err != nil {
 			return "", err
 		}
 		switch {
 		case check.forDays:
-			hint = ". " + q.dayHint(csv, check.column, forms, isDay)
+			hint = ". " + q.dayHint(csv, check.column, forms)
 		case check.year != "" || q.dayColumn(check.column).Year != "":
-		case forms != "":
-			hint = ". Write format: " + forms
+		case forms.all != "":
+			hint = ". Write format: " + forms.all
 		case check.format == "":
 			hint = ". Write format when the cells have another form, or year when they are months"
 		}
@@ -1002,95 +1002,130 @@ func earlyHint(csv *datasource.CSVView) string {
 	return fmt.Sprintf("Write the years with four digits in the file, or set dateFormat: %q in the DataSource when all of them have two", strings.Replace(format, "%Y", "%y", 1))
 }
 
-// dayParts matches a day with digits, and the time behind it.
-var dayParts = regexp.MustCompile(`^(\d{1,4})([./-])\d{1,2}[./-](\d{1,4})( \d{1,2}:\d{2}(:\d{2})?)?$`)
+// dayFormats are the usual forms of a day or a month. Each can have a time too.
+var dayFormats = []string{
+	"%d.%m.%Y", "%d.%m.%y", "%Y.%m.%d", "%m.%Y",
+	"%d/%m/%Y", "%m/%d/%Y", "%d/%m/%y", "%m/%d/%y", "%Y/%m/%d", "%m/%Y",
+	"%d-%m-%Y", "%d-%m-%y", "%y-%m-%d", "%Y-%m-%d", "%m-%Y",
+	"%Y%m%d", "%Y%m", "%d %b %Y", "%d %B %Y",
+}
 
-// dayForms returns the formats with which Bino reads all cells of a column as days,
-// as the end of a sentence. They come from the text of one cell, and isDay says if
-// this looks like a day. 01/02/2026 has two formats.
-func (q mappingSQL) dayForms(ctx context.Context, db *sql.DB, name, cell string) (forms string, isDay bool, err error) {
-	var formats []string
-	cell = strings.TrimSpace(cell)
-	parts := dayParts.FindStringSubmatch(cell)
-	switch {
-	case parts != nil:
-		orders := []string{"%d.%m.%y"}
-		switch {
-		case len(parts[1]) == 4:
-			orders = []string{"%Y.%m.%d"}
-		case parts[2] == "/":
-			orders = []string{"%d.%m.%y", "%m.%d.%y"}
-		case parts[2] == "-" && len(parts[3]) == 2:
-			orders = []string{"%d.%m.%y", "%y.%m.%d"}
-		}
-		for _, format := range orders {
-			if len(parts[3]) == 4 {
-				format = strings.Replace(format, "%y", "%Y", 1)
-			}
-			format = strings.ReplaceAll(format, ".", parts[2])
-			switch {
-			case parts[5] != "":
-				format += " %H:%M:%S"
-			case parts[4] != "":
-				format += " %H:%M"
-			}
-			formats = append(formats, format)
-		}
-	case len(cell) == 8 && onlyDigits.MatchString(cell):
-		formats = []string{"%Y%m%d"}
-	case len(cell) == 6 && onlyDigits.MatchString(cell):
-		formats = []string{"%Y%m"}
-	default:
-		return "", startsAsDay.MatchString(cell), nil
+// dayForms are the formats with which Bino reads the cells of a column as days.
+type dayForms struct {
+	// known is set when the first cell that fails looks like a day.
+	known bool
+	// all are the formats that read all cells, as the end of a sentence.
+	// 01/02/2026 has two.
+	all string
+	// other is the first cell that is no day in any form.
+	other string
+}
+
+// dayForms tries the formats that read cell on the whole column.
+func (q mappingSQL) dayForms(ctx context.Context, db *sql.DB, name, cell string) (dayForms, error) {
+	var all []string
+	for _, format := range dayFormats {
+		all = append(all, format, format+" %H:%M", format+" %H:%M:%S")
 	}
-	counts, others, into := make([]string, len(formats)), make([]int64, len(formats)), make([]any, len(formats))
+	formats, err := formatsThat(ctx, db, all, func(format string) string { return "(" + formatSQL("$1::VARCHAR", format) + ") IS NOT NULL" }, "", cell)
+	if err != nil || len(formats) == 0 {
+		return dayForms{known: startsAsDay.MatchString(strings.TrimSpace(cell))}, err
+	}
 	column := q.column(name)
-	for i, format := range formats {
-		counts[i] = fmt.Sprintf("count_if(trim(%s::VARCHAR) <> '' AND (%s) IS NULL)", column, formatSQL(column, format))
-		into[i] = &others[i]
+	day, filled := q.textDaySQL(q.dayColumn(name), "DATE")
+	source := fmt.Sprintf(" FROM (%s) AS %ss", q.sourceSQL(), q.prefix)
+	formats, err = formatsThat(ctx, db, formats, func(format string) string {
+		return fmt.Sprintf("count_if(%s AND (%s) IS NULL) = 0", filled, formatSQL(column, format))
+	}, source)
+	if err != nil {
+		return dayForms{}, err
 	}
-	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s AS %ss", strings.Join(counts, ", "), quoteIdent(q.source), q.prefix)).Scan(into...); err != nil {
-		return "", true, err
+	forms := dayForms{known: true}
+	if len(formats) > 0 {
+		for i, format := range formats {
+			formats[i] = fmt.Sprintf("%q", format)
+		}
+		forms.all = strings.Join(formats, " or ")
+		return forms, nil
+	}
+	var (
+		row   int64
+		other string
+	)
+	err = db.QueryRowContext(ctx, fmt.Sprintf("SELECT %[1]ss.%[1]srow, %[2]s%[3]s WHERE %[4]s AND (%[5]s) IS NULL AND try_strptime(trim(%[2]s), [%[6]s]) IS NULL ORDER BY 1 LIMIT 1",
+		q.prefix, textSQL(column), source, filled, day, sqlTexts(all))).Scan(&row, &other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return forms, nil
+	}
+	if err != nil {
+		return forms, err
+	}
+	forms.other = fmt.Sprintf("%q in data row %d", shortText(other), row)
+	return forms, nil
+}
+
+// formatsThat returns the formats whose test is true.
+func formatsThat(ctx context.Context, db *sql.DB, formats []string, test func(format string) string, from string, args ...any) ([]string, error) {
+	tests, fits, into := make([]string, len(formats)), make([]bool, len(formats)), make([]any, len(formats))
+	for i, format := range formats {
+		tests[i], into[i] = test(format), &fits[i]
+	}
+	if err := db.QueryRowContext(ctx, "SELECT "+strings.Join(tests, ", ")+from, args...).Scan(into...); err != nil {
+		return nil, err
 	}
 	var fit []string
 	for i, format := range formats {
-		if others[i] == 0 {
-			fit = append(fit, fmt.Sprintf("%q", format))
+		if fits[i] {
+			fit = append(fit, format)
 		}
 	}
-	return strings.Join(fit, " or "), true, nil
+	return fit, nil
 }
 
-var (
-	onlyDigits  = regexp.MustCompile(`^\d+$`)
-	startsAsDay = regexp.MustCompile(otherDay)
-)
+var startsAsDay = regexp.MustCompile(otherDay)
 
-// dayHint says how the cells of a column with texts become days. forms and isDay
-// are those of dayForms. DuckDB reads a column as dates only when all its cells
-// have the same form, so the type is in the hint too.
-func (q mappingSQL) dayHint(csv *datasource.CSVView, name, forms string, isDay bool) string {
+// dayHint says how the cells of a column with texts become days. DuckDB reads a
+// column as dates only when all its cells have the same form, so the type is in
+// the hint too. A DATE has no time, and a condition can have one.
+func (q mappingSQL) dayHint(csv *datasource.CSVView, name string, forms dayForms) string {
 	date := q.dayColumn(name)
+	withTime, example := q.hasTimeFor(name), "2026-01-31"
 	switch {
-	case !isDay:
+	case !forms.known:
 		return "Only days and empty cells go with from and to. Change the cell in the source, leave its row out with a condition on another column, or write a query"
-	case forms == "" || date.Year != "":
-		return "Write all days of this column in the same form in the source, for example 2026-01-31"
+	case forms.other != "" && date.Year == "":
+		return forms.other + " is no day in a form that Bino knows. Change this cell in the source to a day in the form of the others or leave it empty, or write a query"
+	case forms.all == "" || date.Year != "":
+		if withTime {
+			example += " or 2026-01-31 10:30:00"
+		}
+		return "Write all days of this column in the same form in the source, for example " + example
 	case date.Format != "":
-		return "Write format: " + forms + " in mapping.date"
+		return "Write format: " + forms.all + " in mapping.date"
 	}
-	hint := "write the days there as 2026-01-31"
-	isFile := csv != nil && !csv.Inline
-	if isFile {
-		hint = fmt.Sprintf("set dateFormat: %s and columns: { %s: DATE } in the DataSource", forms, name)
+	asDate := csv != nil && !csv.Inline
+	if withTime && strings.Contains(forms.all, "%H") {
+		asDate, example = false, example+" 10:30:00"
+	}
+	hint := "write the days in the source as " + example
+	if asDate {
+		hint = fmt.Sprintf("set dateFormat: %s and columns: { %s: DATE } in the DataSource", forms.all, name)
 	}
 	switch {
 	case date.Name != "":
-		hint = "write format: " + forms + " in mapping.date, or " + hint
-	case !isFile && !slices.ContainsFunc(q.mapping.Columns, func(c reportspec.ColumnMapping) bool { return c.Name == "date" }):
-		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: %s }", name, forms)
+		hint = "write format: " + forms.all + " in mapping.date, or " + hint
+	case !asDate && !slices.ContainsFunc(q.mapping.Columns, func(c reportspec.ColumnMapping) bool { return c.Name == "date" }):
+		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: %s }", name, forms.all)
 	}
 	return sentence(hint)
+}
+
+// hasTimeFor reports whether a condition on the column has a time.
+func (q mappingSQL) hasTimeFor(name string) bool {
+	return slices.ContainsFunc(q.conditions(), func(use conditionUse) bool {
+		return reportspec.FoldColumn(use.Column) == reportspec.FoldColumn(name) &&
+			slices.ContainsFunc(append([]string{use.From, use.To}, use.Values...), func(value string) bool { return strings.Contains(value, ":") })
+	})
 }
 
 func sentence(text string) string { return strings.ToUpper(text[:1]) + text[1:] }

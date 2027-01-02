@@ -3,6 +3,7 @@ package dataset
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -279,12 +280,16 @@ func TestMapping_FormOfTheDays(t *testing.T) {
 		{"25/02/26 05/01/26 13/10/25", text, "50 100"},
 		{"2026/01/05 2026/02/25 2025/10/13", text + ", delimiter: ';'", "50 100"},
 		{"20260105 20260225 20251013", text, "50 100"},
+		{"01.2026 02.2026 10.2025", text, "50 100"},
+		{"01/2026 02/2026 10/2025", text, "50 100"},
+		{"5_Jan_2026 25_Feb_2026 13_Oct_2025", text, "50 100"},
+		{"5_January_2026 25_February_2026 13_October_2025", text, "50 100"},
 		{"05.01.2026T10:30 25.02.2026T23:59 13.10.2025T00:00", text, "50 100"},
 		{"05.01.2026T10:30:00 25.02.2026T23:59:59 13.10.2025T00:00:00", text, "50 100"},
 	} {
 		cells := strings.Fields(tt.cells)
 		for i := range cells {
-			cells[i] = strings.Replace(cells[i], "T", " ", 1)
+			cells[i] = strings.NewReplacer("T", " ", "_", " ").Replace(cells[i])
 		}
 		csv := "Tag;N\n" + cells[0] + ";10\n" + cells[1] + ";40\n" + cells[2] + ";100\n"
 		const spec = "  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } }, pp1: { column: N, where: { Tag: { to: 2025-12-31 } } } }\n"
@@ -317,6 +322,85 @@ func TestMapping_FormOfTheDays(t *testing.T) {
 		if got, _ := fromCSV(t, tt.csv, tt.options, tt.spec, "ac1"); !strings.Contains(got, tt.want) {
 			t.Errorf("%s: %s\nwant %s", tt.name, got, tt.want)
 		}
+	}
+}
+
+// A DATE column has no times, so it is no way out when a condition on the column
+// has one. The ways that the message names give the right numbers.
+func TestMapping_FormOfTheTimes(t *testing.T) {
+	const csv = "Tag;N\n05.01.2026 10:30;10\n31.01.2026 23:00;20\n06.02.2026 11:00;40\n"
+	const noon, late = "{ Tag: { to: '2026-01-31 12:00' } }", "{ Tag: { from: '2026-01-31 23:30' } }"
+	iso := strings.NewReplacer("05.01.2026", "2026-01-05", "31.01.2026", "2026-01-31", "06.02.2026", "2026-02-06", ":30;", ":30:00;", ":00;", ":00:00;").Replace(csv)
+	way := regexp.MustCompile(`date: \{ column: Tag, format: "[^"]+" \}`)
+	for _, tt := range []struct{ name, spec, want string }{
+		{"where", "  where: " + noon + "\n  mapping: { ac1: N, pl1: { count: true } }\n", "10 1"},
+		{"slots", "  mapping: { ac1: { column: N, where: " + noon + " }, pl1: { column: N, where: " + late + " } }\n", "10 40"},
+		// The message comes for the slot with whole days.
+		{"days and a time", "  mapping: { ac1: { column: N, where: { Tag: { to: 2026-01-31 } } }, pl1: { column: N, where: " + late + " } }\n", "30 40"},
+		{"negate", "  mapping: { ac1: { column: N, where: { Tag: { to: 2026-01-31 } } }, pl1: { column: N, negate: " + late + " } }\n", "30 -10"},
+		{"value", "  mapping: { ac1: { column: N, where: { Tag: { from: 2026-01-01 } } }, pl1: { column: N, where: { Tag: '2026-01-31 23:00' } } }\n", "70 20"},
+	} {
+		got, _ := fromCSV(t, csv, "", tt.spec)
+		if want := `is no date: "05.01.2026 10:30" in data row 1`; !strings.Contains(got, want) || strings.Contains(got, "dateFormat") || !strings.Contains(got, "Write the days in the source as 2026-01-31 10:30:00, or ") {
+			t.Errorf("%s: %s", tt.name, got)
+		}
+		total := func(csv, spec string) string {
+			rows, warned := fromCSV(t, csv, "", spec, "ac1", "pl1")
+			var ac1, pl1 []string
+			for _, line := range strings.Split(rows, "|") {
+				a, p, _ := strings.Cut(line, " ")
+				ac1, pl1 = append(ac1, a), append(pl1, p)
+			}
+			if warned != "" && !strings.Contains(warned, "is in no slot") {
+				t.Errorf("%s: warnings %s", tt.name, warned)
+			}
+			return sumOf(strings.Join(ac1, "|")) + " " + sumOf(strings.Join(pl1, "|"))
+		}
+		if date := way.FindString(got); date == "" {
+			t.Errorf("%s: no way out in %s", tt.name, got)
+		} else if sum := total(csv, strings.Replace(tt.spec, "mapping: {", "mapping: { "+date+",", 1)); sum != tt.want {
+			t.Errorf("%s with %s: %s, want %s", tt.name, date, sum, tt.want)
+		}
+		if sum := total(iso, tt.spec); sum != tt.want {
+			t.Errorf("%s with times as in the message: %s, want %s", tt.name, sum, tt.want)
+		}
+	}
+	for _, tt := range []struct{ name, csv, options, spec, want string }{
+		{"another date", "D;" + strings.ReplaceAll(strings.TrimSuffix(csv, "\n"), "\n", "\n2026-01-01;") + "\n", "", "  where: " + noon + "\n  mapping: { date: D, ac1: N }\n", `row 1, and 2 more. Write the days in the source as 2026-01-31 10:30:00`},
+		{"its date", csv, "", "  where: " + noon + "\n  mapping: { date: Tag, ac1: N }\n", `row 1, and 2 more. Write format: "%d.%m.%Y %H:%M" in mapping.date, or write the days in the source as 2026-01-31 10:30:00`},
+		{"two forms", csv + "2026-02-07 08:00;1\n", "", "  where: " + noon + "\n  mapping: { ac1: N }\n", `row 1, and 2 more. Write all days of this column in the same form in the source, for example 2026-01-31 or 2026-01-31 10:30:00`},
+		{"no times in the cells", "Tag;N\n05.01.2026;1\n", "", "  where: " + noon + "\n  mapping: { ac1: N }\n", `row 1. Set dateFormat: "%d.%m.%Y" and columns: { Tag: DATE } in the DataSource`},
+	} {
+		if got, _ := fromCSV(t, tt.csv, ", columns: { Tag: VARCHAR }", tt.spec); !strings.HasSuffix(got, tt.want) {
+			t.Errorf("%s: %s\nwant %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// One cell that is no day keeps all others from being days. The message names it,
+// also when its row is left out or comes after days in another form.
+func TestMapping_OneCellIsNoDay(t *testing.T) {
+	const (
+		days = "where: { Typ: a, Tag: { from: 2026-01-01, to: 2026-01-31 } }"
+		csv  = "Typ;Tag;N\na;05.01.2026;10\nb;%s;40\na;06.02.2026;80\n"
+		want = `where.Tag: the column "Tag" has a cell that is no date: "05.01.2026" in data row 1, and 1 more. %q in data row 2 is no day in a form that Bino knows. Change this cell in the source to a day in the form of the others or leave it empty, or write a query`
+	)
+	for _, cell := range []string{"offen", "31.02.2026", "5. Mai 2026", "Q1 2026"} {
+		for _, options := range []string{"", ", columns: { Tag: VARCHAR }"} {
+			if got, _ := fromCSV(t, fmt.Sprintf(csv, cell), options, "  "+days+"\n  mapping: { ac1: N }\n"); !strings.HasSuffix(got, fmt.Sprintf(want, cell)) {
+				t.Errorf("%s: %s", cell, got)
+			}
+		}
+	}
+	for _, cell := range []string{"", "07.01.2026"} {
+		if got, warned := fromCSV(t, fmt.Sprintf(csv, cell), "", "  "+days+"\n  mapping: { ac1: N }\n", "ac1"); got != "10" || warned != "" {
+			t.Errorf("%q in place of the cell: %s, warnings %s", cell, got, warned)
+		}
+	}
+	// The format of date reads the other cells.
+	got, _ := fromCSV(t, "Tag;N\nDay 5 of 01/2026;1\n05.01.2026;2\noffen;4\n", "", "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: { column: Tag, format: 'Day %d of %m/%Y' }, ac1: N }\n")
+	if want := `"05.01.2026" in data row 2, and 1 more. "offen" in data row 3 is no day`; !strings.Contains(got, want) {
+		t.Errorf("with a format: %s", got)
 	}
 }
 
