@@ -110,8 +110,12 @@ const cacheKeyVersion = 4
 type dataSetSpec struct {
 	Query        reportspec.QueryField `json:"query"`
 	Prql         reportspec.QueryField `json:"prql"`
-	Source       string                `json:"source"` // Direct DataSource pass-through (mutually exclusive with query/prql)
+	Source       string                `json:"source"` // DataSource to read, as it is or through Mapping (mutually exclusive with query/prql)
 	Dependencies []string              `json:"dependencies"`
+
+	// Where and Mapping make the rows from Source. See reportspec.ParseMapping.
+	Where   map[string]any `json:"where"`
+	Mapping map[string]any `json:"mapping"`
 
 	Derive map[string]DeriveDeclaration `json:"derive"`
 	Assert map[string]ShiftDeclaration  `json:"assert"`

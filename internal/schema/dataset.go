@@ -40,7 +40,7 @@ type DataSetSpec struct {
 	Prql *QueryField `yaml:"prql,omitempty" json:"prql,omitempty"`
 
 	// Source is a direct pass-through reference to a DataSource.
-	// When set, the DataSet becomes an alias without transformation.
+	// Without Mapping, the DataSet becomes an alias without transformation.
 	// Mutually exclusive with Query and Prql.
 	Source *DataSourceRef `yaml:"source,omitempty" json:"source,omitempty"`
 
@@ -49,6 +49,13 @@ type DataSetSpec struct {
 	// Inline DataSources are referenced in queries via @inline(N) syntax,
 	// where N is the zero-based index in this array.
 	Dependencies []DataSourceRef `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
+
+	// Where keeps the rows of Source that match, by column. Only next to Mapping.
+	Where map[string]any `yaml:"where,omitempty" json:"where,omitempty"`
+
+	// Mapping says which column of Source fills which column of Bino, by target.
+	// Needs Source, excludes Query and Prql.
+	Mapping map[string]any `yaml:"mapping,omitempty" json:"mapping,omitempty"`
 
 	// Derive declares scenario slots the CLI produces from another slot: shifted
 	// back in time, as a running total or as a rolling sum. The slot must not be

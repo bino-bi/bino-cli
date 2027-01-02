@@ -172,6 +172,19 @@ func getSuggestion(err SchemaError) string {
 		return deriveHint(m[1], m[2], desc)
 	}
 
+	if m := mappingField.FindStringSubmatch(err.Field); m != nil {
+		if strings.HasPrefix(desc, "mapping") || strings.HasPrefix(desc, "where") { // see CheckMapping
+			return ""
+		}
+		return mappingHint(m, desc)
+	}
+	if strings.Contains(desc, "'mapping'") && strings.Contains(desc, "missing propert") {
+		return "'where' of a DataSet works only next to 'mapping'. With 'query', write WHERE in the SQL"
+	}
+	if name := err.Field[strings.LastIndex(err.Field, ".")+1:]; strings.Contains(desc, "false schema") && (name == "query" || name == "prql") {
+		return fmt.Sprintf("'mapping' writes the SQL, so '%s' does not go with it. Remove one of them", name)
+	}
+
 	// A key typed with no value yet ("kind: " → null; see friendlyDescription).
 	if strings.Contains(desc, "no value provided") {
 		switch {

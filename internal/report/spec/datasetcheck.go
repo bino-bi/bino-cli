@@ -12,9 +12,9 @@ import (
 
 // checkDataSets returns an error for each fault in a DataSet that the schema
 // does not see and that is known without data: a period with "from" after "to",
-// and those of CheckDerive. doc has passed the schema.
+// and those of CheckDerive and CheckMapping. doc has passed the schema.
 func checkDataSets(doc []byte) error {
-	if !bytes.Contains(doc, []byte(`"period`)) && !bytes.Contains(doc, []byte(`"derive"`)) {
+	if !bytes.Contains(doc, []byte(`"period`)) && !bytes.Contains(doc, []byte(`"derive"`)) && !bytes.Contains(doc, []byte(`"mapping"`)) {
 		return nil
 	}
 	var root struct {
@@ -52,6 +52,9 @@ func checkDataSets(doc []byte) error {
 				check(path+".periods."+name, names[name])
 			}
 			found = append(found, deriveFaults(path+".derive", v["derive"])...)
+			if v["mapping"] != nil {
+				found = append(found, mappingFaults(path, v)...)
+			}
 		}
 	}
 	walk("spec", root.Spec, root.Kind == "DataSet")
@@ -77,6 +80,25 @@ func deriveFaults(path string, value any) []SchemaError {
 		if fault.Field != "" {
 			field += "." + fault.Field
 		}
+		found = append(found, SchemaError{Field: field, Description: fault.Message, Context: field})
+	}
+	return found
+}
+
+// mappingFaults returns the faults of CheckMapping in the DataSet at path.
+func mappingFaults(path string, dataSet map[string]any) []SchemaError {
+	raw, err := json.Marshal(dataSet)
+	if err != nil {
+		return nil
+	}
+	var ds InlineDataSet
+	if json.Unmarshal(raw, &ds) != nil {
+		return nil
+	}
+	var found []SchemaError
+	_, faults := CheckMapping(ds)
+	for _, fault := range faults {
+		field := path + "." + fault.Path
 		found = append(found, SchemaError{Field: field, Description: fault.Message, Context: field})
 	}
 	return found
