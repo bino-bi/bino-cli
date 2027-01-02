@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -163,5 +164,31 @@ func TestHint_PeriodAndPeriods(t *testing.T) {
 	err := ValidateDocument([]byte(`{"apiVersion":"bino.bi/v1alpha1","kind":"DataSet","metadata":{"name":"a"},"spec":{"query":"x","period":2026,"periods":{"A":2026}}}`))
 	if err == nil || !strings.Contains(err.Error(), "Use 'period' or 'periods', not both") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A range that ends before it starts fits the schema. It needs no data to see it.
+func TestValidateDocument_PeriodRange(t *testing.T) {
+	const doc = `{"apiVersion":"bino.bi/v1alpha1","kind":%q,"metadata":{"name":"a"},"spec":%s}`
+	for _, tt := range []struct{ kind, spec, field string }{
+		{"DataSet", `{"query":"x","period":{"from":"2026-09","to":"2026-01"}}`, "spec.period"},
+		{"DataSet", `{"query":"x","period":[2025,{"from":2026,"to":"2025-Q4"}]}`, "spec.period"},
+		{"DataSet", `{"query":"x","periods":{"A":2026,"B":{"from":"2026-02","to":"2026-Q1"},"C":{"from":"2026-02","to":"2026-01"}}}`, "spec.periods.C"},
+		{"Table", `{"dataset":{"query":"x","period":{"from":"2026-09","to":"2026-01"}}}`, "spec.dataset.period"},
+		{"LayoutPage", `{"children":[{"kind":"Table","spec":{"dataset":{"query":"x","period":{"from":"2026-09","to":"2026-01"}}}}]}`, "spec.children.0.spec.dataset.period"},
+		{"DataSet", `{"query":"x","period":{"from":"2026-Q3","to":"2026-09"},"constants":{"period":{"from":"2026-09","to":"2026-01"}}}`, ""},
+	} {
+		err := ValidateDocument(fmt.Appendf(nil, doc, tt.kind, tt.spec))
+		if tt.field == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tt.spec, err)
+			}
+			continue
+		}
+		var invalid *SchemaValidationError
+		if !errors.As(err, &invalid) || len(invalid.Errors) != 1 || invalid.Errors[0].Field != tt.field ||
+			!strings.Contains(invalid.Errors[0].Description, " is after to ") || Hint(invalid.Errors[0]) != "" {
+			t.Errorf("%s: error %v, want one at %s", tt.spec, err, tt.field)
+		}
 	}
 }

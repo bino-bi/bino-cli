@@ -111,6 +111,8 @@ func getSuggestion(err SchemaError) string {
 	// Before the hints for a type: "2026-Q3 in quotes" does not help with a day.
 	if m := periodField.FindStringSubmatch(err.Field); m != nil {
 		switch {
+		case strings.Contains(desc, " is after to "): // see checkPeriods
+			return ""
 		case m[1] == "s" && strings.Contains(desc, "false schema"):
 			return "Use 'period' or 'periods', not both"
 		case m[1] == "s" && m[2] == "":
@@ -206,15 +208,22 @@ func friendlyDescription(msg string) string {
 }
 
 // ValidateDocument verifies that the provided JSON manifest matches the report
-// bundle schema. Delegates to schema.ValidateJSON for actual validation.
+// bundle schema. Delegates to schema.ValidateJSON for actual validation, and
+// looks at the ranges of the periods after it.
 func ValidateDocument(doc []byte) error {
-	return toSchemaValidationError(schema.ValidateJSON(doc))
+	if err := schema.ValidateJSON(doc); err != nil {
+		return toSchemaValidationError(err)
+	}
+	return checkPeriods(doc)
 }
 
 // ValidateDocumentWith is ValidateDocument against a compiled schema, e.g. one
 // that includes plugin kinds.
 func ValidateDocumentWith(v *schema.Validator, doc []byte) error {
-	return toSchemaValidationError(v.ValidateJSON(doc))
+	if err := v.ValidateJSON(doc); err != nil {
+		return toSchemaValidationError(err)
+	}
+	return checkPeriods(doc)
 }
 
 func toSchemaValidationError(err error) error {

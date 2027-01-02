@@ -179,18 +179,16 @@ func TestPeriod_Errors(t *testing.T) {
 		query, spec string
 		want        []string
 	}{
-		"no rows":           {periodQuery, "period: 2031", []string{"period 2031 has no rows", "from 2025-01-31 to 2027-03-31"}},
-		"one of a list":     {periodQuery, "period: [2026, 2024-Q1]", []string{"period 2024-Q1 has no rows"}},
-		"no rows in range":  {periodQuery, "period: { from: 2027-Q2 }", []string{"period from 2027-Q2 has no rows"}},
-		"one of periods":    {periodQuery, "periods: { A: 2026, B: 2031-02 }", []string{"periods.B: period 2031-02 has no rows"}},
-		"no ac1, periods":   {"SELECT '2026-01-31' AS date, 1 AS pl1", "periods: { \"It's\": ytd }", []string{"periods.It's: period ytd needs a row with a date and an ac1 value"}},
-		"no ac1 column":     {"SELECT '2026-01-31' AS date, 1 AS pl1", "period: latest month", []string{"period latest month needs a row with a date and an ac1 value", "such as 2026-09"}},
-		"no ac1 value":      {"SELECT '2026-01-31' AS date, NULL::DOUBLE AS ac1", "period: ytd", []string{"period ytd needs a row with a date and an ac1 value"}},
-		"no data":           {"SELECT * FROM sales_csv WHERE ac1 < 0", "period: 2026", []string{"period 2026 has no rows, the data has no row with a date"}},
-		"no date":           {"SELECT 1 AS ac1", "period: 2026", []string{"period: the dataset has no column date"}},
-		"setname exists":    {"SELECT '2026-01-31' AS date, 1 AS ac1, 'x' AS setname", "periods: { A: 2026 }", []string{"already has a column setname"}},
-		"from after to":     {periodQuery, "period: { from: 2026-09, to: 2026-01 }", []string{"period: from 2026-09 is after to 2026-01"}},
-		"from after to (2)": {periodQuery, "periods: { A: { from: 2026-09, to: 2026-01 } }", []string{"periods.A: from 2026-09 is after to 2026-01"}},
+		"no rows":          {periodQuery, "period: 2031", []string{"period 2031 has no rows", "from 2025-01-31 to 2027-03-31"}},
+		"one of a list":    {periodQuery, "period: [2026, 2024-Q1]", []string{"period 2024-Q1 has no rows"}},
+		"no rows in range": {periodQuery, "period: { from: 2027-Q2 }", []string{"period from 2027-Q2 has no rows"}},
+		"one of periods":   {periodQuery, "periods: { A: 2026, B: 2031-02 }", []string{"periods.B: period 2031-02 has no rows"}},
+		"no ac1, periods":  {"SELECT '2026-01-31' AS date, 1 AS pl1", "periods: { \"It's\": ytd }", []string{"periods.It's: period ytd needs a row with a date and an ac1 value"}},
+		"no ac1 column":    {"SELECT '2026-01-31' AS date, 1 AS pl1", "period: latest month", []string{"period latest month needs a row with a date and an ac1 value", "such as 2026-09"}},
+		"no ac1 value":     {"SELECT '2026-01-31' AS date, NULL::DOUBLE AS ac1", "period: ytd", []string{"period ytd needs a row with a date and an ac1 value"}},
+		"no data":          {"SELECT * FROM sales_csv WHERE ac1 < 0", "period: 2026", []string{"period 2026 has no rows, the data has no row with a date"}},
+		"no date":          {"SELECT 1 AS ac1", "period: 2026", []string{"period: the dataset has no column date"}},
+		"setname exists":   {"SELECT '2026-01-31' AS date, 1 AS ac1, 'x' AS setname", "periods: { A: 2026 }", []string{"already has a column setname"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			workdir, docs := writeProject(t, datasetYAML("  query: |\n    "+tt.query+"\n  "+tt.spec+"\n"))
@@ -225,6 +223,11 @@ func TestPeriods_SameErrorEachTime(t *testing.T) {
 func TestCompile_PeriodAndPeriods(t *testing.T) {
 	err := compileErr(t, map[string]any{"query": "SELECT 1", "period": 2026, "periods": map[string]any{"A": 2026}})
 	if !strings.Contains(err.Error(), "period and periods cannot be used together") {
+		t.Error(err)
+	}
+	// A project with such a range does not load. This is for a spec from elsewhere.
+	after := map[string]any{"from": "2026-09", "to": "2026-01"}
+	if err := compileErr(t, map[string]any{"query": "SELECT 1", "periods": map[string]any{"A": after}}); !strings.Contains(err.Error(), "periods.A: from 2026-09 is after to 2026-01") {
 		t.Error(err)
 	}
 }
@@ -320,7 +323,7 @@ func TestPeriod_QueryWithSemicolon(t *testing.T) {
 		}
 	}
 	c := compileDoc(t, "sales", map[string]any{"query": "SELECT 1 \n", "period": 2026}, "")
-	if want := `CREATE OR REPLACE VIEW "_bino_ds_sales" AS (SELECT 1 `+"\n)"; c.Setup[0] != want {
+	if want := `CREATE OR REPLACE VIEW "_bino_ds_sales" AS (SELECT 1 ` + "\n)"; c.Setup[0] != want {
 		t.Errorf("view %q, want %q", c.Setup[0], want)
 	}
 }
