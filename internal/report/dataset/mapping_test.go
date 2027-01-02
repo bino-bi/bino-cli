@@ -572,3 +572,119 @@ func TestMapping_ValuesAreNoSQL(t *testing.T) {
 		t.Errorf("NUL character: %v", err)
 	}
 }
+
+// An inline DataSet of a component can have a mapping, and an inline source too.
+func TestMapping_InlineDataSet(t *testing.T) {
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "sales.csv", versionsCSV)
+	writeTestFile(t, workdir, "table.yaml", `apiVersion: bino.bi/v1alpha1
+kind: Table
+metadata: { name: t }
+spec:
+  dataset:
+    source: { type: csv, path: ./sales.csv, delimiter: ";", columns: { Konto: VARCHAR } }
+    where: { Konto: [0400, 0500] }
+    mapping:
+      category: { column: Region, order: [Süd, Nord] }
+      ac1: { column: Umsatz, where: { Version: Ist } }
+      pl1: { column: Umsatz, where: { Version: Plan } }
+`)
+	docs, err := config.LoadDir(context.Background(), workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, warnings := executeRows(t, workdir, docs)
+	if len(warnings) > 0 {
+		t.Errorf("warnings %v", warnings)
+	}
+	// The Plan row of Nord has the account 400, which is another text.
+	wantLines(t, "inline", rowLines(t, rows, "category", "categoryIndex", "ac1", "pl1"), "Nord 2 120 null", "Süd 1 null 50")
+}
+
+// The sample data of a new project gives the same rows with a mapping and with
+// SQL.
+func TestMapping_AsTheSelectOfTheSampleProject(t *testing.T) {
+	csv, err := os.ReadFile(filepath.Join("..", "..", "template", "builtin", "standard", "template", "resources", "data", "new_cities.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns := []string{"category", "categoryIndex", "operation", "pp1", "ac1", "pl1"}
+	run := func(spec string) []string {
+		lines := mapped(t, string(csv), spec, columns...)
+		slices.Sort(lines)
+		return lines
+	}
+	byHand := run(`  query: |
+    SELECT category, categoryIndex, operation, SUM(pp1) AS pp1, SUM(ac1) AS ac1,
+      SUM(pl1) FILTER (WHERE rowGroup = 'Spain') AS pl1
+    FROM sales_csv
+    WHERE date = (SELECT max(date) FROM sales_csv)
+    GROUP BY category, categoryIndex, operation
+  dependencies: [sales_csv]
+`)
+	if len(byHand) < 5 {
+		t.Fatalf("the sample has only %d rows", len(byHand))
+	}
+	wantLines(t, "sample", run(`  source: sales_csv
+  where: { date: "2026-10-31T00:00:00+01:00" }
+  mapping:
+    category: category
+    categoryIndex: categoryIndex
+    operation: operation
+    pp1: pp1
+    ac1: ac1
+    pl1: { column: pl1, where: { rowGroup: Spain } }
+`), byHand...)
+}
+
+// Every column that Bino knows can be a target.
+func TestMapping_AllColumns(t *testing.T) {
+	mapping := map[string]any{}
+	for _, c := range StandardColumns() {
+		mapping[c.Name] = "x"
+	}
+	c := compileDoc(t, "sales", map[string]any{"source": "t", "mapping": mapping}, "")
+	for _, column := range StandardColumns() {
+		if !strings.Contains(c.Query, ` AS "`+column.Name+`"`) {
+			t.Errorf("%s is not in the SQL", column.Name)
+		}
+	}
+}
+
+// A mapping reads its source, and no name that only is a value in it.
+func TestMapping_ReadsSource(t *testing.T) {
+	raw := json.RawMessage(`{"spec": {"source": "sales_csv", "mapping": {"ac1": {"column": "N", "where": {"K": "plan_csv"}}}}}`)
+	doc := config.Document{Kind: "DataSet", Name: "sales", File: "ds.yaml", Raw: raw}
+	if !ReadsSource(doc, "sales_csv") || ReadsSource(doc, "plan_csv") {
+		t.Errorf("reads sales_csv %v, plan_csv %v", ReadsSource(doc, "sales_csv"), ReadsSource(doc, "plan_csv"))
+	}
+}
+
+// A changed mapping, a changed where and a changed source each run the DataSet
+// again. The same DataSet comes from the cache.
+func TestMapping_Cache(t *testing.T) {
+	workdir := t.TempDir()
+	writeTestFile(t, workdir, "source.yaml", salesSource)
+	run := func(csv, spec string, wantCached bool, want string) {
+		t.Helper()
+		writeTestFile(t, workdir, "sales.csv", csv)
+		writeTestFile(t, workdir, "dataset.yaml", datasetYAML(spec))
+		docs, err := config.LoadDir(context.Background(), workdir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		results, _, err := Execute(context.Background(), workdir, docs, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if results[0].Cached != wantCached || string(results[0].Data) != want {
+			t.Errorf("%s: cached %v, rows %s, want %v and %s", spec, results[0].Cached, results[0].Data, wantCached, want)
+		}
+	}
+	const csv = "K;N\na;1\nb;2\n"
+	run(csv, "  source: sales_csv\n  mapping: { ac1: N }\n", false, `[{"ac1":3}]`)
+	run(csv, "  source: sales_csv\n  mapping: { ac1: N }\n", true, `[{"ac1":3}]`)
+	run(csv, "  source: sales_csv\n  where: { K: b }\n  mapping: { ac1: N }\n", false, `[{"ac1":2}]`)
+	run(csv, "  source: sales_csv\n  mapping: { ac1: { column: N, negate: true } }\n", false, `[{"ac1":-3}]`)
+	run(csv+"c;4\n", "  source: sales_csv\n  mapping: { ac1: N }\n", false, `[{"ac1":7}]`)
+}

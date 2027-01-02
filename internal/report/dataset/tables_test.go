@@ -169,6 +169,10 @@ func TestReadTables(t *testing.T) {
 			spec: map[string]any{"source": "sales_csv"},
 		},
 		{
+			name: "mapping",
+			spec: map[string]any{"source": "sales_csv", "mapping": map[string]any{"ac1": "N"}},
+		},
+		{
 			name: "prql",
 			spec: map[string]any{"prql": "from sales_csv"},
 		},

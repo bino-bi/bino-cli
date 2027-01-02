@@ -511,6 +511,42 @@ func TestCompletion_DeriveKeys(t *testing.T) {
 	}
 }
 
+// The editor offers the targets of a mapping and the keys of each, and none for
+// the columns of a where.
+func TestCompletion_MappingKeys(t *testing.T) {
+	s := newRealSchemaServer(t)
+	head := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata:\n  name: sales\nspec:\n  source: sales_csv\n"
+	for _, tt := range []struct {
+		below     string
+		line, col uint32
+		has, lack []string
+	}{
+		{"  \n", 6, 2, []string{"mapping", "where", "derive"}, nil},
+		{"  mapping:\n    \n", 7, 4, []string{"ac1", "pl1", "category", "rowGroupIndex", "date", "operation"}, []string{"column", "source"}},
+		{"  mapping:\n    ac1:\n      \n", 8, 6, []string{"column", "where", "count", "negate"}, []string{"order", "format"}},
+		{"  mapping:\n    category:\n      \n", 8, 6, []string{"column", "value", "order"}, []string{"count", "negate"}},
+		{"  mapping:\n    date:\n      \n", 8, 6, []string{"column", "format", "year", "grain"}, []string{"order"}},
+		{"  mapping:\n    ac1:\n      column: N\n      where:\n        \n", 10, 8, nil, []string{"column", "ac1", "from", "source"}},
+	} {
+		u := openDoc(t, s, head+tt.below)
+		res, err := s.Completion(context.Background(), completionParams(u, tt.line, tt.col))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := completionLabels(t, res)
+		for _, want := range tt.has {
+			if !contains(labels, want) {
+				t.Errorf("%q: no %q in %v", tt.below, want, labels)
+			}
+		}
+		for _, no := range tt.lack {
+			if contains(labels, no) {
+				t.Errorf("%q: %q in %v", tt.below, no, labels)
+			}
+		}
+	}
+}
+
 // TestCompletion_RootAndMetadataKeys: key completion is depth-aware - the
 // document root offers apiVersion/metadata/spec, and metadata offers its own
 // fields, never the component's spec fields.

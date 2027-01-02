@@ -227,6 +227,35 @@ spec:
 	}
 }
 
+// The rows of a mapping are in a table of the session that lives on, so a
+// changed mapping must replace it.
+func TestRowsAndColumns_Mapping(t *testing.T) {
+	root := writeDerivedProject(t)
+	srv := newWizardTestServer(t, root)
+	for column, want := range map[string]float64{"ac1": 120, "{ column: ac1, negate: true }": -120} {
+		doc := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec:\n  source: sales_csv\n" +
+			"  mapping: { category: category, date: date, ac1: " + column + " }\n" +
+			"  derive: { pp1: { from: ac1, shift: 1 year, grain: month } }\n  period: latest month\n"
+		if err := os.WriteFile(filepath.Join(root, "mapped.yaml"), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.state.Refresh(context.Background()); err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		if names := columnNames(t, getJSON(t, srv.handleColumns, "/columns?name=mapped")); strings.Join(names, " ") != "category categoryIndex date ac1 pp1" {
+			t.Errorf("columns = %v", names)
+		}
+		rows := getJSON(t, srv.handleRows, "/rows?name=mapped&limit=10")
+		data, _ := rows["rows"].([]any)
+		if len(data) != 1 {
+			t.Fatalf("rows = %v, want the one of 2020-02", rows)
+		}
+		if row := data[0].(map[string]any); row["ac1"] != want || row["pp1"] != want/6 || row["categoryIndex"] != 1.0 {
+			t.Errorf("%s: row = %v", column, row)
+		}
+	}
+}
+
 func TestRows_RefuseWhatTheBuildRefuses(t *testing.T) {
 	root := writeDerivedProject(t)
 	doc := "apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: hidden }\nspec:\n  query: SELECT *, 7 AS cum FROM sales_csv\n  derive: { ac2: { from: ac1, cumulate: year, grain: month } }\n"

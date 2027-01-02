@@ -131,6 +131,35 @@ func TestQueryDataSetWithPeriod(t *testing.T) {
 	}
 }
 
+func TestQueryDataSetWithMapping(t *testing.T) {
+	root, _, _ := writeProject(t)
+	const head = "---\napiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: "
+	if err := os.WriteFile(filepath.Join(root, "mapping.yaml"), []byte(
+		head+"plain }\nspec: { source: sales_csv, where: { code: [1, 3] }, mapping: { category: region, ac1: ac1 } }\n"+
+			head+"prior }\nspec: { source: regions, mapping: { category: region, ac1: { count: true } }, constants: { unit: n } }\n"+
+			head+"derived }\nspec: { source: sales_csv, mapping: { category: region, date: date, ac1: ac1 }, derive: { pp1: { from: ac1, shift: 1 month, grain: month } } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs, err := config.LoadDirWithOptions(context.Background(), root, config.LoadOptions{Lenient: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, amb := config.ResolveForIntrospection(docs)
+	for query, want := range map[string]string{
+		"SELECT category, categoryIndex, ac1 FROM plain":                                  "[[North 1 40]]",
+		"SELECT category, ac1 FROM prior ORDER BY 1":                                      "[[North 1] [South 1]]",
+		"SELECT category, ac1, pp1 FROM derived WHERE \"date\" = '2024-02-01' ORDER BY 1": "[[North 30 10] [South <nil> 20]]",
+	} {
+		res, err := Query(context.Background(), docs, amb, query, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		if got := fmt.Sprint(res.Rows); got != want {
+			t.Errorf("%s: %s, want %s", query, got, want)
+		}
+	}
+}
+
 func TestQueryTruncates(t *testing.T) {
 	_, docs, amb := writeProject(t)
 	res, err := Query(context.Background(), docs, amb, "SELECT * FROM sales_csv ORDER BY ac1;", 2)
