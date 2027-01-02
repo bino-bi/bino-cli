@@ -9,6 +9,7 @@ spec:
   mapping:
     # Left is a column of Bino, right a column of the source.
     category: category
+    # grain: month makes the first day of the month of each date.
     date: { column: date, grain: month }
     operation: operation
     # Numbers: ac is actual, pp a previous period, fc forecast, pl plan.

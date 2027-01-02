@@ -781,7 +781,7 @@ export class WorkspaceIndexer {
     }
 
     /** Fetch the canonical dataset schema (standard columns) from the CLI/daemon.
-     *  mapping is false for a bino that does not know the mapping of a DataSet. */
+     *  mapping is false for a Bino that does not know the mapping of a DataSet. */
     async datasetSchema(): Promise<{ columns: StandardColumn[]; mapping: boolean }> {
         if (this.daemonClient?.isConnected && this.daemonClient.hasCapability('dataset-schema')) {
             try {
