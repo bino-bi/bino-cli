@@ -2,6 +2,7 @@ package dataset
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -248,6 +249,32 @@ func TestMappingCopy_NoRoom(t *testing.T) {
 	wantNoTables(t, s, "no room")
 	if rows := queryLines(t, s, c.Query); len(rows) != 100 {
 		t.Errorf("%d rows, want 100", len(rows))
+	}
+}
+
+// Questions at the same time share the memory, so their copies wait for each
+// other. A mapping without a copy does not wait.
+func TestMappingCopy_WaitsForTheOthers(t *testing.T) {
+	s := mappingSession(t, "CREATE VIEW numbers AS SELECT i AS N FROM range(10) AS r(i)")
+	for range cap(copySlots) {
+		copySlots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	spec := map[string]any{"source": "numbers", "mapping": map[string]any{"ac1": "N"}}
+	c := compileDoc(t, "sales", spec, "")
+	if _, err := RunRowsSetup(ctx, s, &c); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error %v, want that the time is over", err)
+	}
+	for range cap(copySlots) {
+		<-copySlots
+	}
+	c = compileDoc(t, "sales", spec, "")
+	if _, err := RunRowsSetup(context.Background(), s, &c); err != nil {
+		t.Error(err)
+	}
+	if len(copySlots) != 0 {
+		t.Error("the slot is not free after the copy")
 	}
 }
 

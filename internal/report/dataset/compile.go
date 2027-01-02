@@ -415,6 +415,10 @@ func (c *Compiled) setupRows(ctx context.Context, session *duckdb.Session, limit
 // questions about a DataSet can come at the same time.
 var mappingRuns atomic.Int64
 
+// copySlots lets one copy be in memory at a time in this process. DuckDB makes it
+// with all threads, and two of them can need more than a small container has.
+var copySlots = make(chan struct{}, 1)
+
 // loadMapping reads the source of a mapping once, into a table. The checks and the
 // mapping read this copy, so they see the same rows, and DuckDB uses all threads.
 // The copy is gone when the result is in c.table, from where c reads it then.
@@ -426,6 +430,12 @@ func (c *Compiled) loadMapping(ctx context.Context, session *duckdb.Session, exe
 	}
 	if columns == nil {
 		return nil, nil // the query reports a source that cannot be read
+	}
+	select {
+	case copySlots <- struct{}{}:
+		defer func() { <-copySlots }()
+	case <-ctx.Done():
+		return nil, fault("check", ctx.Err())
 	}
 	run := mappingRuns.Add(1)
 	q.copied = fmt.Sprintf("%s source %d", c.table, run)
