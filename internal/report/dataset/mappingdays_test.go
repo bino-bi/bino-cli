@@ -418,6 +418,26 @@ func TestMapping_TimesThatDuckDBHasRead(t *testing.T) {
 	}
 }
 
+// A day without a time is its midnight, in a text and in a DATE column. So the
+// ways out of a message give the same numbers.
+func TestMapping_TimesOverDays(t *testing.T) {
+	const german, iso = "Tag;N\n05.01.2026;10\n31.01.2026;20\n06.02.2026;40\n", "Tag;N\n2026-01-05;10\n2026-01-31;20\n2026-02-06;40\n"
+	const spec = "  mapping: { %sac1: { column: N, where: { Tag: { to: '2026-01-31 12:00' } } }, pp1: { column: N, where: { Tag: { from: '2026-01-31 12:01' } } }, " +
+		"pl1: { column: N, where: { Tag: { not: '2026-01-31 12:00' } } }, fc1: { column: N, where: { Tag: '2026-01-31 00:00' } } }\n"
+	for _, tt := range []struct{ csv, options, date string }{
+		{iso, "", ""},
+		{iso, ", columns: { Tag: VARCHAR }", ""},
+		{iso, ", columns: { Tag: TIMESTAMP }", ""},
+		{german, "", ""},
+		{german, `, dateFormat: "%d.%m.%Y", columns: { Tag: DATE }`, ""},
+		{german, ", columns: { Tag: VARCHAR }", "date: { column: Tag, format: '%d.%m.%Y', grain: year }, "},
+	} {
+		if got, _ := fromCSV(t, tt.csv, tt.options, fmt.Sprintf(spec, tt.date), "ac1", "pp1", "pl1", "fc1"); got != "30 40 70 20" {
+			t.Errorf("%s%s%s: %s", tt.csv, tt.options, tt.date, got)
+		}
+	}
+}
+
 // One cell that is no day keeps all others from being days. The message names it,
 // also when its row is left out or comes after days in another form.
 func TestMapping_OneCellIsNoDay(t *testing.T) {

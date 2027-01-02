@@ -447,8 +447,9 @@ func rangesLast(where []reportspec.Condition) []reportspec.Condition {
 
 // equalSQL compares a cell with a value. In a column with a time a day is the
 // whole day. In one with a time zone, days and times are in UTC: DuckDB would
-// take the zone of the machine. A text is equal to a day when it is the same
-// text, or when it is this day in another form.
+// take the zone of the machine. Next to a DATE it would cut off the time of the
+// value. A text is equal to a day when it is the same text, or when it is this day
+// in another form.
 func (q mappingSQL) equalSQL(name, value string) string {
 	cell := q.column(name)
 	plain := cell + " = " + sqlText(value)
@@ -464,7 +465,7 @@ func (q mappingSQL) equalSQL(name, value string) string {
 	if isDay(value) {
 		return fmt.Sprintf("CASE WHEN typeof(%s) LIKE 'TIMESTAMP%%' THEN %s = %s ELSE %s END", cell, duckdb.UTCDaySQL(cell), sqlText(value), plain)
 	}
-	return fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ = %[3]s::TIMESTAMPTZ ELSE %[4]s END", cell, withZone, sqlText(value+"+00"), plain)
+	return fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ = %[3]s::TIMESTAMPTZ WHEN typeof(%[1]s) = 'DATE' THEN %[1]s::VARCHAR::TIMESTAMP = %[5]s::TIMESTAMP ELSE %[4]s END", cell, withZone, sqlText(value+"+00"), plain, sqlText(value))
 }
 
 // rangeSQL returns the conditions for the sides of a range. Sides that are
@@ -490,7 +491,7 @@ func (q mappingSQL) rangeSQL(c reportspec.Condition) []string {
 		case isDay(side.value):
 			parts = append(parts, fmt.Sprintf("%s %s %s", day, side.operator, sqlText(side.value)))
 		case isDayOrTime(side.value):
-			parts = append(parts, fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ %[3]s %[4]s::TIMESTAMPTZ WHEN typeof(%[1]s) = 'DATE' OR typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[1]s %[3]s %[5]s ELSE %[6]s %[3]s %[5]s::TIMESTAMP END",
+			parts = append(parts, fmt.Sprintf("CASE WHEN typeof(%[1]s) %[2]s THEN %[1]s::VARCHAR::TIMESTAMPTZ %[3]s %[4]s::TIMESTAMPTZ WHEN typeof(%[1]s) = 'DATE' THEN %[1]s::VARCHAR::TIMESTAMP %[3]s %[5]s::TIMESTAMP WHEN typeof(%[1]s) LIKE 'TIMESTAMP%%' THEN %[1]s %[3]s %[5]s ELSE %[6]s %[3]s %[5]s::TIMESTAMP END",
 				cell, withZone, side.operator, sqlText(side.value+"+00"), sqlText(side.value), moment))
 		default:
 			parts = append(parts, cell+" "+side.operator+" "+sqlText(side.value))
