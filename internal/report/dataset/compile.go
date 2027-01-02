@@ -156,6 +156,9 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 		if body := strings.TrimSpace(query); strings.HasSuffix(body, ";") {
 			query = strings.TrimRight(body, "; \t\r\n")
 		}
+		if last := query[strings.LastIndex(query, "\n")+1:]; strings.Contains(last, "--") {
+			query += "\n" // a comment must not take the closing bracket
+		}
 		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE VIEW %q AS (%s)", c.View, query))
 	}
 	c.Query = fmt.Sprintf("SELECT * FROM %q", c.View)

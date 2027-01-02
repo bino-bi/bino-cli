@@ -310,11 +310,11 @@ func TestPeriod_EveryKindOfQuery(t *testing.T) {
 	}
 }
 
-// A query that ends with a semicolon works as it does without a period. The
+// A query that ends with a semicolon or a comment works as without a period. The
 // white space of a query without one stays, so its view does not change.
 func TestPeriod_QueryWithSemicolon(t *testing.T) {
 	for _, spec := range []string{"  period: 2020-07\n", "  derive: { pp1: { from: ac1, shift: 1 month, grain: month } }\n"} {
-		for _, end := range []string{";", " ; ", ";;\n\n"} {
+		for _, end := range []string{";", " ; ", ";;\n\n", " -- all", "\n-- all;"} {
 			workdir, docs := writeProject(t, datasetYAML("  query: { $file: q.sql }\n"+spec))
 			writeTestFile(t, workdir, "q.sql", "SELECT date, sum(ac1) AS ac1 FROM sales_csv GROUP BY ALL"+end)
 			if rows, _ := executeRows(t, workdir, docs); len(rows) == 0 {
