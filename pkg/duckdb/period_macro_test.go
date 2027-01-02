@@ -91,19 +91,23 @@ func TestPeriodMacro_FieldCopy(t *testing.T) {
 	ctx, s := openTestSession(t)
 	mustExec(ctx, t, s, periodRows)
 	mustExec(ctx, t, s, "CREATE VIEW v AS SELECT * FROM bino_period('t', '2026')")
-	one := "SELECT * FROM " + PeriodFieldMacroName + "('v', ['latest month', ''], ['latest month', '2026-02'], false)"
+	one := "SELECT * FROM " + PeriodFieldMacroName + "('v', ['', ''], ['latest month', ''], ['latest month', '2026-02'], '')"
 	wantLines(ctx, t, s, "SELECT month FROM (SELECT * FROM ("+one+") LIMIT 10)", "202601", "202602", "202611")
-	wantLines(ctx, t, s, "SELECT month FROM "+PeriodFieldMacroName+"('v', ['2026-11'], [''], false)", "202611", "202612")
+	wantLines(ctx, t, s, "SELECT month FROM "+PeriodFieldMacroName+"('v', [''], ['2026-11'], [''], '')", "202611", "202612")
 	// A row that is in two periods of one call comes once.
-	wantLines(ctx, t, s, "SELECT count(*) FROM "+PeriodFieldMacroName+"('v', ['ytd', 'latest month'], ['ytd', 'latest month'], false)", "11")
+	wantLines(ctx, t, s, "SELECT count(*) FROM "+PeriodFieldMacroName+"('v', ['', ''], ['ytd', 'latest month'], ['ytd', 'latest month'], '')", "11")
 
-	named := "SELECT *, 'M' AS setname FROM " + PeriodFieldMacroName + "('v', ['latest month'], ['latest month'], true) UNION ALL BY NAME SELECT *, 'Y' AS setname FROM " + PeriodFieldMacroName + "('v', ['ytd'], ['ytd'], true)"
+	named := "SELECT *, 'M' AS setname FROM " + PeriodFieldMacroName + "('v', ['M', 'Y'], ['latest month', 'ytd'], ['latest month', 'ytd'], 'M') UNION ALL BY NAME SELECT *, 'Y' AS setname FROM " + PeriodFieldMacroName + "('v', ['M', 'Y'], ['latest month', 'ytd'], ['latest month', 'ytd'], 'Y')"
 	wantLines(ctx, t, s, "SELECT setname, count(*) FROM (SELECT * FROM ("+named+") LIMIT 100) GROUP BY 1", "M|1", "Y|11")
+
+	// The names of the arguments are free for the columns of a source.
+	mustExec(ctx, t, s, "CREATE VIEW w AS SELECT '2026-01-31' AS date, 1 AS ac1, 'n' AS name, 'm' AS names, 's' AS starts, 'e' AS ends")
+	wantLines(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('w', ['A', 'B'], ['ytd', '2026'], ['ytd', '2026'], 'B')", "2026-01-31|1|n|m|s|e")
 
 	mustExec(ctx, t, s, "CREATE OR REPLACE VIEW v AS SELECT *, 'a' AS \"SetName\" FROM t")
 	wantQueryError(ctx, t, s, named, "already has a column setname")
-	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['2030', '2031'], ['2030', '2031'], false)", "period 2030 has no rows")
-	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['2030', '2031', ''], ['2030-02', '', '2024'], false)", "period from 2030 to 2030-02 has no rows")
+	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['', ''], ['2030', '2031'], ['2030', '2031'], '')", "period 2030 has no rows")
+	wantQueryError(ctx, t, s, "SELECT * FROM "+PeriodFieldMacroName+"('v', ['', '', ''], ['2030', '2031', ''], ['2030-02', '', '2024'], '')", "period from 2030 to 2030-02 has no rows")
 }
 
 // The rows go out with their time in UTC, so a day is a day in UTC too, whatever

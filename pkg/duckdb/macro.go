@@ -300,28 +300,39 @@ const periodPattern = `[1-9]\d{3}(-[Qq][1-4]|-(0[1-9]|1[012]))?` +
 // is. "latest" and "ytd" count from the last row with a value in ac1, never
 // from the last date of src. A period without rows is an error.
 func periodMacroSQL() string {
-	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, period) AS TABLE%[2]s`, PeriodMacroName, periodMacroBody(PeriodMacroName+": ",
-		fmt.Sprintf("CASE WHEN regexp_full_match(period::VARCHAR, '%s') THEN period::VARCHAR END", periodPattern),
-		"_bino_from", "false", quotedArg("period::VARCHAR"), "'"+PeriodMacroName+": ''' || src || ''' has no column date'"))
+	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, period) AS TABLE%[2]s`, PeriodMacroName, periodMacroBody("'"+PeriodMacroName+": '",
+		fmt.Sprintf("'' AS _bino_name, CASE WHEN regexp_full_match(period::VARCHAR, '%s') THEN period::VARCHAR END AS _bino_from, _bino_from AS _bino_to, 1 AS _bino_ord", periodPattern),
+		"''", quotedArg("period::VARCHAR"), "'"+PeriodMacroName+": ''' || src || ''' has no column date'"))
 }
 
-// periodFieldMacroSQL is the definition of _bino_period(src, starts, ends, named).
+// periodFieldMacroSQL is the definition of _bino_period(src, names, starts, ends, name).
 //
+//	names   VARCHAR[]  the name of each period in the field periods, or an empty
+//	                   one for the field period
 //	starts  VARCHAR[]  the text that each period starts with. An empty one
 //	                   leaves the start open.
 //	ends    VARCHAR[]  the text that each period ends with, or an empty one
-//	named   BOOLEAN    the caller adds the column setname, so src must not have it
+//	name    VARCHAR    the rows of the periods with this name come back. The
+//	                   caller adds it as the column setname, so src must not have
+//	                   one, unless the name is empty.
 //
 // A row that is in several periods comes once. The caller has checked the texts.
+// The check for rows looks at all periods and not only at those with this name:
+// the copies are branches of one UNION ALL that run side by side, and the error
+// is then the same one whichever comes first.
 func periodFieldMacroSQL() string {
-	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, starts, ends, named) AS TABLE%[2]s`, PeriodFieldMacroName,
-		periodMacroBody("period ", "unnest(starts)", "unnest(ends)", "named", "''", "'period: the dataset has no column date'"))
+	return fmt.Sprintf(`CREATE OR REPLACE MACRO %[1]s(src, names, starts, ends, name) AS TABLE%[2]s`, PeriodFieldMacroName,
+		periodMacroBody("coalesce('periods.' || nullif(_bino_name, '') || ': ', '') || 'period '",
+			"unnest(names) AS _bino_name, unnest(starts) AS _bino_from, unnest(ends) AS _bino_to, unnest(range(len(starts))) AS _bino_ord",
+			"name", "''", "'period: the dataset has no column date'"))
 }
 
-// periodMacroBody is the query of both macros. prefix starts each error
-// message about one period, from and to are the SQL for the two texts of each
-// period, and bad is the SQL for a period that cannot be read, which has NULL as
-// its text. noDate is the message for a src without a date.
+// periodMacroBody is the query of both macros. ask has the columns of each
+// period: _bino_name, the two texts _bino_from and _bino_to, and _bino_ord, its
+// place in the list. The others are SQL too: prefix starts each error message
+// about one period, name is the one of the wanted periods, and bad is a period
+// that cannot be read, which has NULL as its text. noDate is the message for a
+// src without a date.
 //
 // NULL AS _bino_one stands in for a column that src does not have, and
 // _bino_cols counts the columns that were found, as in runningMacroCTEs.
@@ -329,7 +340,7 @@ func periodFieldMacroSQL() string {
 // The day of a date with a time zone is its day in UTC, because the rows go out
 // in UTC. A plain cast takes the zone of the machine. The cast through VARCHAR
 // is there because this branch must also bind for the other types.
-func periodMacroBody(prefix, from, to, named, bad, noDate string) string {
+func periodMacroBody(prefix, ask, name, bad, noDate string) string {
 	return fmt.Sprintf(`
 WITH _bino_base AS (
   SELECT *, NULL AS %[1]s FROM query_table(src)
@@ -347,32 +358,35 @@ WITH _bino_base AS (
          len([*COLUMNS(lambda c: lower(c) IN ('setname', '%[1]s'))]) AS _bino_sets
   FROM (SELECT 1) LEFT JOIN _bino_base ON true LIMIT 1
 ), _bino_ask AS (
-  SELECT %[2]s AS _bino_from, %[3]s AS _bino_to
+  SELECT %[2]s
 ), _bino_span AS (
   SELECT *,
          CASE WHEN _bino_from = _bino_to THEN _bino_from
               ELSE concat_ws(' ', 'from ' || nullif(_bino_from, ''), 'to ' || nullif(_bino_to, '')) END AS _bino_t,
-         %[4]s AS _bino_lo,
-         %[5]s AS _bino_hi
+         %[3]s AS _bino_lo,
+         %[4]s AS _bino_hi
   FROM _bino_ask, _bino_lim
-), _bino_args AS (
-  SELECT list(CASE
-    WHEN _bino_dates < 2 THEN error(%[9]s)
-    WHEN %[7]s AND _bino_sets > 1 THEN error('periods fills the column setname, and the dataset already has a column setname')
+), _bino_checked AS (
+  SELECT *, CASE
+    WHEN _bino_dates < 2 THEN %[8]s
+    WHEN %[6]s <> '' AND _bino_sets > 1 THEN 'periods fills the column setname, and the dataset already has a column setname'
     WHEN _bino_from IS NULL
-      THEN error('%[6]scannot read ' || %[8]s || ', use 2026, 2026-Q3, 2026-09, latest month, latest 3 months, ytd or ytd 2026-09')
+      THEN %[5]s || 'cannot read ' || %[7]s || ', use 2026, 2026-Q3, 2026-09, latest month, latest 3 months, ytd or ytd 2026-09'
     WHEN _bino_lo IS NULL
-      THEN error('%[6]s' || _bino_t || ' needs a row with a date and an ac1 value, and there is none. Use a fixed period, such as 2026-09')
+      THEN %[5]s || _bino_t || ' needs a row with a date and an ac1 value, and there is none. Use a fixed period, such as 2026-09'
     WHEN NOT EXISTS (SELECT 1 FROM _bino_rows WHERE _bino_d >= _bino_lo AND _bino_d < _bino_hi)
-      THEN error('%[6]s' || _bino_t || '%[10]s' || coalesce('the dates of the data go from ' || _bino_min || ' to ' || _bino_max, 'the data has no row with a date'))
-    ELSE {'lo': _bino_lo, 'hi': _bino_hi}
-  END) AS _bino_spans
+      THEN %[5]s || _bino_t || '%[9]s' || coalesce('the dates of the data go from ' || _bino_min || ' to ' || _bino_max, 'the data has no row with a date')
+  END AS _bino_error
   FROM _bino_span, _bino_cols
+), _bino_args AS (
+  SELECT CASE WHEN count(_bino_error) > 0 THEN error(arg_min(_bino_error, _bino_ord))
+              ELSE list({'lo': _bino_lo, 'hi': _bino_hi}) FILTER (WHERE _bino_name = %[6]s) END AS _bino_spans
+  FROM _bino_checked
 )
-SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_date', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[7]s AND lower(c) = 'setname'))
+SELECT COLUMNS(lambda c: c NOT IN ('%[1]s', '_bino_date', '_bino_d', '_bino_v', '_bino_spans') AND NOT (%[6]s <> '' AND lower(c) = 'setname'))
 FROM _bino_rows, _bino_args
 WHERE len(list_filter(_bino_spans, lambda s: _bino_d >= s.lo AND _bino_d < s.hi)) > 0`,
-		IdentityHelperColumn, from, to, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, named, bad, noDate, periodEmpty)
+		IdentityHelperColumn, ask, periodStartSQL("_bino_from"), periodEndSQL("_bino_to"), prefix, name, bad, noDate, periodEmpty)
 }
 
 const periodEmpty = " has no rows, "

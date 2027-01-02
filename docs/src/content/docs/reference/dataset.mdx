@@ -769,7 +769,7 @@ A variable that is set but empty is an error and not the default. In a live repo
 
 ### Messages about the period
 
-`bino build` and `bino preview` print what `latest` and `ytd` are for the data: `DataSet bookings_month: period latest month is 2026-11`.
+`bino build` and `bino preview` print what `latest` and `ytd` are for the data: `DataSet bookings_month: period latest month is 2026-11`. In a DataSet with `periods`, the messages start with the name, for example `periods.YTD:`. When several periods have no rows, the message is about the first one.
 
 | Case                                                | Message                                                                                                                                     | Outcome                       |
 | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------- |

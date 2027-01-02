@@ -56,19 +56,22 @@ func periodCopies(spec dataSetSpec) ([]periodCopy, error) {
 // raises the errors for a period without rows, so they reach every reader of a
 // compiled DataSet.
 func periodQuerySQL(view string, copies []periodCopy) string {
-	parts := make([]string, 0, len(copies))
+	var names, starts, ends []string
 	for _, c := range copies {
-		var starts, ends []string
 		for _, p := range c.periods {
+			names = append(names, sqlText(c.name))
 			starts = append(starts, sqlText(p.From))
 			ends = append(ends, sqlText(p.To))
 		}
+	}
+	parts := make([]string, 0, len(copies))
+	for _, c := range copies {
 		column := ""
 		if c.name != "" {
 			column = ", " + sqlText(c.name) + " AS setname"
 		}
-		parts = append(parts, fmt.Sprintf("SELECT *%s FROM %s(%s, [%s], [%s], %t)",
-			column, duckdb.PeriodFieldMacroName, sqlText(view), strings.Join(starts, ", "), strings.Join(ends, ", "), c.name != ""))
+		parts = append(parts, fmt.Sprintf("SELECT *%s FROM %s(%s, [%s], [%s], [%s], %s)", column, duckdb.PeriodFieldMacroName, sqlText(view),
+			strings.Join(names, ", "), strings.Join(starts, ", "), strings.Join(ends, ", "), sqlText(c.name)))
 	}
 	return strings.Join(parts, " UNION ALL BY NAME ")
 }

@@ -182,7 +182,8 @@ func TestPeriod_Errors(t *testing.T) {
 		"no rows":           {periodQuery, "period: 2031", []string{"period 2031 has no rows", "from 2025-01-31 to 2027-03-31"}},
 		"one of a list":     {periodQuery, "period: [2026, 2024-Q1]", []string{"period 2024-Q1 has no rows"}},
 		"no rows in range":  {periodQuery, "period: { from: 2027-Q2 }", []string{"period from 2027-Q2 has no rows"}},
-		"one of periods":    {periodQuery, "periods: { A: 2026, B: 2031-02 }", []string{"period 2031-02 has no rows"}},
+		"one of periods":    {periodQuery, "periods: { A: 2026, B: 2031-02 }", []string{"periods.B: period 2031-02 has no rows"}},
+		"no ac1, periods":   {"SELECT '2026-01-31' AS date, 1 AS pl1", "periods: { \"It's\": ytd }", []string{"periods.It's: period ytd needs a row with a date and an ac1 value"}},
 		"no ac1 column":     {"SELECT '2026-01-31' AS date, 1 AS pl1", "period: latest month", []string{"period latest month needs a row with a date and an ac1 value", "such as 2026-09"}},
 		"no ac1 value":      {"SELECT '2026-01-31' AS date, NULL::DOUBLE AS ac1", "period: ytd", []string{"period ytd needs a row with a date and an ac1 value"}},
 		"no data":           {"SELECT * FROM sales_csv WHERE ac1 < 0", "period: 2026", []string{"period 2026 has no rows, the data has no row with a date"}},
@@ -207,6 +208,17 @@ func TestPeriod_Errors(t *testing.T) {
 				t.Errorf("with ContinueOnQueryError: warnings %v, error %v", warnings, err)
 			}
 		})
+	}
+}
+
+// Several periods fail, and the message is always the one of the first name.
+func TestPeriods_SameErrorEachTime(t *testing.T) {
+	workdir, docs := writeProject(t, datasetYAML("  query: SELECT '2026-01-31' AS date, NULL::DOUBLE AS ac1\n  periods: { A: 2026, B: [2026, 2031, 2032], C: ytd, D: 2033, E: latest month, F: 2034 }\n"))
+	for range 20 {
+		_, _, err := Execute(context.Background(), workdir, docs, nil)
+		if err == nil || !strings.Contains(err.Error(), "periods.B: period 2031 has no rows") {
+			t.Fatalf("error %v", err)
+		}
 	}
 }
 
