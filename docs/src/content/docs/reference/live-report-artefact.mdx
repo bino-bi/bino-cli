@@ -432,6 +432,8 @@ These fields take only letters, digits, spaces, `_` and `-` as free text:
 
 Fields with text, like `value`, `chartTitle` or `footerText`, fields that name rows of the data, like `thereof`, `partof` or `labels.points`, and the `constants` of a `DataSet` take any text. Only the placeholders of a [`SmallMultiple`](/reference/small-multiple/), like `${panel.label}`, are refused in a text and in a `filter`. A request value in the `label` of a panel must fit every place that `${panel.label}` puts it into.
 
+In a `DataSet` with a [`mapping`](/reference/dataset/#mapping), a request value can only be a value in `where` or `negate`, also in a list and in `from`, `to` and `not`: `where: { Region: "${REGION}" }`. There it can be any text and is always compared as data. It must fit the column: `abc` for a column with numbers answers with HTTP 400. Everything else in a mapping, such as a column, `order`, `value` or `year`, takes no request value.
+
 `period` and `periods` of a `DataSet` take only a [period](/reference/dataset/#reporting-period), see [A reporting period as a parameter](#a-reporting-period-as-a-parameter).
 
 A value that its place does not allow, or that does not fit the field (`limit: ${N:10}` with `abc`), answers with HTTP 400 and shows the parameter form, like a value of a wrong type does.
@@ -455,6 +457,19 @@ queryParams:
 
 The address has the name once for each value: `?REGION=Germany&REGION=France`. The order does not matter, and a value that is sent twice counts once. Each value is checked like the value of any other `select`, and one wrong value refuses the request. More than 200 values are refused too. A `default` that is one text is a list with one entry.
 
+In a `DataSet` with a [`mapping`](/reference/dataset/#mapping), write only the reference as the value of a condition. This works in the `where` next to `mapping`, and in `where` and `negate` of a slot:
+
+```yaml
+spec:
+  source: sales
+  where: { Region: "${REGION}" }
+  mapping:
+    category: Region
+    ac1: Sales
+```
+
+With the address above it is `where: { Region: [France, Germany] }`. `{ not: "${REGION}" }` keeps all other regions, and the reference can also stand in a list next to other values. It cannot be in `from` or `to`, because these take one value.
+
 A query takes the values in exactly one form, as a string in the brackets of an `IN`:
 
 ```sql
@@ -472,7 +487,7 @@ This works in the query of a DataSet, in the query of a PostgreSQL, MySQL or gat
 
 The same query works in `bino build` when the reference has an inline default, and with a parameter without `multiple`. Give the parameter the same value as its `default`. Otherwise the filter says "No selection" while the page shows the rows of the inline default.
 
-**Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the filter says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. To show all rows instead, write:
+**Nothing chosen.** With `optional: true` the viewer can take away each choice. The address then has an empty value, `?REGION=`, the filter says "No selection", and `region IN ('${REGION}')` finds no rows, except those with an empty text. The same is true for a `where` next to a mapping, and there is no form for all rows there: give the parameter a `default` and leave out `optional: true`, or use a query. To show all rows in a query, write:
 
 ```sql
 SELECT * FROM sales

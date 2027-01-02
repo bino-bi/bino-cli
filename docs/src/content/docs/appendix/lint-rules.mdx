@@ -78,7 +78,7 @@ The last five rules only run on a **predef project** - a project whose `bino.tom
 | `small-multiple-axis-titles` | Small Multiple Axis Titles | Error | `axisTitles: rowEnd` of a SmallMultiple needs a `ChartTime` base. `axisTitles: shared` needs a `ChartScatter` or `ChartBubble` base by `rowGroup` or `category`, without card, items, overrides, order or limit. |
 | `small-multiple-xy-facet` | Small Multiple XY Facet | Info | A SmallMultiple of `ChartScatter` or `ChartBubble` by `rowGroup` or `category` repeats axes and legend in every panel. `facet` on the chart shares them. |
 | `small-multiple-override-unmatched` | Small Multiple Override Unmatched | Warning | A `panels.overrides` value of a SmallMultiple must be a value of the `by` column. Needs the data: `--execute-queries`, build and preview. |
-| `dataset-sql` | DataSet SQL | Error | A DataSet query must run in DuckDB. Needs `--with-data`. |
+| `dataset-sql` | DataSet SQL | Error | A DataSet query or mapping must run on the data. Needs `--with-data`. |
 | `dataset-column` | DataSet Column | Error | A column a component reads (filter, order, level, attributes, measures, template) must be in its DataSet. Needs `--with-data`. `bino build` reports a missing scenario slot of a measure as a warning. |
 | `scenario-column` | Scenario Column | Error | Every scenario slot that the scenarios and variances of a component read must be a column of its DataSet. Needs `--with-data`. `bino build` reports it as a warning. |
 | `filter-day-time` | Filter Day And Time | Warning | A component filter must not compare a plain day with a column whose dates have a time, or a day and a time with a column of plain days. Needs `--with-data`. `bino build` reports it too. |
@@ -725,7 +725,7 @@ See also: [Inline DataSet definitions](/reference/dataset/#inline-dataset-defini
 
 ### dataset-source-exclusive
 
-The `source` field in DataSet provides direct pass-through to a DataSource without transformation. It cannot be used together with `query` or `prql`.
+The `source` field in DataSet names the one DataSource that a [`mapping`](/reference/dataset/#mapping) reads, or that is passed through without a transformation. It cannot be used together with `query` or `prql`. With a `mapping`, this is an error of the schema already.
 
 **Example problem:**
 
@@ -742,18 +742,23 @@ spec:
 **Fix:** Choose one approach:
 
 ```yaml
-# Option 1: Use source for pass-through
+# Option 1: a mapping of the source
 spec:
   source: sales_csv
+  mapping:
+    category: Region
+    ac1: Sales
+```
 
-# Option 2: Use query for transformation
+```yaml
+# Option 2: SQL, for what a mapping cannot do
 spec:
-  query: SELECT * FROM sales_csv
+  query: SELECT Region AS category, 1 AS categoryIndex, avg(Sales) AS ac1 FROM sales_csv GROUP BY Region
   dependencies:
     - sales_csv
 ```
 
-See also: [Direct source pass-through](/reference/dataset/#direct-source-pass-through)
+See also: [Mapping](/reference/dataset/#mapping), [Direct source pass-through](/reference/dataset/#direct-source-pass-through)
 
 ### inline-naming-conflict
 
@@ -797,7 +802,7 @@ metadata:
   name: report
 spec:
   layoutPages:
-    - ref: region_page
+    - page: region_page
       params:
         regoin: North # misspelled, and the required 'region' is missing
 ```
@@ -806,14 +811,14 @@ spec:
 
 ```yaml
 layoutPages:
-  - ref: region_page
+  - page: region_page
     params:
       region: North
 ```
 
 ### dataset-derive-conflict
 
-A DataSet declares what a previous-period slot means either with `derive` (the CLI produces the column) or with `assert` (the query supplies the column and the CLI checks it). The same slot cannot be in both maps: the executor rejects the dataset before running it.
+A DataSet declares what a previous-period slot means either with `derive` (the CLI produces the column) or with `assert` (the mapping or the query supplies the column and the CLI checks it). The same slot cannot be in both maps: the executor rejects the dataset before running it.
 
 **Example problem:**
 
@@ -831,7 +836,7 @@ spec:
     pp1: { from: ac1, shift: 1 year, grain: month } # pp1 is also derived!
 ```
 
-**Fix:** Keep the slot in one map. Use `assert` when the query already returns the column, `derive` when it does not:
+**Fix:** Keep the slot in one map. Use `assert` when the mapping or the query already has the column, `derive` when it does not:
 
 ```yaml
 spec:
@@ -934,7 +939,7 @@ spec:
 
 The rule only sees what it can read from the query:
 
-- PRQL queries, `source:` DataSets and inline datasets inside a component's `dataset:` are not checked.
+- PRQL queries, DataSets with `source:` or a `mapping:`, and inline datasets inside a component's `dataset:` are not checked.
 - A query DuckDB cannot parse at lint time is not checked, for example a `PIVOT` or an unquoted `${param}` placeholder.
 - A CTE named like a DataSource hides unqualified reads of that DataSource.
 - Only names of DataSource documents count; tables in attached databases are ignored.
@@ -1429,6 +1434,25 @@ spec:
 
 **Fix:** correct the query. The message names the column or table DuckDB cannot find, often with the names it has.
 
+For a DataSet with a [`mapping`](/reference/dataset/#mapping) the rule reads the data. It reports, on the line of the entry, a wrong column, a value that does not fit its column, and a cell that is not a number or not a date:
+
+```yaml
+kind: DataSet
+metadata:
+  name: sales_by_region
+spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    ac1: Slaes # reported here
+```
+
+```
+mapping.ac1: the source "sales_csv" has no column "Slaes", did you mean "Sales"?
+```
+
+Rows that are in no slot, and values of a `where` that are not in the data, are data validation warnings and have no rule ID. See [Messages about a mapping](/reference/dataset/#messages-about-a-mapping).
+
 ### dataset-column
 
 A component reads a column that its DataSet does not have: a column of `filter`, `order`, `level`, `attributes`, the grouping columns that `grouped`, `thereof`, `partof`, `columnthereof` and `interval` need, an XY or bullet measure, or a `data.<dataset>[i].<column>` in a Text template. The query runs, but the build or the rendered component fails or stays empty. Column names are case sensitive; when the DataSet has the name in another case, the message says so. A placeholder in a `Text` is checked against the dataset it names. When a `Text` reads the same column from several datasets, it is reported only when none of them has the column. Columns the engine finds by itself (`auto`), parameters (`${...}`), `setnameIndex` and the columns a component reads without a field (such as `category` and `operation` of a Table, or `date` of a ChartTime) are not checked.
@@ -1442,7 +1466,7 @@ spec:
 
 `bino build` has one part of this check: a build warning when a measure of ChartScatter, ChartBubble or ChartBullet names a scenario slot (`ac1` to `pl4`) that the loaded rows do not have. The chart is empty then, or lacks these values.
 
-**Fix:** add the column to the query of the DataSet, or correct the name in the component.
+**Fix:** add the column to the mapping or the query of the DataSet, or correct the name in the component. In a mapping, a column that only a `filter` or a text needs gets a name with a leading `_`.
 
 ### scenario-column
 
@@ -1494,7 +1518,7 @@ spec:
   filter: "date = '2026-01-01'"   # reported here: no row is equal
 ```
 
-**Fix:** when the rows have a time, cast the column in the SQL: `date_trunc('month', day)::DATE AS date`. When the rows have plain days, write the plain day: `date = '2026-01-31'`. A parameter with this value needs the type `date`, not `date_time`.
+**Fix:** when the rows have a time, cast the column in the SQL (the `date` of a mapping is always a plain day): `date_trunc('month', day)::DATE AS date`. When the rows have plain days, write the plain day: `date = '2026-01-31'`. A parameter with this value needs the type `date`, not `date_time`.
 
 The check reads the loaded rows, so it only looks at a column where every value has the same form. A column with another text in it is not checked, and not one without values. It knows the comparison of a column with a text by `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN` and `BETWEEN`. It also reports a day that no row has at the moment, because the next data can have it. A parameter is checked with the value that the page has in the artefact, with `bino lint` also in the `layoutPages` of a LiveReportArtefact route, and a page that is drawn with several values has one warning.
 
