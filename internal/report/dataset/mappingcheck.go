@@ -129,7 +129,7 @@ func dateParts(format string) string {
 
 var datePart = regexp.MustCompile(`%-?([a-zA-Z])`)
 
-func mappingFault(path, format string, args ...any) error {
+func mappingFault(path, format string, args ...any) reportspec.MappingError {
 	return reportspec.MappingError{Path: path, Message: strings.TrimSuffix(path, ".column") + ": " + fmt.Sprintf(format, args...)}
 }
 
@@ -271,7 +271,13 @@ func checkConditionValues(ctx context.Context, db *sql.DB, q *mappingSQL, column
 	if probes[i].value == "" {
 		hint = ". Write null for an empty cell"
 	}
-	return mappingFault(probes[i].use.path, "%q does not fit the column %q, which has the type %s%s", shortText(probes[i].value), column.name, column.kind, hint)
+	fault := mappingFault(probes[i].use.path, "%q does not fit the column %q, which has the type %s%s", shortText(probes[i].value), column.name, column.kind, hint)
+	for j, fit := range fits {
+		if !fit && probes[j].use.path == probes[i].use.path {
+			fault.Values = append(fault.Values, probes[j].value)
+		}
+	}
+	return fault
 }
 
 // cellCheck finds the cells of one target that Bino cannot read.
@@ -522,7 +528,7 @@ func placeFault(workdir string, doc config.Document, err error) error {
 	if !errors.As(err, &fault) {
 		return err
 	}
-	err = doc.UnfitValue("spec."+fault.Path, err)
+	err = doc.UnfitValue("spec."+fault.Path, fault.Values, err)
 	place := config.PlaceOf(doc, "spec."+fault.Path)
 	if place.Line == 0 {
 		return err

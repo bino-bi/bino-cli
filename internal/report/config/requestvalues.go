@@ -1014,6 +1014,7 @@ type usedValue struct {
 	param      string // see ListPlace
 	at         place
 	always     bool
+	texts      []string // in a condition or a bound: what stands there now
 }
 
 func namesOf(values []usedValue) []string {
@@ -1291,6 +1292,9 @@ func (f *filler) scalar(s string, at place, path string) any {
 		var v resolvedValue
 		replaceReferences(text, func(ref reference, _ string) string { v = resolve(ref); return "" })
 		if v.List != nil { // one of the chosen values
+			for i := range sent {
+				sent[i].texts = v.List
+			}
 			f.used = append(f.used, sent...)
 			values := make([]any, len(v.List))
 			for i, chosen := range v.List {
@@ -1304,6 +1308,11 @@ func (f *filler) scalar(s string, at place, path string) any {
 	text, refused := fillText(template, at, resolve)
 	for _, name := range refused {
 		f.refuse(usedValue{path: path, name: name, param: f.paramWith(written, name), at: at})
+	}
+	if at == placeCondition || at == placeBound {
+		for i := range sent {
+			sent[i].texts = []string{text}
+		}
 	}
 	f.used = append(f.used, sent...)
 	// A SmallMultiple replaces ${panel.label} and the like in the filled spec.
@@ -1487,21 +1496,30 @@ func (d Document) EmptyPeriod(err error) error {
 	return fmt.Errorf("%w: %w", refusedValues(d.periodValues), err)
 }
 
-// UnfitValue returns the error for a value that the column of a condition cannot
-// have. path is the condition, like spec.where.Region. It is a
-// *RefusedValueError when the value is from the request.
-func (d Document) UnfitValue(path string, err error) error {
-	var names []string
-	for _, value := range d.conditionValues {
-		if value.path == path || strings.HasPrefix(value.path, path+".") {
-			names = append(names, value.name)
+// UnfitValue returns the error for values that a condition cannot have. path is
+// the condition, like spec.where.Region. It is a *RefusedValueError when each of
+// them is from the request. Else it is the mistake of the author, and another
+// value of the visitor does not help.
+func (d Document) UnfitValue(path string, values []string, err error) error {
+	var names, sent []string
+	for _, used := range d.conditionValues {
+		field, below := strings.CutPrefix(used.path, path)
+		if !below || !conditionField.MatchString(field) {
+			continue
+		}
+		if slices.ContainsFunc(used.texts, func(text string) bool { return slices.Contains(values, text) }) {
+			names, sent = append(names, used.name), append(sent, used.texts...)
 		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 || slices.ContainsFunc(values, func(value string) bool { return !slices.Contains(sent, value) }) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", refusedValues(names), err)
 }
+
+// conditionField matches the fields of a condition. A column can have a dot, so
+// where.a.b is no field of the condition where.a.
+var conditionField = regexp.MustCompile(`^(\.from|\.to|(\.not)?(\.\d+)?)$`)
 
 // ExpandDocument returns the raw content of doc with its params expanded, and
 // the effective values. A document of a served request also takes the request

@@ -98,6 +98,44 @@ func TestServeServer_MappingConditions(t *testing.T) {
 	}
 }
 
+// Only the value that does not fit leads back to the form, and a mistake of the
+// author is an error page with an entry in the log.
+func TestServeServer_MappingBlamesTheValue(t *testing.T) {
+	unsetServeValueEnv(t)
+	source := "apiVersion: bino.bi/v1alpha1\nkind: DataSource\nmetadata: { name: typed }\nspec:\n  type: inline\n  content:\n" +
+		"    - { n: 5, n.from: a, d: 2026-01-31, v: 501 }\n    - { n: 7, n.from: b, d: 2026-02-28, v: 602 }\n---\n"
+	for _, tt := range []struct {
+		params, where, query string
+		status               int
+		invalid              []string
+	}{
+		{`[{name: FROM, default: "2026-01-01"}, {name: TO, default: "2026-12-31"}]`, `{ d: { from: "${FROM:2026-01-01}", to: "${TO:2026-12-31}" } }`, "FROM=2026-02-01&TO=x", http.StatusBadRequest, []string{"TO"}},
+		{`[{name: FROM, default: "2026-01-01"}, {name: TO, default: "2026-12-31"}]`, `{ d: { from: "${FROM:2026-01-01}", to: "${TO:2026-12-31}" } }`, "FROM=y&TO=x", http.StatusBadRequest, []string{"FROM", "TO"}},
+		{`[{name: FROM, default: "2026-01-01"}, {name: TO, default: "2026-12-31"}]`, `{ d: { from: "${FROM:2026-01-01}", to: "${TO:2026-12-31}" } }`, "FROM=&TO=2026-12-31", http.StatusBadRequest, []string{"FROM"}},
+		{`[{name: V, default: "5"}]`, `{ n: [abc, "${V:5}"] }`, "V=7", http.StatusInternalServerError, nil},
+		{`[{name: V, default: "5"}]`, `{ n: [abc, "${V:5}"] }`, "V=x", http.StatusInternalServerError, nil},
+		{`[{name: V, default: "5"}]`, `{ nn: "${V:5}" }`, "V=7", http.StatusInternalServerError, nil},
+		{`[{name: V, default: "5"}]`, `{ n: abc, n.from: "${V:5}" }`, "V=a", http.StatusInternalServerError, nil},
+		{`[{name: V, default: "5"}, {name: W, default: "7"}]`, `{ n: { not: ["${V:5}", "${W:7}"] } }`, "V=7&W=x", http.StatusBadRequest, []string{"W"}},
+		{`[{name: V, default: "5"}, {name: W, default: "7"}]`, `{ n: { not: ["${V:5}", "${W:7}"] } }`, "V=x&W=x", http.StatusBadRequest, []string{"V", "W"}},
+		{`[{name: V, type: select, multiple: true, default: ["5"], options: { items: [{ value: "5" }, { value: "7" }, { value: x }] }}, {name: W, default: "7"}]`, `{ n: ["${W:7}", "${V:5}"] }`, "V=5&V=x&W=5", http.StatusBadRequest, []string{"V"}},
+	} {
+		srv, log := startServeProject(t, writeServeValueProject(t, tt.params, "main",
+			source+serveValueTable("  source: typed\n  where: "+tt.where+"\n  mapping: { ac1: v }\n")))
+		log.take()
+		got := serveGet(t, srv, "/?"+tt.query)
+		var invalid []string
+		for _, p := range got.config.InvalidParams {
+			invalid = append(invalid, p.Name)
+		}
+		slices.Sort(invalid)
+		lines := strings.Join(log.take(), "\n")
+		if got.status != tt.status || !slices.Equal(invalid, tt.invalid) || strings.Contains(lines, ": where.n") != (tt.status == http.StatusInternalServerError) {
+			t.Errorf("%s with %s: status %d, invalid %v, want %d and %v; log %q", tt.where, tt.query, got.status, invalid, tt.status, tt.invalid, lines)
+		}
+	}
+}
+
 // An inline DataSet has another name for each request value. The table with the
 // rows of its mapping must not stay in the session.
 func TestServeServer_MappingLeavesNoTable(t *testing.T) {

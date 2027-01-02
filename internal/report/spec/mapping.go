@@ -55,6 +55,9 @@ type Condition struct {
 // without data. Path is the field below the spec, for example mapping.ac1.where.
 type MappingError struct {
 	Path, Message string
+	// Values are the values of the condition at Path that are wrong, when the
+	// fault is only about them.
+	Values []string
 }
 
 func (e MappingError) Error() string { return e.Message }
@@ -88,7 +91,7 @@ func FoldColumn(name string) string {
 func CheckMapping(ds InlineDataSet) (Mapping, []MappingError) {
 	m, faults := ParseMapping(ds.Mapping, ds.Where)
 	fail := func(path, format string, args ...any) {
-		faults = append(faults, MappingError{path, fmt.Sprintf(format, args...)})
+		faults = append(faults, MappingError{Path: path, Message: fmt.Sprintf(format, args...)})
 	}
 	if ds.Mapping == nil {
 		if ds.Where != nil {
@@ -188,7 +191,7 @@ func ParseMapping(mapping, where map[string]any) (Mapping, []MappingError) {
 type mappingParser struct{ faults []MappingError }
 
 func (p *mappingParser) fail(path, format string, args ...any) {
-	p.faults = append(p.faults, MappingError{path, fmt.Sprintf(format, args...)})
+	p.faults = append(p.faults, MappingError{Path: path, Message: fmt.Sprintf(format, args...)})
 }
 
 // text returns the text of the scalar value, which must not be empty.
@@ -199,8 +202,10 @@ func (p *mappingParser) text(path, of string, value any) string {
 		p.fail(path, "%s: must be one text", of)
 	case text == "":
 		p.fail(path, "%s: must not be empty", of)
+		p.faults[len(p.faults)-1].Values = []string{text}
 	case strings.Contains(text, "\x00"):
 		p.fail(path, "%s: must not have a NUL character", of)
+		p.faults[len(p.faults)-1].Values = []string{text}
 	}
 	return text
 }
@@ -364,6 +369,7 @@ func (p *mappingParser) values(path, of string, c *Condition, value any) {
 			return
 		case strings.Contains(text, "\x00"):
 			p.fail(path, "%s: must not have a NUL character", of)
+			p.faults[len(p.faults)-1].Values = []string{text}
 		}
 		c.Values = append(c.Values, text)
 	}
