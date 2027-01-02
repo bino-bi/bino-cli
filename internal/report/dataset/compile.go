@@ -190,8 +190,8 @@ func compileSpec(doc config.Document, spec dataSetSpec) (Compiled, error) {
 	if mapped {
 		// Every layer reads the rows again, and a database can give them in another
 		// order then, so a category could get two numbers.
-		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", c.table, query))
-		query = fmt.Sprintf("SELECT * FROM %q", c.table)
+		c.Setup = append(c.Setup, fmt.Sprintf("CREATE OR REPLACE TABLE %s AS (%s)", quoteIdent(c.table), query))
+		query = "SELECT * FROM " + quoteIdent(c.table)
 	}
 	if prql {
 		body := strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
@@ -373,7 +373,7 @@ func (c *Compiled) DropRows(ctx context.Context, session *duckdb.Session) error 
 }
 
 func dropTable(ctx context.Context, session *duckdb.Session, name string) error {
-	_, err := session.DB().ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+	_, err := session.DB().ExecContext(context.WithoutCancel(ctx), "DROP TABLE IF EXISTS "+quoteIdent(name))
 	return err
 }
 
@@ -420,7 +420,7 @@ func (c *Compiled) loadMapping(ctx context.Context, session *duckdb.Session, exe
 		}
 	}()
 	notes, err = checkMappingRows(ctx, session, &q, columns, func() error {
-		return exec(fmt.Sprintf("CREATE TABLE %q AS (%s)", q.copied, q.copySQL()))
+		return exec(fmt.Sprintf("CREATE TABLE %s AS (%s)", quoteIdent(q.copied), q.copySQL()))
 	})
 	if err != nil {
 		return nil, fault("check", err)
@@ -429,11 +429,11 @@ func (c *Compiled) loadMapping(ctx context.Context, session *duckdb.Session, exe
 	if len(c.Setup) == 0 {
 		step, c.table = "query", fmt.Sprintf("%s %d", c.table, run)
 	}
-	if err := exec(fmt.Sprintf("CREATE OR REPLACE TABLE %q AS (%s)", c.table, q.statement(q.sortsByIndex(c.Constants)))); err != nil {
+	if err := exec(fmt.Sprintf("CREATE OR REPLACE TABLE %s AS (%s)", quoteIdent(c.table), q.statement(q.sortsByIndex(c.Constants)))); err != nil {
 		return nil, fault(step, err)
 	}
 	if len(c.Setup) == 0 {
-		c.Query = fmt.Sprintf("SELECT * FROM %q", c.table)
+		c.Query = "SELECT * FROM " + quoteIdent(c.table)
 	} else {
 		c.Setup = c.Setup[1:] // it makes the same table from the source
 	}

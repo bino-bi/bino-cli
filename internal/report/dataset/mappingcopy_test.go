@@ -178,3 +178,21 @@ func TestMappingCopy_Columns(t *testing.T) {
 		t.Errorf("error %s", message)
 	}
 }
+
+// A preview also shows rows for a name that the schema refuses.
+func TestMappingCopy_NameWithQuotes(t *testing.T) {
+	ctx := context.Background()
+	s := mappingSession(t, "CREATE VIEW numbers AS SELECT 'a' AS K, i AS N FROM range(10) AS r(i)")
+	for _, name := range []string{`q"uo`, `a\b`, "it's"} {
+		c := compileDoc(t, name, map[string]any{"source": "numbers", "mapping": map[string]any{"category": "K", "ac1": "N"}}, "")
+		if _, err := RunRowsSetup(ctx, s, &c); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		wantLines(t, name, queryLines(t, s, c.Query), "a 1 45")
+		if err := c.DropRows(ctx, s); err != nil {
+			t.Error(err)
+		}
+		wantNoTables(t, s, name)
+	}
+}
