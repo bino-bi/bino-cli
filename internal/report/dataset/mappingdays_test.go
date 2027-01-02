@@ -169,13 +169,15 @@ func TestMapping_CellsThatAreNoDay(t *testing.T) {
 	}
 }
 
-// A day in not that no cell has takes nothing out. When the column has other
-// forms of a day, this is most likely a mistake.
+// A day as a value leaves a cell that is no day as it is, and not turns this
+// around. The cell can be this day in another form, so there is a warning.
 func TestMapping_DayThatNoCellHas(t *testing.T) {
 	const (
 		csv  = "Tag;N\n05.01.26;10\n15.02.26;20\n"
 		text = ", columns: { Tag: VARCHAR }"
-		hint = `no row has Tag = 2026-01-05, and the column has a cell that is no date: "05.01.26" in data row 1, and 1 more. Set dateFormat in the DataSource to the form of the days, for example "%d.%m.%Y", and columns: { Tag: DATE }`
+		way  = ` in data row 1, and 1 more. Set dateFormat in the DataSource to the form of the days, for example "%d.%m.%Y", and columns: { Tag: DATE }`
+		hint = `no row has Tag = 2026-01-05, and the column has a cell that is no date: "05.01.26"` + way
+		some = `Tag = 2026-01-05 does not match a cell that is no date: "05.01.26"` + way
 	)
 	for _, tt := range []struct{ csv, spec, want string }{
 		{csv, "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + hint},
@@ -183,7 +185,11 @@ func TestMapping_DayThatNoCellHas(t *testing.T) {
 		{csv, "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05] } } } }\n", "mapping.ac1.where: " + hint},
 		{csv, "  mapping: { ac1: { column: N, negate: { Tag: { not: 2026-01-05 } } } }\n", "mapping.ac1.negate: " + hint},
 		{csv, "  where: { Tag: { not: nobody } }\n  mapping: { ac1: N }\n", ""},
-		{csv + "2026-01-05;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", ""},
+		{csv + "2026-01-05;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", "where: " + some},
+		{csv + "2026-01-05;5\n", "  where: { Tag: 2026-01-05 }\n  mapping: { ac1: N }\n", "where: " + some},
+		{csv + "2026-01-05;5\n", "  mapping: { ac1: { column: N, negate: { Tag: [2026-01-05, 05.01.26] } } }\n", "mapping.ac1.negate: " + some},
+		{csv + "2026-01-05;5\n2026-01-06;5\n", "  mapping: { ac1: { column: N, where: { Tag: { not: [2026-01-05, 2026-01-06] } } }, pl1: N }\n", "mapping.ac1.where: " + some},
+		{"Tag;N\n2026-01-05;5\n;6\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", ""},
 		{"Tag;N\n2026-01-06;5\n", "  where: { Tag: { not: 2026-01-05 } }\n  mapping: { ac1: N }\n", ""},
 	} {
 		if got, warned := fromCSV(t, tt.csv, text, tt.spec, "ac1"); warned != tt.want {
@@ -236,7 +242,7 @@ func TestMapping_DaysInTheSQL(t *testing.T) {
 			if _, err := s.DB().ExecContext(ctx, "UPDATE t SET Typ = 'a'"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := CheckMapping(ctx, s, c); err == nil || !strings.Contains(err.Error(), `has a cell that is no date: "x" in data row 4. Write the days there as 2026-01-31`) {
+			if _, err := CheckMapping(ctx, s, c); err == nil || !strings.Contains(err.Error(), `has a cell that is no date: "x" in data row 4. Write the days there as 2026-01-31, or read the column with date: { column: Tag, format: '%d.%m.%Y' }`) {
 				t.Errorf("%s %s: check %v", name, kind, err)
 			}
 			if err := s.DB().QueryRowContext(ctx, c.Query).Scan(&got); err == nil || !strings.Contains(err.Error(), `mapping: the column "Tag" has a cell that is no date: "x"`) {
@@ -244,4 +250,11 @@ func TestMapping_DaysInTheSQL(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A source without dateFormat has the days as texts too. The format of date is
+// the way out.
+func TestMapping_DaysInTextOfExcel(t *testing.T) {
+	const query = "SELECT * FROM (VALUES ('05.01.26', 1), ('30.12.25', 2)) AS v(Tag, n)"
+	wantLines(t, "excel", typedRows(t, "excel", query, "  where: { Tag: { from: 2026-01-01 } }\n  mapping: { date: { column: Tag, format: '%d.%m.%y' }, ac1: n }\n", "date", "ac1"), "2026-01-05 1")
 }

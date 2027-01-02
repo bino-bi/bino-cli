@@ -146,7 +146,7 @@ func checkReadDates(ctx context.Context, session *duckdb.Session, q *mappingSQL,
 			if time := timePart(format); time != "" {
 				hint = fmt.Sprintf("Set dateFormat: %q in the DataSource, or keep the text there with columns: { %s: VARCHAR } and write this format here", column.Format+time, cells.name)
 			} else {
-				hint = fmt.Sprintf("Keep the text there with columns: { %s: VARCHAR }, and write a format with the time here, such as %q", cells.name, column.Format+" %H:%M:%S")
+				hint = fmt.Sprintf("Keep the text there with columns: { %s: VARCHAR }, and write a format with the time here, such as %q for 10:30:00", cells.name, column.Format+" %H:%M:%S")
 			}
 		}
 		if view.Inline {
@@ -383,8 +383,8 @@ func valueHint(value string) string {
 type cellCheck struct {
 	path, column, year string
 	isDate             bool
-	// inRange is set for a range of days, which has no format of its own.
-	inRange bool
+	// forDays is set for a condition over days, which has no format of its own.
+	forDays bool
 	format  string
 	// warns is set when such a cell is no fault.
 	warns *conditionUse
@@ -428,7 +428,7 @@ func (q mappingSQL) cellChecks(columns map[string]sourceColumn) []cellCheck {
 			continue
 		case isDayRange(use.Condition):
 			check = q.dayCheck(use.path, q.dayColumn(use.Column))
-			check.inRange = true
+			check.forDays = true
 		case isNumberRange(use.Condition):
 			cell := q.column(use.Column)
 			check = cellCheck{path: use.path, column: use.Column, warns: &use, bad: "trim(" + cell + "::VARCHAR) <> '' AND " + doubleSQL(cell) + " IS NULL"}
@@ -595,25 +595,11 @@ SELECT %[5]s FROM counted ORDER BY %[6]s LIMIT %[7]d`,
 	if keptRows == 0 {
 		notes = append(notes, mappingNote{Path: "where", Text: fmt.Sprintf("where keeps none of the %d %s", all, plural(all, "row"))})
 	}
-	missed := map[string][]string{} // by place
-	for i, v := range values {
-		if hits[i] > 0 || v.onlyDay && others[i] == 0 {
-			continue
-		}
-		missed[v.place] = append(missed[v.place], v.value)
-		if len(missed[v.place]) <= mostShown {
-			note, err := q.missedValue(ctx, db, csv, v, columns[reportspec.FoldColumn(v.Column)], others[i])
-			if err != nil {
-				return nil, err
-			}
-			notes = append(notes, note)
-		}
+	more, err := q.valueNotes(ctx, db, csv, columns, values, hits, others)
+	if err != nil {
+		return nil, err
 	}
-	for _, place := range slices.Sorted(maps.Keys(missed)) {
-		if more := len(missed[place]) - mostShown; more > 0 {
-			notes = append(notes, mappingNote{Path: place, Text: fmt.Sprintf("%s: no row has %d other %s", place, more, plural(int64(more), "value")), Values: missed[place][mostShown:]})
-		}
-	}
+	notes = append(notes, more...)
 	for i, check := range checks {
 		if bad[i] == 0 {
 			continue
@@ -655,7 +641,8 @@ type whereValue struct {
 	conditionUse
 	value string
 	// onlyDay is set for a day that can be missing. It gives a warning only when
-	// the column has texts that are no day: they can be this day in another form.
+	// the column has texts that are no day: they can be this day in another form,
+	// and not would keep them.
 	onlyDay bool
 }
 
@@ -678,21 +665,61 @@ func (q mappingSQL) whereValues(columns map[string]sourceColumn) []whereValue {
 	return all
 }
 
+// valueNotes returns the warnings for the values that no row has, and for a day
+// when the column has others cells that are no day.
+func (q mappingSQL) valueNotes(ctx context.Context, db *sql.DB, csv *datasource.CSVView, columns map[string]sourceColumn, values []whereValue, hits, others []int64) ([]mappingNote, error) {
+	var notes []mappingNote
+	missed := map[string][]string{} // by place
+	unread := map[string]bool{}     // by path
+	for i, v := range values {
+		if hits[i] > 0 || v.onlyDay && others[i] == 0 {
+			if others[i] > 0 && !unread[v.path] {
+				unread[v.path] = true
+				text, err := q.notADay(ctx, db, csv, v, others[i])
+				if err != nil {
+					return nil, err
+				}
+				notes = append(notes, mappingNote{Path: v.path, Text: fmt.Sprintf("%s: %s = %s does not match %s", v.place, v.Column, v.value, text), Values: []string{v.value}})
+			}
+			continue
+		}
+		missed[v.place] = append(missed[v.place], v.value)
+		if len(missed[v.place]) <= mostShown {
+			note, err := q.missedValue(ctx, db, csv, v, columns[reportspec.FoldColumn(v.Column)], others[i])
+			if err != nil {
+				return nil, err
+			}
+			notes = append(notes, note)
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(missed)) {
+		if more := len(missed[place]) - mostShown; more > 0 {
+			notes = append(notes, mappingNote{Path: place, Text: fmt.Sprintf("%s: no row has %d other %s", place, more, plural(int64(more), "value")), Values: missed[place][mostShown:]})
+		}
+	}
+	return notes, nil
+}
+
+// notADay describes the first of the count cells that are no day, for a value that
+// is one.
+func (q mappingSQL) notADay(ctx context.Context, db *sql.DB, csv *datasource.CSVView, v whereValue, count int64) (string, error) {
+	check := q.dayCheck(v.path, q.dayColumn(v.Column))
+	check.forDays = true
+	text, err := q.firstBad(ctx, db, csv, check, count)
+	return cmp.Or(text, "a cell that is no date"), err
+}
+
 // missedValue is the warning for a value that no row has, with the nearest text
 // of the column. others counts the cells that are no day, when the value is one.
 func (q mappingSQL) missedValue(ctx context.Context, db *sql.DB, csv *datasource.CSVView, v whereValue, column sourceColumn, others int64) (mappingNote, error) {
 	hint := valueHint(v.value)
 	switch {
 	case others > 0:
-		check := q.dayCheck(v.path, q.dayColumn(v.Column))
-		check.inRange = true
-		text, err := q.firstBad(ctx, db, csv, check, others)
+		text, err := q.notADay(ctx, db, csv, v, others)
 		if err != nil {
 			return mappingNote{}, err
 		}
-		if text != "" {
-			hint = ", and the column has " + text
-		}
+		hint = ", and the column has " + text
 	case hint == "" && column.kind == "VARCHAR":
 		hint = nearest(ctx, db, fmt.Sprintf("SELECT DISTINCT %s FROM %s", quoteIdent(v.Column), quoteIdent(q.source)), v.value)
 	}
@@ -781,7 +808,7 @@ func numberHint(cell, source string) string {
 		set, there = fmt.Sprintf("if %q is a CSV file, set", source), "there"
 	}
 	if anyComma.MatchString(cell) {
-		return strings.ToUpper(set[:1]) + set[1:] + ` thousands: "," ` + there + ` when the comma is for the thousands, and decimalSeparator: "," when it is for the decimals`
+		return sentence(set) + ` thousands: "," ` + there + ` when the comma is for the thousands, and decimalSeparator: "," when it is for the decimals`
 	}
 	return "It looks like a German number: " + set + " locale: de " + there
 }
@@ -818,7 +845,7 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 	}
 	what, hint := "number", ""
 	switch {
-	case check.inRange:
+	case check.forDays:
 		what, hint = "date", ". "+q.dayHint(csv, check.column)
 	case check.isDate:
 		what = "date"
@@ -845,15 +872,22 @@ func (q mappingSQL) firstBad(ctx context.Context, db *sql.DB, csv *datasource.CS
 // column as dates only when all its cells are in the same form, so the type is
 // in the hint too.
 func (q mappingSQL) dayHint(csv *datasource.CSVView, name string) string {
-	if csv == nil || csv.Inline {
-		return "Write the days there as 2026-01-31"
+	hint := "write the days there as 2026-01-31"
+	isFile := csv != nil && !csv.Inline
+	if isFile {
+		hint = fmt.Sprintf("set dateFormat in the DataSource to the form of the days, for example %q, and columns: { %s: DATE }", "%d.%m.%Y", name)
 	}
-	hint := fmt.Sprintf("et dateFormat in the DataSource to the form of the days, for example %q, and columns: { %s: DATE }", "%d.%m.%Y", name)
-	if date := q.dayColumn(name); date.Name != "" && date.Format == "" && date.Year == "" {
-		return "Write format in mapping.date, or s" + hint
+	date := q.dayColumn(name)
+	switch {
+	case date.Name != "" && date.Format == "" && date.Year == "":
+		hint = "write format in mapping.date, or " + hint
+	case !isFile && !slices.ContainsFunc(q.mapping.Columns, func(c reportspec.ColumnMapping) bool { return c.Name == "date" }):
+		hint += fmt.Sprintf(", or read the column with date: { column: %s, format: '%%d.%%m.%%Y' }", name)
 	}
-	return "S" + hint
+	return sentence(hint)
 }
+
+func sentence(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 
 // placeFault adds the file and the line to a fault of a mapping. A value of a
 // request that does not fit is refused.

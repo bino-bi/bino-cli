@@ -435,7 +435,7 @@ func TestMappingCheck_TimesAlreadyRead(t *testing.T) {
 		{us, `, dateFormat: "%m/%d/%Y %H:%M:%S"`, "%m/%d/%Y %H:%M:%S", "2026-01-02|2026-02-02"},
 		{us, ", columns: { Tag: VARCHAR }", "%m/%d/%Y %H:%M:%S", "2026-01-02|2026-02-02"},
 		{strings.ReplaceAll(us, ":00;", ":00 AM;"), "", "%d/%m/%Y", `Set dateFormat: "%d/%m/%Y %I:%M:%S %p" in the DataSource`},
-		{iso, "", "%Y-%d-%m", `with the format "%Y-%m-%d" and not "%Y-%d-%m". Keep the text there with columns: { Tag: VARCHAR }, and write a format with the time here, such as "%Y-%d-%m %H:%M:%S"`},
+		{iso, "", "%Y-%d-%m", `with the format "%Y-%m-%d" and not "%Y-%d-%m". Keep the text there with columns: { Tag: VARCHAR }, and write a format with the time here, such as "%Y-%d-%m %H:%M:%S" for 10:30:00`},
 		{strings.ReplaceAll(iso, ":00;", ":00:00;"), ", columns: { Tag: VARCHAR }", "%Y-%d-%m %H:%M:%S", "2026-01-02|2026-01-03"},
 	} {
 		if got, _ := fromCSV(t, tt.csv, tt.options, spec(tt.format), "date"); !strings.Contains(got, tt.want) {
