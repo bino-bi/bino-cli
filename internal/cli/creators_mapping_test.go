@@ -405,3 +405,19 @@ func TestAddDataSet_MapWizard(t *testing.T) {
 	}
 	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
 }
+
+// An agent or an author fills the open parts of the scaffold and keeps the rest.
+func TestScaffoldKind_Mapping(t *testing.T) {
+	cs, _ := newAuthoringClient(t)
+	var out struct {
+		YAML string `json:"yaml"`
+	}
+	res := callTool(t, cs, "scaffold_kind", map[string]any{"kind": "DataSet"})
+	if err := json.Unmarshal([]byte(res.Content[0].(*mcpsdk.TextContent).Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	filled := strings.NewReplacer("name: name", "name: sales", "source: \n", "source: sales_csv\n", "category: \n", "category: Region\n", "date: \n", "date: Monat\n",
+		"ac1: \n", "ac1: { column: Umsatz, where: { Version: Ist } }\n", "# pl1: { column: Sales, where", "pl1: { column: Umsatz, where").Replace(out.YAML)
+	dir := newGermanSales(t, map[string]string{"source.yaml": germanSalesSource, "sales.yaml": filled})
+	wantCreated(t, dir, "sales", germanSalesRows, "Hochrechnung")
+}
