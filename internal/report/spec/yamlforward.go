@@ -64,6 +64,9 @@ type PositionContext struct {
 	ReplaceRange  Range    // where an accepted completion should be written
 	DocIndex      int      // 0-based document ordinal within a multi-doc file
 	BoundDatasets []string
+	// SourceColumn is set where a mapping or a where names a column of the
+	// source, as a key or as a value. BoundDatasets has the source then.
+	SourceColumn bool
 	// KindsByPath maps each mapping's dotted path on the cursor's descent to
 	// that mapping's `kind:` value ("" key = document root). Schema resolution
 	// needs these discriminators to pick the right if/then branch per level.
@@ -146,6 +149,10 @@ func ResolvePositionPath(content string, line, col int) (PositionContext, bool) 
 	switch ctx.Kind {
 	case PosScenarioItem, PosVarianceItem, PosQueryScalar:
 		ctx.BoundDatasets = w.boundDatasets
+	case PosKey, PosFreeValue:
+		if namesSourceColumn(ctx) {
+			ctx.SourceColumn, ctx.BoundDatasets = true, w.source
+		}
 	default:
 	}
 	ctx.ReplaceRange.StartLine += lineOffset
@@ -305,6 +312,7 @@ type walker struct {
 	docIndex      int
 	kindsByPath   map[string]string
 	boundDatasets []string
+	source        []string // of the DataSet around the cursor
 	refTarget     refTarget
 }
 
@@ -330,6 +338,9 @@ func (w *walker) descendMapping(node *yaml.Node, path []string, parentEnd int) (
 	columns := inMapping(path)
 	if ds := bindingDatasets(node); len(ds) > 0 && !columns {
 		w.boundDatasets = ds
+	}
+	if !columns {
+		w.source = scalarOrSeqValues(mappingChild(node, "source"))
 	}
 	if k := mappingChildValue(node, "kind"); k != "" && !columns {
 		w.enclosingKind = k
@@ -653,6 +664,29 @@ func inMapping(path []string) bool {
 		}
 	}
 	return false
+}
+
+// namesSourceColumn reports whether a source column fits at the cursor: a target
+// with the short form, column, year, or a key of a condition.
+func namesSourceColumn(ctx PositionContext) bool {
+	path := strings.Split(ctx.Path, ".")
+	at := 0
+	for at < len(path) && path[at] != "mapping" && path[at] != "where" {
+		at++
+	}
+	if at == 0 || at == len(path) {
+		return false
+	}
+	// A DataSet has its fields in spec, or in the dataset of a component.
+	if holder := strings.TrimRight(path[at-1], "0123456789"); holder != "spec" && holder != "dataset" && holder != "" {
+		return false
+	}
+	path = path[at:]
+	if ctx.Kind == PosKey {
+		return len(path) == 1 && path[0] == "where" ||
+			len(path) == 3 && path[0] == "mapping" && (path[2] == "where" || path[2] == "negate")
+	}
+	return path[0] == "mapping" && (len(path) == 2 || len(path) == 3 && (path[2] == "column" || path[2] == "year"))
 }
 
 func isContainer(n *yaml.Node) bool {

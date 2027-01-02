@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"go.lsp.dev/protocol"
+	"gopkg.in/yaml.v3"
 
 	"bino.bi/bino/internal/report/config"
 	"bino.bi/bino/internal/report/dataset"
@@ -259,6 +260,38 @@ func completeColumns(cols []string) []protocol.CompletionItem {
 			Label: c,
 			Kind:  protocol.CompletionItemKindField,
 		})
+	}
+	return items
+}
+
+// completeSourceColumns offers the source columns where a mapping names one. A
+// name can have several words, so it replaces the whole one that is typed, and it
+// gets quotes when YAML reads something else without them.
+func completeSourceColumns(cols []string, doc *Document, pc reportspec.PositionContext) []protocol.CompletionItem {
+	present := keySet(pc.PresentKeys)
+	line, _ := doc.lineText(pc.ReplaceRange.StartLine)
+	before := []rune(line)
+	before = before[:min(max(pc.ReplaceRange.StartCol-1, 0), len(before))]
+	quoted := len(before) > 0 && strings.ContainsRune(`"'`, before[len(before)-1])
+	var items []protocol.CompletionItem
+	for _, item := range completeColumns(cols) {
+		if present[item.Label] {
+			continue
+		}
+		text := item.Label
+		if raw, err := yaml.Marshal(text); err == nil && !quoted {
+			text = strings.TrimSpace(string(raw))
+		}
+		if pc.Kind == reportspec.PosKey {
+			text += ": "
+		}
+		if pc.Prefix != "" && pc.ReplaceRange.EndCol > pc.ReplaceRange.StartCol {
+			item.TextEdit = &protocol.TextEdit{Range: doc.RangeToProtocol(pc.ReplaceRange), NewText: text}
+		} else {
+			item.InsertText = protocol.NewOptional(text)
+			item.InsertTextFormat = protocol.InsertTextFormatPlainText
+		}
+		items = append(items, item)
 	}
 	return items
 }
