@@ -200,9 +200,14 @@ func whereYAML(r *rand.Rand, where []randomCond) string {
 	return "{ " + strings.Join(entries, ", ") + " }"
 }
 
-// The rows of a mapping are those of a calculation that is written by hand.
+// The rows of a mapping are those of a calculation that is written by hand. From
+// the seed 60 on, the source keeps the days as texts.
 func TestMapping_Random(t *testing.T) {
-	for seed := range int64(60) {
+	for seed := range int64(120) {
+		tagType, tagFormat := "DATE", ""
+		if seed >= 60 {
+			tagType, tagFormat = "VARCHAR", ", format: '%d.%m.%Y'"
+		}
 		r := rand.New(rand.NewSource(seed)) //nolint:gosec // the same rows each time
 		rows := make([]randomRow, 1+r.Intn(60))
 		var csv strings.Builder
@@ -246,7 +251,7 @@ func TestMapping_Random(t *testing.T) {
 		if len(where) > 0 {
 			spec.WriteString("  where: " + whereYAML(r, where) + "\n")
 		}
-		spec.WriteString("  mapping:\n    date: { column: Tag, grain: month }\n    _konto: 'Konto \"Nr.\"'\n    rowGroup: { value: 'It''s' }\n")
+		spec.WriteString("  mapping:\n    date: { column: Tag, grain: month" + tagFormat + " }\n    _konto: 'Konto \"Nr.\"'\n    rowGroup: { value: 'It''s' }\n")
 		if len(order) == 0 {
 			spec.WriteString("    category: Region\n")
 		} else {
@@ -328,7 +333,7 @@ func TestMapping_Random(t *testing.T) {
 		for i := range docs {
 			if docs[i].Kind == "DataSource" {
 				docs[i].Raw = []byte(`{"apiVersion":"bino.bi/v1alpha1","kind":"DataSource","metadata":{"name":"sales_csv"},"spec":{"type":"csv","path":"./sales.csv","locale":"de",` +
-					`"columns":{"Region":"VARCHAR","Konto \"Nr.\"":"VARCHAR","Tag":"DATE","Nr":"BIGINT","Umsatz Größe":"DOUBLE","Betrag's":"VARCHAR","Aktiv":"BOOLEAN"}}}`)
+					`"columns":{"Region":"VARCHAR","Konto \"Nr.\"":"VARCHAR","Tag":"` + tagType + `","Nr":"BIGINT","Umsatz Größe":"DOUBLE","Betrag's":"VARCHAR","Aktiv":"BOOLEAN"}}}`)
 			}
 		}
 		got, _ := executeRows(t, workdir, docs)
