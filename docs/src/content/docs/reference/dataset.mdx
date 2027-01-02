@@ -219,6 +219,7 @@ A mapping reads one source, adds up and counts. Write a [`query`](#your-own-quer
 - the number of different values, such as the number of customers
 - a join, or two files one below the other. For files with the same columns, a [glob](/reference/datasource/) in the DataSource is enough
 - months that are columns in the file
+- the name of a month, such as `Jan`, as the label of a row. A [`ChartTime`](/reference/chart-time/) writes the months by itself
 - numbers or days that are a text, when the options of the DataSource cannot read them
 
 [Common calculations](/recipes/common-calculations/) has an example for most of them.
