@@ -245,7 +245,7 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 		}
 		if doc.File != file {
 			var err error
-			if trees, err = parseTemplates(doc.source, names, open); err != nil {
+			if trees, err = parseTemplates(doc.source, names, open, provider); err != nil {
 				return nil, &DocumentError{Op: "decode", File: doc.File, Err: fmt.Errorf("with references to query parameters: %w", err)}
 			}
 			file = doc.File
@@ -269,7 +269,7 @@ func NewRequestTemplates(docs []Document, names, open map[string]struct{}, provi
 
 // parseTemplates decodes the documents of a manifest file as the loader does,
 // with markers for the references to names and to open.
-func parseTemplates(source string, names, open map[string]struct{}) ([]map[string]any, error) {
+func parseTemplates(source string, names, open map[string]struct{}, provider KindProvider) ([]map[string]any, error) {
 	fileParams := collectParamNamesFromYAML(source)
 	text, _ := ExpandVars(markReferences(markReferences(source, names, open), fileParams, nil), func(name string) (string, bool) {
 		if _, ok := fileParams[name]; ok {
@@ -286,7 +286,7 @@ func parseTemplates(source string, names, open map[string]struct{}) ([]map[strin
 	var trees []map[string]any
 	decoder := yaml.NewDecoder(strings.NewReader(text))
 	for {
-		tree, err := decodeMarked(decoder)
+		tree, err := decodeMarked(decoder, provider)
 		if errors.Is(err, io.EOF) {
 			return trees, nil
 		} else if err != nil {
@@ -300,16 +300,20 @@ func parseTemplates(source string, names, open map[string]struct{}) ([]map[strin
 }
 
 // decodeMarked reads the next document of a text with markers.
-func decodeMarked(decoder *yaml.Decoder) (tree map[string]any, err error) {
+func decodeMarked(decoder *yaml.Decoder, provider KindProvider) (tree map[string]any, err error) {
 	var node yaml.Node
 	if err := decoder.Decode(&node); err != nil {
 		return nil, err
 	}
 	markScalars(&node, false)
-	spec.MappingTexts(&node)
+	mappingTexts(&node, provider)
 	spec.PlainDays(&node)
 	err = node.Decode(&tree)
 	return tree, err
+}
+
+func mappingTexts(node *yaml.Node, provider KindProvider) {
+	spec.MappingTexts(node, func(kind string) bool { return IsDataSourceKind(kind, provider) })
 }
 
 // decodeScalars decodes text, which is at at, as decodeMarked does.

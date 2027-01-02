@@ -216,3 +216,35 @@ spec:
 		t.Errorf("filled %v\nwant   %v", got, want)
 	}
 }
+
+// The loader knows the sources of a plugin by their kind, whatever its name is.
+func TestLoad_MappingTextsNotInPluginSource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(`apiVersion: bino.bi/v1alpha1
+kind: Crm
+metadata: { name: crm }
+spec: { dataset: { where: { top: 5, name: "${N:x}" } } }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	provider := &mockKindProvider{kinds: map[string]KindInfo{"Crm": {KindName: "Crm", Category: KindCategoryDataSource}}}
+	docs, err := LoadDirWithOptions(t.Context(), dir, LoadOptions{KindProvider: provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]struct{}{"N": {}}
+	templates, err := NewRequestTemplates(docs, names, nil, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filled, err := templates.Fill(t.Context(), QueryValues{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"dataset": map[string]any{"where": map[string]any{"top": 5.0, "name": "x"}}}
+	for _, docs := range [][]Document{docs, filled} {
+		if got := specOf(t, docs); !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+}

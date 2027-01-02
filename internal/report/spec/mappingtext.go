@@ -8,19 +8,23 @@ import (
 // DataSets in the document root, and of each key there. They name columns and
 // values of the data, and the YAML decoder would read the account 0400 as 256
 // and the version 1.10 as 1.1. null stays null, and so do count: true and
-// negate: true.
-func MappingTexts(root *yaml.Node) {
+// negate: true. The rows and the options of a source are left as they are:
+// isSource knows its kinds.
+func MappingTexts(root *yaml.Node, isSource func(kind string) bool) {
+	textWalk{copies: map[*yaml.Node]*yaml.Node{}, done: map[textStep]bool{}}.document(root, isSource)
+}
+
+func (w textWalk) document(root *yaml.Node, isSource func(kind string) bool) {
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
 		root = root.Content[0]
 	}
-	w := textWalk{copies: map[*yaml.Node]*yaml.Node{}, done: map[textStep]bool{}}
 	kind := ""
 	if node := mappingChild(root, "kind"); node != nil {
 		kind = node.Value
 	}
-	switch kind {
-	case "DataSource": // its rows are data, whatever their keys are
-	case "DataSet":
+	switch {
+	case isSource(kind):
+	case kind == "DataSet":
 		w.fields(root, textDocument)
 	default:
 		w.inline(root)

@@ -16,7 +16,7 @@ func decodeTexts(t *testing.T, doc string) string {
 	if err := yaml.Unmarshal([]byte(doc), &node); err != nil {
 		t.Fatal(err)
 	}
-	MappingTexts(&node)
+	MappingTexts(&node, isSource)
 	var out map[string]any
 	if err := node.Decode(&out); err != nil {
 		t.Fatal(err)
@@ -27,6 +27,8 @@ func decodeTexts(t *testing.T, doc string) string {
 	}
 	return string(raw)
 }
+
+func isSource(kind string) bool { return kind == "DataSource" || kind == "Crm" }
 
 func TestMappingTexts(t *testing.T) {
 	for _, tt := range []struct{ name, doc, want string }{
@@ -40,6 +42,8 @@ func TestMappingTexts(t *testing.T) {
 			`{"kind":"DataSet","spec":{"constants":{"a":256,"b":[1,256],"c":{"column":7,"where":{"K":256}}},"mapping":{"ac1":{"column":"07","where":{"K":"0400"}},"ac2":{"column":"08","where":{"K":"0400"}}},"where":{"K":"0400","L":["01","0400"]}}}`},
 		{"data of a source", "kind: DataSource\nspec:\n  content: [{dataset: {where: {K: 01}}}]",
 			`{"kind":"DataSource","spec":{"content":[{"dataset":{"where":{"K":1}}}]}}`},
+		{"source of a plugin", "kind: Crm\nspec: {dataset: {where: {active: true, top: 5}}}",
+			`{"kind":"Crm","spec":{"dataset":{"where":{"active":true,"top":5}}}}`},
 		{"no mapping", "kind: DataSet\nspec:\n  query: 0400\n  constants: {where: 01, mapping: {ac1: 02}}",
 			`{"kind":"DataSet","spec":{"constants":{"mapping":{"ac1":2},"where":1},"query":256}}`},
 	} {
@@ -61,7 +65,7 @@ func TestMappingTexts_ManyAliases(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(doc), &node); err != nil {
 		t.Fatal(err)
 	}
-	MappingTexts(&node)
+	MappingTexts(&node, isSource)
 	var out any
 	if node.Decode(&out) == nil {
 		t.Error("the decoder must refuse the aliases")
