@@ -181,30 +181,24 @@ func findCommonDirectory(manifests []ManifestInfo) string {
 		}
 	}
 
-	// Return relative path from cwd
-	if wd, err := os.Getwd(); err == nil {
-		if rel, err := filepath.Rel(wd, maxDir); err == nil && !strings.HasPrefix(rel, "..") {
-			return rel
-		}
-	}
-
 	return maxDir
 }
 
-// SuggestOutputPath suggests an output path based on the file pattern.
-func SuggestOutputPath(pattern FilePattern, name, kind string) string {
-	switch pattern.Mode {
-	case "multi-document":
-		return pattern.File
-	case "separate-files":
-		dir := pattern.Directory
-		if dir == "" {
-			dir = defaultDirectoryForKind(kind)
-		}
-		return filepath.Join(dir, name+".yaml")
-	default:
-		return filepath.Join(defaultDirectoryForKind(kind), name+".yaml")
+// SuggestOutputPath suggests an output path based on the file pattern, from the
+// project root on.
+func SuggestOutputPath(root string, pattern FilePattern, name, kind string) string {
+	path := filepath.Join(defaultDirectoryForKind(kind), name+".yaml")
+	switch {
+	case pattern.Mode == "multi-document":
+		path = pattern.File
+	case pattern.Mode == "separate-files" && pattern.Directory != "":
+		path = filepath.Join(pattern.Directory, name+".yaml")
 	}
+	// The files that are there have an absolute path.
+	if rel, err := filepath.Rel(root, path); err == nil {
+		return rel
+	}
+	return path
 }
 
 // WriteManifest writes a manifest to a new file.

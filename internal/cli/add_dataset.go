@@ -609,7 +609,7 @@ func promptOutputLocation(workdir string, manifests []ManifestInfo, kind, name s
 	}
 
 	// Suggest path based on pattern
-	suggestedPath := SuggestOutputPath(pattern, name, kind)
+	suggestedPath := SuggestOutputPath(workdir, pattern, name, kind)
 
 	// Get multi-document files
 	multiDocFiles := GetMultiDocFiles(manifests)

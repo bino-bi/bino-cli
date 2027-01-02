@@ -58,7 +58,7 @@ func (a *cliAuthoring) CreateManifest(ctx context.Context, in mcp.CreateManifest
 	appendMode := false
 	if outputPath == "" {
 		pattern := DetectFilePattern(manifests, in.Kind)
-		outputPath = SuggestOutputPath(pattern, in.Name, in.Kind)
+		outputPath = SuggestOutputPath(a.root, pattern, in.Name, in.Kind)
 		appendMode = pattern.Mode == "multi-document"
 		if _, err := pathutil.ResolveInRoot(a.root, outputPath); err != nil {
 			return mcp.WriteResult{}, err

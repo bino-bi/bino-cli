@@ -235,6 +235,40 @@ func TestScaffoldSource_Mapping(t *testing.T) {
 	}
 }
 
+// A client can start the server in any folder. The files go into the project that
+// it serves, also next to those that are there.
+func TestCreators_OtherWorkingDirectory(t *testing.T) {
+	for name, cwd := range map[string]func(dir string) string{
+		"project": func(dir string) string { return dir },
+		"parent":  filepath.Dir,
+		"root":    func(dir string) string { return filepath.VolumeName(dir) + string(filepath.Separator) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newGermanSales(t, nil)
+			t.Chdir(cwd(dir))
+			for _, source := range []string{"a", "b", "c"} {
+				res := runScaffold(t, dir, `{"dataSource": {"name": "`+source+`", "type": "csv", "path": "sales.csv", "locale": "de"}, "dataSet": {"name": "set_`+source+`", "mapping": {"ac1": "Umsatz"}}}`)
+				if want := []string{filepath.Join("datasources", source+".yaml"), filepath.Join("datasets", "set_"+source+".yaml")}; !res.OK || res.Files[0].Path != want[0] || res.Files[1].Path != want[1] {
+					t.Fatalf("result %+v, want %v", res, want)
+				}
+				if text := readCreated(t, dir, res.Files[0].Path); !strings.Contains(text, "path: ../sales.csv") {
+					t.Errorf("DataSource\n%s", text)
+				}
+			}
+			author := newCLIAuthoring(dir, nil)
+			res, err := author.CreateManifest(t.Context(), mcp.CreateManifestInput{Kind: "DataSet", Name: "sales", Spec: map[string]any{"source": "a", "mapping": map[string]any{"ac1": "Umsatz"}}})
+			if want := filepath.Join("datasets", "sales.yaml"); err != nil || res.File != want {
+				t.Errorf("file %s, error %v, want %s", res.File, err, want)
+			}
+			readCreated(t, dir, filepath.Join("datasets", "sales.yaml"))
+			docs := []config.Document{{File: filepath.Join(dir, "notes", "n.yaml"), Kind: "Annotation", Name: "n"}}
+			if file, want := author.annotationFile(docs, "m"), filepath.Join("notes", "m.yaml"); file != want {
+				t.Errorf("annotation in %s, want %s", file, want)
+			}
+		})
+	}
+}
+
 // The form of the editor shows this text, so it is the text that scaffold writes.
 func TestWizardHelpers_Mapping(t *testing.T) {
 	dir := newGermanSales(t, nil)
