@@ -144,7 +144,7 @@ ${t('<i18n-key>')}                       e.g.  ${t('report.title')}
 ```
 
 - Nothing is evaluated: a placeholder is a lookup, not JavaScript. Any other `${...}` (arithmetic,
-  method calls, conditions) is printed as written, so compute such values in the DataSet SQL.
+  method calls, conditions) is printed as written, so compute such values in the `query` of a DataSet.
 - A safe subset of HTML is allowed (`b`, `i`, `strong`, `em`, `span`, `p`, `br`, `table`, `ul`, `h1`-`h6`,
   `a`, `img`, …) with `class`/`href`/`src`/… attributes; `style` is kept only when it is exactly
   `text-align: left`, `center` or `right`. An element that is not allowed is removed together with its

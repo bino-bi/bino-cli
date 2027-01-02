@@ -25,8 +25,11 @@ Four scenario families, each with up to four slots:
 | **Forecast (FC)**        | `fc1`, `fc2`, `fc3`, `fc4` | Projected values        | Hatched bars    |
 | **Plan (PL)**            | `pl1`, `pl2`, `pl3`, `pl4` | Target / budget values  | Outlined bars   |
 
+A DataSet fills a slot with `mapping`, from a column of the source and, if needed, only from the rows with one
+value: `pl1: { column: Revenue, where: { Version: Plan } }` (from Bino v0.144.0 on).
+
 A `pp` slot need not come from the source: the DataSet declares it with `derive:` (bino fills it from
-another slot shifted back by `shift` at `grain`) or `assert:` (the query supplies it, bino checks it).
+another slot shifted back by `shift` at `grain`) or `assert:` (the mapping or the query supplies it, bino checks it).
 Its caption follows the shift - `PY` for a year shift, `PP` otherwise. With `derive:` set `period:` too
 (from Bino v0.142.0 on), otherwise the rows of the prior period stay in the result. From Bino v0.143.0 on,
 `derive:` can also fill a slot of any family with a running total (`cumulate: year`) or a rolling sum

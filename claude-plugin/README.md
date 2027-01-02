@@ -1,7 +1,7 @@
 # bino-report - the bino Claude Code plugin
 
 Co-author and autopilot **pixel-perfect IBCS PDF reports** with Claude, on top of
-[bino](https://github.com/bino-bi/bino-cli) - _Report-as-Code_: declarative YAML + SQL that an agent
+[bino](https://github.com/bino-bi/bino-cli) - _Report-as-Code_: declarative YAML that an agent
 can author end-to-end, with bino's own schema and validation as the guardrails.
 
 The plugin packages the `bino mcp` server (zero-config registration) plus the IBCS knowledge,
@@ -13,7 +13,7 @@ The plugin drives the `bino` binary on your `PATH`. You need a build new enough 
 subcommand** - check with `bino version`, and confirm `bino mcp --help` works. The plugin detects a
 missing or too-old binary and tells you; it can't install bino for you. The `outline_kind` and
 `scaffold_kind` tools need bino v0.94.0 or newer; on an older binary the skills fall back to
-`describe_kind` automatically. See the [install guide](https://github.com/bino-bi/bino-cli).
+`describe_kind` automatically. A DataSet with a `mapping` needs bino v0.144.0 or newer. See the [install guide](https://github.com/bino-bi/bino-cli).
 
 ## Install
 
@@ -37,14 +37,15 @@ schema can't carry (scenarios, variances, component choice, narrative).
 | ------------------ | ---------------------------------------------------------------------------------------- |
 | `/bino:report`     | End-to-end: your data + a goal → a built report PDF, step by step.                       |
 | `/bino:new`        | Scaffold a fresh report bundle (`init_bundle`).                                          |
-| `/bino:add-source` | Probe a CSV / Excel / database source, then scaffold a typed `DataSource` (+ `DataSet`). |
+| `/bino:add-source` | Probe a CSV / Excel / database source, then write a `DataSource` (+ `DataSet` with a mapping). |
 | `/bino:fix`        | Validate the project and walk the diagnostics to green.                                  |
 | `/bino:build`      | Render the report artefacts to PDF.                                                      |
 | `/bino:package`    | Create a registry package, or turn the current project into one.                         |
 | `/bino:publish`    | Check the package against the registry, then publish a version after you confirm.        |
 | `/bino:preview`    | Start the live preview and show it, or one component alone, in Claude's browser.         |
 
-Four skills load automatically when relevant: **`bino-concepts`** (the mental model),
+Five skills load automatically when relevant: **`bino-concepts`** (the mental model),
+**`bino-data-modeling`** (which column goes into which slot, mapping first and SQL only when needed),
 **`bino-authoring`** (the outline→scaffold→validate→write discipline), **`bino-ibcs`** (the IBCS
 rubric) and **`bino-packaging`** (authoring and publishing registry packages).
 
@@ -90,8 +91,8 @@ Autopilot holds hard gates at every tier, because authoring reports naïvely is 
 
 This plugin **is** the batteries-included way to use the
 [`bino mcp`](https://github.com/bino-bi/bino-cli) surface from Claude Code. Other MCP clients
-(Claude Desktop, Cursor) can register `bino mcp` directly, but they don't get these skills, commands,
-or the autopilot.
+(Claude Desktop, Cursor) can register `bino mcp` directly. The server gives them the same skills, as resources
+and prompts, but not the commands or the autopilot.
 
 ## License
 

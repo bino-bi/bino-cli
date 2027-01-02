@@ -25,7 +25,8 @@ Read `.bino/agent/manifests.json`, `.bino/agent/brief.json`, and `.bino/agent/da
 
 1. **Schema** - `validate_project()` **without** `execute_queries`. The data-correctness pass is
    `bino-data`'s single-owner step; you **read its result from the DATA PLAN**, you never re-run the
-   SQL.
+   SQL. A DataSet with a `query` and no reason in `why_sql` of the data plan is a finding for `data`: a mapping
+   should do it. Another scenario in the mapping than in the brief is one for `human`.
 2. **IBCS** - apply the **SUCCESS** rules the author owns (`bino-ibcs`): **SAY** (message↔content
    coherence - does the report actually deliver the brief's `primary_message`?), **UNIFY** (correct
    scenario codes, sensible variance favorable-direction, consistent notation), **EXPRESS** (the
