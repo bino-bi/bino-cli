@@ -9,15 +9,15 @@ import { Aside } from "@astrojs/starlight/components";
 
 Most reports need one of these calculations. Each example is a complete DataSet with a few rows of data and its result, so you can copy it and put in your own columns. A `category` needs a `categoryIndex` for its order. The result tables leave it out, and [Your own order](#your-own-order) explains it.
 
-For some of them, you need no SQL: [`derive`](/reference/dataset/#deriving-previous-period) fills a scenario slot from another one, with the value of the last month or the last year (`shift`), a year to date (`cumulate`) or a rolling sum (`rolling`). [`period`](/reference/dataset/#reporting-period) then keeps the rows of the reporting period. The others need a query, and `derive` adds a comparison to some of them:
+For some of them, you need no SQL. A [`mapping`](/reference/dataset/#mapping) brings the columns of the source into place, with your own order and one slot per scenario. [`derive`](/reference/dataset/#deriving-previous-period) fills a scenario slot from another one, with the value of the last month or the last year (`shift`), a year to date (`cumulate`) or a rolling sum (`rolling`). [`period`](/reference/dataset/#reporting-period) then keeps the rows of the reporting period. The others need a query, and `derive` adds a comparison to some of them:
 
 | Calculation                                             | Without SQL                                      | In the query                     |
 | :------------------------------------------------------ | :----------------------------------------------- | :------------------------------- |
 | [Previous month or year](/recipes/previous-period-from-actuals/) | `derive` with `shift: 1 year`           | `bino_shift`                     |
 | [Year to date](#year-to-date)                           | `derive` with `cumulate: year`                   | `bino_cum`                       |
 | [Rolling 12 months](#rolling-12-months)                 | `derive` with `rolling: 12 months`               | `bino_rolling`                   |
-| [Your own order](#your-own-order)                       | -                                                | `list_position`                  |
-| [Rows to scenario columns](#rows-to-scenario-columns)   | `derive` adds a previous period that is missing  | `FILTER`                         |
+| [Your own order](#your-own-order)                       | `mapping` with `order`                           | `list_position`                  |
+| [Rows to scenario columns](#rows-to-scenario-columns)   | `mapping` with a `where` in every slot           | `FILTER`                         |
 | [Months as columns](#months-as-columns)                 | `derive` adds a previous period of the new rows  | `UNPIVOT`                        |
 | [Closing balance](#closing-balance)                     | `derive` adds the closing balance before         | `arg_max`                        |
 | [Currency rate by date](#currency-rate-by-date)         | -                                                | `ASOF JOIN`                      |
@@ -229,7 +229,7 @@ Do not write this sum with `ROWS BETWEEN 11 PRECEDING AND CURRENT ROW`: that cou
 
 ## Your own order
 
-This needs SQL, `derive` does not help here. `list_position` gives the place of a value in a list. Use it for the index column next to `category`, `rowGroup` or `subCategory`. The example reads the `sales` of [Year to date](#year-to-date).
+A [`mapping`](/reference/dataset/#order-of-the-rows) does this with `order: [South, North]`. In your own query, `list_position` gives the place of a value in a list. Use it for the index column next to `category`, `rowGroup` or `subCategory`. The example reads the `sales` of [Year to date](#year-to-date).
 
 ```yaml
 apiVersion: bino.bi/v1alpha1
@@ -260,7 +260,7 @@ A region that is not in the list gets no position. `coalesce(..., 99)` puts it a
 
 ## Rows to scenario columns
 
-This needs SQL. `derive` can add a previous period to the result when the DataSet has a `date`. Many exports have one row per scenario. `FILTER` puts each of them in its own column.
+Many exports have one row per scenario. A [`mapping`](/reference/dataset/#mapping) puts each of them in its own column: `ac1: { column: amount, where: { scenario: Actual } }`. In your own query, `FILTER` does it. `derive` can add a previous period to the result when the DataSet has a `date`.
 
 ```yaml
 apiVersion: bino.bi/v1alpha1

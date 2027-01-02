@@ -92,9 +92,19 @@ spec:
 
 See [DataSource reference - Excel reader options](/reference/datasource/#excel-reader-options) for all options.
 
-## 3. Dataset over CSV/Excel
+## 3. Say which column goes where
 
-Define a dataset that aggregates sales by region:
+Charts and tables of Bino read fixed column names: `category`, `date`, `ac1` for the actual, `pl1` for the plan. A `DataSet` with a `mapping` fills them from the columns of your file, without SQL. Say `data/sales.csv` looks like this:
+
+```csv
+Region,Month,Version,Sales
+North,2026-01-01,Actual,120
+North,2026-01-01,Plan,110
+South,2026-01-01,Actual,95
+South,2026-01-01,Plan,100
+```
+
+On the left is the column of Bino, on the right the column of the file. Here, one column has all amounts, and `Version` says which are actual and which are plan:
 
 ```yaml
 ---
@@ -103,12 +113,50 @@ kind: DataSet
 metadata:
   name: sales_by_region
 spec:
+  source: sales_csv
+  mapping:
+    category: Region
+    ac1: { column: Sales, where: { Version: Actual } }
+    pl1: { column: Sales, where: { Version: Plan } }
+```
+
+Bino adds up the amounts per region. When your file has one column for the actual and one for the plan, write only their names:
+
+```yaml
+spec:
+  source: budget_excel
+  mapping:
+    category: Region
+    ac1: Actual
+    pl1: Plan
+```
+
+- **Numbers such as `1.234,56`** need `locale: de` in the DataSource, see above. Otherwise Bino stops and names the cell.
+- **Days such as `31.12.2025`** work with `locale: de` too. For another form, see [Fields of a mapping](/reference/dataset/#fields-of-a-mapping).
+- **Rows that no entry takes**, for example a third version, give a warning with their number. Leave them out with `where: { Version: [Actual, Plan] }` next to `mapping`, or give them a slot of their own.
+- **Another order of the regions**: `category: { column: Region, order: [South, North] }`.
+
+See [Mapping](/reference/dataset/#mapping) for all fields. To have Bino ask for each column, run [`bino add dataset`](/cli/add/).
+
+### When you need SQL
+
+A mapping adds up and counts. For an average, a ratio, a calculation between columns, a join or months that are columns in the file, write a `query`:
+
+```yaml
+---
+apiVersion: bino.bi/v1alpha1
+kind: DataSet
+metadata:
+  name: average_by_region
+spec:
   query: |
     SELECT
-      region,
-      SUM(amount) AS total_amount
+      Region AS category,
+      row_number() OVER (ORDER BY Region) AS categoryIndex,
+      avg(Sales) AS ac1
     FROM sales_csv
-    GROUP BY region
+    WHERE Version = 'Actual'
+    GROUP BY Region
   dependencies:
     - sales_csv
 ```
@@ -131,13 +179,14 @@ spec:
     - kind: Table
       spec:
         dataset: sales_by_region
-        type: list
+        type: sum
+        scenarios: [ac1, pl1]
+        variances: [dac1_pl1_pos]
     - kind: ChartStructure
       spec:
         dataset: sales_by_region
         chartTitle: "Sales by region"
         level: category
-        measureScale: M
         measureUnit: "EUR"
 ```
 
