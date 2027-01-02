@@ -88,7 +88,7 @@ Docs: https://cli.bino.bi/reference/dataset/#standard-dataset-schema
 
 `spec.period` of a DataSet (from Bino v0.142.0 on) keeps only the rows of the reporting period, for example
 `latest month`, `ytd`, `2026-Q3` or `{ from: 2026-01, to: 2026-09 }`. It runs after `derive`, so set it
-whenever the DataSet has `derive`, and do not write a `WHERE` on the date for it. `latest` and `ytd` count
+whenever the DataSet has `derive` (not for a chart that shows both periods on purpose), and do not write a `WHERE` on the date for it. `latest` and `ytd` count
 from the last row with a value in `ac1`, not from today. `spec.periods` gives several periods names for a
 Table with `interval: setname`. `bino-data-modeling` has the rules.
 Docs: https://cli.bino.bi/reference/dataset/#reporting-period

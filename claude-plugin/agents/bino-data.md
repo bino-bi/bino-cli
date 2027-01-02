@@ -35,7 +35,8 @@ inline in your prompt.
    needs (`d_`/`dr_`, the brief's favorable direction). A `pp` slot without a source column is
    declared with `derive:` when the source has rows for the prior period (see `bino-data-modeling`).
    The reporting period is `period:` on the DataSet (from Bino v0.142.0 on), for example `latest month` or
-   `ytd`, and not a `WHERE` on the date. Set it whenever the DataSet has `derive:`.
+   `ytd`, and not a `WHERE` on the date. Set it whenever the DataSet has `derive:`. Leave it out only
+   for a chart that shows both periods on purpose.
    A year to date for every month is `bino_cum`, a rolling sum is `bino_rolling`, German numbers and month
    names as text are `bino_num` and `bino_month`. Do not write a running or rolling sum with a window function by hand.
    A German CSV file gets `locale: de`.

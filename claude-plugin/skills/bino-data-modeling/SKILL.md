@@ -100,7 +100,7 @@ spec:
   derive:
     pp1: { from: ac1, shift: 1 month, grain: month }
     pp2: { from: ac1, shift: 1 year, grain: month }
-  period: latest month # always next to derive
+  period: latest month # next to derive
 ```
 
 bino matches rows of the same identity (every column except `date` and the scenario slots) one shift
@@ -121,7 +121,11 @@ From Bino v0.142.0 on, `period` on the DataSet keeps only the rows of the report
 `derive`, so the prior period is still there for the comparison.
 
 - **Set `period` whenever the DataSet has `derive`.** Without it, the rows of the prior period stay in the
-  result, and a Table adds both years. `bino lint` gives the hint `dataset-derive-without-period`.
+  result, and a Table adds both years. `bino lint` and `validate_project` give the hint
+  `dataset-derive-without-period`.
+- **Leave `period` out only for a chart that shows both periods on purpose**, such as a ChartTime over two
+  years. The hint stays then, and that is fine: the project is valid with it. Give a Table for the same
+  numbers its own DataSet with a `period`.
 - **Do not write a `WHERE` on the date in the query for it**, and no date `filter` on the components. The
   `WHERE` takes away the rows that `derive` needs, and the `pp` slot is then empty. A query that reads one
   month and has no `date` in its result can keep its `WHERE`.

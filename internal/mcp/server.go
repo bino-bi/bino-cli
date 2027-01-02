@@ -91,9 +91,9 @@ Data: query_data(sql, limit?) runs one SELECT over the DataSources and DataSets 
 name (no table functions, no file access); profile_data(name) gives column statistics, top
 values and date gaps.
 
-DataSet fields: derive fills pp1 from an earlier period. With it always set period, the
-reporting period (latest month, ytd, 2026-Q3), or a Table adds both years. Do not use a
-WHERE on the date.
+DataSet fields: derive fills pp1 from an earlier period. With it set period, the reporting
+period (latest month, ytd), or a Table adds both years. Only a chart of both years has none.
+No WHERE on the date.
 
 Table functions for a DataSet query, not query_data: bino_cum(src, source, reset, grain) is a
 running total (year to date), bino_rolling(src, source, span, grain) a rolling sum (12 months).
