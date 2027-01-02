@@ -161,6 +161,61 @@ func TestQueryDataSetWithMapping(t *testing.T) {
 	}
 }
 
+// A copy of a big source can go to the disk before the session is locked. DuckDB
+// does not change the place for that later.
+func TestLockAfterASpill(t *testing.T) {
+	ctx := context.Background()
+	docs := []config.Document{{Kind: "DataSet", Name: "big", Raw: []byte(`{"spec": {"source": "numbers", "mapping": {"category": "K", "ac1": "N"}}}`)}}
+	s, err := openSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, stmt := range []string{"SET GLOBAL memory_limit = '60MB'", "SET GLOBAL threads = 2", "CREATE VIEW numbers AS SELECT 'a text that is longer ' || i % 100 AS K, i AS N FROM range(5000000) AS r(i)"} {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+queries["big"]+")").Scan(&rows); err != nil || rows != 100 {
+		t.Errorf("%d rows, %v", rows, err)
+	}
+}
+
+// The limits hold for the copy too, and it does not stay after an error.
+func TestCopyOverTheLimits(t *testing.T) {
+	ctx := context.Background()
+	docs := []config.Document{{Kind: "DataSet", Name: "big", Raw: []byte(`{"spec": {"source": "numbers", "mapping": {"category": "K", "ac1": "N"}}}`)}}
+	s, err := openSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var disk string
+	if err := s.conn.QueryRowContext(ctx, "SELECT current_setting('max_temp_directory_size')").Scan(&disk); err != nil || disk != "953.6 MiB" {
+		t.Errorf("the copy can use %s of the disk, %v", disk, err)
+	}
+	for _, stmt := range []string{"SET GLOBAL memory_limit = '60MB'", "SET GLOBAL max_temp_directory_size = '20MB'", "SET GLOBAL threads = 2", "CREATE VIEW numbers AS SELECT 'a text that is longer ' || i % 100 AS K, i AS N FROM range(5000000) AS r(i)"} {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.prepare(ctx, docs, nil, []*config.Document{&docs[0]}); err == nil || !strings.Contains(err.Error(), "max_temp_directory_size") {
+		t.Errorf("error %v, want the one about the disk", err)
+	}
+	var tables int
+	if err := s.conn.QueryRowContext(ctx, "SELECT count(*) FROM duckdb_tables()").Scan(&tables); err != nil || tables != 0 {
+		t.Errorf("%d tables are left, %v", tables, err)
+	}
+}
+
 func TestMappingWarnings(t *testing.T) {
 	root, _, _ := writeProject(t)
 	if err := os.WriteFile(filepath.Join(root, "mapping.yaml"), []byte("apiVersion: bino.bi/v1alpha1\nkind: DataSet\nmetadata: { name: mapped }\nspec: { source: sales_csv, mapping: { ac1: { column: ac1, where: { region: North } } } }\n"), 0o644); err != nil {
